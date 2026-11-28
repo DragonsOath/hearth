@@ -986,7 +986,7 @@ export async function runManage(
 /** The panel's reads for the new tabs (Library, a title, Manage, Plugins, Settings). */
 export async function readManageView(
   call: JellyfinCallFn,
-  view: "library" | "item" | "libraries" | "plugins" | "settings" | "home",
+  view: "library" | "item" | "libraries" | "plugins" | "settings" | "home" | "next",
   q: Record<string, string | undefined>,
 ): Promise<Record<string, unknown>> {
   if (view === "home") return readHomeView(call, q);
@@ -1114,6 +1114,37 @@ export async function readManageView(
   }
   const user = await ownerUser(call);
   const uid = user ? `&UserId=${enc(user.id)}` : "";
+  // A show's episodes with your watch state, for Watch it to open where you left off.
+  if (view === "next") {
+    const id = q.id ?? "";
+    if (!JELLYFIN_ITEM.test(id)) throw new Error("Not a title.");
+    const r = await call<{
+      Items?: {
+        Id: string;
+        Name?: string;
+        IndexNumber?: number;
+        ParentIndexNumber?: number;
+        UserData?: { Played?: boolean; PlaybackPositionTicks?: number; LastPlayedDate?: string };
+      }[];
+    }>("GET", `/Shows/${enc(id)}/Episodes?${uid.slice(1)}&Fields=UserData`);
+    if (!r.ok) throw new Error(`The server answered ${r.status} for that show's episodes.`);
+    return {
+      episodes: (r.data?.Items ?? [])
+        .filter((e) => typeof e.IndexNumber === "number" && typeof e.ParentIndexNumber === "number")
+        .map((e) => {
+          const last = e.UserData?.LastPlayedDate ? Date.parse(e.UserData.LastPlayedDate) : NaN;
+          return {
+            id: e.Id,
+            season: e.ParentIndexNumber!,
+            episode: e.IndexNumber!,
+            ...(e.Name ? { title: e.Name } : {}),
+            watched: Boolean(e.UserData?.Played),
+            partway: (e.UserData?.PlaybackPositionTicks ?? 0) > 0,
+            ...(Number.isNaN(last) ? {} : { lastPlayed: last }),
+          };
+        }),
+    };
+  }
   if (view === "item") {
     const id = q.id ?? "";
     if (!JELLYFIN_ITEM.test(id)) throw new Error("Not a title.");

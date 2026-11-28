@@ -24,6 +24,7 @@ import { EmberMark } from "../ember/EmberMark";
 import { showState } from "./seerr/missing";
 import { ShowCompleteness } from "./seerr/ShowCompleteness";
 import { TitleSheet } from "./seerr/DiscoverRows";
+import { WatchLinks } from "./seerr/WatchLinks";
 import type { SearchResult } from "./seerr/data";
 
 /** A poster and title that open the title's window (trailer, details), as in Discover. */
@@ -558,6 +559,10 @@ function ShowCard({
           </dd>
         </dl>
         <div className="flex flex-wrap items-center gap-2 pt-1">
+          {/* Something to watch already: open it where you left off (owner 11-28). */}
+          {sonarr && sonarr.episodesOnDisk > 0 && (
+            <WatchLinks type="tv" title={m.title} {...(m.year ? { year: m.year } : {})} compact />
+          )}
           {sonarr && (sonarr.missing ?? 0) > 0 && (
             <button
               type="button"

@@ -61,6 +61,50 @@ type SonarrSeries = {
   }[];
 };
 
+type CalendarEpisode = {
+  seriesId?: number;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  title?: string;
+  airDateUtc?: string;
+};
+
+type NextEpisode = { season: number; episode: number; title?: string };
+
+/**
+ * Each series' next episode from Sonarr's calendar: the one airing at the series' own
+ * nextAiring when there is one, else its earliest. A "TBA" title is left out.
+ */
+export function nextEpisodes(
+  cal: CalendarEpisode[] | undefined,
+  series: SonarrSeries[],
+): Map<number, NextEpisode> {
+  const out = new Map<number, NextEpisode>();
+  if (!Array.isArray(cal)) return out;
+  const due = new Map(series.map((s) => [s.id, s.nextAiring ? Date.parse(s.nextAiring) : NaN]));
+  const best = new Map<number, { at: number; exact: boolean; e: CalendarEpisode }>();
+  for (const e of cal) {
+    if (typeof e.seriesId !== "number" || !e.airDateUtc) continue;
+    if (typeof e.seasonNumber !== "number" || typeof e.episodeNumber !== "number") continue;
+    const at = Date.parse(e.airDateUtc);
+    if (Number.isNaN(at)) continue;
+    const exact = at === due.get(e.seriesId);
+    const was = best.get(e.seriesId);
+    if (!was || (exact && !was.exact) || (exact === was.exact && at < was.at)) {
+      best.set(e.seriesId, { at, exact, e });
+    }
+  }
+  for (const [id, { e }] of best) {
+    const title = e.title?.trim();
+    out.set(id, {
+      season: e.seasonNumber!,
+      episode: e.episodeNumber!,
+      ...(title && !/^tba$/i.test(title) ? { title } : {}),
+    });
+  }
+  return out;
+}
+
 /** A show's seasons from Sonarr's series (specials left out), and what aired but isn't on disk. */
 export function seasonsOf(s: SonarrSeries) {
   const seasons = (s.seasons ?? [])
@@ -427,7 +471,11 @@ export class SeerrLive {
       );
       this.showDetails.set(k, { at: now, value: d?.data });
     });
-    const sonarrs: { service: ServiceRow; series: SonarrSeries[] }[] = [];
+    const sonarrs: {
+      service: ServiceRow;
+      series: SonarrSeries[];
+      next: Map<number, NextEpisode>;
+    }[] = [];
     for (const service of await this.movies.services("sonarr")) {
       try {
         const r = await read<SonarrSeries[]>(
@@ -435,7 +483,20 @@ export class SeerrLive {
           "/api/v3/series",
           "match show requests to Sonarr's series",
         );
-        sonarrs.push({ service, series: r.data ?? [] });
+        // Which episode is next for each show: one calendar read covers them all. Optional:
+        // without it the card still shows the date.
+        const from = new Date(now - 6 * 3_600_000).toISOString();
+        const to = new Date(now + 400 * 86_400_000).toISOString();
+        const cal = await read<CalendarEpisode[]>(
+          service,
+          `/api/v3/calendar?start=${encodeURIComponent(from)}&end=${encodeURIComponent(to)}&unmonitored=true`,
+          "name the next episode of requested shows",
+        ).catch(() => undefined);
+        sonarrs.push({
+          service,
+          series: r.data ?? [],
+          next: nextEpisodes(cal?.data, r.data ?? []),
+        });
       } catch (error) {
         notes.push(
           `${service.name}: ${error instanceof CredentialError ? "its key is not in Secure Vault" : error instanceof Error ? error.message : String(error)}`,
@@ -447,13 +508,13 @@ export class SeerrLive {
       const tmdbId = req.media!.tmdbId!;
       const d = this.showDetails.get(`${seerr.id}:tv:${tmdbId}`)?.value;
       const tvdbId = req.media?.tvdbId ?? d?.externalIds?.tvdbId;
-      let match: { service: ServiceRow; s: SonarrSeries } | undefined;
+      let match: { service: ServiceRow; s: SonarrSeries; next?: NextEpisode } | undefined;
       for (const v of sonarrs) {
         const s = v.series.find(
           (x) => (tvdbId && x.tvdbId === tvdbId) || (x.tmdbId && x.tmdbId === tmdbId),
         );
         if (s) {
-          match = { service: v.service, s };
+          match = { service: v.service, s, next: v.next.get(s.id) };
           break;
         }
       }
@@ -497,6 +558,7 @@ export class SeerrLive {
                 episodesOnDisk: match.s.statistics?.episodeFileCount ?? 0,
                 episodes: match.s.statistics?.episodeCount ?? 0,
                 ...(match.s.nextAiring ? { nextAiring: match.s.nextAiring } : {}),
+                ...(match.s.nextAiring && match.next ? { nextEpisode: match.next } : {}),
                 ...(match.s.status === "ended" ? { ended: true } : {}),
                 ...seasonsOf(match.s),
               },

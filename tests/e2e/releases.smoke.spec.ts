@@ -405,6 +405,7 @@ test("Overseerr panel: a show request, Sonarr's state, and Stop tracking that st
     // Like a movie: where it stands, the next episode, and the seasons in the library.
     await expect(show.getByTestId("seerr-show-state")).toHaveText("Missing 10 episodes");
     await expect(show.getByTestId("seerr-show-next")).not.toBeEmpty();
+    await expect(show.getByTestId("seerr-show-next-episode")).toHaveText("S03E01 · Premiere");
     await expect(show.getByTestId("seerr-show-seasons")).toHaveText("2 of 2 seasons");
     await expect(show.getByTestId("seerr-show-complete")).toHaveCount(0);
     await page.screenshot({

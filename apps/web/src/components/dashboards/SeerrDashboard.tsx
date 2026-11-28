@@ -515,11 +515,21 @@ function ShowCard({
             <>
               <dt className="text-faint">Next episode</dt>
               <dd className="text-ink" data-testid="seerr-show-next">
-                {sonarr.nextAiring
-                  ? airDate(sonarr.nextAiring)
-                  : sonarr.ended
-                    ? "None, the show has ended"
-                    : "Not announced"}
+                {sonarr.nextAiring ? (
+                  <>
+                    {airDate(sonarr.nextAiring)}
+                    {sonarr.nextEpisode && (
+                      <span className="block text-muted" data-testid="seerr-show-next-episode">
+                        {episodeCode(sonarr.nextEpisode.season, sonarr.nextEpisode.episode)}
+                        {sonarr.nextEpisode.title ? ` · ${sonarr.nextEpisode.title}` : ""}
+                      </span>
+                    )}
+                  </>
+                ) : sonarr.ended ? (
+                  "None, the show has ended"
+                ) : (
+                  "Not announced"
+                )}
               </dd>
             </>
           )}
@@ -659,6 +669,11 @@ function ShowCard({
       </div>
     </li>
   );
+}
+
+/** An episode as S03E05. */
+function episodeCode(season: number, episode: number) {
+  return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
 }
 
 /** A date an episode airs, in the viewer's own time zone ("Thursday, December 4"). */

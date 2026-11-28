@@ -74,6 +74,17 @@ test("Home rows: add Plex's own row and a collection, take one off, send it in o
     await expect(
       movies.getByTestId("home-row").first().getByTestId("row-poster").first(),
     ).toBeVisible();
+    // Tap a row: every title in it, in a pop-up that scrolls (11-28).
+    await movies.getByTestId("home-row").first().getByTestId("row-open-full").click();
+    const full = page.getByRole("dialog", { name: /^Every title in / });
+    await expect(full.getByTestId("row-full")).toBeVisible({ timeout: 15_000 });
+    await expect(full.getByTestId("row-full-poster").first()).toBeVisible();
+    await expect(full.getByTestId("row-full-count")).toContainText("title");
+    await page.screenshot({
+      path: `test-results/screens/${testInfo.project.name}/home-rows-full.png`,
+    });
+    await page.keyboard.press("Escape");
+    await expect(full).toHaveCount(0);
 
     // Plex's own row: Recently Released, from Movies.
     await side(page, "add");

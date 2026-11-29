@@ -7,10 +7,16 @@ import {
   DEFAULT_CREDENTIAL_SCOPE,
   type CredentialScope,
   type CredentialStatus,
+  appKindOf,
 } from "@dragon-control/core";
 import { Button, Sheet, cx } from "../ui";
 import { ApiError, useWorkspace } from "../../data/api";
-import { useCredentials, useImportCredential, useSaveCredential } from "../../data/credentials";
+import {
+  useCredentials,
+  useImportCredential,
+  useMediaSignIn,
+  useSaveCredential,
+} from "../../data/credentials";
 import { ConfirmIdentity } from "../../pages/auth/ConfirmIdentity";
 import { ago } from "../../lib/format";
 import { canOpenBeside, keyPageHref, openBeside } from "../../lib/keyPage";
@@ -114,6 +120,11 @@ export function AddCredentialSheet({
   const sample = useWorkspace().data?.environment === "demo";
   const keyHref = useKeyPage(status);
   const beside = canOpenBeside();
+  const svc = useWorkspace().data?.services.find((s) => s.id === status.serviceId);
+  const appKind = svc ? appKindOf(svc) : undefined;
+  // Jellyfin and Emby: signing in once makes the key, no copying from their dashboard.
+  const media = appKind === "jellyfin" || appKind === "emby";
+  const [mediaDone, setMediaDone] = useState(false);
   // The app's window opened from here: closed again once the key is saved and works.
   const appWindow = useRef<Window | null>(null);
 
@@ -134,33 +145,51 @@ export function AddCredentialSheet({
       title={`${status.serviceName}'s ${status.need.label}`}
       onClose={onClose}
     >
-      <p className="text-[0.88rem] leading-relaxed text-muted">
-        {replacing ? "Replace the stored value. " : ""}Find it in{" "}
-        {status.need.where.replace(/\.+$/, "")}.
-      </p>
-      {keyHref && !result && (
-        <div className="mt-4" data-testid="key-page">
-          <Button
-            tone="outline"
-            onClick={() => {
-              if (beside) appWindow.current = openBeside(keyHref);
-              else window.open(keyHref, "_blank", "noopener");
-            }}
-          >
-            {beside ? (
-              <PanelsLeftRight strokeWidth={1.5} className="h-4 w-4" />
-            ) : (
-              <ExternalLink strokeWidth={1.5} className="h-4 w-4" />
-            )}
-            {beside ? `Open ${status.serviceName} beside this` : `Open ${status.serviceName}`}
-          </Button>
-          <p className="mt-1.5 text-[0.76rem] text-faint">
-            {beside
-              ? `${status.serviceName} opens on the left half of your screen. Copy the key there and paste it here.`
-              : "Copy the key there, then come back and paste it here."}
-          </p>
-        </div>
+      {!media && (
+        <p className="text-[0.88rem] leading-relaxed text-muted">
+          {replacing ? "Replace the stored value. " : ""}Find it in{" "}
+          {status.need.where.replace(/\.+$/, "")}.
+        </p>
       )}
+      {media && !result && (
+        <MediaSignIn
+          serviceId={status.serviceId}
+          name={status.serviceName}
+          scope={scope}
+          done={mediaDone}
+          onDone={() => setMediaDone(true)}
+          onClose={onClose}
+        />
+      )}
+      {media && !result && !mediaDone && (
+        <p className="mt-5 text-[0.8rem] text-faint">Or paste a key you made yourself:</p>
+      )}
+      {mediaDone
+        ? null
+        : keyHref &&
+          !result && (
+            <div className="mt-4" data-testid="key-page">
+              <Button
+                tone="outline"
+                onClick={() => {
+                  if (beside) appWindow.current = openBeside(keyHref);
+                  else window.open(keyHref, "_blank", "noopener");
+                }}
+              >
+                {beside ? (
+                  <PanelsLeftRight strokeWidth={1.5} className="h-4 w-4" />
+                ) : (
+                  <ExternalLink strokeWidth={1.5} className="h-4 w-4" />
+                )}
+                {beside ? `Open ${status.serviceName} beside this` : `Open ${status.serviceName}`}
+              </Button>
+              <p className="mt-1.5 text-[0.76rem] text-faint">
+                {beside
+                  ? `${status.serviceName} opens on the left half of your screen. Copy the key there and paste it here.`
+                  : "Copy the key there, then come back and paste it here."}
+              </p>
+            </div>
+          )}
 
       {result ? (
         <div className="mt-5 space-y-4" data-testid="credential-result">
@@ -184,7 +213,7 @@ export function AddCredentialSheet({
             Done
           </Button>
         </div>
-      ) : (
+      ) : mediaDone ? null : (
         <form
           className="mt-5 space-y-4"
           autoComplete="off"
@@ -323,6 +352,109 @@ export function AddCredentialSheet({
         </div>
       )}
     </Sheet>
+  );
+}
+
+/**
+ * Jellyfin or Emby: an administrator's login, used once to make Hearth's own key there. The
+ * login goes to Hearth's server for that one exchange and is never stored.
+ */
+function MediaSignIn({
+  serviceId,
+  name,
+  scope,
+  done,
+  onDone,
+  onClose,
+}: {
+  serviceId: string;
+  name: string;
+  scope: CredentialScope;
+  done: boolean;
+  onDone: () => void;
+  onClose: () => void;
+}) {
+  const signIn = useMediaSignIn();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  if (done)
+    return (
+      <div className="mt-2 space-y-4" data-testid="media-sign-in-done">
+        <p className="text-[0.92rem] text-live">
+          Connected. {name} made a key for Hearth, and it&apos;s in Secure Vault. Your login
+          wasn&apos;t kept.
+        </p>
+        <Button tone="primary" onClick={onClose}>
+          Done
+        </Button>
+      </div>
+    );
+  return (
+    <form
+      className="mt-1 space-y-3 rounded-xl border border-gold/30 p-4"
+      autoComplete="off"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!username.trim()) return;
+        signIn.mutate(
+          { serviceId, username: username.trim(), password, scope },
+          {
+            onSuccess: () => {
+              setPassword("");
+              onDone();
+            },
+          },
+        );
+      }}
+      data-testid="media-sign-in"
+    >
+      <p className="flex items-start gap-2 text-[0.9rem] text-ink">
+        <KeyRound strokeWidth={1.5} className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
+        Sign in to {name} once and Hearth makes its own key there. No copying from {name}&apos;s
+        dashboard.
+      </p>
+      <p className="text-[0.78rem] text-muted">
+        Use an administrator account (only they can make keys). Hearth uses the login for this one
+        sign-in, then signs out and keeps only the key.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-1.5 block text-[0.82rem] text-muted">{name} user name</span>
+          <input
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            className="min-h-11 w-full rounded-lg border border-line-strong bg-bg px-3 text-[0.92rem] text-ink focus:border-gold/60 focus:outline-none"
+            data-testid="media-sign-in-user"
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1.5 block text-[0.82rem] text-muted">Password</span>
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="off"
+            className="min-h-11 w-full rounded-lg border border-line-strong bg-bg px-3 text-[0.92rem] text-ink focus:border-gold/60 focus:outline-none"
+            data-testid="media-sign-in-password"
+          />
+        </label>
+      </div>
+      {signIn.error && (
+        <p role="alert" className="text-[0.84rem] text-bad">
+          {signIn.error.message}
+        </p>
+      )}
+      <Button
+        tone="primary"
+        type="submit"
+        disabled={signIn.isPending || !username.trim()}
+        data-testid="media-sign-in-submit"
+      >
+        {signIn.isPending ? `Signing in to ${name}` : `Sign in to ${name}`}
+      </Button>
+    </form>
   );
 }
 

@@ -265,6 +265,7 @@ import { Projects } from "./projects/service";
 import { AppWatcher, appOf } from "./apps/service";
 import { AppOperations } from "./apps/operations";
 import { CredentialSources } from "./credentials/sources";
+import { MEDIA_NAME, MediaSignInError, makeMediaKey } from "./credentials/media-key";
 import { keyImportOperations } from "./credentials/import-step";
 import { runnerOperations } from "./jobs/operations";
 import { createAdmin, registerAdminRoutes, type Admin } from "./admin";
@@ -5205,6 +5206,71 @@ export async function buildApp({
       const imported = await credentialSources.import(request.params.serviceId, source, scope);
       await apps.check([request.params.serviceId]);
       return { name: imported.name, credentials: await apps.broker.status() };
+    },
+  );
+
+  // Jellyfin and Emby keep their keys in their own database: sign in once with an administrator's
+  // login and Hearth makes a key of its own there. The login is used for that one exchange and
+  // never stored; the key goes straight into the vault and is never sent back.
+  app.post<{ Params: { serviceId: string } }>(
+    "/api/credentials/:serviceId/media-sign-in",
+    async (request) => {
+      const session = request.session;
+      if (!session) throw new ForbiddenAuthError("Sign in to do this.");
+      if (session.method === "home")
+        throw new ForbiddenAuthError("Connect apps from Hearth, not a home tablet.");
+      const b = z
+        .object({
+          username: z.string().trim().min(1).max(200),
+          password: z.string().max(500),
+          scope: z.enum(["read", "approved-changes"]).optional(),
+        })
+        .strict()
+        .parse(request.body);
+      const s = await db
+        .select()
+        .from(tables.services)
+        .where(eq(tables.services.id, request.params.serviceId))
+        .get();
+      if (!s) throw new NotFoundError("That app was removed.");
+      const kind = appOf(s);
+      if (kind !== "jellyfin" && kind !== "emby")
+        throw new InvalidRequestError("Signing in to make a key works for Jellyfin and Emby.");
+      if (!s.localUrl) throw new ConflictError(`Hearth has no address for ${s.name}.`);
+      let key: string;
+      try {
+        key = await makeMediaKey(fakeApps?.fetch ?? (fetch as unknown as Fetch), kind, s.localUrl, {
+          username: b.username,
+          password: b.password,
+        });
+      } catch (e) {
+        if (e instanceof MediaSignInError) throw new ConflictError(e.message);
+        throw e;
+      }
+      const existing = (await apps.broker.status()).find((c) => c.serviceId === s.id)?.secret;
+      const secretId = existing
+        ? (await vault.update(existing.id, { value: key, ...(b.scope ? { scope: b.scope } : {}) }),
+          existing.id)
+        : (
+            await vault.add({
+              name: `${s.name} API key`,
+              kind: "api-key",
+              tier: "automation",
+              serviceId: s.id,
+              value: key,
+              ...(b.scope ? { scope: b.scope } : {}),
+              actor: "dragon-control",
+              source: `made by signing in to ${MEDIA_NAME[kind]}`,
+            })
+          ).id;
+      await recordAudit(db, {
+        actor: "you",
+        action: `Signed in to ${s.name} and stored the API key it made for Hearth`,
+        target: `secret:${secretId}`,
+        detail: { user: b.username },
+      });
+      await apps.check([s.id]);
+      return { credentials: await apps.broker.status() };
     },
   );
 

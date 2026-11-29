@@ -15,6 +15,8 @@ export interface FakeJellyfin {
   reset(): void;
   /** A new movie arrives in the library (media announcements). */
   arrive(title?: string): void;
+  /** Keys made by signing in, and the sign-ins and sign-outs that made them. */
+  keys(): { apiKeys: { token: string; app: string }[]; signIns: string[]; loggedOut: string[] };
 }
 
 interface FakeTask {
@@ -185,6 +187,10 @@ const movieItem = (
  * (HomeSections), collections, genres and tags, as the real 4.10.2 answered them (11-09).
  */
 export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
+  // API keys made by signing in (Settings: Sign in to make a key), and who signed in and out.
+  let apiKeys: { token: string; app: string }[] = [];
+  let signIns: string[] = [];
+  let loggedOut: string[] = [];
   let sessions = SESSIONS();
   let scanning = false;
   let tasks = TASKS();
@@ -587,7 +593,30 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
     const p = u.pathname;
     const method = init.method ?? "GET";
     const auth = ((init.headers ?? {}) as Record<string, string>).Authorization ?? "";
+    // Signing in to make a key (credentials/media-key.ts): "alex" is an administrator, "kid"
+    // is not; the password is "e2e-pass" for both.
+    if (p === "/Users/AuthenticateByName" && method === "POST") {
+      const b = JSON.parse(init.body ?? "{}") as { Username?: string; Pw?: string };
+      if (b.Pw !== "e2e-pass" || !["alex", "kid"].includes(b.Username ?? "")) return reply(401, {});
+      signIns.push(b.Username!);
+      return reply(200, {
+        AccessToken: `e2e-session-${b.Username}`,
+        User: { Name: b.Username, Policy: { IsAdministrator: b.Username === "alex" } },
+      });
+    }
     if (!/Token="e2e-/.test(auth)) return reply(401, {});
+    if (p === "/Auth/Keys" && method === "GET")
+      return reply(200, { Items: apiKeys.map((k) => ({ AccessToken: k.token, AppName: k.app })) });
+    if (p === "/Auth/Keys" && method === "POST") {
+      const name = u.searchParams.get(opts.emby ? "App" : "app");
+      if (!name) return reply(400, {});
+      apiKeys.push({ token: `e2e-made-${apiKeys.length + 1}`, app: name });
+      return reply(204, {});
+    }
+    if (p === "/Sessions/Logout" && method === "POST") {
+      loggedOut.push(auth);
+      return reply(204, {});
+    }
     if (p === "/System/Info")
       return reply(200, {
         Version: "10.10.7",
@@ -947,6 +976,10 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
       homeSections = {};
       boxsets = [];
       sectionIds = 0;
+      apiKeys = [];
+      signIns = [];
+      loggedOut = [];
     },
+    keys: () => ({ apiKeys, signIns, loggedOut }),
   };
 }

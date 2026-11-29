@@ -91,6 +91,25 @@ export function useImportCredential() {
   });
 }
 
+/** Jellyfin or Emby: sign in once and Hearth makes its own key there (the login isn't kept). */
+export function useMediaSignIn() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (v: {
+      serviceId: string;
+      username: string;
+      password: string;
+      scope?: CredentialScope;
+    }) =>
+      api("POST", `/api/credentials/${encodeURIComponent(v.serviceId)}/media-sign-in`, {
+        username: v.username,
+        password: v.password,
+        ...(v.scope ? { scope: v.scope } : {}),
+      }),
+    onSettled: refresh,
+  });
+}
+
 /** Find my keys: imports every missing key that an app's own settings file holds (needs a recent confirm). */
 export function useFindKeys() {
   const refresh = useRefresh();

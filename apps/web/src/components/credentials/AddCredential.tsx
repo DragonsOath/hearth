@@ -359,7 +359,7 @@ export function AddCredentialSheet({
  * Jellyfin or Emby: an administrator's login, used once to make Hearth's own key there. The
  * login goes to Hearth's server for that one exchange and is never stored.
  */
-function MediaSignIn({
+export function MediaSignIn({
   serviceId,
   name,
   scope,

@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "../../data/api";
+import { api, useWorkspace } from "../../data/api";
 import { Button } from "../ui";
-import { DEFAULT_CREDENTIAL_SCOPE, type CredentialScope } from "@dragon-control/core";
-import { OpenKeyPage, ScopeChoice } from "../credentials/AddCredential";
+import { DEFAULT_CREDENTIAL_SCOPE, appKindOf, type CredentialScope } from "@dragon-control/core";
+import { MediaSignIn, OpenKeyPage, ScopeChoice } from "../credentials/AddCredential";
 
 /**
  * For apps that keep their API keys in their own database (Jellyfin, Immich, Kavita,
@@ -30,13 +30,32 @@ export function PasteKey({
   const [saving, setSaving] = useState(false);
   const [scope, setScope] = useState<CredentialScope>(DEFAULT_CREDENTIAL_SCOPE);
   const qc = useQueryClient();
+  const svc = useWorkspace().data?.services.find((s) => s.id === serviceId);
+  const kind = svc ? appKindOf(svc) : undefined;
+  // Jellyfin and Emby: signing in once makes the key, so nothing needs copying (11-29).
+  const media = kind === "jellyfin" || kind === "emby";
+  const [signedIn, setSignedIn] = useState(false);
   return (
     <div
       className="space-y-3 rounded-xl border border-amber/40 p-4 text-[0.86rem]"
       data-testid={testId}
     >
       <p className="text-amber">Hearth is not connected to {name} yet.</p>
+      {media && (
+        <MediaSignIn
+          serviceId={serviceId}
+          name={name}
+          scope={scope}
+          done={signedIn}
+          onDone={() => {
+            setSignedIn(true);
+            void qc.invalidateQueries({ queryKey: ["dashboard", serviceId] });
+          }}
+          onClose={() => void qc.invalidateQueries({ queryKey: ["dashboard", serviceId] })}
+        />
+      )}
       <p className="text-muted">
+        {media ? "Or make a key yourself: " : ""}
         {name} keeps its API keys in its own database, so Hearth cannot take one from its files. In{" "}
         {name}, open {where}, create a key named Hearth, and paste it here. It goes straight into
         Secure Vault; Ember never sees it.

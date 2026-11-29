@@ -386,9 +386,9 @@ export const APP_INTEGRATIONS: Record<AppKind, AppIntegration> = {
       "queries and how many were blocked in the last 24 hours, the most blocked domains and busiest devices, whether blocking is on or paused, the blocklists and when they were last updated, and Pi-hole's own warnings",
     // Pi-hole 6 signs in with a password and no username: its app password, stored as one secret.
     credential: "api-key",
-    keyLabel: "App password",
+    keyLabel: "Password",
     where:
-      "Pi-hole 6, as its administrator: Settings > Web interface / API (switch on Expert), Configure app password. It is shown once. The web interface password also works when two-factor sign-in is off",
+      "Pi-hole 6: the password you sign in to its web page with. If two-factor sign-in is on, use an app password instead (Settings > Web interface / API, switch on Expert, Configure app password; it is shown once)",
     keyPage: "/admin/settings/api",
     topics: /\b(pi-?hole|ad ?block(ing|er)?|ads?|blocklists?|gravity|dns queries)\b/i,
   },
@@ -581,8 +581,9 @@ export const APP_INTEGRATIONS: Record<AppKind, AppIntegration> = {
     reads:
       "whether its server is healthy, its version, memory and uptime, how people sign in, and the names of the budget files it holds (never what is in them)",
     credential: "api-key",
+    keyLabel: "Server password",
     where:
-      "Actual Budget: the server password you set when you first opened it (Settings > Server > Change password changes it). Save it as the key",
+      "Actual Budget: the server password you sign in to it with (Settings > Server > Change password changes it)",
     keyPage: "/",
     topics: /\b(actual( budget)?|budgets?|budgeting|sync server)\b/i,
   },

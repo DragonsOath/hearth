@@ -91,8 +91,8 @@ export function useImportCredential() {
   });
 }
 
-/** Jellyfin or Emby: sign in once and Hearth makes its own key there (the login isn't kept). */
-export function useMediaSignIn() {
+/** Sign in once and Hearth makes its own key in that app (the login isn't kept). */
+export function useSignInKey() {
   const refresh = useRefresh();
   return useMutation({
     mutationFn: (v: {
@@ -101,7 +101,7 @@ export function useMediaSignIn() {
       password: string;
       scope?: CredentialScope;
     }) =>
-      api("POST", `/api/credentials/${encodeURIComponent(v.serviceId)}/media-sign-in`, {
+      api("POST", `/api/credentials/${encodeURIComponent(v.serviceId)}/sign-in-key`, {
         username: v.username,
         password: v.password,
         ...(v.scope ? { scope: v.scope } : {}),

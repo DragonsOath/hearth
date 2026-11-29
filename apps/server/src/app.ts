@@ -265,7 +265,8 @@ import { Projects } from "./projects/service";
 import { AppWatcher, appOf } from "./apps/service";
 import { AppOperations } from "./apps/operations";
 import { CredentialSources } from "./credentials/sources";
-import { MEDIA_NAME, MediaSignInError, makeMediaKey } from "./credentials/media-key";
+import { SignInError, makeKeyBySignIn } from "./credentials/sign-in-key";
+import { localTlsFetch } from "./apps/local-tls";
 import { keyImportOperations } from "./credentials/import-step";
 import { runnerOperations } from "./jobs/operations";
 import { createAdmin, registerAdminRoutes, type Admin } from "./admin";
@@ -275,7 +276,12 @@ import { HomelabBuilder, defaultAppsRoot, installInfo } from "./build/service";
 import { StagedChanges, browserChangeOperations } from "./browser/staged";
 import { signIn as appSignIn, signInAppOf } from "./browser/signin";
 import { isProtectedContainer, containerOf } from "./admin/scope";
-import { appKindOf, type ReleaseScope, type SearchTitle } from "@dragon-control/core";
+import {
+  appKindOf,
+  isSignInKeyApp,
+  type ReleaseScope,
+  type SearchTitle,
+} from "@dragon-control/core";
 import { findCaddyfile, matchSites, readProxySites } from "./discovery/proxy-addresses";
 import { Voice, wyomingClient } from "./voice/service";
 import { LayoutCopy, LayoutError } from "./layout/copy";
@@ -1736,6 +1742,56 @@ export async function buildApp({
   app.get("/api/plan/build", async (request) => {
     planOwner(request);
     return homelab.status();
+  });
+  // The logins Hearth made for the apps it set up: usernames and where each is kept, never a
+  // password (Copy password reveals one, after you confirm it's you).
+  app.get("/api/plan/build/logins", async (request) => {
+    planOwner(request);
+    return { logins: await homelab.logins() };
+  });
+  // Every saved login in one file a password manager imports (Chrome's CSV: name, url, username,
+  // password, note), so each app's sign-in is saved before it is ever used. Only right after you
+  // confirm it's you; audited; protected entries (they need the vault open) are left out unless
+  // it is.
+  app.post("/api/logins/export", async (request) => {
+    const session = request.session;
+    if (!session) throw new ForbiddenAuthError("Sign in to do this.");
+    if (session.method === "home")
+      throw new ForbiddenAuthError("Export logins from Hearth, not a home tablet.");
+    if (!auth.recentlyVerified(session))
+      throw new ForbiddenAuthError("Confirm it's you first, then export your logins.");
+    const services = await db.select().from(tables.services);
+    const rows: string[][] = [];
+    let skipped = 0;
+    for (const s of await vault.list()) {
+      if ((s.kind !== "login" && s.kind !== "password") || !s.username) continue;
+      const url = s.endpoint ?? services.find((x) => x.id === s.serviceId)?.localUrl ?? undefined;
+      let value: string;
+      try {
+        value = await vault.reveal(session, s.id);
+      } catch {
+        skipped += 1;
+        continue;
+      }
+      rows.push([
+        s.name.replace(/: your login$/, ""),
+        url ?? "",
+        s.username,
+        value,
+        "Saved by Hearth",
+      ]);
+    }
+    const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const csv = [["name", "url", "username", "password", "note"], ...rows]
+      .map((r) => r.map(cell).join(","))
+      .join("\r\n");
+    await recordAudit(db, {
+      actor: "you",
+      action: `Exported ${rows.length} saved logins for a password manager`,
+      target: "vault",
+      detail: { count: rows.length, skipped },
+    });
+    return { csv, count: rows.length, skipped };
   });
   app.post("/api/plan/build/propose", async (request) => {
     planOwner(request);
@@ -5209,11 +5265,11 @@ export async function buildApp({
     },
   );
 
-  // Jellyfin and Emby keep their keys in their own database: sign in once with an administrator's
-  // login and Hearth makes a key of its own there. The login is used for that one exchange and
-  // never stored; the key goes straight into the vault and is never sent back.
+  // Sign in once and Hearth makes its own key (11-29): Jellyfin, Emby, Immich, Kavita, Paperless,
+  // Gitea, Mealie, Portainer, Proxmox, Komga, Audiobookshelf, Home Assistant. The login is used
+  // for that one exchange and never stored; the key goes straight into the vault, never sent back.
   app.post<{ Params: { serviceId: string } }>(
-    "/api/credentials/:serviceId/media-sign-in",
+    "/api/credentials/:serviceId/sign-in-key",
     async (request) => {
       const session = request.session;
       if (!session) throw new ForbiddenAuthError("Sign in to do this.");
@@ -5234,17 +5290,24 @@ export async function buildApp({
         .get();
       if (!s) throw new NotFoundError("That app was removed.");
       const kind = appOf(s);
-      if (kind !== "jellyfin" && kind !== "emby")
-        throw new InvalidRequestError("Signing in to make a key works for Jellyfin and Emby.");
+      if (!isSignInKeyApp(kind))
+        throw new InvalidRequestError(`Hearth can't make ${s.name}'s key by signing in; paste it.`);
       if (!s.localUrl) throw new ConflictError(`Hearth has no address for ${s.name}.`);
       let key: string;
       try {
-        key = await makeMediaKey(fakeApps?.fetch ?? (fetch as unknown as Fetch), kind, s.localUrl, {
-          username: b.username,
-          password: b.password,
-        });
+        key = await makeKeyBySignIn(
+          kind,
+          {
+            fetch:
+              fakeApps?.fetch ??
+              // Proxmox answers on HTTPS with its own certificate: a pinned connection.
+              (kind === "proxmox" ? localTlsFetch : (fetch as unknown as Fetch)),
+          },
+          s.localUrl,
+          { username: b.username, password: b.password },
+        );
       } catch (e) {
-        if (e instanceof MediaSignInError) throw new ConflictError(e.message);
+        if (e instanceof SignInError) throw new ConflictError(e.message);
         throw e;
       }
       const existing = (await apps.broker.status()).find((c) => c.serviceId === s.id)?.secret;
@@ -5260,12 +5323,12 @@ export async function buildApp({
               value: key,
               ...(b.scope ? { scope: b.scope } : {}),
               actor: "dragon-control",
-              source: `made by signing in to ${MEDIA_NAME[kind]}`,
+              source: `made by signing in to ${s.name}`,
             })
           ).id;
       await recordAudit(db, {
         actor: "you",
-        action: `Signed in to ${s.name} and stored the API key it made for Hearth`,
+        action: `Signed in to ${s.name} and stored the key it made for Hearth`,
         target: `secret:${secretId}`,
         detail: { user: b.username },
       });

@@ -6,6 +6,7 @@ import { buildDoneText, type HomelabBuild } from "@dragon-control/core";
 import { api } from "../../data/api";
 import { useHomelabBuild } from "../../data/plan";
 import { openApp } from "./BuildNext";
+import { CopyPassword } from "./CopyPassword";
 
 /**
  * The build is finished (11-22, the owner: "have Ember say congratulations, everything is built.
@@ -97,6 +98,7 @@ export function BuildFinished() {
           >
             See your homelab
           </Link>
+          {media && <CopyPassword app={media.id} />}
           <button
             ref={media?.url ? undefined : first}
             type="button"

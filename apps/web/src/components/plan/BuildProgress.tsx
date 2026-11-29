@@ -17,6 +17,7 @@ import {
 import { Button, LinkButton, cx } from "../ui";
 import { openApp } from "./BuildNext";
 import { FormError } from "../../pages/auth/AuthFrame";
+import { CopyPassword } from "./CopyPassword";
 
 /**
  * Build my plan, step by step (docs/design/BUILDER.md): every step in order with where it stands,
@@ -318,6 +319,7 @@ function ConfirmWorks({ step }: { step: HomelabStep }) {
             Open {step.name}
           </Button>
         )}
+        <CopyPassword app={step.id} />
       </div>
       <FormError error={confirm.error} />
     </div>
@@ -421,6 +423,11 @@ export function BuildProgress({
                   {s.need.label}
                 </Button>
               )}
+              {s.status === "needs-you" && s.need?.kind === "open-app" && (
+                <div className="mt-2">
+                  <CopyPassword app={s.id} />
+                </div>
+              )}
               {s.status === "done" && s.url && (
                 <button
                   type="button"
@@ -429,6 +436,11 @@ export function BuildProgress({
                 >
                   Open {s.name}
                 </button>
+              )}
+              {s.status === "done" && s.url && (
+                <div className="mt-1.5">
+                  <CopyPassword app={s.id} />
+                </div>
               )}
               {s.status === "failed" && s.answering && <ConfirmWorks step={s} />}
               {s.status === "needs-you" && s.need?.kind === "tailscale-login" && (

@@ -79,3 +79,26 @@ export interface CredentialStatus {
   /** Places the credential already exists outside the vault, offered for an explicit import. */
   importSources: { id: string; description: string }[];
 }
+
+/**
+ * Apps whose key Hearth can make itself (11-29): you sign in once in Hearth, it asks the app for a
+ * key of its own, and keeps only that key. The login is used for that one exchange and never
+ * stored. `user` is what the app signs in with; `admin`: only an administrator can make the key.
+ */
+export const SIGN_IN_KEY_APPS = {
+  jellyfin: { user: "User name", admin: true },
+  emby: { user: "User name", admin: true },
+  immich: { user: "Email", admin: true },
+  kavita: { user: "User name", admin: true },
+  paperless: { user: "User name", admin: false },
+  gitea: { user: "User name", admin: true },
+  mealie: { user: "User name or email", admin: true },
+  portainer: { user: "User name", admin: true },
+  proxmox: { user: "User name (like root@pam)", admin: true },
+  komga: { user: "Email", admin: true },
+  audiobookshelf: { user: "User name", admin: true },
+  homeassistant: { user: "User name", admin: true },
+} as const;
+export type SignInKeyApp = keyof typeof SIGN_IN_KEY_APPS;
+export const isSignInKeyApp = (app: string | undefined): app is SignInKeyApp =>
+  Boolean(app && app in SIGN_IN_KEY_APPS);

@@ -36,7 +36,7 @@ jobs:
           for i in $(seq 1 30); do sleep 1; curl -sf http://127.0.0.1:7998/api/health && break; done
           curl -sf http://127.0.0.1:7998/api/health || { docker logs hearth-check; exit 1; }
           # Hearth runs as 99, not root, and that account (with the socket's group) reaches Docker.
-          uid="$(docker top hearth-check -eo pid,uid,args | awk '/apps\/server\/dist\/index.js/ {print $2}')"
+          uid="$(docker top hearth-check -eo pid,uid,args | awk '$3 == "node" && /apps\/server\/dist\/index.js/ {print $2}')"
           echo "Hearth runs as uid $uid"; test "$uid" = 99
           gid="$(stat -c %g /var/run/docker.sock)"
           docker exec hearth-check setpriv --reuid=99 --regid=100 --groups="$gid" -- docker ps

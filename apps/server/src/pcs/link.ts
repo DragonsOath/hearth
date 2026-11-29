@@ -63,7 +63,8 @@ export type FromPc =
 
 /** How an installation was made (its install.json), and so whether it can remove itself. */
 export interface InstallInfo {
-  kind: "linux-user-service" | "windows-sign-in-task" | "manual";
+  /** docker-container: the Hearth image (deploy/docker), which sets HEARTH_CONTAINER=1. */
+  kind: "linux-user-service" | "windows-sign-in-task" | "docker-container" | "manual";
   home?: string;
   service?: string;
   /** The release channel the installer was run with (HEARTH_CHANNEL; stable when not given). */

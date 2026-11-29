@@ -336,7 +336,7 @@ export class StorageCenterService {
       {
         area: "Repairs and recovery (replace, rebuild, scrub)",
         state: "partial",
-        note: "In the RAID / Arrays tab, for Linux software RAID, ZFS, Btrfs, SnapRAID (Linux and Windows), and Windows Storage Spaces: replace or rebuild a drive, spares, checks and scrubs (pause, resume, schedule), SnapRAID syncs with a safety stop, growing, converting Btrfs, and creating arrays and pools, each a plan you confirm, carried out by the elevated executor and read back. Unraid, StableBit DrivePool, LVM RAID, and hardware RAID are detected only: they are managed in their own apps. Never a single repair button.",
+        note: "In the RAID / Arrays tab, for Linux software RAID, ZFS, Btrfs, SnapRAID (Linux and Windows), and Windows Storage Spaces: replace or rebuild a drive, spares, checks and scrubs (pause, resume, schedule), SnapRAID syncs with a safety stop, growing, converting Btrfs, and creating arrays and pools, each a plan you confirm, carried out by the elevated executor and read back. Unraid's array is shown read only (state, parity checks), and Unraid, StableBit DrivePool, LVM RAID, and hardware RAID are managed in their own apps. Never a single repair button.",
       },
       {
         area: "Backups",

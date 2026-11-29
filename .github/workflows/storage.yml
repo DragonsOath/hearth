@@ -59,7 +59,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq zfsutils-linux
           sudo modprobe zfs
-          zfs version
+          sudo zfs version
           sudo env "PATH=$PATH" RAID_LOOPBACK_ZFS=1 ./node_modules/.bin/vitest run apps/server/src/storage/raid/zfs.loopback.test.ts
       # SnapRAID on loop devices: a sync through the executor's own background unit, the safety
       # stop after many deletions, a lost drive's files rebuilt from parity, and a scrub.

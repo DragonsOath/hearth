@@ -1,0 +1,45 @@
+# Builds the Docker image (deploy/docker) and checks it starts, on pull requests that change it.
+# Nothing is pushed: release.yml builds and pushes the released image.
+name: docker-image
+
+on:
+  pull_request:
+    paths:
+      - "deploy/docker/**"
+      - ".github/workflows/docker-image.yml"
+      - "scripts/pack-release.sh"
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pack and build the image
+        run: |
+          bash scripts/pack-release.sh 0.0.0
+          docker build -f deploy/docker/Dockerfile --build-arg VERSION=0.0.0 -t hearth:check .
+      - name: It starts as PUID:PGID, reaches Docker, and answers
+        run: |
+          mkdir -p /tmp/hearth-data
+          docker run -d --name hearth-check --network host \
+            -e DC_PORT=7998 -e CLAUDE_CODE=no -e PUID=99 -e PGID=100 \
+            -v /tmp/hearth-data:/data -v /var/run/docker.sock:/var/run/docker.sock hearth:check
+          for i in $(seq 1 30); do sleep 1; curl -sf http://127.0.0.1:7998/api/health && break; done
+          curl -sf http://127.0.0.1:7998/api/health || { docker logs hearth-check; exit 1; }
+          # Hearth runs as 99, not root, and that account (with the socket's group) reaches Docker.
+          uid="$(docker top hearth-check -eo pid,uid,args | awk '$3 == "node" && /apps\/server\/dist\/index.js/ {print $2}')"
+          echo "Hearth runs as uid $uid"; test "$uid" = 99
+          gid="$(stat -c %g /var/run/docker.sock)"
+          docker exec hearth-check setpriv --reuid=99 --regid=100 --groups="$gid" -- docker ps
+          docker exec hearth-check docker compose version
+          docker logs hearth-check | tail -20
+          docker rm -f hearth-check

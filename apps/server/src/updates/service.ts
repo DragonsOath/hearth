@@ -209,6 +209,12 @@ export function updatePlan(
 ): { ok: true; command: string; args: string[] } | { ok: false; message: string } {
   if (version !== undefined && !SAFE_VERSION.test(version))
     return { ok: false, message: "That version is not valid." };
+  if (info?.kind === "docker-container")
+    return {
+      ok: false,
+      message:
+        "Hearth runs in a Docker container, so it updates with its image: on Unraid, Docker tab > Check for Updates; elsewhere pull ghcr.io/dragonsoath/hearth and recreate the container.",
+    };
   if (!info || info.kind === "manual" || !info.home)
     return {
       ok: false,

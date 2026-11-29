@@ -10,7 +10,16 @@ const BOM = new RegExp(`^${String.fromCharCode(0xfeff)}`);
  * folder, beside the app (HEARTH_HOME/install.json, with the app in HEARTH_HOME/app); an
  * installation made by hand has none.
  */
-export function readInstallInfo(appDir = process.cwd()): InstallInfo | null {
+export function readInstallInfo(
+  appDir = process.cwd(),
+  env: NodeJS.ProcessEnv = process.env,
+): InstallInfo | null {
+  // The Docker image: Docker (or Unraid) starts, restarts and updates it, not an installer.
+  if (env.HEARTH_CONTAINER === "1")
+    return {
+      kind: "docker-container",
+      ...(env.HEARTH_CHANNEL === "fast" ? { channel: "fast" as const } : {}),
+    };
   const file = path.join(path.dirname(path.resolve(appDir)), "install.json");
   if (!existsSync(file)) return null;
   try {

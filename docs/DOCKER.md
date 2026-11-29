@@ -34,6 +34,7 @@ below) and to set `PUID`/`PGID` to the owner of those folders (`id` shows yours)
 | --- | --- |
 | `/data` | Hearth's database, encrypted vault, backups, and Claude Code's install and sign-in. Keep it when you update. |
 | `/var/run/docker.sock` | Hearth sees your containers, and (when you approve) starts, updates and sets up apps. |
+| `/var/local/emhttp` (Unraid, read only) | Unraid's array state, for the RAID / Arrays tab. |
 | Your app and media folders, **at the same path** inside and out | Hearth reads an app's own settings file for its API key, and the Compose files it writes mean the same on the host. On Unraid that is `/mnt/user`. |
 
 **What the Docker socket gives Hearth.** Access to Docker is, in effect, control of the machine:
@@ -54,8 +55,10 @@ approvals. Leave the socket out and Hearth can still be used, but it can't see y
 - **Drive health** (SMART) and **RAID** need the drives themselves. A plain container doesn't
   have them, so the Storage page shows what the shares report; drive health in a container is
   coming later.
-- **Unraid's parity array**: ZFS and Btrfs pools show as they do anywhere. Unraid's own array
-  (parity, disk states, parity checks) is not read yet; it is planned.
+- **Unraid's parity array**: shown read only in the RAID / Arrays tab (parity and data drives,
+  their state and temperature, a running parity check, the last check's errors), from
+  `/var/local/emhttp`, which the template mounts read only. Start, stop and check the array from
+  Unraid's Main tab. ZFS and Btrfs pools show as they do anywhere.
 - The **elevated executor** (docs/ELEVATED_EXECUTOR.md) is for installed Hearths and isn't in the
   image.
 

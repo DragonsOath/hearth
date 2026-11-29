@@ -27,6 +27,8 @@ permissions:
   # Build provenance attestations (actions/attest-build-provenance).
   id-token: write
   attestations: write
+  # The Docker image (deploy/docker), pushed to ghcr.io/dragonsoath/hearth.
+  packages: write
 
 jobs:
   release:
@@ -73,6 +75,32 @@ jobs:
           path: hearth-*-linux.tar.gz*
           if-no-files-found: ignore
           retention-days: 3
+      # The Docker image (docs/DOCKER.md), from the archive above, checked to start before it is
+      # pushed. Only its version tag here: "fast" and "latest" move when the release is published
+      # (docker-tags.yml), so a draft never reaches anyone's Unraid.
+      - name: Docker image
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.pack.outputs.version }}"
+          image="ghcr.io/dragonsoath/hearth"
+          docker build -f deploy/docker/Dockerfile --build-arg VERSION="$v" -t "$image:$v" .
+          docker run -d --name hearth-check --network host -e DC_PORT=7998 -e CLAUDE_CODE=no "$image:$v"
+          for i in $(seq 1 30); do sleep 1; curl -sf http://127.0.0.1:7998/api/health && break; done
+          curl -sf http://127.0.0.1:7998/api/health || { echo "The image did not start:"; docker logs hearth-check; exit 1; }
+          docker exec hearth-check docker compose version
+          docker rm -f hearth-check
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$image:$v"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$v" | cut -d@ -f2)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the image's build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/dragonsoath/hearth
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}

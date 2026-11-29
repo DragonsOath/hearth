@@ -1,0 +1,33 @@
+# Moves the Docker image's channel tags when a release is published (docs/RELEASES.md): a
+# prerelease moves "fast"; a stable release moves "latest" and "fast". The image itself was built
+# and attested with the release (release.yml); this only points the tags at it.
+name: docker-tags
+
+on:
+  release:
+    types: [published, released]
+
+permissions:
+  packages: write
+
+jobs:
+  tags:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Point the channel tags at this release's image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          v="${TAG#v}"
+          image="ghcr.io/dragonsoath/hearth"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if ! docker buildx imagetools inspect "$image:$v" >/dev/null 2>&1; then
+            echo "::notice::No image for $v (released before the Docker image existed)."
+            exit 0
+          fi
+          docker buildx imagetools create -t "$image:fast" "$image:$v"
+          if [ "$PRERELEASE" != "true" ]; then
+            docker buildx imagetools create -t "$image:latest" "$image:$v"
+          fi

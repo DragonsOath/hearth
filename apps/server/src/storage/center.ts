@@ -192,9 +192,11 @@ const ADAPTERS: ArrayAdapter[] = [
     async look() {
       return {
         found: [],
-        seen: (await exists("/etc/unraid-version"))
-          ? "This is Unraid; its array and parity are not read yet"
-          : "Not Unraid",
+        seen: (await exists("/var/local/emhttp/disks.ini"))
+          ? "This is Unraid: its array and parity are in the RAID / Arrays tab (read only)"
+          : (await exists("/etc/unraid-version"))
+            ? "This is Unraid, but its array state (/var/local/emhttp) can't be read here"
+            : "Not Unraid",
       };
     },
   },

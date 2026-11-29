@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Hearth</Name>
+  <Repository>ghcr.io/dragonsoath/hearth:latest</Repository>
+  <Registry>https://github.com/DragonsOath/hearth/pkgs/container/hearth</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/DragonsOath/hearth/issues</Support>
+  <Project>https://github.com/DragonsOath/hearth</Project>
+  <Overview>Hearth is your homelab's AI companion. It finds the apps already running on this server, keeps their keys in an encrypted vault, watches their health, and its AI (Ember) can build new apps step by step with you approving each one.&#xD;
+&#xD;
+It needs the Docker socket to see and manage your containers, and your shares at the same path inside the container, so it can read your apps' settings and set up new ones where Unraid expects them. Open the web page once it starts and follow the setup.</Overview>
+  <Category>Tools: HomeAutomation: Status:</Category>
+  <WebUI>http://[IP]:[PORT:7400]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/DragonsOath/hearth/main/deploy/unraid/hearth.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/DragonsOath/hearth/main/apps/web/public/icon-512.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>The Docker socket (below) gives Hearth the same control of Docker as the Docker tab. Leave it out and Hearth can't see your containers.</Requires>
+  <Config Name="Hearth data" Target="/data" Default="/mnt/user/appdata/hearth" Mode="rw" Description="Hearth's database, encrypted vault, backups and Claude Code's sign-in." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/hearth</Config>
+  <Config Name="Docker socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="rw" Description="Lets Hearth see, start and update your containers." Type="Path" Display="always" Required="true" Mask="false">/var/run/docker.sock</Config>
+  <Config Name="Shares" Target="/mnt/user" Default="/mnt/user" Mode="rw" Description="Your shares at the same path inside: Hearth reads your apps' settings in appdata (for their API keys) and puts new apps' folders where Unraid expects them." Type="Path" Display="always" Required="true" Mask="false">/mnt/user</Config>
+  <Config Name="Web port" Target="DC_PORT" Default="7400" Mode="" Description="The port Hearth's web page is on (host network)." Type="Variable" Display="always" Required="true" Mask="false">7400</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="The account Hearth runs as (Unraid's apps use 99)." Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="The group Hearth runs as (Unraid's apps use 100)." Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
+  <Config Name="Folders apps may use" Target="DC_HOMELAB_ROOTS" Default="/mnt/user" Mode="" Description="Folders containers may be given without Hearth asking you each time, comma separated." Type="Variable" Display="advanced" Required="false" Mask="false">/mnt/user</Config>
+  <Config Name="New apps go in" Target="DC_COMPOSE_ROOT" Default="/mnt/user/appdata" Mode="" Description="Where Hearth puts the folder of each app it sets up." Type="Variable" Display="advanced" Required="false" Mask="false">/mnt/user/appdata</Config>
+  <Config Name="Claude Code" Target="CLAUDE_CODE" Default="install" Mode="" Description="install: Hearth installs Claude Code (Ember's engine) into its data folder on first start. no: skip it." Type="Variable" Display="advanced" Required="false" Mask="false">install</Config>
+</Container>

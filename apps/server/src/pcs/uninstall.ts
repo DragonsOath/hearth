@@ -20,6 +20,12 @@ export function uninstallPlan(
   appDir = process.cwd(),
   platform = process.platform,
 ): { ok: true; command: string; args: string[] } | { ok: false; message: string } {
+  if (info?.kind === "docker-container")
+    return {
+      ok: false,
+      message:
+        "Hearth runs in a Docker container: remove the container (on Unraid, Docker tab > Hearth > Remove). Its data stays in the folder mounted at /data until you delete that too.",
+    };
   if (!info || info.kind === "manual" || !info.home)
     return {
       ok: false,

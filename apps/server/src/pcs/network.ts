@@ -25,6 +25,12 @@ export function openNetworkPlan(
       restart: { command: string; args: string[] };
     }
   | { ok: false; message: string } {
+  if (info?.kind === "docker-container")
+    return {
+      ok: false,
+      message:
+        "Hearth runs in a Docker container: it listens on your home network already (DC_HOST=0.0.0.0 in the image). Check the container's port or network setting if devices can't reach it.",
+    };
   if (!info?.home || info.kind === "manual")
     return {
       ok: false,
@@ -76,7 +82,18 @@ export function openNetworkPlan(
 export function restartPlan(
   info: InstallInfo | null,
   platform = process.platform,
+  pid = process.pid,
 ): { command: string; args: string[] } | null {
+  // In the Docker image Hearth stops after the answer, and Docker's restart policy (the image's
+  // templates set unless-stopped) starts it again.
+  if (info?.kind === "docker-container")
+    return {
+      command: process.execPath,
+      args: [
+        "-e",
+        `setTimeout(() => { try { process.kill(${Number(pid)}, "SIGTERM"); } catch {} }, 2000)`,
+      ],
+    };
   if (!info?.home || info.kind === "manual") return null;
   const service = info.service ?? "hearth";
   if (!SAFE_SERVICE.test(service)) return null;

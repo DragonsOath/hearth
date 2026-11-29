@@ -1,0 +1,26 @@
+# Hearth in Docker, for any Linux machine with Docker (docs/DOCKER.md).
+#   docker compose -f compose.yaml up -d      then open http://<this machine>:7400
+services:
+  hearth:
+    image: ghcr.io/dragonsoath/hearth:latest
+    container_name: hearth
+    restart: unless-stopped
+    # The host's network: Hearth finds your apps on their usual ports, reaches Ollama and other
+    # machines like any program on this machine, and has this machine's name.
+    network_mode: host
+    environment:
+      # The account Hearth runs as. Match the owner of your app folders (`id` shows yours).
+      PUID: "1000"
+      PGID: "1000"
+      # DC_PORT: "7400"
+      # HEARTH_CHANNEL: fast      # follow the fast channel's image tag instead (and pull :fast)
+    volumes:
+      # Hearth's own data: database, encrypted vault, backups, Claude Code's sign-in.
+      - ./hearth-data:/data
+      # Docker itself, so Hearth can see, start and update your containers (docs/DOCKER.md says
+      # what this gives it).
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Your apps' folders, at the SAME path inside as outside, so Hearth can read their settings
+      # (API keys) and the Compose files it writes mean the same on the host. Add each one.
+      # - /srv/docker:/srv/docker
+      # - /mnt/media:/mnt/media

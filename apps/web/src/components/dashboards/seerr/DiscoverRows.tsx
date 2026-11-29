@@ -490,6 +490,7 @@ export function TitleSheet({
               <WatchLinks
                 type={r.mediaType}
                 title={t?.title ?? r.title}
+                tmdbId={r.tmdbId}
                 {...((r.year ?? Number(t?.released?.slice(0, 4)))
                   ? { year: r.year ?? Number(t!.released!.slice(0, 4)) }
                   : {})}

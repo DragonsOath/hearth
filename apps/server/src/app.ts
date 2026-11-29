@@ -7,6 +7,14 @@ import {
   type WatchApp,
   type WatchPlace,
 } from "./recommend/watch";
+import { KodiError, kodiPlay, playerLinks, type PlayerPlace } from "./recommend/players";
+import {
+  PLAYER_KINDS,
+  PLAYER_PLATFORMS,
+  PLAYER_PRESETS,
+  safePlayerLink,
+  type Player,
+} from "@dragon-control/core";
 import { timingSafeEqual } from "node:crypto";
 import { hostname } from "node:os";
 import { existsSync } from "node:fs";
@@ -2787,10 +2795,12 @@ export async function buildApp({
         kind: z.enum(["movie", "show"]),
         title: z.string().trim().min(1).max(200),
         year: z.coerce.number().int().min(1870).max(2200).optional(),
+        tmdb: z.coerce.number().int().positive().optional(),
       })
       .parse(request.query);
     const rows = await db.select().from(tables.services);
     const places: WatchPlace[] = [];
+    const found: PlayerPlace[] = [];
     for (const h of await recommendServers(q.kind, q.title)) {
       if (!sameTitle(h.title, q.title) || !sameYear(h.year, q.year)) continue;
       if (places.some((p) => p.serviceId === h.serviceId)) continue;
@@ -2815,6 +2825,14 @@ export async function buildApp({
         ...(machine ? { machine } : {}),
         ...(kind !== "plex" ? { base: browserBase(sv) } : {}),
       });
+      found.push({
+        app: kind,
+        serviceId: sv.id,
+        server: sv.name,
+        id: h.id,
+        ...(machine ? { machine } : {}),
+        ...(episode ? { episode } : {}),
+      });
       if (url)
         places.push({
           serviceId: sv.id,
@@ -2825,7 +2843,160 @@ export async function buildApp({
           ...(episode ? { episode } : {}),
         });
     }
-    return { places };
+    // Players added in Settings (owner 11-28): a button each, once a server has the title.
+    const players = found.length
+      ? playerLinks(await readPlayers(), {
+          kind: q.kind,
+          title: q.title,
+          ...(q.year ? { year: q.year } : {}),
+          ...(q.tmdb ? { tmdb: q.tmdb } : {}),
+          places: found,
+        })
+      : [];
+    return { places, players };
+  });
+  // Players (Settings > Players, owner 11-28): Plezy, Infuse, Kodi, Streamyfin, Fladder or any
+  // other app, each a button beside Watch on Plex. A Kodi's password is kept in the vault.
+  const readPlayers = async () => (await getSetting(db, "players")) ?? [];
+  const shownPlayer = ({ secretId, ...p }: Player & { secretId?: string }): Player => ({
+    ...p,
+    ...(p.kind === "kodi" ? { hasPassword: Boolean(secretId) } : {}),
+  });
+  app.get("/api/players", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return { players: (await readPlayers()).map(shownPlayer), presets: PLAYER_PRESETS };
+  });
+  // An empty link box is no link.
+  const playerLinkField = z.preprocess(
+    (v) => (typeof v === "string" && !v.trim() ? undefined : v),
+    z
+      .string()
+      .trim()
+      .max(1000)
+      .refine(
+        safePlayerLink,
+        "Start the link with the app's own scheme, like myapp:// or https://.",
+      )
+      .optional(),
+  );
+  app.post("/api/players", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    if (request.session.method === "home")
+      throw new ForbiddenAuthError("Add players from Hearth, not a home tablet.");
+    const b = z
+      .object({
+        id: z.string().max(60).optional(),
+        kind: z.enum(PLAYER_KINDS),
+        name: z.string().trim().min(1).max(40),
+        platforms: z.array(z.enum(PLAYER_PLATFORMS)).max(PLAYER_PLATFORMS.length).default([]),
+        movieUrl: playerLinkField,
+        showUrl: playerLinkField,
+        server: z.enum(["plex", "jellyfin", "any"]).optional(),
+        address: z
+          .string()
+          .trim()
+          .max(200)
+          .regex(/^https?:\/\/[^\s/]+\/?$/i, "Give Kodi's address, like http://192.168.1.50:8080.")
+          .optional(),
+        user: z.string().trim().max(80).optional(),
+        /** Kodi: a new password ("" clears it); left out keeps the one saved. */
+        password: z.string().max(200).optional(),
+      })
+      .parse(request.body);
+    if (b.kind === "custom" && !b.movieUrl && !b.showUrl)
+      throw new InvalidRequestError("Give the player a link for movies, shows or both.");
+    if (b.kind === "kodi" && !b.address)
+      throw new InvalidRequestError("Give Kodi's address, like http://192.168.1.50:8080.");
+    const list = await readPlayers();
+    const was = b.id ? list.find((p) => p.id === b.id) : undefined;
+    if (b.id && !was) throw new NotFoundError("That player was removed.");
+    let secretId = was?.secretId;
+    if (b.kind === "kodi" && b.password !== undefined) {
+      if (b.password && secretId && (await vault.exists(secretId)))
+        await vault.update(secretId, { value: b.password });
+      else if (b.password)
+        secretId = (
+          await vault.add({
+            name: `${b.name} (Kodi) password`,
+            kind: "password",
+            tier: "automation",
+            value: b.password,
+          })
+        ).id;
+      else if (secretId) {
+        if (await vault.exists(secretId)) await vault.removeInternal(secretId);
+        secretId = undefined;
+      }
+    }
+    const { password: _password, id: _id, ...rest } = b;
+    const next: Player & { secretId?: string } = {
+      ...rest,
+      id: was?.id ?? randomUUID(),
+      ...(b.kind === "kodi" && secretId ? { secretId } : {}),
+    };
+    await setSetting(
+      db,
+      "players",
+      was ? list.map((p) => (p.id === was.id ? next : p)) : [...list, next].slice(0, 30),
+    );
+    return { player: shownPlayer(next) };
+  });
+  app.delete("/api/players/:id", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    if (request.session.method === "home")
+      throw new ForbiddenAuthError("Remove players from Hearth, not a home tablet.");
+    const { id } = z.object({ id: z.string().max(60) }).parse(request.params);
+    const list = await readPlayers();
+    const gone = list.find((p) => p.id === id);
+    if (!gone) return { ok: true };
+    if (gone.secretId && (await vault.exists(gone.secretId)))
+      await vault.removeInternal(gone.secretId);
+    await setSetting(
+      db,
+      "players",
+      list.filter((p) => p.id !== id),
+    );
+    return { ok: true };
+  });
+  app.post("/api/players/:id/play", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const { id } = z.object({ id: z.string().max(60) }).parse(request.params);
+    const b = z
+      .object({
+        kind: z.enum(["movie", "show"]),
+        title: z.string().trim().min(1).max(200),
+        year: z.number().int().min(1870).max(2200).optional(),
+        tmdb: z.number().int().positive().optional(),
+        season: z.number().int().min(0).max(500).optional(),
+        episode: z.number().int().min(0).max(5000).optional(),
+      })
+      .parse(request.body);
+    const p = (await readPlayers()).find((x) => x.id === id);
+    if (!p || p.kind !== "kodi" || !p.address) throw new NotFoundError("That player was removed.");
+    const password =
+      p.secretId && (await vault.exists(p.secretId))
+        ? await vault.use(p.secretId, `play ${b.title} on ${p.name}`, { actor: "dragon-control" })
+        : undefined;
+    try {
+      return await kodiPlay(
+        {
+          address: p.address,
+          ...(p.user ? { user: p.user } : {}),
+          ...(password ? { password } : {}),
+        },
+        {
+          kind: b.kind,
+          title: b.title,
+          ...(b.year ? { year: b.year } : {}),
+          ...(b.tmdb ? { tmdb: b.tmdb } : {}),
+          ...(b.season !== undefined ? { season: b.season } : {}),
+          ...(b.episode !== undefined ? { episode: b.episode } : {}),
+        },
+      );
+    } catch (e) {
+      if (e instanceof KodiError) throw new ConflictError(e.message);
+      throw e;
+    }
   });
   app.post("/api/recommend", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");

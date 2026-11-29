@@ -108,7 +108,10 @@ describe("player buttons (Settings > Players)", () => {
 });
 
 describe("playing on Kodi", () => {
-  const kodi = (answers: Record<string, unknown>, calls: { method: string; params: { item?: unknown } }[] = []) =>
+  const kodi = (
+    answers: Record<string, unknown>,
+    calls: { method: string; params: { item?: unknown } }[] = [],
+  ) =>
     (async (_url: string, init?: RequestInit) => {
       const { method, params } = JSON.parse(String(init?.body));
       calls.push({ method, params });

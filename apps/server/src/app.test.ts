@@ -6720,6 +6720,35 @@ describe("credential broker (Secure Vault)", () => {
     expect(JSON.stringify(audit)).not.toContain("generated-secret-987");
   });
 
+  it("exports every saved login for a password manager, only right after you confirm it's you", async () => {
+    const env = await realEnvironment();
+    await env.vault.add({
+      name: "Jellyfin: your login",
+      kind: "login",
+      tier: "automation",
+      value: 'pa"ss,word',
+      username: "owner",
+      endpoint: "http://homeserver:8096",
+    });
+    await env.vault.add({ name: "Radarr key", kind: "api-key", tier: "automation", value: "k" });
+    env.handle.sqlite
+      .prepare("UPDATE sessions SET verified_at = ?")
+      .run("2020-01-01T00:00:00.000Z");
+    expect((await env.call("POST", "/api/logins/export", {})).statusCode).toBe(403);
+    env.handle.sqlite.prepare("UPDATE sessions SET verified_at = ?").run(new Date().toISOString());
+    const r = await env.call("POST", "/api/logins/export", {});
+    expect(r.statusCode, r.body).toBe(200);
+    const { csv, count } = r.json<{ csv: string; count: number }>();
+    // Chrome's import format; a key is not a login, and a comma or quote is escaped.
+    expect(csv.split("\r\n")).toEqual([
+      "name,url,username,password,note",
+      'Jellyfin,http://homeserver:8096,owner,"pa""ss,word",Saved by Hearth',
+    ]);
+    expect(count).toBe(1);
+    const audit = await env.audit();
+    expect(audit.map((a) => a.action)).toContain("Exported 1 saved logins for a password manager");
+  });
+
   it("offers a key it finds in an app's settings file, and imports it only when you confirm", async () => {
     const env = await realEnvironment();
     const svc = (await env.workspace()).services.find((s) => s.name === "Prowlarr")!;

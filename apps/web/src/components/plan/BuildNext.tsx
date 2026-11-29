@@ -4,6 +4,7 @@ import type { HomelabBuild, HomelabStep } from "@dragon-control/core";
 import { useConfirmBuildStep, useHomelabBuild, useProposeBuildStep } from "../../data/plan";
 import { FormError } from "../../pages/auth/AuthFrame";
 import { Button } from "../ui";
+import { CopyPassword } from "./CopyPassword";
 
 /**
  * Opens one of the plan's apps in its own window, not another browser tab (11-22: the beginner
@@ -101,6 +102,7 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
             <ExternalLink strokeWidth={1.75} className="h-4 w-4" aria-hidden /> Open {ready.name}
           </Button>
           <span>{signInWords(b, ready.name)}</span>
+          <CopyPassword app={ready.id} compact />
         </div>
       )}
       <div className="rounded-xl border border-gold/40 bg-gold/5 px-3 py-2.5" role="status">
@@ -147,6 +149,7 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
                   Open {a.step.name}
                 </Button>
               )}
+              <CopyPassword app={a.step.id} />
             </div>
           </div>
         )}
@@ -173,6 +176,7 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
               <ExternalLink strokeWidth={1.75} className="h-4 w-4" aria-hidden /> {a.label}
             </Button>
             <span className="text-[0.84rem] text-muted">Then come back here.</span>
+            <CopyPassword app={a.step.id} />
           </div>
         )}
         {a.kind === "needs" && (
@@ -210,6 +214,7 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
                 Open {a.step.name}
               </Button>
             )}
+            {a.step && <CopyPassword app={a.step.id} />}
           </div>
         )}
         <FormError error={propose.error ?? confirm.error} />

@@ -268,6 +268,23 @@ export class HomelabBuilder {
     return (await getSetting(this.db, "homelab_plan")) as SavedPlan | undefined;
   }
 
+  /**
+   * The login Hearth made for each app it set up (11-29): which vault entry holds it and the
+   * username, never the password, so Copy password beside each Open button can reveal just it.
+   */
+  async logins(): Promise<{ app: RecipeId; name: string; username?: string; secretId: string }[]> {
+    const l = await this.ledger();
+    const a = await this.accounts();
+    return (Object.entries(l.secrets) as [RecipeId, { login?: string }][])
+      .filter(([app, s]) => s.login && RECIPES[app])
+      .map(([app, s]) => ({
+        app,
+        name: RECIPES[app].name,
+        ...(a?.username ? { username: a.username } : {}),
+        secretId: s.login!,
+      }));
+  }
+
   private async accounts(): Promise<Accounts | undefined> {
     return (await getSetting(this.db, "homelab_accounts")) as Accounts | undefined;
   }

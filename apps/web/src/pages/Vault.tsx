@@ -38,6 +38,7 @@ import { ServiceCredentials } from "../components/credentials/ServiceCredentials
 import { HearthKeyCard, useHearthKeyId } from "../components/devices/HearthKey";
 import { useCredentials } from "../data/credentials";
 import { FormError, TextField } from "./auth/AuthFrame";
+import { ExportLogins } from "../components/plan/CopyPassword";
 
 /**
  * Secure Vault: every credential the homelab needs (API keys, logins for
@@ -713,6 +714,9 @@ function VaultContent({ ws }: { ws: Workspace }) {
           </Panel>
           <HearthKeyCard />
           <ServiceCredentials />
+          <div className="mt-6">
+            <ExportLogins />
+          </div>
           {secrets.length === 0 ? (
             <EmptyState title="Nothing here yet">
               Add the credentials your homelab uses: service API keys such as Prowlarr's, your

@@ -1743,6 +1743,56 @@ export async function buildApp({
     planOwner(request);
     return homelab.status();
   });
+  // The logins Hearth made for the apps it set up: usernames and where each is kept, never a
+  // password (Copy password reveals one, after you confirm it's you).
+  app.get("/api/plan/build/logins", async (request) => {
+    planOwner(request);
+    return { logins: await homelab.logins() };
+  });
+  // Every saved login in one file a password manager imports (Chrome's CSV: name, url, username,
+  // password, note), so each app's sign-in is saved before it is ever used. Only right after you
+  // confirm it's you; audited; protected entries (they need the vault open) are left out unless
+  // it is.
+  app.post("/api/logins/export", async (request) => {
+    const session = request.session;
+    if (!session) throw new ForbiddenAuthError("Sign in to do this.");
+    if (session.method === "home")
+      throw new ForbiddenAuthError("Export logins from Hearth, not a home tablet.");
+    if (!auth.recentlyVerified(session))
+      throw new ForbiddenAuthError("Confirm it's you first, then export your logins.");
+    const services = await db.select().from(tables.services);
+    const rows: string[][] = [];
+    let skipped = 0;
+    for (const s of await vault.list()) {
+      if ((s.kind !== "login" && s.kind !== "password") || !s.username) continue;
+      const url = s.endpoint ?? services.find((x) => x.id === s.serviceId)?.localUrl ?? undefined;
+      let value: string;
+      try {
+        value = await vault.reveal(session, s.id);
+      } catch {
+        skipped += 1;
+        continue;
+      }
+      rows.push([
+        s.name.replace(/: your login$/, ""),
+        url ?? "",
+        s.username,
+        value,
+        "Saved by Hearth",
+      ]);
+    }
+    const cell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const csv = [["name", "url", "username", "password", "note"], ...rows]
+      .map((r) => r.map(cell).join(","))
+      .join("\r\n");
+    await recordAudit(db, {
+      actor: "you",
+      action: `Exported ${rows.length} saved logins for a password manager`,
+      target: "vault",
+      detail: { count: rows.length, skipped },
+    });
+    return { csv, count: rows.length, skipped };
+  });
   app.post("/api/plan/build/propose", async (request) => {
     planOwner(request);
     const body = z

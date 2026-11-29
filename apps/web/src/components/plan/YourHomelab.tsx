@@ -11,6 +11,7 @@ import { useWorkspace } from "../../data/api";
 import { Button, LinkButton, Tag, cx } from "../ui";
 import { FormError } from "../../pages/auth/AuthFrame";
 import { BuildProgress, VpnNeed } from "./BuildProgress";
+import { ExportBuildLogins } from "./CopyPassword";
 
 /**
  * After "Next: your apps and accounts": the apps the plan picked, each with its logo, what it does, and why
@@ -297,6 +298,7 @@ export function YourHomelab({ apps, aiName }: { apps: BuildApp[]; aiName: string
           <div className="mt-6">
             <BuildProgress aiName={aiName} vpnAbove={Boolean(vpnStep)} />
           </div>
+          <ExportBuildLogins />
         </>
       )}
     </div>

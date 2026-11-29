@@ -576,6 +576,8 @@ export interface RequestedShow {
     episodes: number;
     /** When the next episode airs, when Sonarr knows. */
     nextAiring?: IsoTime;
+    /** Which episode airs next (from Sonarr's calendar), when it knows. */
+    nextEpisode?: { season: number; episode: number; title?: string };
     /** The show has ended: no more episodes are coming. */
     ended?: boolean;
     /** Its seasons (specials left out), each with episodes on disk of those aired and monitored. */

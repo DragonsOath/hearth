@@ -1401,10 +1401,13 @@ export class HomeRows {
     title = "",
     /** Libraries a change not saved yet merges into this one (11-13): the row as it will be. */
     withIds: string[] = [],
-    /** How many: a few for the editor, a full row for the server's Home tab (11-22). */
+    /**
+     * How many: a few for the editor, a full row for the server's Home tab (11-22), the whole row
+     * when it is opened to see every title (11-28, up to 200).
+     */
     count = 10,
   ) {
-    const n = Math.max(1, Math.min(40, Math.floor(count) || 10));
+    const n = Math.max(1, Math.min(200, Math.floor(count) || 10));
     const service = await this.plexService(serviceId);
     if (!/^\d+$/.test(libraryId) || !rowId) return { titles: [] };
     const kind = /\.(recentlyadded|recentlyreleased)(\.\d+)?$/.exec(rowId)?.[1];
@@ -1499,7 +1502,8 @@ export class HomeRows {
    * hubs, then On Deck for older servers. Reads only.
    */
   async continueWatching(serviceId: string, count = 24) {
-    const n = Math.max(1, Math.min(40, Math.floor(count) || 24));
+    // Up to 100 when the row is opened to see all of it (11-28).
+    const n = Math.max(1, Math.min(100, Math.floor(count) || 24));
     const service = await this.plexService(serviceId);
     return this.use(service, "show Continue Watching", "read", async (token) => {
       const base = service.localUrl;

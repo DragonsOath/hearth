@@ -20,6 +20,7 @@ export const JELLYFIN_VIEWS = [
   "libraries",
   "settings",
   "home",
+  "next",
 ] as const;
 export type JellyfinView = (typeof JELLYFIN_VIEWS)[number];
 
@@ -167,7 +168,8 @@ export async function readJellyfinView(
     view === "libraries" ||
     view === "settings" ||
     view === "plugins" ||
-    view === "home"
+    view === "home" ||
+    view === "next"
   )
     return readManageView(
       async <T>(_method: string, path: string) => {

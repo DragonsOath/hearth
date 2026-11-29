@@ -13,6 +13,68 @@ export interface WatchPlace {
   app: WatchApp;
   url: string;
   watched: boolean;
+  /** A show: the episode the link opens, where you left off (else the first one). */
+  episode?: NextUp;
+}
+
+/** One episode as a server lists it, with the owner's watch state. */
+export interface EpisodeWatch {
+  id: string;
+  season: number;
+  episode: number;
+  title?: string;
+  watched: boolean;
+  /** Stopped part way through. */
+  partway: boolean;
+  /** When it was last played (ms), if the server says. */
+  lastPlayed?: number;
+}
+
+export interface NextUp {
+  id: string;
+  season: number;
+  episode: number;
+  title?: string;
+  /** "resume": stopped part way; "next": the one after the last watched; "start": nothing watched yet. */
+  how: "resume" | "next" | "start";
+}
+
+/**
+ * Where to pick a show up (owner 11-28): the episode stopped part way through, else the one after
+ * the last watched, else the first. Specials are left out. All watched starts it over.
+ */
+export function nextToWatch(list: EpisodeWatch[]): NextUp | undefined {
+  const eps = list
+    .filter((e) => e.season > 0)
+    .sort((a, b) => a.season - b.season || a.episode - b.episode);
+  if (!eps.length) return undefined;
+  // The most recently played (ties: the later episode).
+  const latest = (xs: EpisodeWatch[]) =>
+    xs.reduce<EpisodeWatch | undefined>(
+      (best, e) =>
+        !best ||
+        (e.lastPlayed ?? 0) > (best.lastPlayed ?? 0) ||
+        ((e.lastPlayed ?? 0) === (best.lastPlayed ?? 0) && eps.indexOf(e) > eps.indexOf(best))
+          ? e
+          : best,
+      undefined,
+    );
+  const pick = (e: EpisodeWatch, how: NextUp["how"]): NextUp => ({
+    id: e.id,
+    season: e.season,
+    episode: e.episode,
+    ...(e.title && !/^tba$/i.test(e.title.trim()) ? { title: e.title.trim() } : {}),
+    how,
+  });
+  const partway = latest(eps.filter((e) => e.partway && !e.watched));
+  const last = latest(eps.filter((e) => e.watched));
+  if (partway && (!last || (partway.lastPlayed ?? 0) >= (last.lastPlayed ?? 0)))
+    return pick(partway, "resume");
+  if (last) {
+    const after = eps[eps.indexOf(last) + 1];
+    if (after) return pick(after, after.partway ? "resume" : "next");
+  }
+  return pick(eps[0]!, last ? "next" : "start");
 }
 
 export function watchUrl(

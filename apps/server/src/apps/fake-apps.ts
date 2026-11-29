@@ -615,6 +615,12 @@ export function fakeApps(): FakeApps {
     if (p === "/api/v3/qualityprofile" || p === "/api/v3/tag") return reply(200, []);
     if (p === "/api/v3/episodefile" && method === "GET") return reply(200, []);
     if (p === "/api/v3/series" && method === "GET") return reply(200, [ghosts()]);
+    // What airs soon: season 3's premiere (the one with no air date isn't on a calendar).
+    if (p === "/api/v3/calendar" && method === "GET")
+      return reply(
+        200,
+        ghostsComing.filter((e) => e.airDateUtc),
+      );
     if (p === "/api/v3/series/1" && method === "PUT") {
       seriesMonitored = (JSON.parse(init.body!) as { monitored: boolean }).monitored;
       return reply(202, ghosts());

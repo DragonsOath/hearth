@@ -1,4 +1,12 @@
-import { browserBase, watchUrl, type WatchApp, type WatchPlace } from "./recommend/watch";
+import {
+  browserBase,
+  nextToWatch,
+  watchUrl,
+  type EpisodeWatch,
+  type NextUp,
+  type WatchApp,
+  type WatchPlace,
+} from "./recommend/watch";
 import { timingSafeEqual } from "node:crypto";
 import { hostname } from "node:os";
 import { existsSync } from "node:fs";
@@ -2791,13 +2799,31 @@ export async function buildApp({
       const kind: WatchApp = h.app === "plex" ? "plex" : appOf(sv) === "emby" ? "emby" : "jellyfin";
       const machine =
         kind === "plex" ? await homeRows.machineOf(sv.id).catch(() => undefined) : undefined;
+      // A show opens at the episode you left off on, else the first (owner 11-28). If the
+      // episodes can't be read, it opens the show as before.
+      let episode: NextUp | undefined;
+      if (q.kind === "show") {
+        const r = (await (
+          kind === "plex"
+            ? apps.plexPanel(sv.id, "next", { id: h.id })
+            : apps.jellyfinPanel(sv.id, "next", { id: h.id })
+        ).catch(() => undefined)) as { episodes?: EpisodeWatch[] } | undefined;
+        episode = nextToWatch(r?.episodes ?? []);
+      }
       const url = watchUrl(kind, {
-        id: h.id,
+        id: episode?.id ?? h.id,
         ...(machine ? { machine } : {}),
         ...(kind !== "plex" ? { base: browserBase(sv) } : {}),
       });
       if (url)
-        places.push({ serviceId: sv.id, server: sv.name, app: kind, url, watched: h.watched });
+        places.push({
+          serviceId: sv.id,
+          server: sv.name,
+          app: kind,
+          url,
+          watched: h.watched,
+          ...(episode ? { episode } : {}),
+        });
     }
     return { places };
   });

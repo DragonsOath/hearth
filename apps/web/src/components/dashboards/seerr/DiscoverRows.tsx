@@ -485,7 +485,8 @@ export function TitleSheet({
             )}
             {/* Requested already (the Overview opens its requests here too, 11-24): said where
               Request would be. */}
-            {owned && !can && (
+            {/* Partly there counts too: watch what you have while asking for the rest (11-28). */}
+            {((owned && !can) || status === "partly available") && (
               <WatchLinks
                 type={r.mediaType}
                 title={t?.title ?? r.title}

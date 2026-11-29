@@ -234,6 +234,54 @@ describe("the Seerr dashboard", () => {
   });
 });
 
+describe("a requested show's next episode from Sonarr's calendar", () => {
+  it("names the episode airing at the show's next airing, else its earliest, without TBA titles", async () => {
+    const { nextEpisodes } = await import("./seerr-live");
+    const next = nextEpisodes(
+      [
+        {
+          seriesId: 1,
+          seasonNumber: 3,
+          episodeNumber: 2,
+          title: "Later",
+          airDateUtc: "2026-12-11T01:00:00Z",
+        },
+        {
+          seriesId: 1,
+          seasonNumber: 3,
+          episodeNumber: 1,
+          title: "Premiere",
+          airDateUtc: "2026-12-04T01:00:00Z",
+        },
+        {
+          seriesId: 2,
+          seasonNumber: 1,
+          episodeNumber: 9,
+          title: "Early",
+          airDateUtc: "2026-12-01T01:00:00Z",
+        },
+        {
+          seriesId: 2,
+          seasonNumber: 1,
+          episodeNumber: 10,
+          title: "TBA",
+          airDateUtc: "2026-12-08T01:00:00Z",
+        },
+        { seriesId: 3, seasonNumber: 5, title: "No number", airDateUtc: "2026-12-02T01:00:00Z" },
+      ],
+      [
+        { id: 1, nextAiring: "2026-12-04T01:00:00Z" },
+        { id: 2, nextAiring: "2026-12-08T01:00:00Z" },
+        { id: 3 },
+      ],
+    );
+    expect(next.get(1)).toEqual({ season: 3, episode: 1, title: "Premiere" });
+    expect(next.get(2)).toEqual({ season: 1, episode: 10 });
+    expect(next.has(3)).toBe(false);
+    expect(nextEpisodes(undefined, []).size).toBe(0);
+  });
+});
+
 describe("a requested show's seasons from Sonarr", () => {
   it("counts its seasons (specials left out) and the aired, monitored episodes not on disk", async () => {
     const { seasonsOf } = await import("./seerr-live");

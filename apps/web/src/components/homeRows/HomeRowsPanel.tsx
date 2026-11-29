@@ -44,7 +44,7 @@ import { useDesk, usePanelHref } from "../desk/links";
 import { ToolImage } from "../panels/ToolImage";
 import { targetProps } from "../panels/targets";
 import { useCave } from "../shell/cave-context";
-import { Skeleton, cx } from "../ui";
+import { Sheet, Skeleton, cx } from "../ui";
 import { agoWords } from "../../lib/format";
 import { EmbyHomeEditor } from "./EmbyHome";
 import { ScreenRow, type ScreenItem } from "./HomeScreen";
@@ -1487,9 +1487,13 @@ function ContinueRow({
           ))}
         </div>
       ) : p.titles.length ? (
-        <div
-          className="hr-strip flex gap-2.5 overflow-hidden"
-          aria-label="Some of Continue Watching"
+        <OpensFull
+          title="Continue Watching"
+          full={(close) => (
+            <FullRow title="Continue Watching" onClose={close}>
+              <FullContinue serviceId={serviceId} />
+            </FullRow>
+          )}
         >
           {p.titles.slice(0, 9).map((x, i) => (
             <Poster
@@ -1499,7 +1503,7 @@ function ContinueRow({
               tone={TILE[i % TILE.length]!}
             />
           ))}
-        </div>
+        </OpensFull>
       ) : null}
       <p className="text-[0.78rem] text-faint">
         Plex puts this row first on Home, with what you are watching from every library. It can't be
@@ -1573,7 +1577,14 @@ function Posters({
       </p>
     );
   return (
-    <div className="hr-strip flex gap-2.5 overflow-hidden" aria-label={`Some of ${title}`}>
+    <OpensFull
+      title={title}
+      full={(close) => (
+        <FullRow title={title} onClose={close}>
+          <FullRowTitles serviceId={serviceId} lib={lib} row={row} title={title} merged={merged} />
+        </FullRow>
+      )}
+    >
       {list.slice(0, 9).map((t, i) => (
         <Poster
           key={`${t.ratingKey}-${i}`}
@@ -1582,8 +1593,155 @@ function Posters({
           tone={TILE[i % TILE.length]!}
         />
       ))}
-    </div>
+    </OpensFull>
   );
+}
+
+/**
+ * A row's poster strip, tapped to see the whole row (owner 11-28: "a pop up of the full row ...
+ * scroll and see every title in it").
+ */
+function OpensFull({
+  title,
+  full,
+  children,
+}: {
+  title: string;
+  full: (close: () => void) => ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="hr-strip flex w-full cursor-pointer gap-2.5 overflow-hidden rounded-lg text-left focus-visible:outline-2 focus-visible:outline-gold"
+        aria-label={`See every title in ${title}`}
+        title="See every title in this row"
+        data-testid="row-open-full"
+      >
+        {children}
+      </button>
+      {open && full(() => setOpen(false))}
+    </>
+  );
+}
+
+function FullRow({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Sheet
+      label={`Every title in ${title}`}
+      eyebrow="Home row"
+      title={title}
+      onClose={onClose}
+      wide
+    >
+      {children}
+    </Sheet>
+  );
+}
+
+function FullGrid({
+  serviceId,
+  loading,
+  titles,
+}: {
+  serviceId: string;
+  loading: boolean;
+  titles: { ratingKey?: string; title: string; thumb?: string }[];
+}) {
+  if (loading)
+    return (
+      <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4" aria-hidden>
+        {Array.from({ length: 12 }, (_, i) => (
+          <span key={i} className="aspect-[2/3] animate-pulse rounded-lg bg-raised" />
+        ))}
+      </div>
+    );
+  if (!titles.length) return <p className="text-[0.85rem] text-muted">Nothing in this row now.</p>;
+  return (
+    <>
+      <p className="mb-3 text-[0.8rem] text-faint" data-testid="row-full-count">
+        {titles.length} title{titles.length === 1 ? "" : "s"}
+        {titles.length >= 200 ? " (the first 200)" : ""}
+      </p>
+      <ul className="grid grid-cols-3 gap-2.5 sm:grid-cols-4" data-testid="row-full">
+        {titles.map((t, i) => (
+          <li key={`${t.ratingKey ?? t.title}-${i}`} className="min-w-0 space-y-1">
+            <FullPoster serviceId={serviceId} t={t} tone={TILE[i % TILE.length]!} />
+            <p className="truncate text-[0.74rem] text-muted" title={t.title}>
+              {t.title}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function FullPoster({
+  serviceId,
+  t,
+  tone,
+}: {
+  serviceId: string;
+  t: { title: string; thumb?: string };
+  tone: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  return t.thumb && !failed ? (
+    <img
+      src={plexArt(serviceId, t.thumb)}
+      alt={t.title}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="aspect-[2/3] w-full rounded-lg border border-line object-cover"
+      data-testid="row-full-poster"
+    />
+  ) : (
+    <span
+      className={cx(
+        "flex aspect-[2/3] w-full items-end rounded-lg border border-white/5 p-2 text-[0.72rem] leading-tight font-bold",
+        tone,
+      )}
+      data-testid="row-full-poster"
+    >
+      {t.title}
+    </span>
+  );
+}
+
+/** Every title in a row, read when the row is opened (up to 200). */
+function FullRowTitles({
+  serviceId,
+  lib,
+  row,
+  title,
+  merged,
+}: {
+  serviceId: string;
+  lib: string;
+  row: string;
+  title: string;
+  merged?: string[];
+}) {
+  const q = useRowPosters(serviceId, lib, row, title, merged, 200);
+  return <FullGrid serviceId={serviceId} loading={q.isLoading} titles={q.data?.titles ?? []} />;
+}
+
+/** Continue Watching across every library, opened in full. */
+function FullContinue({ serviceId }: { serviceId: string }) {
+  const q = usePlexContinue(serviceId, 100);
+  return <FullGrid serviceId={serviceId} loading={q.isLoading} titles={q.data?.titles ?? []} />;
 }
 
 function Poster({

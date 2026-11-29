@@ -16,6 +16,7 @@ export const PLEX_VIEWS = [
   "settings",
   "manage",
   "access",
+  "next",
 ] as const;
 export type PlexView = (typeof PLEX_VIEWS)[number];
 
@@ -231,6 +232,27 @@ export async function readPlexView(
         files: (v.Part ?? []).map((p) => ({ file: p.file, size: p.size })),
       })),
       children: children.map(card),
+    };
+  }
+  // A show's episodes with your watch state, for Watch it to open where you left off.
+  if (view === "next") {
+    const id = q.id ?? "";
+    if (!/^\d+$/.test(id)) throw new PlexReadError("Not a Plex item.");
+    const r = await get<
+      MC<{ Metadata?: (RawItem & { viewOffset?: number; parentIndex?: number })[] }>
+    >(read, `/library/metadata/${id}/allLeaves`);
+    return {
+      episodes: (r.MediaContainer?.Metadata ?? [])
+        .filter((m) => typeof m.index === "number" && typeof m.parentIndex === "number")
+        .map((m) => ({
+          id: m.ratingKey,
+          season: m.parentIndex!,
+          episode: m.index!,
+          ...(m.title ? { title: m.title } : {}),
+          watched: (m.viewCount ?? 0) > 0,
+          partway: (m.viewOffset ?? 0) > 0,
+          ...(m.lastViewedAt ? { lastPlayed: m.lastViewedAt * 1000 } : {}),
+        })),
     };
   }
   if (view === "history") {

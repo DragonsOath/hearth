@@ -24,6 +24,7 @@ import { EmberMark } from "../ember/EmberMark";
 import { showState } from "./seerr/missing";
 import { ShowCompleteness } from "./seerr/ShowCompleteness";
 import { TitleSheet } from "./seerr/DiscoverRows";
+import { WatchLinks } from "./seerr/WatchLinks";
 import type { SearchResult } from "./seerr/data";
 
 /** A poster and title that open the title's window (trailer, details), as in Discover. */
@@ -515,11 +516,21 @@ function ShowCard({
             <>
               <dt className="text-faint">Next episode</dt>
               <dd className="text-ink" data-testid="seerr-show-next">
-                {sonarr.nextAiring
-                  ? airDate(sonarr.nextAiring)
-                  : sonarr.ended
-                    ? "None, the show has ended"
-                    : "Not announced"}
+                {sonarr.nextAiring ? (
+                  <>
+                    {airDate(sonarr.nextAiring)}
+                    {sonarr.nextEpisode && (
+                      <span className="block text-muted" data-testid="seerr-show-next-episode">
+                        {episodeCode(sonarr.nextEpisode.season, sonarr.nextEpisode.episode)}
+                        {sonarr.nextEpisode.title ? ` · ${sonarr.nextEpisode.title}` : ""}
+                      </span>
+                    )}
+                  </>
+                ) : sonarr.ended ? (
+                  "None, the show has ended"
+                ) : (
+                  "Not announced"
+                )}
               </dd>
             </>
           )}
@@ -548,6 +559,10 @@ function ShowCard({
           </dd>
         </dl>
         <div className="flex flex-wrap items-center gap-2 pt-1">
+          {/* Something to watch already: open it where you left off (owner 11-28). */}
+          {sonarr && sonarr.episodesOnDisk > 0 && (
+            <WatchLinks type="tv" title={m.title} {...(m.year ? { year: m.year } : {})} compact />
+          )}
           {sonarr && (sonarr.missing ?? 0) > 0 && (
             <button
               type="button"
@@ -659,6 +674,11 @@ function ShowCard({
       </div>
     </li>
   );
+}
+
+/** An episode as S03E05. */
+function episodeCode(season: number, episode: number) {
+  return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
 }
 
 /** A date an episode airs, in the viewer's own time zone ("Thursday, December 4"). */

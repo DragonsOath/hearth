@@ -139,7 +139,7 @@ export function ShowCompleteness({
               </Stat>
               <Stat icon={<CalendarClock className="h-4 w-4" />} label="Next episode">
                 {c.next?.airDate
-                  ? `${shortDate(c.next.airDate)} · ${c.next.code}`
+                  ? `${shortDate(c.next.airDate)} · ${c.next.code}${c.next.title && !/^tba$/i.test(c.next.title) ? ` · ${c.next.title}` : ""}`
                   : sonarr.ended
                     ? "The show has ended"
                     : "Not announced"}

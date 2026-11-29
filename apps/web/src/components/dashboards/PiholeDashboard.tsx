@@ -59,7 +59,8 @@ export function Gate({
       <PasteKey
         serviceId={serviceId}
         name={name}
-        where="Settings, then Web interface / API (switch on Expert), then Configure app password, and copy it (Pi-hole shows it once)"
+        password
+        where="If two-factor sign-in is on, use an app password instead (Settings, Web interface / API, switch on Expert, Configure app password)"
         message={q.data.error.message}
       />
     ) : (

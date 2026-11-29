@@ -7,14 +7,17 @@ import {
   DEFAULT_CREDENTIAL_SCOPE,
   type CredentialScope,
   type CredentialStatus,
+  SIGN_IN_KEY_APPS,
   appKindOf,
+  isSignInKeyApp,
+  type SignInKeyApp,
 } from "@dragon-control/core";
 import { Button, Sheet, cx } from "../ui";
 import { ApiError, useWorkspace } from "../../data/api";
 import {
   useCredentials,
   useImportCredential,
-  useMediaSignIn,
+  useSignInKey,
   useSaveCredential,
 } from "../../data/credentials";
 import { ConfirmIdentity } from "../../pages/auth/ConfirmIdentity";
@@ -122,8 +125,8 @@ export function AddCredentialSheet({
   const beside = canOpenBeside();
   const svc = useWorkspace().data?.services.find((s) => s.id === status.serviceId);
   const appKind = svc ? appKindOf(svc) : undefined;
-  // Jellyfin and Emby: signing in once makes the key, no copying from their dashboard.
-  const media = appKind === "jellyfin" || appKind === "emby";
+  // Apps whose key Hearth can make: signing in once makes it, no copying from their dashboard.
+  const media = isSignInKeyApp(appKind) ? appKind : undefined;
   const [mediaDone, setMediaDone] = useState(false);
   // The app's window opened from here: closed again once the key is saved and works.
   const appWindow = useRef<Window | null>(null);
@@ -152,7 +155,8 @@ export function AddCredentialSheet({
         </p>
       )}
       {media && !result && (
-        <MediaSignIn
+        <SignInForKey
+          app={media}
           serviceId={status.serviceId}
           name={status.serviceName}
           scope={scope}
@@ -356,10 +360,11 @@ export function AddCredentialSheet({
 }
 
 /**
- * Jellyfin or Emby: an administrator's login, used once to make Hearth's own key there. The
- * login goes to Hearth's server for that one exchange and is never stored.
+ * An app whose key Hearth can make (SIGN_IN_KEY_APPS): its login, used once to make Hearth's own
+ * key there. The login goes to Hearth's server for that one exchange and is never stored.
  */
-export function MediaSignIn({
+export function SignInForKey({
+  app,
   serviceId,
   name,
   scope,
@@ -367,6 +372,7 @@ export function MediaSignIn({
   onDone,
   onClose,
 }: {
+  app: SignInKeyApp;
   serviceId: string;
   name: string;
   scope: CredentialScope;
@@ -374,7 +380,8 @@ export function MediaSignIn({
   onDone: () => void;
   onClose: () => void;
 }) {
-  const signIn = useMediaSignIn();
+  const signIn = useSignInKey();
+  const how = SIGN_IN_KEY_APPS[app];
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   if (done)
@@ -414,12 +421,15 @@ export function MediaSignIn({
         dashboard.
       </p>
       <p className="text-[0.78rem] text-muted">
-        Use an administrator account (only they can make keys). Hearth uses the login for this one
-        sign-in, then signs out and keeps only the key.
+        {how.admin
+          ? "Use an administrator account (only they can make the key Hearth needs). "
+          : ""}
+        Hearth uses the login for this one sign-in and keeps only the key. If the account asks for a
+        two-step login code, paste a key instead.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block">
-          <span className="mb-1.5 block text-[0.82rem] text-muted">{name} user name</span>
+          <span className="mb-1.5 block text-[0.82rem] text-muted">{how.user}</span>
           <input
             value={username}
             onChange={(e) => setUsername(e.target.value)}

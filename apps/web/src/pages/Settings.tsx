@@ -6,6 +6,7 @@ import { OwnerAvatarField } from "../components/shell/OwnerAvatar";
 import { ChatPicturesSwitch } from "../components/shell/MessagePicture";
 import { ThemePicker } from "../components/settings/ThemePicker";
 import { NameField } from "../components/settings/NameField";
+import { PlayersSettings } from "../components/settings/PlayersSettings";
 import { WebUiVia } from "../components/settings/WebUiVia";
 import { HomelabRules } from "../components/settings/HomelabRules";
 import { CaveSettings } from "./CaveSettings";
@@ -469,6 +470,7 @@ const TABS = [
 type SettingsTab = (typeof TABS)[number];
 /** Links to one section inside a tab (/settings#ollama): the tab it is on. */
 const SECTION_TABS: Record<string, SettingsTab> = {
+  players: "general",
   ollama: "cave",
   "full-access": "cave",
   "show-and-tell": "cave",
@@ -749,6 +751,10 @@ export function SettingsPage() {
                     </p>
                   </Field>
                 </div>
+              </Section>
+
+              <Section title="Players" id="players">
+                <PlayersSettings />
               </Section>
 
               <Section title="Getting started" collapsible="getting-started">

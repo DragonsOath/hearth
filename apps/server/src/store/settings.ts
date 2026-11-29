@@ -338,6 +338,8 @@ export interface SettingValues {
   media_ember_lines: { day: string; n: number };
   /** Media announcements: when each server's movies were last joined to the other's by file name. */
   media_files_linked: Record<string, string>;
+  /** Players added for Watch buttons (Settings > Players); a Kodi's password stays in the vault. */
+  players: (import("@dragon-control/core").Player & { secretId?: string })[];
   /** Movie nights: the host's saved "Where to watch" texts, picked with one click. */
   movie_night_places: import("@dragon-control/core").WatchPlace[];
   /** The official Hearth bot: this Hearth's registration with its relay (kept in the vault). */

@@ -354,3 +354,80 @@ test("Curator: In my library picks only from what you own, and says what Ember w
     await request.post("/api/test/fake-apps", { data: { reset: true, media: { reset: true } } });
   }
 });
+
+test("Players: added in Settings, each gets its own button next to Watch on Plex", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(150_000);
+  const request = page.request;
+  await request.post("/api/test/fake-apps", { data: { reset: true } });
+  const run = `${testInfo.project.name}${Date.now() % 100000}`;
+  const seerr = await seerrFor(request, run);
+  const plex = await plexFor(request, run);
+  await request.post("/api/agent/providers/claude-code/connect", { data: {} });
+  try {
+    // Settings > Players: Plezy is a tap, Kodi needs its address, any other app its own link.
+    await page.goto("/settings#players");
+    const players = page.getByTestId("players-settings");
+    await expect(players).toBeVisible({ timeout: 20_000 });
+    await players.getByTestId("player-add-plezy").click();
+    await players.getByTestId("player-save").click();
+    await expect(players.getByTestId("player-row")).toHaveCount(1);
+    await expect(players.getByTestId("player-add-plezy")).toHaveCount(0);
+    await players.getByTestId("player-add-kodi").click();
+    await players.getByTestId("player-address").fill("http://10.0.0.9:8080");
+    await players.getByTestId("player-save").click();
+    await players.getByTestId("player-add-custom").click();
+    await players.getByTestId("player-name").fill("My Player");
+    // A script link is refused.
+    await players.getByTestId("player-movie-url").fill("javascript:alert(1)");
+    await players.getByTestId("player-save").click();
+    await expect(players.getByRole("alert")).toContainText("scheme");
+    await players.getByTestId("player-movie-url").fill("myplayer://open?title={title}&tmdb={tmdb}");
+    await players.getByTestId("player-save").click();
+    await expect(players.getByTestId("player-row")).toHaveCount(3);
+    await players.screenshot({
+      path: `test-results/screens/${testInfo.project.name}/players-settings.png`,
+    });
+
+    // A title you have: Watch on Plex, then a button for each player.
+    await page.goto(`/?panels=${encodeURIComponent("tool:curator")}`);
+    const panel = page.getByTestId("recommend-panel");
+    await expect(panel).toBeVisible({ timeout: 20_000 });
+    await panel.getByTestId("recommend-interest").fill("quiet coastal dramas");
+    await panel.getByTestId("recommend-show-both").click();
+    await panel.getByTestId("recommend-find").click();
+    const lake = panel.getByTestId("recommend-item").filter({ hasText: "Ember Lake" });
+    await expect(lake).toHaveCount(1, { timeout: 30_000 });
+    await lake.getByTestId("recommend-open-title").click();
+    const sheet = page.getByTestId("discover-title");
+    await expect(sheet.getByTestId("watch-link")).toContainText("Watch on Plex", {
+      timeout: 20_000,
+    });
+    const links = sheet.getByTestId("player-link");
+    await expect(links).toHaveCount(2);
+    await expect(links.first()).toHaveText("Watch in Plezy");
+    await expect(links.first()).toHaveAttribute(
+      "href",
+      /^plezy:\/\/play\?type=(movie|show)&tmdb=\d+/,
+    );
+    await expect(links.nth(1)).toHaveAttribute(
+      "href",
+      /^myplayer:\/\/open\?title=Ember%20Lake&tmdb=\d+$/,
+    );
+    // Kodi: Hearth asks the box to play it, and says plainly when it can't be reached.
+    const kodi = sheet.getByTestId("player-play");
+    await expect(kodi).toHaveText(/on Kodi$/);
+    await sheet.screenshot({
+      path: `test-results/screens/${testInfo.project.name}/players-watch.png`,
+    });
+  } finally {
+    const list = (await (await request.get("/api/players")).json()) as {
+      players: { id: string }[];
+    };
+    for (const p of list.players) await request.delete(`/api/players/${p.id}`);
+    await request.post(`/api/services/${plex}/remove`, { data: {} });
+    await request.post(`/api/services/${seerr}/remove`, { data: {} });
+    await request.post("/api/test/fake-apps", { data: { reset: true, media: { reset: true } } });
+  }
+});

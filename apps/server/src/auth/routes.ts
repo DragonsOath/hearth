@@ -66,6 +66,9 @@ function signInContext(request: FastifyRequest, remember?: boolean): SignInConte
 const PRIVATE_ONLY = new Set([
   "POST /api/auth/setup",
   "POST /api/auth/pair",
+  // A TV signs in at home or over Tailscale, never from the internet.
+  "POST /api/auth/tv/start",
+  "POST /api/auth/tv/poll",
   "POST /api/pcs/join",
   "POST /api/pcs/join-hub",
   "GET /api/pcs/hello",
@@ -108,12 +111,32 @@ export const HOME_TABLET_ROUTES = new Set([
   "POST /api/auth/logout",
 ]);
 
+/**
+ * Everything a TV may reach (docs/design/TV_APP.md): the TV screens' own routes and signing
+ * itself out. A TV lives in a shared room, so the rest of Hearth (settings, the vault, plans,
+ * approving anything) answers 403 whatever the page asks for. The TV screens add theirs here.
+ */
+export const TV_ROUTES = new Set([
+  // Ask Ember: Curator's search (Ember picks titles; no tools, nothing changes).
+  "POST /api/recommend",
+  // Where a title plays, and the player app links (Settings > Players).
+  "GET /api/recommend/watch",
+  // The posters Curator shows, through Hearth.
+  "GET /api/services/:id/dashboard/poster",
+  // A request: always a plan that waits for you on another device.
+  "POST /api/tv/request",
+  "GET /api/tv/requests",
+  "POST /api/auth/logout",
+]);
+
 export const PUBLIC_ROUTES = new Set([
   "GET /api/health",
   "GET /api/auth/status",
   "POST /api/auth/setup",
   "POST /api/auth/login",
   "POST /api/auth/pair",
+  "POST /api/auth/tv/start",
+  "POST /api/auth/tv/poll",
   "POST /api/pcs/join",
   "POST /api/pcs/join-hub",
   "GET /api/pcs/hello",
@@ -351,6 +374,11 @@ export async function registerAuth(
       !HOME_TABLET_ROUTES.has(`${request.method} ${request.routeOptions.url ?? path}`)
     )
       throw new ForbiddenAuthError("This is a home tablet: it opens the home dashboard only.");
+    if (
+      request.session.method === "tv" &&
+      !TV_ROUTES.has(`${request.method} ${request.routeOptions.url ?? path}`)
+    )
+      throw new ForbiddenAuthError("This is a TV: it opens Hearth's TV screens only.");
   });
 
   const need = (request: FastifyRequest) => {
@@ -387,8 +415,8 @@ export async function registerAuth(
       viaInternet: viaPublic(request),
       // A PC that joined another Hearth: its own page points there.
       joinedTo: (await auth.joinedTo?.()) ?? null,
-      ...(s?.method === "home"
-        ? // A home tablet learns only that it is one.
+      ...(s?.method === "home" || s?.method === "tv"
+        ? // A home tablet or a TV learns only what it is.
           { method: s.method }
         : s
           ? {
@@ -435,6 +463,54 @@ export async function registerAuth(
     const body = schemas.recover.parse(request.body);
     const token = await auth.recover(body, signInContext(request));
     setSession(request, reply, token);
+    return reply.code(204).send();
+  });
+
+  /* ---------- A TV signs in: it shows a code, you approve it on your phone ---------- */
+
+  app.post("/api/auth/tv/start", async (request) => {
+    const started = await auth.startTvLink(signInContext(request, true));
+    // The phone opens this to approve: the same address the TV reached Hearth on.
+    const approveUrl = `${originOf(request).origin}/tv/approve?code=${encodeURIComponent(started.userCode)}`;
+    return { ...started, approveUrl };
+  });
+
+  app.post("/api/auth/tv/poll", async (request, reply) => {
+    const { deviceCode } = z
+      .object({ deviceCode: z.string().min(20).max(200) })
+      .strict()
+      .parse(request.body);
+    const result = await auth.pollTvLink(deviceCode, signInContext(request, true));
+    if (result.status !== "approved") return { status: result.status };
+    setSession(request, reply, result.token, true);
+    return { status: "approved" };
+  });
+
+  const tvCode = z.string().trim().min(4).max(20);
+
+  // Your phone: which device is asking (before you approve).
+  app.get<{ Querystring: { code?: string } }>("/api/auth/tv/link", async (request) => {
+    need(request);
+    return auth.tvLinkFor(tvCode.parse(request.query.code), signInContext(request));
+  });
+
+  app.post("/api/auth/tv/approve", async (request, reply) => {
+    const s = need(request);
+    const { code, label } = z
+      .object({ code: tvCode, label: z.string().trim().max(60).optional() })
+      .strict()
+      .parse(request.body);
+    // Signing a new device in is a sensitive step, as Add a device is.
+    if (!auth.recentlyVerified(s))
+      throw new ForbiddenAuthError("Confirm it's you first, then approve the TV.");
+    await auth.decideTvLink(code, true, label, signInContext(request));
+    return reply.code(204).send();
+  });
+
+  app.post("/api/auth/tv/deny", async (request, reply) => {
+    need(request);
+    const { code } = z.object({ code: tvCode }).strict().parse(request.body);
+    await auth.decideTvLink(code, false, undefined, signInContext(request));
     return reply.code(204).send();
   });
 

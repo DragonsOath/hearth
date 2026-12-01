@@ -20,8 +20,8 @@ export interface PasskeyInfo {
 export interface AuthStatus {
   claimed: boolean;
   signedIn: boolean;
-  /** "home": a paired home tablet, which opens the home dashboard only. */
-  method?: "password" | "passkey" | "recovery" | "setup" | "paired" | "home";
+  /** "home": a paired home tablet, which opens the home dashboard only. "tv": a TV (/tv only). */
+  method?: "password" | "passkey" | "recovery" | "setup" | "paired" | "home" | "tv";
   recentlyVerified?: boolean;
   vaultUnlockedUntil?: string;
   passkeys?: PasskeyInfo[];
@@ -35,7 +35,7 @@ export interface AuthStatus {
 
 export interface SignedInDevice {
   id: string;
-  method: "password" | "passkey" | "recovery" | "setup" | "paired" | "home";
+  method: "password" | "passkey" | "recovery" | "setup" | "paired" | "home" | "tv";
   device: string;
   signedInAt: string;
   lastSeenAt: string;
@@ -207,6 +207,41 @@ export const useSignOutDevice = () =>
 /** Add a device: the one-time code from its QR signs it in. */
 export const usePair = () =>
   useAuthWrite((code: string) => api("POST", "/api/auth/pair", { code }));
+
+/* ---------- A TV signs in: it shows a code, you approve it on your phone ---------- */
+
+export interface TvStart {
+  deviceCode: string;
+  userCode: string;
+  expiresAt: string;
+  interval: number;
+  approveUrl: string;
+}
+export type TvPollStatus = "waiting" | "approved" | "denied" | "expired";
+
+export const startTvLink = () => api<TvStart>("POST", "/api/auth/tv/start", {});
+export const pollTvLink = (deviceCode: string) =>
+  api<{ status: TvPollStatus }>("POST", "/api/auth/tv/poll", { deviceCode });
+
+/** Your phone: which device is asking, before you approve it. */
+export function useTvLink(code: string) {
+  return useQuery({
+    queryKey: ["tv-link", code],
+    queryFn: () =>
+      api<{ device: string; createdAt: string; expiresAt: string }>(
+        "GET",
+        `/api/auth/tv/link?code=${encodeURIComponent(code)}`,
+      ),
+    enabled: code.trim().length >= 4,
+    retry: false,
+  });
+}
+export const useDecideTvLink = () =>
+  useAuthWrite((b: { code: string; approve: boolean; label?: string }) =>
+    b.approve
+      ? api("POST", "/api/auth/tv/approve", { code: b.code, ...(b.label ? { label: b.label } : {}) })
+      : api("POST", "/api/auth/tv/deny", { code: b.code }),
+  );
 
 /** Joins this PC to a Hearth you already have (from its setup page). */
 export const useJoinHub = () =>

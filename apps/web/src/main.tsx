@@ -41,6 +41,8 @@ import { ImportReviewPage } from "./pages/ImportReview";
 import { WelcomePage } from "./pages/Welcome";
 import { WarRoomPage } from "./pages/WarRoom";
 import { HomeScreenPage } from "./pages/HomeScreen";
+import { TvPage } from "./pages/tv/Tv";
+import { TvApprovePage } from "./pages/auth/TvApprove";
 import "./index.css";
 import { captureViewingPc } from "./lib/viewingPc";
 
@@ -64,6 +66,16 @@ const router = createBrowserRouter([
   { path: "login", element: <LoginPage /> },
   { path: "pair", element: <PairPage /> },
   { path: "join", element: <JoinInfoPage /> },
+  // The TV app (docs/design/TV_APP.md): it signs itself in, so it is outside AuthGate.
+  { path: "tv", element: <TvPage /> },
+  {
+    path: "tv/approve",
+    element: (
+      <AuthGate>
+        <TvApprovePage />
+      </AuthGate>
+    ),
+  },
   {
     path: "war-room",
     element: (

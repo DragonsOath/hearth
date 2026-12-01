@@ -5901,6 +5901,135 @@ describe("the public address: sign-in name, remembered devices, and what the int
     expect(await open(tablet, "/api/engine/ws/term?project=sandbox")).toBe(403);
   });
 
+  it("a TV: shows a code, you approve it on your phone, it signs in once and reaches the TV screens only", async () => {
+    const { send, cookieOf, owner } = await owned();
+    // Never from the internet.
+    expect((await send("POST", "/api/auth/tv/start", {}, undefined, PUBLIC)).statusCode).toBe(403);
+    const started = (await send("POST", "/api/auth/tv/start", {})).json<{
+      deviceCode: string;
+      userCode: string;
+      approveUrl: string;
+      interval: number;
+    }>();
+    expect(started.userCode).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect(started.approveUrl).toContain(`/tv/approve?code=${started.userCode}`);
+    expect(started.deviceCode.length).toBeGreaterThan(20);
+    const poll = (code = started.deviceCode) =>
+      send("POST", "/api/auth/tv/poll", { deviceCode: code });
+    expect((await poll()).json<{ status: string }>().status).toBe("waiting");
+    // Signed out, nobody can look it up or approve it.
+    expect((await send("GET", `/api/auth/tv/link?code=${started.userCode}`)).statusCode).toBe(401);
+    // Your phone sees which device asks; a wrong code says so.
+    const link = await send("GET", `/api/auth/tv/link?code=${started.userCode}`, undefined, owner);
+    expect(link.statusCode).toBe(200);
+    expect(
+      (await send("GET", "/api/auth/tv/link?code=ZZZZ-ZZZZ", undefined, owner)).json<{
+        message: string;
+      }>().message,
+    ).toMatch(/not right/);
+    // Approving needs a fresh "it's you": a device signed in by code has not proved it.
+    const { code } = (await send("POST", "/api/devices/codes", { purpose: "device" }, owner)).json<{
+      code: string;
+    }>();
+    const phone = cookieOf(await send("POST", "/api/auth/pair", { code }))!;
+    expect(
+      (await send("POST", "/api/auth/tv/approve", { code: started.userCode }, phone)).statusCode,
+    ).toBe(403);
+    // You approve, typed in lower case without the dash, with a name.
+    const typed = started.userCode.toLowerCase().replace("-", "");
+    expect(
+      (await send("POST", "/api/auth/tv/approve", { code: typed, label: "Living room TV" }, owner))
+        .statusCode,
+    ).toBe(204);
+    // A guessed secret gets nothing; the real one signs in, once.
+    expect((await poll("x".repeat(40))).json<{ status: string }>().status).toBe("expired");
+    const signed = await poll();
+    expect(signed.json<{ status: string }>().status).toBe("approved");
+    const tv = cookieOf(signed)!;
+    expect((await poll()).json<{ status: string }>().status).toBe("expired");
+    // It knows it is a TV and nothing more, and the rest of Hearth refuses it.
+    const status = (await send("GET", "/api/auth/status", undefined, tv)).json<{
+      method: string;
+      passkeys?: unknown;
+    }>();
+    expect(status.method).toBe("tv");
+    expect(status.passkeys).toBeUndefined();
+    for (const [method, url] of [
+      ["GET", "/api/workspace"],
+      ["GET", "/api/vault/secrets"],
+      ["GET", "/api/jobs"],
+      ["POST", "/api/agent/conversations"],
+      ["POST", "/api/devices/codes"],
+      ["POST", "/api/auth/tv/approve"],
+      ["GET", "/api/home"],
+      ["POST", "/api/jobs"],
+      ["POST", "/api/jobs/any/decision"],
+      ["POST", "/api/recommend/seen"],
+    ] as const)
+      expect((await send(method, url, {}, tv)).statusCode, `${method} ${url}`).toBe(403);
+    // It may ask for a title: that is a plan waiting for you, which the TV cannot approve.
+    const asked = await send(
+      "POST",
+      "/api/tv/request",
+      {
+        serviceId: "no-such-seerr",
+        mediaType: "movie",
+        tmdbId: 603,
+        title: "The Matrix",
+        year: 1999,
+      },
+      tv,
+    );
+    expect(asked.statusCode, asked.body).toBe(200);
+    {
+      const job = asked.json<{ id: string; status: string }>();
+      expect(job.status).not.toBe("running");
+      expect(
+        (await send("POST", `/api/jobs/${job.id}/decision`, { decision: "approve" }, tv))
+          .statusCode,
+      ).toBe(403);
+      const mine = (await send("GET", "/api/tv/requests", undefined, tv)).json<{
+        requests: { id: string; title: string }[];
+      }>().requests;
+      expect(mine.map((r) => r.title)).toContain("The Matrix (1999)");
+    }
+    // Anything else in the body is refused.
+    expect(
+      (
+        await send(
+          "POST",
+          "/api/tv/request",
+          { serviceId: "s", mediaType: "movie", tmdbId: 1, title: "X", steps: [] },
+          tv,
+        )
+      ).statusCode,
+    ).toBe(400);
+    // It shows in your devices by the name you gave it, and removing it signs it out.
+    const devices = (await send("GET", "/api/auth/devices", undefined, owner)).json<{
+      devices: { id: string; method: string; device: string }[];
+    }>().devices;
+    const it2 = devices.find((d) => d.method === "tv")!;
+    expect(it2.device).toBe("Living room TV");
+    expect((await send("DELETE", `/api/auth/devices/${it2.id}`, undefined, owner)).statusCode).toBe(
+      204,
+    );
+    expect(
+      (await send("GET", "/api/auth/status", undefined, tv)).json<{ signedIn: boolean }>().signedIn,
+    ).toBe(false);
+    // Turned down: the TV hears so and gets nothing.
+    const other = (await send("POST", "/api/auth/tv/start", {})).json<{
+      deviceCode: string;
+      userCode: string;
+    }>();
+    expect(
+      (await send("POST", "/api/auth/tv/deny", { code: other.userCode }, owner)).statusCode,
+    ).toBe(204);
+    expect((await poll(other.deviceCode)).json<{ status: string }>().status).toBe("denied");
+    // Only a few may wait at once.
+    for (let i = 0; i < 5; i++) await send("POST", "/api/auth/tv/start", {});
+    expect((await send("POST", "/api/auth/tv/start", {})).statusCode).toBe(429);
+  });
+
   it("a sign-in name and a new password, set without the old password only after confirming it is you", async () => {
     const { send, cookieOf, owner } = await owned();
     // With the vault key locked in this session, it is refused.

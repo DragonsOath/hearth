@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { and, eq, lt, ne, notInArray } from "drizzle-orm";
+import { and, eq, isNull, lt, ne, notInArray } from "drizzle-orm";
 import { LIMITED_SESSION_METHODS } from "./limited";
 import {
   generateAuthenticationOptions,
@@ -48,6 +48,11 @@ export function pairKey(code: string): string {
   const c = code.trim();
   return /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/.test(c) ? normaliseRecoveryKey(c) : c;
 }
+
+/** A TV's sign-in request lasts 10 minutes; it checks every 3 seconds; a few may wait at once. */
+const TV_LINK_MS = 10 * 60_000;
+const TV_POLL_SECONDS = 3;
+const TV_WAITING_MAX = 5;
 
 export class UnauthorizedError extends Error {
   override name = "Unauthorized";
@@ -413,12 +418,132 @@ export class Auth {
     return token;
   }
 
+  /* ---------- A TV signs in: it shows a code, you approve it on your phone ---------- */
+  // The shape of the OAuth device grant (RFC 8628): nothing is typed on the TV. The short code
+  // only names the request on your phone; the TV's own long secret is what collects the session.
+
+  /** A TV asks to sign in. At most a few wait at once, so nobody can fill the table. */
+  async startTvLink(
+    ctx: SignInContext = {},
+  ): Promise<{ deviceCode: string; userCode: string; expiresAt: string; interval: number }> {
+    if (!(await this.claimed())) throw new UnauthorizedError("Hearth is not set up yet.");
+    const now = new Date();
+    await this.db.delete(t.tvLinks).where(lt(t.tvLinks.expiresAt, now.toISOString()));
+    const waiting = (await this.db.select().from(t.tvLinks)).filter((r) => r.status === "waiting");
+    if (waiting.length >= TV_WAITING_MAX)
+      throw new TooManyAttemptsError(
+        "Too many TVs are waiting to sign in. Approve or turn down one on your phone, or wait 10 minutes.",
+      );
+    const deviceCode = randomToken();
+    const userCode = newSetupCode();
+    const expiresAt = new Date(now.getTime() + TV_LINK_MS).toISOString();
+    await this.db.insert(t.tvLinks).values({
+      id: sha256(deviceCode),
+      userCode: sha256(pairKey(userCode)),
+      status: "waiting",
+      userAgent: ctx.userAgent?.slice(0, 200) ?? null,
+      createdAt: now.toISOString(),
+      expiresAt,
+    });
+    return { deviceCode, userCode, expiresAt, interval: TV_POLL_SECONDS };
+  }
+
+  /** What your phone shows before you approve: which device is asking. Guesses are throttled. */
+  async tvLinkFor(
+    userCode: string,
+    ctx: SignInContext = {},
+  ): Promise<{ device: string; createdAt: string; expiresAt: string }> {
+    const row = await this.waitingTvLink(userCode, ctx);
+    return {
+      device: describeDevice(row.userAgent),
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+    };
+  }
+
+  /** You approve (the caller checks you confirmed it is you) or turn it down. */
+  async decideTvLink(
+    userCode: string,
+    approve: boolean,
+    label?: string,
+    ctx: SignInContext = {},
+  ): Promise<void> {
+    const row = await this.waitingTvLink(userCode, ctx);
+    const name = label?.trim().slice(0, 60) || describeDevice(row.userAgent);
+    await this.db
+      .update(t.tvLinks)
+      .set({
+        status: approve ? "approved" : "denied",
+        label: name,
+        decidedAt: new Date().toISOString(),
+      })
+      .where(eq(t.tvLinks.id, row.id));
+    await recordAudit(this.db, {
+      actor: "you",
+      action: approve ? `Approved a TV sign-in (${name})` : `Turned down a TV sign-in (${name})`,
+      target: "security",
+    });
+  }
+
+  /** The TV checks. Once approved, the next check gets a session, and only that one. */
+  async pollTvLink(
+    deviceCode: string,
+    ctx: SignInContext = {},
+  ): Promise<{ status: "waiting" | "denied" | "expired" } | { status: "approved"; token: string }> {
+    const row = await this.db
+      .select()
+      .from(t.tvLinks)
+      .where(eq(t.tvLinks.id, sha256(deviceCode)))
+      .get();
+    if (!row || row.usedAt || row.expiresAt < new Date().toISOString())
+      return { status: "expired" };
+    if (row.status !== "approved") return { status: row.status };
+    const used = await this.db
+      .update(t.tvLinks)
+      .set({ usedAt: new Date().toISOString() })
+      .where(and(eq(t.tvLinks.id, row.id), isNull(t.tvLinks.usedAt)))
+      .returning();
+    // Two checks at the same moment: only the one that marked it used signs in.
+    if (!used.length) return { status: "expired" };
+    const token = await this.createSession(
+      "tv",
+      { ...ctx, remember: true },
+      { verified: false, label: row.label ?? undefined },
+    );
+    await recordAudit(this.db, {
+      actor: "you",
+      action: `A TV signed in (${row.label ?? describeDevice(ctx.userAgent ?? null)})`,
+      target: "security",
+    });
+    return { status: "approved", token };
+  }
+
+  private async waitingTvLink(userCode: string, ctx: SignInContext) {
+    const throttle = this.throttleFor(ctx);
+    throttle.check();
+    const row = await this.db
+      .select()
+      .from(t.tvLinks)
+      .where(eq(t.tvLinks.userCode, sha256(pairKey(userCode))))
+      .get();
+    if (!row || row.status !== "waiting" || row.expiresAt < new Date().toISOString()) {
+      throttle.fail();
+      throw new NotFoundError(
+        row
+          ? "That TV code was already used or has run out. Start again on the TV."
+          : "That TV code is not right. Check the code on the TV screen.",
+      );
+    }
+    throttle.succeed();
+    return row;
+  }
+
   /* ---------- Sessions ---------- */
 
   private async createSession(
     method: Session["method"],
     ctx: SignInContext = {},
-    opts: { verified?: boolean } = {},
+    opts: { verified?: boolean; label?: string } = {},
   ): Promise<string> {
     const token = randomToken();
     const now = new Date();
@@ -434,6 +559,7 @@ export class Auth {
       userAgent: ctx.userAgent?.slice(0, 200) ?? null,
       persistent,
       viaPublic: ctx.publicIp !== undefined,
+      label: opts.label ?? null,
     });
     return token;
   }
@@ -453,7 +579,7 @@ export class Auth {
       .map((r) => ({
         id: r.id.slice(0, 16),
         method: r.method,
-        device: describeDevice(r.userAgent),
+        device: r.label ?? describeDevice(r.userAgent),
         signedInAt: r.createdAt,
         lastSeenAt: r.lastSeenAt,
         expiresAt: r.expiresAt,

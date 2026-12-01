@@ -108,5 +108,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // A home tablet has one page (the server refuses the rest anyway).
   if (data.method === "home" && !location.pathname.startsWith("/home-screen"))
     return <Navigate to="/home-screen" replace />;
+  // A TV has the TV screens only.
+  if (data.method === "tv" && !/^\/tv\/?$/.test(location.pathname))
+    return <Navigate to="/tv" replace />;
   return <>{children}</>;
 }

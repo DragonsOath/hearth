@@ -1684,6 +1684,34 @@ export const FEATURES: Feature[] = [
     ],
   },
   {
+    id: "tv-app",
+    name: "Hearth on a TV",
+    summary:
+      "A small Hearth for the couch at /tv: the TV signs in with a code you approve on your phone, then you ask Ember what to watch with the remote, play it in your player app or request it (a plan you approve elsewhere).",
+    aliases: [
+      "tv app",
+      "hearth on my tv",
+      "sign in the tv",
+      "pair the tv",
+      "watch on tv",
+      "android tv",
+      "google tv",
+    ],
+    where: { route: "/tv", path: "Open /tv on the TV; approve it on your phone at /tv/approve" },
+    labels: ["Sign in this TV", "Ask Ember", "My requests", "Request it", "Approve", "Not me"],
+    status: "working",
+    evidence: [
+      {
+        file: E2E("tv-sign-in.spec.ts"),
+        test: "a TV signs in by approving its code on your phone, and reaches only the TV screens",
+      },
+      {
+        file: E2E("tv-sign-in.spec.ts"),
+        test: "the TV screens: the remote's arrows move between ideas, Ember picks posters, Request asks you",
+      },
+    ],
+  },
+  {
     id: "home-rows",
     name: "Home rows",
     summary:

@@ -648,3 +648,24 @@ html:has([data-testid="carousel"]) {
     transition: none;
   }
 }
+
+/* The TV screens (docs/design/TV_APP.md): a remote moves focus, so focus must be seen from the
+   couch. A thick ring and a slight lift on whatever is focused, never only a colour change. */
+.tv-root .tv-focus {
+  outline: none;
+  transition:
+    transform 150ms ease-out,
+    box-shadow 150ms ease-out;
+}
+.tv-root .tv-focus:focus-visible,
+.tv-root .tv-focus:focus {
+  box-shadow:
+    0 0 0 0.35vw var(--color-bg),
+    0 0 0 0.75vw var(--color-gold);
+  transform: scale(1.04);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tv-root .tv-focus:focus {
+    transform: none;
+  }
+}

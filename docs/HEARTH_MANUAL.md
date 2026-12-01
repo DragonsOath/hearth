@@ -37,6 +37,7 @@ Hearth is a homelab control center that lives on your PC (Linux or Windows). In 
 - Choose its brain: **Claude Code**, **Codex**, or **Ollama** (free, on your own hardware).
 - It remembers your homelab: projects, decisions, fixes, wins, and how you like things done.
 - Give it a name, a look, a voice and a personality.
+- On the TV: ask Ember what to watch with the remote, play it or request it (**/tv**).
 
 **Live panels for your apps**
 
@@ -1498,6 +1499,28 @@ you make a Home row). When your library comes up short ("Your library has 24 of 
 ones I don't have** (tick **Think outside the box** for adjacent picks): each one has **Request it** (one approval; it joins **Selected** once it is in
 Plex) and **Seen it** (with **Undo** right there), and titles you already have are named so you
 can search for them above. The arrow in the Curator section's corner folds it away.
+
+<!-- feature: tv-app -->
+
+### Hearth on a TV
+
+Open **/tv** on a TV (the Hearth app on an Android or Google TV, or the TV's browser): a small
+Hearth for the couch, used with the remote's arrows and OK.
+
+- **Sign in this TV**: the TV shows a code and a QR. Scan it with your phone (signed in to
+  Hearth), check the code matches, name the TV ("Living room TV") and tap **Approve**; **Not me**
+  turns it down. Nothing is typed on the TV. Approving asks you to confirm it's you. The code
+  lasts 10 minutes and works once, only at home or over Tailscale. No camera: open
+  **/tv/approve** on any signed-in device and type the code.
+- **Ask Ember**: pick **Movies** or **Shows**, then an idea (**Something funny**, **Edge of my
+  seat**, **Family night** and more) or say what you're in the mood for. Ember's picks show as
+  posters; open one for why she picked it.
+- **Play**: on a title in your library, a button for each player in **Settings, Players** that
+  works on Android (Plezy and the rest) opens it there.
+- **Request it**: asks for a title you don't have. It is a plan that waits for you to approve it
+  on your phone or computer; a TV can never approve anything. **My requests** shows where each one is.
+- A TV reaches only these screens: not settings, the vault, plans or the rest of Hearth. It shows
+  in **PCs and devices** by its name, and **Sign out** there removes it.
 
 <!-- feature: tautulli-panel -->
 

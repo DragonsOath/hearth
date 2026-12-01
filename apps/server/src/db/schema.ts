@@ -377,8 +377,11 @@ export const sessions = sqliteTable("sessions", {
   id: text("id").primaryKey(),
   method: text("method", {
     // "home": a paired home tablet; the server lets it reach the home dashboard only.
-    enum: ["password", "passkey", "recovery", "setup", "paired", "home"],
+    // "tv": a TV approved from your phone; it reaches the TV screens only (TV_ROUTES).
+    enum: ["password", "passkey", "recovery", "setup", "paired", "home", "tv"],
   }).notNull(),
+  /** The name you gave the device when you approved it ("Living room TV"); none: from its browser. */
+  label: text("label"),
   createdAt: text("created_at").notNull(),
   lastSeenAt: text("last_seen_at").notNull(),
   expiresAt: text("expires_at").notNull(),
@@ -1543,6 +1546,25 @@ export const pairCodes = sqliteTable("pair_codes", {
   purpose: text("purpose", { enum: ["device", "pc", "home"] }).notNull(),
   createdAt: text("created_at").notNull(),
   expiresAt: text("expires_at").notNull(),
+  usedAt: text("used_at"),
+});
+
+/**
+ * A TV signing in (docs/design/TV_APP.md): the TV shows a short code and keeps a long secret;
+ * you approve the short code on a signed-in phone; the TV's next check gets its session, once.
+ * Only hashes of both codes are kept.
+ */
+export const tvLinks = sqliteTable("tv_links", {
+  /** sha256 of the TV's secret. */
+  id: text("id").primaryKey(),
+  /** sha256 of the short code shown on screen. */
+  userCode: text("user_code").notNull().unique(),
+  status: text("status", { enum: ["waiting", "approved", "denied"] }).notNull(),
+  userAgent: text("user_agent"),
+  label: text("label"),
+  createdAt: text("created_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+  decidedAt: text("decided_at"),
   usedAt: text("used_at"),
 });
 

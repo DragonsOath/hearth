@@ -758,6 +758,9 @@ const schemas = {
     .strict(),
 };
 
+/** Marks the plans a TV made, so the TV can list them and nothing else. */
+const TV_REQUEST_REASON = "Asked for on a TV in Hearth. A TV can't approve it: approve it here.";
+
 export async function buildApp({
   handle,
   config,
@@ -7140,6 +7143,52 @@ export async function buildApp({
   app.post<{ Params: { id: string } }>("/api/jobs/:id/stop", async (request) =>
     jobs.stop(request.params.id),
   );
+
+  /* ---------- The TV app (docs/design/TV_APP.md) ---------- */
+  // A TV asks for a movie or show: always a plan that waits for the owner to approve it on
+  // another device ("you" plans always wait), never one the TV can approve. Only a Seerr request,
+  // only by catalogue id: nothing else a TV sends reaches a plan.
+  app.post("/api/tv/request", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const b = z
+      .object({
+        serviceId: z.string().min(1).max(100),
+        mediaType: z.enum(["movie", "tv"]),
+        tmdbId: z.number().int().positive(),
+        title: z.string().trim().min(1).max(200),
+        year: z.number().int().min(1870).max(2200).optional(),
+      })
+      .strict()
+      .parse(request.body);
+    const name = `${b.title}${b.year ? ` (${b.year})` : ""}`;
+    return jobs.create({
+      title: `Request ${name}`,
+      reason: TV_REQUEST_REASON,
+      steps: [
+        {
+          kind: "app-seerr-request",
+          serviceId: b.serviceId,
+          params: { mediaType: b.mediaType, tmdbId: b.tmdbId },
+        },
+      ],
+      requestedBy: "you",
+    });
+  });
+  // What the TV asked for lately, and where each one is (waiting for you, on its way, done).
+  app.get("/api/tv/requests", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const since = Date.now() - 14 * 86_400_000;
+    return {
+      requests: (await jobs.list(200))
+        .filter((j) => j.reason === TV_REQUEST_REASON && Date.parse(j.createdAt) > since)
+        .map((j) => ({
+          id: j.id,
+          title: j.title.replace(/^Request /, ""),
+          status: j.status,
+          createdAt: j.createdAt,
+        })),
+    };
+  });
 
   // Actions you ask for. Everything else (automatic repairs) goes through the same runner.
   app.post("/api/actions", async (request) => {

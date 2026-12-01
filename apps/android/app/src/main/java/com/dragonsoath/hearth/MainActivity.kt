@@ -2,7 +2,10 @@ package com.dragonsoath.hearth
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.UiModeManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -25,6 +28,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,7 +84,9 @@ class MainActivity : ComponentActivity() {
             }
         })
         val saved = prefs.getString("hearth", null)
-        if (saved != null) openHearth(saved, "/") else showConnect(null)
+        // A TV opens Hearth's TV screens, which sign the TV in themselves (a code you approve on
+        // your phone), so the first time it only needs your Hearth's address.
+        if (saved != null) openHearth(saved, startPath()) else showConnect(null)
     }
 
     override fun onDestroy() {
@@ -108,6 +114,32 @@ class MainActivity : ComponentActivity() {
         }
         col.addView(text("Hearth", 34f, GOLD))
         col.addView(text("Connect to your Hearth", 20f, INK, dp(8)))
+        if (isTv()) {
+            // No camera to scan with and no code to type: the TV screens show a code to approve.
+            col.addView(
+                text(
+                    "Type your Hearth's address once. Then this TV shows a code: approve it on your phone.",
+                    15f, MUTED, dp(12),
+                ),
+            )
+            if (problem != null) col.addView(text(problem, 14f, BAD, dp(12)))
+            val address = field("Your Hearth's address, like http://192.168.1.10:7600")
+            col.addView(address)
+            col.addView(button("Connect", primary = true) {
+                val origin = originOf(address.text.toString())
+                if (origin == null) showConnect("Type your Hearth's address.")
+                else {
+                    prefs.edit().putString("hearth", origin).apply()
+                    openHearth(origin, startPath())
+                }
+            }.also { it.layoutParams = margins(top = dp(12)) })
+            setContentView(ScrollView(this).apply {
+                setBackgroundColor(BG)
+                addView(col)
+            })
+            address.requestFocus()
+            return
+        }
         col.addView(
             text(
                 "On your Hearth, open Settings, then PCs and devices, then Add a device. Scan the QR code it shows.",
@@ -132,13 +164,7 @@ class MainActivity : ComponentActivity() {
         col.addView(address)
         col.addView(code)
         col.addView(button("Connect", primary = false) {
-            val a = address.text.toString().trim().let { if (it.startsWith("http")) it else "http://$it" }
-            val origin = try {
-                val u = Uri.parse(a)
-                "${u.scheme}://${u.authority}"
-            } catch (_: Exception) {
-                null
-            }
+            val origin = originOf(address.text.toString())
             if (origin == null || code.text.isBlank()) showConnect("Type both your Hearth's address and the code.")
             else connect(origin, code.text.toString().trim())
         }.also { it.layoutParams = margins(top = dp(12)) })
@@ -147,6 +173,24 @@ class MainActivity : ComponentActivity() {
             addView(col)
         })
     }
+
+    /** What was typed as an address, as an origin (http:// added when left out). */
+    private fun originOf(typed: String): String? {
+        val a = typed.trim().let { if (it.startsWith("http")) it else "http://$it" }
+        return try {
+            val u = Uri.parse(a)
+            if (u.authority.isNullOrBlank() || a == "http://") null else "${u.scheme}://${u.authority}"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** A TV (Android TV, Google TV): driven with a remote, opens the TV screens. */
+    private fun isTv(): Boolean =
+        (getSystemService(UI_MODE_SERVICE) as UiModeManager).currentModeType ==
+            Configuration.UI_MODE_TYPE_TELEVISION
+
+    private fun startPath() = if (isTv()) "/tv" else "/"
 
     /** A QR code's link: your Hearth's address and the one-time code. */
     private fun parsePairLink(text: String): Pair<String, String>? = try {
@@ -185,7 +229,16 @@ class MainActivity : ComponentActivity() {
                 val url = req.url
                 // Your Hearth stays in the app; anything else (a system's own page) opens outside.
                 if (url.toString().startsWith(base)) return false
-                startActivity(Intent(Intent.ACTION_VIEW, url))
+                // Play on a TV is a player's own link (plezy://play?...), handed to that app.
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, url))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "No app here opens that. Install the player, or choose another in Settings, Players.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
                 return true
             }
 

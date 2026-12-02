@@ -10,8 +10,8 @@
   },
   "dependencies": {
     "@dragon-control/core": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.31.0",
-    "zod": "^4.6.5"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "tsup": "^8.5.1"

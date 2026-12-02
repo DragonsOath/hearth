@@ -51,6 +51,7 @@ import {
   type OllamaStatus,
 } from "./ollama";
 import { Usage } from "./usage";
+import { isFullSession } from "../auth/limited";
 import { findCompanion } from "./companion";
 import { GitHub, GitHubError, fakeGhApi, ghApi, repoOfRemote } from "./github";
 
@@ -1335,6 +1336,8 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
           .session(cookieValue(req.headers.cookie, engine.opts.cookieName))
           .catch(() => null);
         if (!session) return refuse(401, "Unauthorized");
+        // A home tablet or a TV may never open the War Room or a terminal.
+        if (!isFullSession(session)) return refuse(403, "Forbidden");
       }
       if (url === "/api/engine/ws/term") {
         const term = engine.terminalFor(new URLSearchParams(search ?? ""));

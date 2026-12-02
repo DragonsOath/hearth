@@ -5817,6 +5817,90 @@ describe("the public address: sign-in name, remembered devices, and what the int
     expect((await send("GET", "/api/home", undefined, tablet)).statusCode).toBe(401);
   });
 
+  it("a new password signs out other sign-ins; recovery signs out everything", async () => {
+    const app = await makeApp({ signedIn: false });
+    const setup = await app.send("POST", "/api/auth/setup", {
+      code: (await app.auth.setupCode())!,
+      password: TEST_PASSWORD,
+    });
+    const { recoveryKey } = setup.json<{ recoveryKey: string }>();
+    const mine = app.cookieOf(setup)!;
+    const signIn = async (password: string) =>
+      app.cookieOf(await app.send("POST", "/api/auth/login", { password }))!;
+    const other = await signIn(TEST_PASSWORD); // say, someone who had the password
+    const { code } = (
+      await app.send("POST", "/api/devices/codes", { purpose: "home" }, mine)
+    ).json<{ code: string }>();
+    const tablet = app.cookieOf(await app.send("POST", "/api/auth/pair", { code }))!;
+    const signedIn = async (cookie: string) =>
+      (await app.send("GET", "/api/auth/status", undefined, cookie)).json<{ signedIn: boolean }>()
+        .signedIn;
+
+    const next = "a different long passphrase";
+    expect(
+      (await app.send("POST", "/api/auth/password", { current: TEST_PASSWORD, next }, mine))
+        .statusCode,
+    ).toBe(204);
+    expect(await signedIn(mine)).toBe(true);
+    expect(await signedIn(other)).toBe(false);
+    expect(await signedIn(tablet)).toBe(true); // a paired screen stays paired
+
+    // Recovery: everyone is out, the tablet too; only the new session is in.
+    const again = await signIn(next);
+    const recovered = await app.send("POST", "/api/auth/recover", {
+      recoveryKey,
+      newPassword: "yet another long passphrase",
+    });
+    expect(recovered.statusCode).toBe(204);
+    expect(await signedIn(app.cookieOf(recovered)!)).toBe(true);
+    for (const old of [mine, again, tablet]) expect(await signedIn(old)).toBe(false);
+  });
+
+  it("a home tablet can't open the War Room's live connection or a terminal (sockets skip the request hook)", async () => {
+    const app = await makeApp({
+      signedIn: false,
+      listen: true,
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+    const setup = await app.send("POST", "/api/auth/setup", {
+      code: (await app.auth.setupCode())!,
+      password: TEST_PASSWORD,
+    });
+    const owner = app.cookieOf(setup)!;
+    const { code } = (
+      await app.send("POST", "/api/devices/codes", { purpose: "home" }, owner)
+    ).json<{ code: string }>();
+    const tablet = app.cookieOf(await app.send("POST", "/api/auth/pair", { code }))!;
+    const base = `http://127.0.0.1:${(app.app.server.address() as AddressInfo).port}`;
+    const open = (cookie: string, path: string) =>
+      new Promise<number>((resolve) => {
+        const ws = new WebSocket(`${base.replace("http", "ws")}${path}`, {
+          headers: { cookie, origin: base },
+        });
+        ws.on("open", () => {
+          ws.close();
+          resolve(101);
+        });
+        ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+        ws.on("error", () => resolve(0));
+      });
+    expect(await open(owner, "/api/engine/ws")).toBe(101);
+    expect(await open(tablet, "/api/engine/ws")).toBe(403);
+    expect(await open(tablet, "/api/engine/ws/term?project=sandbox")).toBe(403);
+  });
+
   it("a sign-in name and a new password, set without the old password only after confirming it is you", async () => {
     const { send, cookieOf, owner } = await owned();
     // With the vault key locked in this session, it is refused.

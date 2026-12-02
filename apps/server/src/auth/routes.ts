@@ -43,6 +43,8 @@ function hops(request: FastifyRequest): Hops {
   };
 }
 
+export { isFullSession } from "./limited";
+
 export function viaPublic(request: FastifyRequest): boolean {
   return fromInternet(hops(request));
 }

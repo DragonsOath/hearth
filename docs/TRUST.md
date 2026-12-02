@@ -20,7 +20,9 @@ facts.
   mode (Claude Code enforces these rules even with prompts switched off).
 - **Changes made through Hearth.** Changes to your apps, containers and systems that go through
   Hearth's tools are plans: you see the before and after of every change and approve it.
-  Each change is backed up first, checked afterwards, and put back if the check fails.
+  Each change is checked afterwards. Steps that can be undone are put back on their own if a
+  later step fails; each kind of step says whether it can be (some, like starting a download,
+  can't).
   Protected systems (VPN, reverse proxy, networking) also ask you to confirm it's you.
 - **Root.** Only the admin helper has root, and only for its fixed operations with your signed
   approval.

@@ -105,8 +105,8 @@ Hearth finds the machines, containers, and apps you run, watches them, and shows
 each one is actually doing: Radarr's queue, qBittorrent's stalled torrents, who is watching Plex.
 When something breaks, its AI administrator (you name it; until you do, it is **Ember**)
 investigates, explains what it found in plain words, and proposes a fix. Nothing that changes
-your systems runs until you approve that exact plan, and every change is backed up, checked
-afterwards, and undone on its own if it does not work.
+your systems runs until you approve that exact plan; changes are checked afterwards, and those
+that can be undone are put back on their own if the check fails.
 
 > **Status: early.** Hearth runs one real homelab every day, but it is young. Expect
 > rough edges, breaking changes, and setup steps that are not polished yet. Linux is the main
@@ -187,7 +187,8 @@ If an AI agent is installing it for you, point it at [`AI_README.md`](AI_README.
 - Hearth and its AI run as your normal account. Only the optional admin helper has root, and
   only for a fixed list of operations, each with a fresh approval that works once.
 - Changes made through Hearth are plans you approve, with the before and after of every change,
-  a backup first, a check afterwards, and an automatic undo if the check fails.
+  a check afterwards, and an automatic undo for the steps that can be undone (each kind of step
+  says whether it can).
 - The AI asks before it changes anything (the default). That's an instruction it follows, not a
   lock; the locks are the vault, Hearth's plans, the admin helper's signed approvals, and a kill
   switch that stops all AI work.

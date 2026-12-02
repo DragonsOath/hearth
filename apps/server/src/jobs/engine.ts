@@ -515,7 +515,14 @@ export class Jobs {
         .set({ status: "running", startedAt: new Date().toISOString() })
         .where(and(eq(t.jobSteps.jobId, id), eq(t.jobSteps.seq, step.seq)));
       this.onChange?.();
-      const outcome = await this.ops.run(run(step));
+      // A step that throws (a bug, a locked database, a full disk) is a failed step: recorded,
+      // and the steps before it undone, never a job left "running".
+      const outcome = await this.ops.run(run(step)).catch((error: unknown) => ({
+        ok: false as const,
+        result: `This step failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`,
+        actionId: undefined,
+        verified: undefined,
+      }));
       await db
         .update(t.jobSteps)
         .set({
@@ -538,7 +545,10 @@ export class Jobs {
     let undone = 0;
     if (failed && this.ops.undo) {
       for (const step of [...done].reverse()) {
-        const outcome = await this.ops.undo(run(step));
+        const outcome = await this.ops.undo(run(step)).catch((error: unknown) => ({
+          ok: false,
+          result: `Could not be undone: ${error instanceof Error ? error.message : String(error)}`,
+        }));
         if (!outcome) continue;
         undone++;
         await db

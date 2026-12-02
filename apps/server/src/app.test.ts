@@ -3100,6 +3100,31 @@ describe("backups", () => {
     }
   });
 
+  it("pressing Back up now many times never pushes out the daily history", async () => {
+    let now = new Date(2026, 9, 10, 3, 30, 0);
+    const { backups, backupRoot } = await makeApp({ scenario: "calm", clock: () => now });
+    for (let day = 0; day < 3; day++) {
+      now = new Date(2026, 9, 10 + day, 3, 30, 0);
+      expect((await backups.run("scheduled")).ok).toBe(true);
+    }
+    // Ten manual backups on the last day, a minute apart.
+    for (let i = 0; i < 10; i++) {
+      now = new Date(2026, 9, 12, 12, i, 0);
+      expect((await backups.run("manual")).ok).toBe(true);
+    }
+    const files = readdirSync(path.join(backupRoot, "backups"))
+      .filter((f) => f.endsWith(".db"))
+      .sort();
+    // keep is 3 days: the newest of each of the 3 days, plus the newest 3 whatever their day.
+    expect(files).toEqual([
+      "dragon-control-2026-10-10-033000.db",
+      "dragon-control-2026-10-11-033000.db",
+      "dragon-control-2026-10-12-120700.db",
+      "dragon-control-2026-10-12-120800.db",
+      "dragon-control-2026-10-12-120900.db",
+    ]);
+  });
+
   it("never keeps a backup that fails its check", async () => {
     const { handle, runner, backupRoot } = await makeApp({ scenario: "calm" });
     const dir = path.join(backupRoot, "strict");

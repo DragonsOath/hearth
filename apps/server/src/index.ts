@@ -39,6 +39,7 @@ import {
   codexProvider,
   ollamaProvider,
   scriptedProvider,
+  setAgentSecrets,
 } from "./agent/providers";
 import { ClaudeSignIn, fakeClaudeSignIn } from "./agent/claude-signin";
 import { Agents } from "./agent/service";
@@ -86,6 +87,12 @@ async function main() {
     config.dataDir,
   );
   if (snapshot) console.log(`Saved the database before updating it: ${snapshot}`);
+  // Claude Code (Ember and the War Room) may never read or change Hearth's own secrets, nor its
+  // own sign-in file: the same folders Hearth's tools refuse (secretRoots below).
+  setAgentSecrets(
+    [config.dataDir, config.keyDir, config.backupDir],
+    [path.join(homedir(), ".claude", ".credentials.json")],
+  );
   await runMigrations(handle, config.migrationsDir);
   const identity = await ensureInstallIdentity(handle.db);
 

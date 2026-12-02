@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   claudeCodeArgs,
+  claudePathRule,
+  secretDenyRules,
+  setAgentSecrets,
   codexSteps,
   resultOf,
   streamSteps,
@@ -209,5 +212,48 @@ describe("the agent's live steps", () => {
     const args = claudeCodeArgs("/tmp/system.md", "/tmp/mcp.json");
     expect(args[args.indexOf("--output-format") + 1]).toBe("stream-json");
     expect(args).toContain("--verbose");
+  });
+});
+
+describe("Hearth's own secrets: Claude Code can't read or change them in any mode", () => {
+  it("writes Claude Code's absolute path rules on Linux and Windows", () => {
+    expect(claudePathRule("/home/u/.hearth/keys")).toBe("//home/u/.hearth/keys");
+    if (process.platform === "win32")
+      expect(claudePathRule(String.raw`C:\Users\Ann Lee\Hearth\keys\ `.trim())).toBe(
+        "//c/Users/Ann Lee/Hearth/keys",
+      );
+    expect(secretDenyRules(["/srv/hearth/data"], ["/home/u/.claude/.credentials.json"])).toEqual([
+      "Read(//srv/hearth/data/**)",
+      "Edit(//srv/hearth/data/**)",
+      "Read(//home/u/.claude/.credentials.json)",
+      "Edit(//home/u/.claude/.credentials.json)",
+    ]);
+  });
+
+  it("every mode carries the deny rules, Full access included", () => {
+    setAgentSecrets(["/srv/hearth/data", "/srv/hearth/keys"]);
+    try {
+      const modes = [
+        claudeCodeArgs("/s.md", "/m.json"),
+        claudeCodeArgs("/s.md", "/m.json", {}, true),
+        claudeCodeArgs("/s.md", "/m.json", {}, false, true),
+        claudeCodeArgs("/s.md", "/m.json", {}, false, false, true),
+        claudeCodeArgs("/s.md", "/m.json", {}, false, false, false, true),
+      ];
+      for (const args of modes) {
+        const settings = JSON.parse(args[args.indexOf("--settings") + 1]!) as {
+          permissions: { deny: string[] };
+        };
+        expect(settings.permissions.deny).toContain("Read(//srv/hearth/keys/**)");
+        expect(settings.permissions.deny).toContain("Edit(//srv/hearth/data/**)");
+      }
+      // Full access keeps the companion plugin off as before.
+      const full = JSON.parse(modes[1]![modes[1]!.indexOf("--settings") + 1]!) as {
+        enabledPlugins: Record<string, boolean>;
+      };
+      expect(full.enabledPlugins["dragon-control@dragon-control"]).toBe(false);
+    } finally {
+      setAgentSecrets([]);
+    }
   });
 });

@@ -659,9 +659,10 @@ html:has([data-testid="carousel"]) {
 }
 .tv-root .tv-focus:focus-visible,
 .tv-root .tv-focus:focus {
+  /* Light, not gold: a selected control is gold already, and focus must stand out from it. */
   box-shadow:
-    0 0 0 0.35vw var(--color-bg),
-    0 0 0 0.75vw var(--color-gold);
+    0 0 0 0.3vw var(--color-bg),
+    0 0 0 0.7vw var(--color-ink);
   transform: scale(1.04);
 }
 @media (prefers-reduced-motion: reduce) {

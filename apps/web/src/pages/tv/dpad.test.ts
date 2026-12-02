@@ -38,6 +38,26 @@ describe("moving with the remote's arrows", () => {
     expect(n).toBe(1);
   });
 
+  it("from any idea, down lands on the wide search bar beneath, not the posters further down", () => {
+    // The TV home: a row of ideas, the full-width search bar, then Ember's posters.
+    const ideas = [48, 200, 347, 468, 575, 708].map((left) => ({
+      left,
+      right: left + 110,
+      top: 131,
+      bottom: 159,
+    }));
+    const searchBar = { left: 32, right: 846, top: 168, bottom: 196 };
+    const ask = { left: 854, right: 912, top: 168, bottom: 195 };
+    const posters = [0, 1, 2].map((c) => ({
+      left: 40 + c * 125,
+      right: 150 + c * 125,
+      top: 290,
+      bottom: 500,
+    }));
+    const below = [searchBar, ask, ...posters];
+    for (const idea of ideas) expect(nextIndex(idea, below, "down")).toBe(0);
+  });
+
   it("reads the remote's arrow keys and nothing else", () => {
     expect(directionOf("ArrowDown")).toBe("down");
     expect(directionOf("Enter")).toBeUndefined();

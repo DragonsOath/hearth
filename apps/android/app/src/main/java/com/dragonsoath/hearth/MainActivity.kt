@@ -316,6 +316,10 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
+
+        /** Your Hearth's real address (the page itself is opened through 127.0.0.1, see Forwarder). */
+        @JavascriptInterface
+        fun address(): String = prefs.getString("hearth", null) ?: ""
     }
 
     /* ---------- small helpers ---------- */

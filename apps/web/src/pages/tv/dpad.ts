@@ -27,37 +27,46 @@ interface Box {
 /**
  * The best next box from `from` in a direction: it must lie that way; nearer along the
  * direction wins, and being out of line costs more than being far (so Down picks the poster
- * below, not one diagonally across).
+ * below, not one diagonally across). "Out of line" is the gap between the two boxes sideways,
+ * not between their middles: a wide box (the search bar) right beneath a small one is in line,
+ * wherever its middle is. Middles only break ties between boxes that are both in line.
  */
 export function nextIndex(from: Box, boxes: Box[], dir: Direction): number {
   const cx = (b: Box) => (b.left + b.right) / 2;
   const cy = (b: Box) => (b.top + b.bottom) / 2;
+  const gapX = (b: Box) => Math.max(0, b.left - from.right, from.left - b.right);
+  const gapY = (b: Box) => Math.max(0, b.top - from.bottom, from.top - b.bottom);
   let best = -1;
   let bestScore = Infinity;
   boxes.forEach((b, i) => {
     let along: number;
-    let across: number;
+    let gap: number;
+    let offset: number;
     switch (dir) {
       case "up":
         along = from.top - b.bottom;
-        across = Math.abs(cx(b) - cx(from));
+        gap = gapX(b);
+        offset = Math.abs(cx(b) - cx(from));
         break;
       case "down":
         along = b.top - from.bottom;
-        across = Math.abs(cx(b) - cx(from));
+        gap = gapX(b);
+        offset = Math.abs(cx(b) - cx(from));
         break;
       case "left":
         along = from.left - b.right;
-        across = Math.abs(cy(b) - cy(from));
+        gap = gapY(b);
+        offset = Math.abs(cy(b) - cy(from));
         break;
       case "right":
         along = b.left - from.right;
-        across = Math.abs(cy(b) - cy(from));
+        gap = gapY(b);
+        offset = Math.abs(cy(b) - cy(from));
         break;
     }
     // Overlapping slightly still counts as that way (grids with gaps of a few pixels).
     if (along < -4) return;
-    const score = Math.max(along, 0) + across * 2;
+    const score = Math.max(along, 0) + gap * 2 + offset * 0.1;
     if (score < bestScore) {
       bestScore = score;
       best = i;
@@ -74,7 +83,9 @@ export function moveFocus(root: HTMLElement, dir: Direction): boolean {
   if (!all.length) return false;
   const current = document.activeElement as HTMLElement | null;
   if (!current || !all.includes(current)) {
-    all[0]!.focus();
+    // Nothing focused yet (the page loaded before the TV gave it focus): start where the screen
+    // starts, not at the top corner.
+    (all.find((el) => el.hasAttribute("data-tv-start")) ?? all[0]!).focus();
     return true;
   }
   const others = all.filter((el) => el !== current);

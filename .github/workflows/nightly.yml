@@ -1,0 +1,111 @@
+name: Nightly
+
+# What every pull request's quick check (ci.yml) leaves out, once a night on main:
+# - the browser tests (Playwright, the whole suite),
+# - the unit tests on Windows (Hearth installs there too),
+# - an upgrade from the newest release to this build, on the same data, as an update does it.
+# The repository is public, so these run on GitHub's free runners.
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  browser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: test-results
+          retention-days: 7
+
+  windows-unit-tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: The newest release, on a fresh data folder
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/up/old /tmp/up/data /tmp/up/backups
+          gh release download -R "$GITHUB_REPOSITORY" -p 'hearth-*-linux.tar.gz' -D /tmp/up
+          tar -xzf /tmp/up/hearth-*-linux.tar.gz -C /tmp/up/old --strip-components=1
+          echo "From: $(sed -n 's/^version=//p' /tmp/up/old/RELEASE)"
+      - name: Start the release, then this build, on the same data
+        run: |
+          set -euo pipefail
+          export NODE_ENV=production DC_FIRST_START=empty DC_PORT=7811 \
+            DC_DATA_DIR=/tmp/up/data DC_KEY_DIR=/tmp/up/data DC_BACKUP_DIR=/tmp/up/backups \
+            DC_MONITOR=off DC_BACKUPS=off DC_UPDATE_CHECK=off
+          up() {
+            for _ in $(seq 1 60); do
+              curl -sf "http://127.0.0.1:$DC_PORT/api/health" >/dev/null && return 0
+              sleep 1
+            done
+            return 1
+          }
+          (cd /tmp/up/old && node apps/server/dist/index.js >/tmp/up/old.log 2>&1 &)
+          up || { cat /tmp/up/old.log; exit 1; }
+          pkill -f /tmp/up/old/apps/server || true
+          sleep 2
+          node apps/server/dist/index.js >/tmp/up/new.log 2>&1 &
+          up || { cat /tmp/up/new.log; exit 1; }
+          cat /tmp/up/new.log | head -20
+          # When this build changes the database, it keeps a copy first and names it.
+          if grep -q "Saved the database before updating it" /tmp/up/new.log; then
+            test -s "$(cat /tmp/up/data/last-update-snapshot)"
+            echo "Database copy kept: $(cat /tmp/up/data/last-update-snapshot)"
+          else
+            echo "No database changes since the release."
+          fi
+          kill %1 2>/dev/null || pkill -f "apps/server/dist/index.js" || true

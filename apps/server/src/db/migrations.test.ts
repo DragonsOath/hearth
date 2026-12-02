@@ -1,9 +1,15 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SERVER_ROOT } from "../config";
-import { openDatabase, runMigrations } from "./client";
+import {
+  SNAPSHOT_POINTER,
+  openDatabase,
+  pendingMigrations,
+  runMigrations,
+  snapshotBeforeMigrating,
+} from "./client";
 
 const realMigrations = path.join(SERVER_ROOT, "drizzle");
 const cleanup: (() => void)[] = [];
@@ -120,5 +126,45 @@ describe("migrations", () => {
     cleanup.push(() => fresh.close());
     await runMigrations(fresh, realMigrations);
     expect(scalar(fresh, "SELECT count(*) FROM settings WHERE key = 'onboarding_done_at'")).toBe(0);
+  });
+});
+
+describe("a copy of the database before an update changes it", () => {
+  it("is taken only when this version has changes to make, holds the old data, and keeps the last three", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "dc-snap-"));
+    cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+    const dbFile = path.join(home, "dragon-control.db");
+    const snapDir = path.join(home, "backups", "before-update");
+
+    // A new install: nothing to protect, so no copy.
+    const fresh = openDatabase(dbFile);
+    expect(pendingMigrations(fresh, realMigrations)).toBe(0);
+    expect(snapshotBeforeMigrating(fresh, realMigrations, snapDir, home)).toBeUndefined();
+    await runMigrations(fresh, migrationsUpTo(2));
+    fresh.sqlite.exec("CREATE TABLE keep_me (v TEXT); INSERT INTO keep_me VALUES ('old data');");
+
+    // An update with changes to make: a full copy first, and the installer is told where.
+    expect(pendingMigrations(fresh, realMigrations)).toBeGreaterThan(0);
+    const copy = snapshotBeforeMigrating(fresh, realMigrations, snapDir, home)!;
+    expect(readFileSync(path.join(home, SNAPSHOT_POINTER), "utf8").trim()).toBe(copy);
+    await runMigrations(fresh, realMigrations);
+    expect(pendingMigrations(fresh, realMigrations)).toBe(0);
+    expect(snapshotBeforeMigrating(fresh, realMigrations, snapDir, home)).toBeUndefined();
+    fresh.close();
+
+    const back = openDatabase(copy);
+    expect(scalar(back, "SELECT v FROM keep_me")).toBe("old data");
+    expect(scalar(back, "SELECT COUNT(*) FROM __drizzle_migrations")).toBe(2);
+    back.close();
+
+    // Only the last three are kept.
+    for (let i = 0; i < 4; i++) {
+      const h = openDatabase(path.join(home, `older-${i}.db`));
+      await runMigrations(h, migrationsUpTo(2));
+      snapshotBeforeMigrating(h, realMigrations, snapDir, home);
+      h.close();
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(readdirSync(snapDir).filter((f) => f.endsWith(".db"))).toHaveLength(3);
   });
 });

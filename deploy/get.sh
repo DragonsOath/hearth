@@ -327,6 +327,8 @@ WantedBy=default.target
 UNIT
 systemctl --user daemon-reload
 systemctl --user enable "$service" >/dev/null 2>&1
+# The copy of the database Hearth saves before an update changes it (named in this file).
+snapshot_before="$(cat "$home/data/last-update-snapshot" 2>/dev/null || true)"
 systemctl --user restart "$service"
 
 # Keep running while nobody is signed in (a server, or after a restart): once per account.
@@ -348,6 +350,17 @@ if ! curl -sf "http://127.0.0.1:$port/api/health" >/dev/null; then
     systemctl --user stop "$service" || true
     rm -rf "$app"
     mv "$home/app.previous" "$app"
+    # This update had already changed the database: put back the copy saved just before, so the
+    # previous version gets the database it knows. The changed one is kept beside it.
+    snapshot_after="$(cat "$home/data/last-update-snapshot" 2>/dev/null || true)"
+    if [[ -n "$snapshot_after" && "$snapshot_after" != "$snapshot_before" && -f "$snapshot_after" ]]; then
+      db="$home/data/dragon-control.db"
+      mv "$db" "$db.failed-update" 2>/dev/null || true
+      rm -f "$db-wal" "$db-shm"
+      cp "$snapshot_after" "$db"
+      chmod 600 "$db"
+      echo "Put the database back as it was before this update (the changed one is $db.failed-update)."
+    fi
     systemctl --user restart "$service" || true
     echo "Put the previous version back and started it."
   fi

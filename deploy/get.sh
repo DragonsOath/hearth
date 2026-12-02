@@ -340,11 +340,17 @@ if [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]]; t
 fi
 
 say "Starting"
+# Up means answering AND not reporting its database down (the body says "down"; the code stays 200).
+healthy() {
+  local body
+  body="$(curl -sf "http://127.0.0.1:$port/api/health")" || return 1
+  [[ "$body" != *'"status":"down"'* ]]
+}
 for _ in $(seq 1 60); do
-  curl -sf "http://127.0.0.1:$port/api/health" >/dev/null && break
+  healthy && break
   sleep 1
 done
-if ! curl -sf "http://127.0.0.1:$port/api/health" >/dev/null; then
+if ! healthy; then
   journalctl --user -u "$service" -n 30 --no-pager 2>/dev/null || true
   if [[ -d "$home/app.previous" ]]; then
     systemctl --user stop "$service" || true

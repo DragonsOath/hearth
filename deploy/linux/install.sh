@@ -624,11 +624,17 @@ fi
 sudo systemctl restart "$service"
 
 say "Starting"
+# Up means answering AND not reporting its database down (the body says "down"; the code stays 200).
+healthy() {
+  local body
+  body="$(curl -sf "http://$check_host:$port/api/health")" || return 1
+  [[ "$body" != *'"status":"down"'* ]]
+}
 for _ in $(seq 1 60); do
-  curl -sf "http://$check_host:$port/api/health" >/dev/null && break
+  healthy && break
   sleep 1
 done
-if ! curl -sf "http://$check_host:$port/api/health" >/dev/null; then
+if ! healthy; then
   echo "Hearth did not start. See why with: journalctl -u $service -n 50"
   echo "The service is installed; once the problem is fixed, run this again or: sudo systemctl restart $service"
   exit 1

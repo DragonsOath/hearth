@@ -654,7 +654,20 @@ export class ManualSorter {
 
   /* ---------------- every minute ---------------- */
 
+  /** A minute's run still going (a slow qBittorrent): the next one waits, never acts twice. */
+  private ticking = false;
+
   async tick(): Promise<void> {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.tickOnce();
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async tickOnce(): Promise<void> {
     const configs = await this.configs();
     const rows = await this.services();
     for (const [serviceId, config] of Object.entries(configs)) {

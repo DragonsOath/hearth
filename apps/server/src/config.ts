@@ -73,7 +73,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     demo: env.DC_DEMO !== "off",
     voiceHost: env.DC_VOICE_HOST?.trim() || undefined,
     engineWorkspaces: env.DC_ENGINE_WORKSPACES?.trim() || undefined,
-    claudeBinary: env.DC_CLAUDE_BIN?.trim() || undefined,
+    // DC_CLAUDE_PATH is the documented name (the installers write it); DC_CLAUDE_BIN also works.
+    claudeBinary: env.DC_CLAUDE_BIN?.trim() || env.DC_CLAUDE_PATH?.trim() || undefined,
     codexBinary: env.DC_CODEX_BIN?.trim() || undefined,
     panelIntakeUrl: env.DC_PANEL_INTAKE_URL?.trim() || undefined,
   };

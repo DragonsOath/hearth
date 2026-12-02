@@ -358,6 +358,11 @@ switch (`$Do) {
   "start" {
     if (Running) { "Hearth is already running."; break }
     New-Item -ItemType Directory -Force "`$HearthHome\data", "`$HearthHome\keys", "`$HearthHome\backups" | Out-Null
+    # Keep the last run's logs (a crash's last words) instead of overwriting them.
+    foreach (`$log in "hearth.log", "hearth.err.log") {
+      `$file = Join-Path `$HearthHome `$log
+      if (Test-Path `$file) { Move-Item -Force `$file "`$file.previous" }
+    }
     `$p = Start-Process node -ArgumentList "apps/server/dist/index.js" -WorkingDirectory "`$HearthHome\app" -WindowStyle Hidden ``
       -RedirectStandardOutput "`$HearthHome\hearth.log" -RedirectStandardError "`$HearthHome\hearth.err.log" -PassThru
     `$p.Id | Set-Content `$pidFile

@@ -10,3 +10,8 @@ allowBuilds:
 supportedArchitectures:
   os: [current, linux, win32]
   cpu: [current, x64, arm64]
+# Security fixes in packages Hearth only gets through others (pnpm audit, 2026-12-01). Neither code
+# path is used (the MCP SDK's Express helpers and stdio client), but patched versions cost nothing.
+overrides:
+  body-parser@>=2.0.0 <2.4.0: ">=2.4.0 <3"
+  cross-spawn@>=7.0.0 <7.1.0: ">=7.1.0 <8"

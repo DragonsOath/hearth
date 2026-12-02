@@ -149,6 +149,7 @@ function MovieCard({
   showWho,
   showInstance,
   roots,
+  profiles,
   onOpen,
 }: {
   serviceId: string;
@@ -158,11 +159,15 @@ function MovieCard({
   showInstance: boolean;
   /** The root folders of the Radarr that has this movie. */
   roots: string[];
+  /** That Radarr's quality profiles. */
+  profiles: { id: number; name: string }[];
 }) {
   const cave = useCave();
   const c = useConfirmedChange(serviceId);
   const [moving, setMoving] = useState(false);
   const [newRoot, setNewRoot] = useState("");
+  const [requality, setRequality] = useState(false);
+  const [newProfile, setNewProfile] = useState("");
   const [moveFiles, setMoveFiles] = useState(true);
   const act = useApproveHere(serviceId, "Proposed from the Overseerr dashboard.");
   const error = act.error;
@@ -270,13 +275,76 @@ function MovieCard({
           {radarr?.quality && (
             <>
               <dt className="text-faint">Quality</dt>
-              <dd className="text-muted">
-                {radarr.quality}
-                {showInstance && ` · ${radarr.instance}`}
+              <dd className="flex min-w-0 flex-wrap items-center gap-x-1 text-muted">
+                <span data-testid="seerr-quality">
+                  {radarr.quality}
+                  {showInstance && ` · ${radarr.instance}`}
+                </span>
+                {radarr.qualityProfileId !== undefined && profiles.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setRequality((v) => !v)}
+                    className="shrink-0 text-[0.72rem] text-gold underline underline-offset-2"
+                    data-testid="seerr-change-quality"
+                  >
+                    Change
+                  </button>
+                )}
               </dd>
             </>
           )}
         </dl>
+        {requality && radarr?.qualityProfileId !== undefined && (
+          <form
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 text-[0.78rem]"
+            aria-label={`New quality for ${name}`}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!newProfile) return;
+              setRequality(false);
+              void c.propose(
+                "app-arr-edit",
+                {
+                  resource: "movie",
+                  id: radarr.movieId,
+                  changes: JSON.stringify({ qualityProfileId: Number(newProfile) }),
+                },
+                `Change ${name}'s quality to ${profiles.find((p) => String(p.id) === newProfile)?.name ?? "another profile"}`,
+                radarr.serviceId,
+              );
+            }}
+          >
+            <select
+              value={newProfile}
+              onChange={(e) => setNewProfile(e.target.value)}
+              aria-label="Quality profile"
+              className="min-h-9 rounded-lg border border-line bg-raised px-2 text-ink"
+              data-testid="seerr-quality-choice"
+            >
+              <option value="">Choose a quality</option>
+              {profiles
+                .filter((p) => p.id !== radarr.qualityProfileId)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+            <Button
+              tone="primary"
+              type="submit"
+              disabled={!newProfile}
+              data-testid="seerr-quality-save"
+            >
+              Change quality
+            </Button>
+            {radarr.hasFile && (
+              <p className="w-full text-faint">
+                The file it has stays. Radarr looks for a copy that fits the new quality.
+              </p>
+            )}
+          </form>
+        )}
         {moving && radarr && (
           <form
             className="flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 text-[0.78rem]"
@@ -1012,6 +1080,10 @@ export function SeerrDashboard({ serviceId, name }: { serviceId: string; name: s
                 onOpen={() => open(x.m, "movie")}
                 roots={
                   d.radarrs?.find((r) => r.serviceId === x.m.radarr?.serviceId)?.rootFolders ?? []
+                }
+                profiles={
+                  d.radarrs?.find((r) => r.serviceId === x.m.radarr?.serviceId)
+                    ?.qualityProfiles ?? []
                 }
               />
             ),

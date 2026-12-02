@@ -1159,7 +1159,10 @@ why your rules turned one down, in plain words. **Download this** is a plan you 
 said in the plan, and your rules stay as they are. A blocklisted release can't be downloaded
 from here.
 
-- **Goes to**: change the root folder (**Move its files too**) or quality.
+- **Goes to**: change the root folder (**Move its files too**).
+- **Quality**: **Change** picks another of that Radarr's quality profiles. You see the change in
+  words (HD-1080p → Ultra-HD) before you confirm; a file it already has stays, and Radarr looks
+  for a copy that fits the new profile.
 - **Stop tracking**: removes the request from Overseerr and stops Radarr (or Sonarr) monitoring
   it. The movie and its files stay. When Radarr or Sonarr already has it downloaded, Hearth first tells Seerr
   it is in your library, so Seerr doesn't go back to "not requested" (Seerr resets a title when

@@ -415,7 +415,10 @@ export class SeerrLive {
                   : {}),
                 ...(rm.path ? { path: rm.path } : {}),
                 ...(rm.qualityProfileId !== undefined && hit.profiles.has(rm.qualityProfileId)
-                  ? { quality: hit.profiles.get(rm.qualityProfileId) }
+                  ? {
+                      quality: hit.profiles.get(rm.qualityProfileId),
+                      qualityProfileId: rm.qualityProfileId,
+                    }
                   : {}),
                 ...(progress !== undefined ? { progressPct: Math.round(progress) } : {}),
                 ...(stage === "download-problem" && message
@@ -447,6 +450,7 @@ export class SeerrLive {
         serviceId: v.service.id,
         name: v.service.name,
         rootFolders: v.roots,
+        qualityProfiles: [...v.profiles].map(([id, name]) => ({ id, name })),
       })),
     };
   }

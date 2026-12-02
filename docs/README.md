@@ -14,6 +14,8 @@
 
 ## How it's built
 
+- [Engineering notes](ENGINEERING.md): decisions, the readiness review, known debt.
+- [Backups and restoring](RESTORE.md)
 - [The elevated executor](ELEVATED_EXECUTOR.md): the optional admin helper, and why it can't run
   arbitrary commands.
 - [Design notes](design): one note per subsystem (the vault's credential broker, the repair

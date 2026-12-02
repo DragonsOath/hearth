@@ -95,7 +95,7 @@ import { toQueueItem } from "./apps/arr-live";
 import { keyImportOperations } from "./credentials/import-step";
 import { runnerOperations } from "./jobs/operations";
 import { StagedChanges, browserChangeOperations } from "./browser/staged";
-import { memoryKeyGuard } from "./auth/keyguard";
+import { fileKeyGuard, memoryKeyGuard } from "./auth/keyguard";
 import { Auth } from "./auth/service";
 import { Engine } from "./engine/service";
 import { fakeOllamaFetch, ollamaIsLocalOnly } from "./engine/ollama";
@@ -8159,6 +8159,51 @@ describe("sign-in, sessions, and the vault", () => {
     // Tampering is detected, not decrypted into garbage.
     await first.handle.db.update(vaultSecretsTable).set({ ciphertext: "AAAA" + "B".repeat(60) });
     await expect(vault.use(auto, "x", { actor: "dragon-control" })).rejects.toThrow(/tampered/);
+  });
+
+  it("restores on a new machine from a backup and the saved vault key (docs/RESTORE.md)", async () => {
+    const oldMachine = tempDir();
+    const newMachine = tempDir();
+    const first = await freshDb(path.join(oldMachine, "dragon-control.db"));
+    const auth = new Auth(first, { keyGuard: fileKeyGuard(oldMachine), kdfCost: 1024 });
+    await auth.setup({ code: (await auth.setupCode())!, password: TEST_PASSWORD });
+    const secret = await new Vault(first, auth).add({
+      name: "Sonarr key",
+      kind: "api-key",
+      tier: "automation",
+      value: "sonarr-123",
+    });
+    // The backup Hearth takes (backup/service.ts does the same VACUUM INTO).
+    const backup = path.join(oldMachine, "backup.db");
+    first.sqlite.exec(`VACUUM INTO '${backup.replace(/'/g, "''")}'`);
+
+    // The new machine: the backup as its database, and the vault key saved from "Keys to keep safe".
+    copyFileSync(backup, path.join(newMachine, "dragon-control.db"));
+    copyFileSync(path.join(oldMachine, "vault.key"), path.join(newMachine, "vault.key"));
+    const restored = await freshDb(path.join(newMachine, "dragon-control.db"));
+    const vault = new Vault(
+      restored,
+      new Auth(restored, { keyGuard: fileKeyGuard(newMachine), kdfCost: 1024 }),
+    );
+    expect(await vault.use(secret.id, "check the queue", { actor: "dragon-control" })).toBe(
+      "sonarr-123",
+    );
+    // Signing in with the old password works on the restored database.
+    expect(
+      await new Auth(restored, { keyGuard: fileKeyGuard(newMachine), kdfCost: 1024 }).setupCode(),
+    ).toBe(null);
+
+    // Without the saved vault key, background secrets can't be opened (and it says so).
+    const keyless = tempDir();
+    copyFileSync(backup, path.join(keyless, "dragon-control.db"));
+    const lost = await freshDb(path.join(keyless, "dragon-control.db"));
+    await expect(
+      new Vault(lost, new Auth(lost, { keyGuard: fileKeyGuard(keyless), kdfCost: 1024 })).use(
+        secret.id,
+        "x",
+        { actor: "dragon-control" },
+      ),
+    ).rejects.toThrow(/cannot be opened/);
   });
 
   it("recovers with the recovery key, keeping protected secrets readable", async () => {

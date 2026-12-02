@@ -1160,7 +1160,7 @@ export const talkLayouts = sqliteTable("talk_layouts", {
 /**
  * Long work reported from anywhere (voice training on the GPU machine, a big copy, a migration
  * script): progress and a heartbeat, so a job that stops reporting is noticed as stalled. See
- * packages/core/src/work.ts and docs/design/AGENT_NEEDS_PLAN.md (Phase 0).
+ * packages/core/src/work.ts and docs/history/AGENT_NEEDS_PLAN.md (Phase 0).
  */
 export const trackedWork = sqliteTable(
   "tracked_work",

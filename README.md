@@ -119,9 +119,10 @@ afterwards, and undone on its own if it does not work.
 - **Application-aware panels.** Live readers for Radarr, Sonarr, Lidarr, Prowlarr, Bazarr,
   qBittorrent, SABnzbd, Plex, Tautulli, Seerr/Overseerr, Syncthing, Home Assistant, and more.
   Every service shows real app data, or says exactly what is missing (usually an API key).
-- **An AI administrator.** It reads logs, files, and app state through tools Hearth
-  gives it, never a raw shell. It plans repairs step by step: retest an indexer, change
-  qBittorrent's seeding limits, edit a configuration file, switch a VPN to another server.
+- **An AI administrator.** Claude Code, Codex, or a local model through Ollama, with Hearth's
+  tools and your homelab's memory. It reads logs, files, and app state, and plans repairs step by
+  step: retest an indexer, change qBittorrent's seeding limits, edit a configuration file, switch
+  a VPN to another server. Exactly what it can and can't do: [docs/TRUST.md](docs/TRUST.md).
 - **Plans you approve.** Each plan shows the before and after of every change. Changes to
   protected systems (VPN, reverse proxy, networking) also ask you to confirm it is you.
 - **The War Room.** Claude Code or Codex, running on this machine with your homelab's memory,
@@ -140,8 +141,10 @@ afterwards, and undone on its own if it does not work.
 - Linux or Windows. The one-command installers bring their own Node.js 24; a manual install
   needs Node.js 24 and pnpm 11.
 - Docker (optional; without it only native apps and web addresses are watched).
-- For the AI administrator: the [Claude Code](https://claude.com/claude-code) CLI, signed in on
-  the same machine.
+- For the AI administrator, one of: [Claude Code](https://claude.com/claude-code) (needs a
+  Claude plan), Codex (needs a ChatGPT plan), or a free local model through Ollama (needs a model
+  with tool support and a 32k context, so a capable GPU or a lot of memory; smaller models make
+  more mistakes). Hearth's panels, monitoring and step-by-step building work without any AI.
 - For voice (optional): a Whisper speech-to-text server and a Piper text-to-speech server on
   your network.
 
@@ -181,12 +184,18 @@ If an AI agent is installing it for you, point it at [`AI_README.md`](AI_README.
 
 ## How it keeps you in charge
 
-- Hearth never has admin (root) rights. In the War Room the AI works as Claude Code or Codex on
-  this machine, as your account; work with risky words (sudo, docker, deleting) waits for your
-  approval, and a kill switch stops everything.
-- Reading is automatic; changing anything is a plan you approve, step by step.
+- Hearth and its AI run as your normal account. Only the optional admin helper has root, and
+  only for a fixed list of operations, each with a fresh approval that works once.
+- Changes made through Hearth are plans you approve, with the before and after of every change,
+  a backup first, a check afterwards, and an automatic undo if the check fails.
+- The AI asks before it changes anything (the default). That's an instruction it follows, not a
+  lock; the locks are the vault, Hearth's plans, the admin helper's signed approvals, and a kill
+  switch that stops all AI work.
 - Secrets stay in the vault, encrypted, and are never shown to the AI or written to logs.
 - Every change is recorded with who asked for it, what changed, and how it was verified.
+
+Exactly what is enforced, what is only asked of the AI, and what Hearth can't stop:
+[docs/TRUST.md](docs/TRUST.md).
 
 Design notes live in [`docs/design`](docs/design).
 

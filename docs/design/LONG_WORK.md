@@ -1,6 +1,6 @@
 # Long work: reporting progress from your machines
 
-Part of Phase 0 in [AGENT_NEEDS_PLAN.md](AGENT_NEEDS_PLAN.md). Anything that runs for more than a
+Part of Phase 0 in [AGENT_NEEDS_PLAN.md](../history/AGENT_NEEDS_PLAN.md). Anything that runs for more than a
 minute outside a plan (voice training on the GPU machine, a big copy, a migration script) can tell
 Hearth how it is going. When it stops reporting, Hearth marks it stalled and tells
 you once, instead of you finding out an hour later.

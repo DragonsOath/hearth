@@ -2937,7 +2937,11 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   Tailscale address (a 100.x.y.z address, or its Tailscale name) with the same port, for
   example 100.64.0.5:7600. Nothing is opened to the internet, and only your own devices can reach
   it. Turn Tailscale on in the phone's app whenever you are out. A reverse proxy with https on
-  your own domain also works, but it puts Hearth on the internet, so set up its sign-in first.
+  your own domain also works (Caddy, Nginx Proxy Manager, Traefik, a Cloudflare tunnel...), but
+  it puts Hearth on the internet, so set up its sign-in first. Hearth tells internet visits apart
+  from home and Tailscale ones by the addresses the proxy passes on: from the internet, setup,
+  pairing, access keys and the AI's tool endpoint are refused, and only your own sign-in works.
+  What the AI can and can't do: [TRUST.md](TRUST.md).
 
 <!-- feature: updates -->
 

@@ -1082,8 +1082,8 @@ export function SeerrDashboard({ serviceId, name }: { serviceId: string; name: s
                   d.radarrs?.find((r) => r.serviceId === x.m.radarr?.serviceId)?.rootFolders ?? []
                 }
                 profiles={
-                  d.radarrs?.find((r) => r.serviceId === x.m.radarr?.serviceId)
-                    ?.qualityProfiles ?? []
+                  d.radarrs?.find((r) => r.serviceId === x.m.radarr?.serviceId)?.qualityProfiles ??
+                  []
                 }
               />
             ),

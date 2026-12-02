@@ -5591,6 +5591,40 @@ describe("the public address: sign-in name, remembered devices, and what the int
     return { ...app, owner: app.cookieOf(setup)! };
   }
 
+  it("behind anyone's reverse proxy (no Hearth header), the internet still can't set up, pair or use keys", async () => {
+    const { send, owner } = await owned();
+    const key = (
+      await send("POST", "/api/keys", { name: "companion", scopes: ["read"] }, owner)
+    ).json<{ key: string }>().key;
+    // Nginx Proxy Manager, Traefik or a tunnel on the same machine: only X-Forwarded-For.
+    const proxied = { "x-forwarded-for": "203.0.113.9" };
+    const spoofed = { "x-forwarded-for": "192.168.1.20, 203.0.113.9" };
+    const tunnel = { "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "203.0.113.9" };
+    for (const headers of [proxied, spoofed, tunnel]) {
+      expect((await send("POST", "/api/mcp", {}, undefined, headers)).statusCode).toBe(403);
+      expect(
+        (
+          await send(
+            "GET",
+            "/api/workspace",
+            undefined,
+            undefined,
+            { ...headers, authorization: `Bearer ${key}` },
+          )
+        ).statusCode,
+      ).toBe(403);
+    }
+    // At home through the same proxy, keys work as before.
+    expect(
+      (
+        await send("GET", "/api/workspace", undefined, undefined, {
+          "x-forwarded-for": "192.168.1.20",
+          authorization: `Bearer ${key}`,
+        })
+      ).statusCode,
+    ).toBe(200);
+  });
+
   it("from the internet: no setup, no access keys, no AI tool endpoint; your own sign-in works", async () => {
     const { send, owner } = await owned();
     const key = (

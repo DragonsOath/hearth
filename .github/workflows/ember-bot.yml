@@ -20,9 +20,9 @@ jobs:
           # A new copy of the repository has no tokens yet: skip instead of failing.
           if [ "$HAS_TOKEN" = "true" ]; then echo "go=true" >> "$GITHUB_OUTPUT";
           else echo "::notice::CLOUDFLARE_API_TOKEN is not set, so Ember Bot was not deployed."; fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.ready.outputs.go == 'true'
-      - uses: cloudflare/wrangler-action@v3
+      - uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
         if: steps.ready.outputs.go == 'true'
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

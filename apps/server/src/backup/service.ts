@@ -54,6 +54,8 @@ export const OFFSITE_CRITICAL_HOURS = 7 * 24;
 export const LOCAL_CRITICAL_HOURS = 72;
 
 const FILE = /^dragon-control-\d{4}-\d{2}-\d{2}-\d{6}(?:-\d+)?\.db$/;
+/** The newest backups kept whatever their day, besides one per day. */
+const RECENT_ALWAYS_KEPT = 3;
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Local time, sortable: dragon-control-2026-10-08-031500.db */
@@ -299,6 +301,34 @@ export class Backups {
       );
     }
 
+    // The second copy (DC_BACKUP_COPY_DIR, often another disk): a failed copy is a problem too,
+    // even when the backup itself worked.
+    const copyKey = "backup:copy";
+    const copyOpen = await openIncidentFor(db, copyKey);
+    if (last?.ok && last.copied === false && !copyOpen) {
+      await raise(db, {
+        key: copyKey,
+        at,
+        since: last.at,
+        title: "The second backup copy is failing",
+        summary: `The backup worked, but copying it to the second place failed: ${last.detail}.`,
+        severity: "warning",
+        detectedText: `The backup at ${last.at} was not copied.`,
+        confirmText: last.detail,
+        escalateText:
+          "Check the second copy's folder or disk is there and has room. Hearth tries again with the next backup.",
+      });
+    } else if (copyOpen && last?.ok && last.copied === true) {
+      await settle(
+        db,
+        copyKey,
+        at,
+        `Backup ${last.file} was copied to the second place.`,
+        "The second backup copy is working again. No action is needed.",
+        "The second backup copy is working again",
+      );
+    }
+
     if (!status.offsite) return;
     const offKey = "backup:offsite";
     const offOpen = await openIncidentFor(db, offKey);
@@ -417,9 +447,15 @@ export class Backups {
       bytes = statSync(final).size;
       notes.push(check.detail);
 
-      const exported = await exportMemory(this.handle, this.memory, this.exportDir, started);
-      notes.push(`readable export: ${exported.files} files`);
+      // The backup itself is kept and old ones pruned first: a failed readable export is a note,
+      // never a reason to fail the backup and retry (each retry would add another full copy).
       this.prune(this.opts.dir);
+      try {
+        const exported = await exportMemory(this.handle, this.memory, this.exportDir, started);
+        notes.push(`readable export: ${exported.files} files`);
+      } catch (error) {
+        notes.push(`readable export failed: ${message(error)}`);
+      }
 
       if (this.opts.offsite) {
         try {
@@ -473,10 +509,19 @@ export class Backups {
     }
   }
 
+  /**
+   * Keeps the newest backup of each of the last `keep` days, and always the newest few whatever
+   * their day (so pressing "Back up now" a few times never pushes the daily history out).
+   */
   private prune(dir: string) {
-    for (const old of this.files(dir).slice(this.opts.keep)) {
-      rmSync(path.join(dir, old.name), { force: true });
-    }
+    const days = new Set<string>();
+    this.files(dir).forEach((f, i) => {
+      const day = /(\d{4}-\d{2}-\d{2})-\d{6}/.exec(f.name)?.[1] ?? f.name;
+      const newDay = !days.has(day) && days.size < this.opts.keep;
+      if (newDay) days.add(day);
+      if (newDay || i < RECENT_ALWAYS_KEPT) return;
+      rmSync(path.join(dir, f.name), { force: true });
+    });
   }
 
   private async record(r: Omit<BackupRecord, "id">): Promise<BackupRecord> {

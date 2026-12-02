@@ -206,6 +206,29 @@ describe("jobs", () => {
     expect(done.summary).toMatch(/2 earlier steps were undone/);
   });
 
+  it("a step that throws (a bug, a locked database) fails the job and undoes earlier steps, never stays running", async () => {
+    const handle = await db();
+    const { ops, undone } = fakeOps({ undo: true });
+    const real = ops.run.bind(ops);
+    ops.run = async (step: StepRun) => {
+      if (step.serviceId === "c") throw new Error("database is locked");
+      return real(step);
+    };
+    const jobs = new Jobs(handle, ops);
+    const job = await jobs.create({
+      title: "Plan",
+      steps: steps("a", "b", "c"),
+      requestedBy: "you",
+    });
+    await jobs.decide(job.id, "approve", job.approval!.fingerprint);
+    await jobs.idle();
+    const done = await jobs.get(job.id);
+    expect(done.status).toBe("rolled-back");
+    expect(undone).toEqual(["b", "a"]);
+    expect(done.steps[2]).toMatchObject({ status: "failed" });
+    expect(done.steps[2]!.result).toMatch(/failed unexpectedly: database is locked/);
+  });
+
   it("a job running when Hearth restarts is marked interrupted, never resumed", async () => {
     const handle = await db();
     const jobs = new Jobs(handle, fakeOps({}).ops);

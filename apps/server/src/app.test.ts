@@ -5604,13 +5604,10 @@ describe("the public address: sign-in name, remembered devices, and what the int
       expect((await send("POST", "/api/mcp", {}, undefined, headers)).statusCode).toBe(403);
       expect(
         (
-          await send(
-            "GET",
-            "/api/workspace",
-            undefined,
-            undefined,
-            { ...headers, authorization: `Bearer ${key}` },
-          )
+          await send("GET", "/api/workspace", undefined, undefined, {
+            ...headers,
+            authorization: `Bearer ${key}`,
+          })
         ).statusCode,
       ).toBe(403);
     }

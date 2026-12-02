@@ -26,6 +26,36 @@
 
 First-time E2E setup: `pnpm exec playwright install chromium`.
 
+## Tests: what runs where
+
+| Kind | Where | Runs |
+|---|---|---|
+| Unit and integration (Vitest, about 2,000) | `*.test.ts` beside the code | every pull request (`ci.yml`), Linux |
+| The same on Windows | | nightly (`nightly.yml`) |
+| Browser (Playwright, about 150 specs) | `tests/e2e` | nightly, and locally before a release |
+| Upgrade from the newest release | `nightly.yml` | nightly |
+| Real apps (40 files, about 165 tests) | `*-real.test.ts` | by hand only, see below |
+
+**Why about 230 tests show as skipped.** Most are the real-app tests: each reads one app's real API
+(a throwaway Sonarr, Seerr, Immich...) to check that the stand-in Hearth's other tests use still
+matches the real thing. They run only with the app's address and a key file, and most also
+want `HEARTH_<APP>_TEST_THROWAWAY=yes` (each file's header names its variables), because many
+change the app they talk to: point them only at a disposable instance. The rest skip on the wrong platform (Windows-only or Linux-only, root,
+systemd, Docker, Chrome, Ollama) or without the Premium package (`DC_TEST_ADDONS_DIR`).
+
+**Stand-ins.** Most tests talk to stand-ins for the apps (`apps/server/src/apps/fake-*.ts`), so
+they are fast and need nothing installed. A stand-in only knows what its author believed about the
+real API, which is what the real-app tests check. When a stand-in and the real app disagree, the
+real app wins: fix the stand-in. The stand-ins ship inside the server bundle, switched on only by
+`DC_FAKE_*` test settings (see [ENGINEERING.md](ENGINEERING.md) for why).
+
+To run one real-app test, for example Sonarr:
+
+```sh
+HEARTH_SONARR_TEST_URL=http://192.168.1.20:8989 HEARTH_SONARR_TEST_KEY_FILE=~/sonarr.key \
+  pnpm vitest run apps/server/src/apps/sonarr-real.test.ts
+```
+
 ## Database
 
 SQLite through Node's built-in `node:sqlite`, wired into Drizzle's `sqlite-proxy` driver (no native modules). Migrations live in `apps/server/drizzle/` and run automatically at startup.

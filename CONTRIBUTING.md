@@ -11,10 +11,12 @@ to take part:
 - **Found a bug?** Open a [bug report](https://github.com/DragonsOath/hearth/issues/new/choose),
   including a panel that shows something wrong. Never paste passwords, API keys or tokens.
 - **Have an idea for Hearth itself?** Open a feature request from the same page.
-- **Writing code?** Read [CLAUDE.md](CLAUDE.md) for the layout, the commands and the rules every
-  change follows (approvals are never bypassed, the AI never sees secrets, plain English, tests for
-  every feature), and [NATIVE_PANELS_UX.md](docs/design/NATIVE_PANELS_UX.md) before building a
-  panel. Work on a branch and open a pull request saying what changed and how it was tested.
+- **Writing code?** Start with [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (running it, the tests)
+  and [docs/ENGINEERING.md](docs/ENGINEERING.md) (decisions, known debt). [CLAUDE.md](CLAUDE.md)
+  holds the rules every change follows, written for the AI agents that help build Hearth and just
+  as binding for people (approvals are never bypassed, the AI never sees secrets, plain English,
+  tests for every feature). Read [NATIVE_PANELS_UX.md](docs/design/NATIVE_PANELS_UX.md) before
+  building a panel. Work on a branch and open a pull request saying what changed and how it was tested.
 
 ## Contributor License Agreement
 

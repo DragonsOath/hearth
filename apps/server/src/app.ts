@@ -385,7 +385,7 @@ export interface AppDeps {
   voice?: Voice;
   /** Setting voice up from Hearth's pages (find, use, install); tests pass a stand-in. */
   voiceAssist?: VoiceAssist;
-  /** Long work reported from your machines (Phase 0 of AGENT_NEEDS_PLAN.md). */
+  /** Long work reported from your machines (Phase 0 of docs/history/AGENT_NEEDS_PLAN.md). */
   work?: Work;
   /** Release watch (docs/design/RELEASE_WATCH.md); built from the apps and notifier when not given. */
   watches?: Watches;

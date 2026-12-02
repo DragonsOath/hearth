@@ -2,7 +2,7 @@ import type { BackupStatus, MemoryEntry, OpeningPoint, Workspace } from "@dragon
 
 /**
  * "What's up", before you ask: a few short points in the order a friend
- * who had been keeping an eye on things would raise them (docs/COMPANION.md
+ * who had been keeping an eye on things would raise them (docs/history/COMPANION.md
  * section 3). Built only from facts Hearth holds, so every point can
  * be checked; any AI (or none) can say them in its own words.
  *

@@ -1,6 +1,6 @@
 # Voice: speak to Ember, voices and personalities (as built 2026-10-11)
 
-Supersedes the plan in `VOICE_INPUT.md` for V1. Brief: `WARDEN_VOICE_BRIEF.md`; recovery report:
+Supersedes the plan in `docs/history/VOICE_INPUT.md` for V1. Brief: `WARDEN_VOICE_BRIEF.md`; recovery report:
 `WARDEN_STAGE_A_REPORT.md`.
 
 ## Shape

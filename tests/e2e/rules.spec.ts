@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-// Phase 0 of docs/design/AGENT_NEEDS_PLAN.md: homelab rules, long work, and memory freshness.
+// Phase 0 of docs/history/AGENT_NEEDS_PLAN.md: homelab rules, long work, and memory freshness.
 // Tests share one server and database (see playwright.config.ts), so each cleans up after itself.
 test.beforeEach(async ({ request }) => {
   const res = await request.post("/api/demo/scenario", {

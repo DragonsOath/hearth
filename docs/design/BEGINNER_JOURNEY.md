@@ -1,8 +1,10 @@
 # The beginner journey: a design proposal
 
-**Status:** proposal for the owner's review (2026-10-15). Nothing here is approved to build,
-merge, or deploy. It answers the owner's brief, `docs/design/NEW_USER_EXPERIENCE.md`, and builds
-on `docs/design/BUILDER.md`. The experienced path ("I already have a homelab") stays exactly as it
+**Status:** written 2026-10-15 as a proposal; approved and largely built since. Planning,
+building the media starter step by step on Linux, and resuming work today (see the manual's
+"Build my plan" and `features.ts` for what each step's status is now). Not built yet: the "first
+movie" moment (step 7) and building on Windows. It answers the owner's brief,
+`docs/design/NEW_USER_EXPERIENCE.md`, and builds on `docs/design/BUILDER.md`. The experienced path ("I already have a homelab") stays exactly as it
 is; everything here is additive.
 
 Words used carefully throughout: **built** (code exists and its tests pass), **proposed** (designed

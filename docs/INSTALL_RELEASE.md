@@ -57,9 +57,15 @@ The installer prints a one-time setup link. Open it to create your account, then
 
 ## Rolling back
 
-Unpack the previous archive over the folder and run the installer again. The data stays; a newer
-version's database changes are kept, so restore the database from Hearth's own backup (in
-`DC_BACKUP_DIR`) if the older version cannot read it.
+Before an update changes the database, Hearth saves a complete copy in
+`DC_BACKUP_DIR/before-update/` (the last three are kept; the newest is named in
+`DC_DATA_DIR/last-update-snapshot`). If an update fails to start, the Linux installer puts the
+previous version back together with that copy, and keeps the changed database beside it as
+`dragon-control.db.failed-update`.
+
+To roll back by hand (any system): stop Hearth, unpack the previous archive over the folder, copy
+the newest `hearth-before-update-*.db` over `DC_DATA_DIR/dragon-control.db`, delete
+`dragon-control.db-wal` and `dragon-control.db-shm` next to it, and start Hearth again.
 
 ## Removing
 

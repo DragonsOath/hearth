@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
@@ -49,6 +57,59 @@ export function openDatabase(file: string) {
 
 export type DbHandle = ReturnType<typeof openDatabase>;
 export type Database = DbHandle["db"];
+
+/** How many of this version's database changes the database hasn't had yet (0 on a new one). */
+export function pendingMigrations(
+  handle: ReturnType<typeof openDatabase>,
+  migrationsFolder: string,
+): number {
+  const known = handle.sqlite
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'")
+    .get();
+  if (!known) return 0;
+  const journal = JSON.parse(
+    readFileSync(path.join(migrationsFolder, "meta", "_journal.json"), "utf8"),
+  ) as { entries: unknown[] };
+  const applied = (
+    handle.sqlite.prepare("SELECT COUNT(*) AS n FROM __drizzle_migrations").get() as { n: number }
+  ).n;
+  return Math.max(0, journal.entries.length - applied);
+}
+
+/** Where the last snapshot taken before an update is named (the installer reads it to roll back). */
+export const SNAPSHOT_POINTER = "last-update-snapshot";
+const SNAPSHOTS_KEPT = 3;
+
+/**
+ * A complete copy of the database before an update changes it, so the update can be undone
+ * (the installer puts it back with the previous version when the new one fails to start; the
+ * manual says how to put it back by hand). The last three are kept.
+ */
+export function snapshotBeforeMigrating(
+  handle: ReturnType<typeof openDatabase>,
+  migrationsFolder: string,
+  dir: string,
+  pointerDir: string,
+): string | undefined {
+  const pending = pendingMigrations(handle, migrationsFolder);
+  if (!pending) return undefined;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const file = path.join(dir, `hearth-before-update-${stamp}.db`);
+  handle.sqlite.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // Windows ignores modes.
+  }
+  writeFileSync(path.join(pointerDir, SNAPSHOT_POINTER), `${file}\n`, { mode: 0o600 });
+  const old = readdirSync(dir)
+    .filter((f) => /^hearth-before-update-.*\.db$/.test(f))
+    .sort()
+    .slice(0, -SNAPSHOTS_KEPT);
+  for (const f of old) rmSync(path.join(dir, f), { force: true });
+  return file;
+}
 
 export async function runMigrations(
   handle: ReturnType<typeof openDatabase>,

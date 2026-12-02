@@ -15,7 +15,7 @@ import { movieNightsFor } from "./media/nights";
 import { DiscordGateway } from "./notify/discord-bot";
 import { HearthBotLink } from "./notify/hearth-bot";
 import { loadConfig, SERVER_ROOT } from "./config";
-import { openDatabase, runMigrations } from "./db/client";
+import { openDatabase, runMigrations, snapshotBeforeMigrating } from "./db/client";
 import { ensureInstallIdentity } from "./db/meta";
 import { ensureInitialEnvironment } from "./demo/seed";
 import { fakeProbes } from "./discovery/fake";
@@ -78,6 +78,14 @@ import { logRequest } from "./log-redact";
 async function main() {
   const config = loadConfig();
   const handle = openDatabase(path.join(config.dataDir, "dragon-control.db"));
+  // An update that changes the database first keeps a copy, so it can be undone.
+  const snapshot = snapshotBeforeMigrating(
+    handle,
+    config.migrationsDir,
+    path.join(config.backupDir, "before-update"),
+    config.dataDir,
+  );
+  if (snapshot) console.log(`Saved the database before updating it: ${snapshot}`);
   await runMigrations(handle, config.migrationsDir);
   const identity = await ensureInstallIdentity(handle.db);
 

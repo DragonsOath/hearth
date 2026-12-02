@@ -405,6 +405,11 @@ export class Updates {
       this.opts.launch ??
       ((command: string, args: string[]) => {
         const child = spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true });
+        // A missing launcher (no bash, no PowerShell) is an error event: logged, never a crash.
+        child.on("error", (error) => {
+          console.error("Hearth: the update could not start", error);
+          this.updating = false;
+        });
         child.unref();
       });
     launch(plan.command, plan.args);

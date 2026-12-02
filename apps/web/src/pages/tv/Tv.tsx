@@ -9,6 +9,7 @@ import {
   type TvPollStatus,
   type TvStart,
 } from "../../data/auth";
+import { appHearthAddress, phoneApproveUrl } from "./approveUrl";
 import { TvHome } from "./TvHome";
 
 /**
@@ -118,6 +119,9 @@ function TvSignIn() {
     if (phase.kind === "denied" || phase.kind === "error") again.current?.focus();
   }, [phase.kind]);
 
+  const approveUrl =
+    phase.kind === "waiting" ? phoneApproveUrl(phase.link.approveUrl, appHearthAddress()) : "";
+
   return (
     <TvFrame>
       <header className="flex items-center gap-[1.5vw]">
@@ -144,13 +148,13 @@ function TvSignIn() {
             </p>
             <p className="mt-[3vh] text-[1.2vw] text-muted">
               No camera? On a signed-in phone or computer, open{" "}
-              <span className="text-ink">{new URL(phase.link.approveUrl).host}/tv/approve</span> and
-              enter the code. It changes every 10 minutes.
+              <span className="text-ink">{new URL(approveUrl).host}/tv/approve</span> and enter the
+              code. It changes every 10 minutes.
             </p>
           </div>
           <div className="rounded-2xl bg-white p-[1.2vw]">
             <QrCode
-              text={phase.link.approveUrl}
+              text={approveUrl}
               size={Math.round(Math.min(window.innerHeight * 0.45, 420))}
               label="QR code to approve this TV on your phone"
             />

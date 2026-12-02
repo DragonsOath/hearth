@@ -187,29 +187,67 @@ function TvButton({
   );
 }
 
-/** Your own words: the TV's on-screen keyboard (or, later, the remote's voice). */
+/**
+ * Your own words: the TV's on-screen keyboard (or, later, the remote's voice). On a TV, a text box
+ * that takes focus opens the keyboard, which then keeps the remote's arrows; so the box is a button
+ * until you press OK on it, as TV apps do, and goes back to a button when the keyboard closes.
+ */
 function AskBox({ onAsk }: { onAsk: (interest: string) => void }) {
   const [text, setText] = useState("");
+  const [typing, setTyping] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const placeholder = "Or say what you're in the mood for";
+  useEffect(() => {
+    if (typing) field.current?.focus();
+  }, [typing]);
+  const done = () => {
+    setTyping(false);
+    requestAnimationFrame(() => opener.current?.focus());
+  };
   return (
     <form
       className="flex min-w-[30vw] flex-1 gap-[1vw]"
       onSubmit={(e) => {
         e.preventDefault();
         if (text.trim().length >= 2) onAsk(text.trim());
+        else done();
       }}
     >
       <label htmlFor="tv-ask" className="sr-only">
         Ask Ember in your own words
       </label>
-      <input
-        id="tv-ask"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="Or say what you're in the mood for"
-        className="tv-focus min-w-0 flex-1 rounded-full bg-panel px-[1.8vw] py-[1.2vh] text-[1.4vw] text-ink placeholder:text-muted"
-        data-testid="tv-ask"
-        maxLength={300}
-      />
+      {typing ? (
+        <input
+          id="tv-ask"
+          ref={field}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => setTyping(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              done();
+            }
+          }}
+          placeholder={placeholder}
+          enterKeyHint="search"
+          className="min-w-0 flex-1 rounded-full bg-panel px-[1.8vw] py-[1.2vh] text-[1.4vw] text-ink outline-none ring-[0.3vw] ring-ink placeholder:text-muted"
+          data-testid="tv-ask"
+          maxLength={300}
+        />
+      ) : (
+        <button
+          type="button"
+          ref={opener}
+          onClick={() => setTyping(true)}
+          className={`tv-focus min-w-0 flex-1 truncate rounded-full bg-panel px-[1.8vw] py-[1.2vh] text-left text-[1.4vw] ${text ? "text-ink" : "text-muted"}`}
+          data-testid="tv-ask-open"
+        >
+          {text || placeholder}
+        </button>
+      )}
       <TvButton type="submit" disabled={text.trim().length < 2}>
         Ask
       </TvButton>

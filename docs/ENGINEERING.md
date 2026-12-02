@@ -127,6 +127,26 @@ Listed so it is a choice, not an accident. Roughly in the order we'd tackle it.
 | E2E projects use long hand-written lists of spec names, so a new spec missing from a list would never run. | Splits desktop, mobile and special servers. | Invert to exclude lists, or a check that every spec belongs to a project. |
 | No test coverage numbers. | Not set up. | Vitest coverage in the nightly job. |
 
+## Browser tests failing on main
+
+A full browser run of unchanged `main` on 2026-12-01 (Windows, one worker): 905 passed, 12 failed,
+100 skipped. These failed before the readiness work and still fail after it; nothing in that work
+added a failure (one it did add, a test leaving an AI connected, was found and fixed). They are
+known, not accepted: browser tests only run nightly, which is how they went unnoticed.
+
+| Test | Cause | Basis |
+|---|---|---|
+| Onboarding walks all seven steps (desktop, mobile) | Counts this machine's real drives in the PC step, so the expected number depends on the computer running it. | Verified (expected 10, found 11) |
+| Premium: access, codes, redeem (desktop, mobile) | The launch-price text depends on today's date, and the date has moved past the one the test was written for. | Verified (text differs) |
+| Seeding rules; Seerr Discover season packs (desktop) | Pass alone, fail in the full run: an earlier test leaves a service the later one expects missing ("No such service"). | Verified as order-dependent; the test responsible isn't found yet |
+| Workspace plans (desktop, mobile) | Fails alone too: the plan ends "Not allowed" instead of running. | Verified failing; cause not investigated |
+| Chat pictures and Settings (mobile) | Fails alone too, mobile only. | Verified failing; cause not investigated |
+| Command center closes back to the hub (desktop) | The address keeps an empty `?panels=` after closing; either the app or the test's expectation is out of date. | Suspected |
+| Vault renders accessibly, calm and attention (mobile) | Times out on mobile only. | Suspected (slow page, or a check waiting for something that never appears) |
+
+The fix is to run the browser suite on every pull request that touches the web app, once these
+pass, so it can't drift again.
+
 ## Open investigations
 
 Things that look wrong but need confirming before changing:

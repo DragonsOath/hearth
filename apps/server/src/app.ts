@@ -7691,6 +7691,22 @@ export async function buildApp({
     return reply.code(204).send();
   });
 
+  // Security headers on every response. Hearth may frame itself (and frames other apps), but no
+  // other site may frame Hearth: sibling homelab apps on the same domain count as the same site
+  // for cookies, so they could otherwise put Hearth's approve buttons under a trick page.
+  // A response that set its own policy (sandboxed previews and file views) keeps it.
+  app.addHook("onSend", async (_request, reply, payload) => {
+    reply.header("x-frame-options", "SAMEORIGIN");
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("referrer-policy", "same-origin");
+    if (!reply.hasHeader("content-security-policy"))
+      reply.header(
+        "content-security-policy",
+        "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+      );
+    return payload;
+  });
+
   const indexHtml = path.join(config.webDir, "index.html");
   const hasWeb = existsSync(indexHtml);
   if (hasWeb) {

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -400,6 +400,35 @@ describe("engine", () => {
     expect(e.previewFile(key, "CLAUDE.md")).toMatch(/CLAUDE\.md$/);
     expect(e.previewFile(key, "../x")).toBeNull();
     expect(e.previewFile("wrong", "CLAUDE.md")).toBeNull();
+  });
+
+  it("a preview never serves hidden files or secrets, even inside the project", () => {
+    const { e } = engine();
+    const root = e.projects.get("sandbox").path;
+    mkdirSync(path.join(root, "site", ".git"), { recursive: true });
+    for (const [file, text] of [
+      ["site/index.html", "<p>hi</p>"],
+      [".env", "API_KEY=x"],
+      ["site/.env.local", "API_KEY=x"],
+      ["site/.git/config", "[remote]"],
+      ["site/secrets.json", "{}"],
+      ["site/server.key", "-----BEGIN"],
+      ["site/app.db", "SQLite"],
+    ] as const)
+      writeFileSync(path.join(root, file), text);
+    const key = e.newPreview(root).base.split("/")[2]!;
+    expect(e.previewFile(key, "site/index.html")).toMatch(/index\.html$/);
+    for (const hidden of [
+      ".env",
+      "site/.env.local",
+      "site/.git/config",
+      "site/secrets.json",
+      "site/server.key",
+      "site/app.db",
+      "site%2F..%2F.env",
+      "%E0%A4%A",
+    ])
+      expect(e.previewFile(key, hidden), hidden).toBeNull();
   });
 
   it("Ollama: set up from its models, then answers like Claude Code, in its own conversation", async () => {

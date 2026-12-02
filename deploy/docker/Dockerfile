@@ -36,7 +36,7 @@ ENV HEARTH_CONTAINER=1 \
 VOLUME /data
 EXPOSE 7400
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
-  CMD curl -sf "http://127.0.0.1:${DC_PORT}/api/health" >/dev/null || exit 1
+  CMD curl -sf "http://127.0.0.1:${DC_PORT}/api/health" | grep -qv '"status":"down"' || exit 1
 
 LABEL org.opencontainers.image.title="Hearth" \
       org.opencontainers.image.description="Your homelab's AI companion: builds, watches and fixes your self-hosted apps." \

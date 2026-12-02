@@ -401,7 +401,12 @@ switch (`$Do) {
   $port = (Select-String -Path $Control -Pattern 'DC_PORT = "(\d+)"').Matches[0].Groups[1].Value
   $up = $false
   for ($i = 0; $i -lt 60; $i++) {
-    try { Invoke-WebRequest "http://127.0.0.1:$port/api/health" -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true; break }
+    # Up means answering AND not reporting its database down (the code stays 200 either way).
+    try {
+      $health = Invoke-RestMethod "http://127.0.0.1:$port/api/health" -TimeoutSec 2
+      if ($health.status -ne "down") { $up = $true; break }
+      Start-Sleep -Seconds 1
+    }
     catch { Start-Sleep -Seconds 1 }
   }
   if (-not $up) {

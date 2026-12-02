@@ -9,10 +9,16 @@ describe("the address a phone opens to approve a TV", () => {
 
   it("in the Hearth app, swaps the app's own forwarder for your real Hearth", () => {
     expect(
-      phoneApproveUrl("http://127.0.0.1:47710/tv/approve?code=ABCD-1234", "http://192.168.1.20:7600"),
+      phoneApproveUrl(
+        "http://127.0.0.1:47710/tv/approve?code=ABCD-1234",
+        "http://192.168.1.20:7600",
+      ),
     ).toBe("http://192.168.1.20:7600/tv/approve?code=ABCD-1234");
     expect(
-      phoneApproveUrl("http://127.0.0.1:47710/tv/approve?code=ABCD-1234", "https://hearth.example.com"),
+      phoneApproveUrl(
+        "http://127.0.0.1:47710/tv/approve?code=ABCD-1234",
+        "https://hearth.example.com",
+      ),
     ).toBe("https://hearth.example.com/tv/approve?code=ABCD-1234");
   });
 

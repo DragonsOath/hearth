@@ -95,6 +95,11 @@ test("the TV screens: the remote's arrows move between ideas, Ember picks poster
       value: `e2e-recommend-${run}`,
     },
   });
+  // Ember needs an AI: the stand-in. Whatever was connected before is put back at the end, so the
+  // tests after this one start as they expect.
+  const before = (await (await page.request.get("/api/workspace")).json()) as {
+    operator: { agentId: string | null };
+  };
   await page.request.post("/api/agent/providers/claude-code/connect", { data: {} });
 
   const { tv, context } = await signedInTv(page, browser, baseURL!);
@@ -144,5 +149,10 @@ test("the TV screens: the remote's arrows move between ideas, Ember picks poster
     );
   } finally {
     await context.close();
+    if (before.operator.agentId)
+      await page.request.post(`/api/agent/providers/${before.operator.agentId}/connect`, {
+        data: {},
+      });
+    else await page.request.post("/api/agent/disconnect", { data: {} });
   }
 });

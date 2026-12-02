@@ -17,7 +17,15 @@ describe("home network, Tailscale and loopback addresses", () => {
       "::ffff:192.168.1.20",
     ])
       expect(isPrivateAddress(ip), ip).toBe(true);
-    for (const ip of ["203.0.113.9", "172.32.0.1", "100.128.0.1", "8.8.8.8", "2001:db8::1", "", "junk"])
+    for (const ip of [
+      "203.0.113.9",
+      "172.32.0.1",
+      "100.128.0.1",
+      "8.8.8.8",
+      "2001:db8::1",
+      "",
+      "junk",
+    ])
       expect(isPrivateAddress(ip), ip).toBe(false);
   });
 });

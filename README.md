@@ -154,9 +154,9 @@ On Linux, install it as a service. Check first with a dry run, which changes not
 every command it would run; then run the same command without `--dry-run`:
 
 ```sh
-DC_DATA_DIR=/srv/homelab/dragon-control/data \
-DC_KEY_DIR=/srv/homelab/secrets/dragon-control \
-DC_BACKUP_DIR=/srv/homelab/backups/dragon-control \
+DC_DATA_DIR=/srv/homelab/hearth/data \
+DC_KEY_DIR=/srv/homelab/secrets/hearth \
+DC_BACKUP_DIR=/srv/homelab/backups/hearth \
   bash deploy/linux/install.sh --dry-run
 ```
 

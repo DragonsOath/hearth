@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -52,8 +53,13 @@ import {
 } from "./ollama";
 import { Usage } from "./usage";
 import { isFullSession } from "../auth/limited";
+import { viaPublic } from "../auth/routes";
 import { findCompanion } from "./companion";
 import { GitHub, GitHubError, fakeGhApi, ghApi, repoOfRemote } from "./github";
+
+/** Names a preview never serves, besides hidden files: keys, credentials, secrets, databases. */
+const PREVIEW_SECRET =
+  /(secret|credential|token|password|private[-_]?key|id_rsa|id_ed25519|\.pem$|\.key$|\.kdbx$|\.db$|\.sqlite3?$)/i;
 
 /**
  * Hearth's engine: the real Claude Code and Codex, working in project folders on the machine
@@ -870,14 +876,33 @@ export class Engine {
     return { base: `/engine-preview/${key}/`, expires_in: 4 * 3600 };
   }
 
+  /**
+   * A file a preview may show: inside the project (its real path, so a symlink can't lead out),
+   * never a hidden file or folder (.env, .git, .ssh) nor one named like a secret.
+   */
   previewFile(key: string, rel: string): string | null {
     const hit = this.previews.get(key);
     if (!hit || hit.until < Date.now()) return null;
-    const f = path.resolve(hit.root, decodeURIComponent(rel || "index.html"));
+    let wanted: string;
+    try {
+      wanted = decodeURIComponent(rel || "index.html");
+    } catch {
+      return null;
+    }
+    const f = path.resolve(hit.root, wanted);
     const inside = path.relative(hit.root, f);
     if (!inside || inside.startsWith("..") || path.isAbsolute(inside)) return null;
-    if (inside.split(path.sep).includes(".git")) return null;
-    return existsSync(f) && statSync(f).isFile() ? f : null;
+    if (inside.split(/[\\/]/).some((part) => part.startsWith(".") || PREVIEW_SECRET.test(part)))
+      return null;
+    if (!existsSync(f) || !statSync(f).isFile()) return null;
+    try {
+      const real = realpathSync(f);
+      const realInside = path.relative(realpathSync(hit.root), real);
+      if (!realInside || realInside.startsWith("..") || path.isAbsolute(realInside)) return null;
+      return real;
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -1305,6 +1330,8 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
 
   // Previews: the key is the permission (frames are sandboxed, so they carry no sign-in).
   app.get<{ Params: { key: string; "*": string } }>("/engine-preview/:key/*", async (r, reply) => {
+    // Previews are for this machine's own pages: never from the internet, whatever the key.
+    if (viaPublic(r)) return reply.code(404).send("Not found");
     const f = engine.previewFile(r.params.key, r.params["*"]);
     if (!f) return reply.code(404).send("Not found");
     reply.header("content-type", contentType(f));

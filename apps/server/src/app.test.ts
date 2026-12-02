@@ -15092,3 +15092,18 @@ describe("Hearth Premium at the action boundary (docs/design/PREMIUM.md)", () =>
     }
   });
 });
+
+describe("security headers", () => {
+  it("every response says no other site may frame Hearth", async () => {
+    const { send, owner } = await makeApp({});
+    for (const url of ["/api/health", "/api/auth/status", "/api/workspace"]) {
+      const res = await send("GET", url, undefined, owner);
+      expect(res.headers["x-frame-options"], url).toBe("SAMEORIGIN");
+      expect(res.headers["x-content-type-options"], url).toBe("nosniff");
+      expect(res.headers["referrer-policy"], url).toBe("same-origin");
+      expect(String(res.headers["content-security-policy"]), url).toContain(
+        "frame-ancestors 'self'",
+      );
+    }
+  });
+});

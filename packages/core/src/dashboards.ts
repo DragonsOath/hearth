@@ -541,6 +541,8 @@ export interface RequestedMovie {
     rootFolder?: string;
     path?: string;
     quality?: string;
+    /** Radarr's id for that quality profile (to change it). */
+    qualityProfileId?: number;
     progressPct?: number;
     problem?: string;
     hasFile?: boolean;
@@ -603,7 +605,13 @@ export interface SeerrDashboard {
   /** Radarrs that could not be read, and why (their movies say "Radarr not readable"). */
   notes: string[];
   /** Each Radarr's root folders, for changing where a movie goes. */
-  radarrs: { serviceId: string; name: string; rootFolders: string[] }[];
+  radarrs: {
+    serviceId: string;
+    name: string;
+    rootFolders: string[];
+    /** Its quality profiles, to change a movie's. */
+    qualityProfiles?: { id: number; name: string }[];
+  }[];
 }
 
 /** A Wizarr invitation: a link someone uses to get access to a media server. */

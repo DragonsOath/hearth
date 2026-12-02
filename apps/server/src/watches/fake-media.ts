@@ -649,21 +649,27 @@ export function fakeMedia(): FakeMedia {
       return reply(404, {});
     }
     if (u.port === "7878") {
-      if (p === "/api/v3/qualityprofile")
-        return reply(200, [
-          {
-            id: 1,
-            name: "HD-1080p",
-            cutoff: 7,
-            items: [{ quality: { id: 7, name: "Bluray-1080p" } }],
-          },
-          {
-            id: 2,
-            name: "Ultra-HD",
-            cutoff: 19,
-            items: [{ quality: { id: 19, name: "Bluray-2160p" } }],
-          },
-        ]);
+      // Radarr answers the whole list and one profile by id (as the real one does).
+      const profiles = [
+        {
+          id: 1,
+          name: "HD-1080p",
+          cutoff: 7,
+          items: [{ quality: { id: 7, name: "Bluray-1080p" } }],
+        },
+        {
+          id: 2,
+          name: "Ultra-HD",
+          cutoff: 19,
+          items: [{ quality: { id: 19, name: "Bluray-2160p" } }],
+        },
+      ];
+      if (p === "/api/v3/qualityprofile") return reply(200, profiles);
+      const profile = /^\/api\/v3\/qualityprofile\/(\d+)$/.exec(p);
+      if (profile) {
+        const one = profiles.find((x) => x.id === Number(profile[1]));
+        return one ? reply(200, one) : reply(404, {});
+      }
       // A search Radarr was asked to run (MoviesSearch): finished at once, nothing grabbed.
       if (p === "/api/v3/command" && init.method === "POST") {
         const b = JSON.parse(init.body ?? "{}") as { name?: string; movieIds?: number[] };

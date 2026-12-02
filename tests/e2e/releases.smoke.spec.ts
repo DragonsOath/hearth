@@ -318,6 +318,20 @@ test("Overseerr panel: approve a request and change a movie's root folder, confi
     });
     await expect(bloom.getByTestId("seerr-root")).toHaveText("/new releases", { timeout: 20_000 });
 
+    // Its quality, from Radarr's own quality profiles: shown in words, checked, then listed.
+    const before = (await bloom.getByTestId("seerr-quality").textContent())!.trim();
+    await bloom.getByTestId("seerr-change-quality").click();
+    const choice = bloom.getByTestId("seerr-quality-choice");
+    const other = (await choice.locator("option").nth(1).textContent())!.trim();
+    await choice.selectOption({ label: other });
+    await bloom.getByTestId("seerr-quality-save").click();
+    const requality = bloom.getByTestId("panel-change");
+    await expect(requality).toContainText(before);
+    await expect(requality).toContainText(other);
+    await requality.getByTestId("panel-confirm").click();
+    await expect(requality.getByTestId("panel-done")).toBeVisible({ timeout: 20_000 });
+    await expect(bloom.getByTestId("seerr-quality")).toHaveText(other, { timeout: 20_000 });
+
     // Stop tracking: one plan removes the request and stops Radarr monitoring it; files stay.
     await bloom.getByTestId("seerr-stop-tracking").click();
     const stop = bloom.getByTestId("panel-change");

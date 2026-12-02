@@ -171,6 +171,23 @@ export function ChangeCard({
           ) : (
             <p className="text-ink">{j.steps[0]?.label ?? j.title}</p>
           )}
+          {/* What changes, in words, before you confirm it (Quality profile: HD-1080p → Ultra-HD). */}
+          {j.steps.some((s) => s.change?.settings.length) && (
+            <dl className="mt-2 space-y-1" data-testid="panel-change-settings">
+              {j.steps.flatMap((s) =>
+                (s.change?.settings ?? []).map((x) => (
+                  <div key={`${s.seq}-${x.name}`} className="grid gap-0.5">
+                    <dt className="text-[0.74rem] text-muted">{x.name}</dt>
+                    <dd className="text-muted">
+                      <span className="break-words">{x.before}</span>
+                      <span className="mx-1.5 text-faint">→</span>
+                      <span className="break-words text-gold">{x.after}</span>
+                    </dd>
+                  </div>
+                )),
+              )}
+            </dl>
+          )}
           <div className="mt-2 flex flex-wrap gap-2">
             <Button
               tone="primary"

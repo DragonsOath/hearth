@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { eq, lt } from "drizzle-orm";
+import { and, eq, lt, ne, notInArray } from "drizzle-orm";
+import { LIMITED_SESSION_METHODS } from "./limited";
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -506,6 +507,7 @@ export class Auth {
       input.password,
       privateKey,
       username ? "Set the sign-in name and a new password" : "Set a new password",
+      { keep: session.id, keepScreens: true },
     );
     await this.markVerified(session.id);
   }
@@ -645,10 +647,12 @@ export class Auth {
     const keys = await this.keys();
     const recoveryKek = await kdf(key, saltBytes(keys.recoveryKdfSalt), this.cost);
     const privateKey = open(recoveryKek, keys.privateByRecovery, "private-key");
+    // Recovery means someone may have had the password: every session ends, devices included.
     await this.setPassword(
       input.newPassword,
       privateKey,
       "Reset the password with the recovery key",
+      { keep: undefined, keepScreens: false },
     );
     const token = await this.createSession("recovery", ctx);
     this.unlock(sha256(token), privateKey);
@@ -665,11 +669,24 @@ export class Auth {
     }
     this.throttle.succeed();
     const privateKey = await this.privateFromPassword(current);
-    await this.setPassword(next, privateKey, "Changed the password");
+    // Other sign-ins end; this one, and paired screens (a home tablet, a TV), stay.
+    await this.setPassword(next, privateKey, "Changed the password", {
+      keep: session.id,
+      keepScreens: true,
+    });
     await this.markVerified(session.id);
   }
 
-  private async setPassword(password: string, privateKey: Buffer, audit: string) {
+  /**
+   * A new password. Sessions signed in with the old one end (a password change after a leak
+   * must lock the other person out): all but `keep`, and paired screens only when asked.
+   */
+  private async setPassword(
+    password: string,
+    privateKey: Buffer,
+    audit: string,
+    sessions: { keep: string | undefined; keepScreens: boolean },
+  ) {
     const salt = newSalt();
     const [hash, kek] = await Promise.all([
       hashSecret(password, this.cost),
@@ -685,8 +702,16 @@ export class Auth {
         .update(t.vaultKeys)
         .set({ privateByPassword: seal(kek, privateKey, "private-key"), passwordKdfSalt: salt })
         .where(eq(t.vaultKeys.id, 1));
+      const ended = and(
+        sessions.keep ? ne(t.sessions.id, sessions.keep) : undefined,
+        sessions.keepScreens
+          ? notInArray(t.sessions.method, LIMITED_SESSION_METHODS as Session["method"][])
+          : undefined,
+      );
+      await this.db.delete(t.sessions).where(ended);
       await recordAudit(this.db, { actor: "you", action: audit, target: "security" });
     });
+    for (const id of [...this.unlocked.keys()]) if (id !== sessions.keep) this.unlocked.delete(id);
   }
 
   /** A new recovery key replaces the old one, which stops working. */

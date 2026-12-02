@@ -8,7 +8,7 @@ import { WebSocketServer } from "ws";
 import { z } from "zod";
 import { isColor } from "@dragon-control/core";
 import { ForbiddenAuthError, type Auth, type Session } from "../auth/service";
-import { originOf, SESSION_COOKIE } from "../auth/routes";
+import { isFullSession, originOf, SESSION_COOKIE } from "../auth/routes";
 import { reachableAddresses } from "./addresses";
 import { openToNetwork } from "./network";
 import { findHearths, type FoundHearth } from "./discover";
@@ -481,7 +481,11 @@ export function registerPcs(app: FastifyInstance, deps: PcsDeps): ConnectedKit {
     newPairCode: (...a) => auth.newPairCode(...a),
     linkWithKey: (...a) => auth.linkWithKey(...a),
     fresh,
-    socketSession: (req) => auth.session(cookieValue(req.headers.cookie)).catch(() => null),
+    // Only a full session: a home tablet's or a TV's is never a socket session (isFullSession).
+    socketSession: async (req) => {
+      const session = await auth.session(cookieValue(req.headers.cookie)).catch(() => null);
+      return session && isFullSession(session) ? session : null;
+    },
     acceptSocket: (req, socket, head, then) => wss.handleUpgrade(req, socket, head, then),
     refuse,
     offline: (message) => new PcOfflineError(message),

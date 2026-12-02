@@ -21,28 +21,35 @@ import {
   type Session,
 } from "./service";
 import type { Vault } from "./vault";
+import { clientAddress, fromInternet, type Hops } from "./network";
 import { KEY_SCOPES, ROUTE_SCOPES, type AccessKeys, type KeyPrincipal } from "./tokens";
 
 export const SESSION_COOKIE = "dc_session";
 
 /**
- * The public address (dragoncontrol.example.com) reaches Hearth through Caddy,
- * which sets this header on every request it forwards (replacing anything the client sent).
- * Tailscale and the home network never pass through it. Hearth listens on loopback
- * only, so nothing else can reach it to fake the difference.
+ * A proxy may still mark a request as from the internet outright with this header. It is no
+ * longer needed: whatever proxy is in front of Hearth, a request counts as from the internet
+ * unless it provably comes from the home network, Tailscale or this machine (auth/network.ts).
  */
 export const PUBLIC_HEADER = "x-dc-public";
 
-export function viaPublic(request: FastifyRequest): boolean {
-  return request.headers[PUBLIC_HEADER] === "1";
+function hops(request: FastifyRequest): Hops {
+  return {
+    // The real connection, never a header (Fastify is not told to trust proxies).
+    peer: request.raw.socket?.remoteAddress ?? request.ip,
+    forwardedFor: request.headers["x-forwarded-for"],
+    cloudflare: request.headers["cf-connecting-ip"] !== undefined,
+    markedPublic: request.headers[PUBLIC_HEADER] === "1",
+  };
 }
 
-/** The client's address as Caddy saw it (public requests only). */
+export function viaPublic(request: FastifyRequest): boolean {
+  return fromInternet(hops(request));
+}
+
+/** The client's real address (what sign-in throttles from the internet are kept by). */
 function clientIp(request: FastifyRequest): string {
-  const fwd = String(request.headers["x-forwarded-for"] ?? "")
-    .split(",")[0]!
-    .trim();
-  return fwd || request.ip;
+  return clientAddress(hops(request)) ?? request.ip;
 }
 
 function signInContext(request: FastifyRequest, remember?: boolean): SignInContext {

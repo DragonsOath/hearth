@@ -193,6 +193,43 @@ export const LOOK_DENIED = ["Bash", "PowerShell", "Edit", "Write", "MultiEdit", 
 export const NO_COMPANION_SETTINGS = JSON.stringify({
   enabledPlugins: { "dragon-control@dragon-control": false },
 });
+
+/**
+ * Hearth's own secrets (its database, keys and backups, and Claude Code's sign-in file): Claude
+ * Code may never read or change them, in any mode, Full access included (Claude Code enforces
+ * deny rules even when it skips permission prompts). This covers its file tools, Grep and Glob,
+ * and shell commands it can read (cat, head, redirections). Set once at start (index.ts).
+ */
+let secretPaths: { dirs: string[]; files: string[] } = { dirs: [], files: [] };
+export function setAgentSecrets(dirs: string[], files: string[] = []) {
+  secretPaths = { dirs, files };
+}
+
+/** Claude Code's path rules are POSIX and absolute with "//": C:\Users\a -> //c/Users/a. */
+export function claudePathRule(p: string): string {
+  const abs = (p.startsWith("/") ? p : path.resolve(p)).replace(/\\/g, "/");
+  const drive = /^([A-Za-z]):\/?(.*)$/.exec(abs);
+  const posix = drive ? `/${drive[1]!.toLowerCase()}/${drive[2]}` : abs;
+  return `/${posix.replace(/\/+$/, "")}`;
+}
+
+export function secretDenyRules(
+  dirs: string[] = secretPaths.dirs,
+  files: string[] = secretPaths.files,
+): string[] {
+  return [
+    ...dirs.flatMap((d) => [`Read(${claudePathRule(d)}/**)`, `Edit(${claudePathRule(d)}/**)`]),
+    ...files.flatMap((f) => [`Read(${claudePathRule(f)})`, `Edit(${claudePathRule(f)})`]),
+  ];
+}
+
+/** Claude Code's --settings for a run: the companion plugin off (where asked) and the secrets denied. */
+function runSettings(noCompanion: boolean): string {
+  return JSON.stringify({
+    ...(noCompanion ? (JSON.parse(NO_COMPANION_SETTINGS) as object) : {}),
+    permissions: { deny: secretDenyRules() },
+  });
+}
 export const NO_COMPANION = {
   DC_COMPANION_HOME: path.join(tmpdir(), "hearth-ember-no-companion"),
 };
@@ -241,6 +278,8 @@ export function claudeCodeArgs(
       "--no-session-persistence",
       "--setting-sources",
       "",
+      "--settings",
+      runSettings(false),
     ];
   // Lean (an everyday how-to question, 11-13): its reading tools and Hearth's, Hearth's own
   // instructions in place of Claude Code's coding prompt, none of the owner's add-ons. Most of a
@@ -266,6 +305,8 @@ export function claudeCodeArgs(
       "--no-session-persistence",
       "--setting-sources",
       "",
+      "--settings",
+      runSettings(false),
     ];
   // Full access: the whole Claude Code (its tools, prompt, the owner's settings and add-ons),
   // with Hearth's tools added and Hearth's instructions on top. No permission prompts: it is
@@ -282,7 +323,7 @@ export function claudeCodeArgs(
       "--permission-mode",
       "bypassPermissions",
       "--settings",
-      NO_COMPANION_SETTINGS,
+      runSettings(true),
       "--append-system-prompt-file",
       systemFile,
       "--no-session-persistence",
@@ -301,7 +342,7 @@ export function claudeCodeArgs(
       "--permission-mode",
       "acceptEdits",
       "--settings",
-      NO_COMPANION_SETTINGS,
+      runSettings(true),
       "--allowedTools",
       [...DEFAULT_ALLOWED_TOOLS, "mcp__dragon-control"].join(","),
       "--append-system-prompt-file",
@@ -329,6 +370,8 @@ export function claudeCodeArgs(
     // (--bare would also skip the login.)
     "--setting-sources",
     "",
+    "--settings",
+    runSettings(false),
   ];
 }
 

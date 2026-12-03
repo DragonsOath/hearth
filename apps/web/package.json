@@ -24,7 +24,7 @@
     "@xterm/xterm": "5.5.0",
     "harper.js": "^2.10.0",
     "lucide-react": "^1.48.0",
-    "qrcode-generator": "1.4.4",
+    "qrcode-generator": "2.0.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-router": "^8.5.1"

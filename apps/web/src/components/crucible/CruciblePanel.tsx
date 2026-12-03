@@ -413,7 +413,7 @@ function Editor({
   const k = useKind();
   const c = useApproveHere(serviceId, "Proposed from the Crucible.");
   const qc = useQueryClient();
-  // Saved: watch-based quality's section shows what it now covers.
+  // Saved: First-Watch Quality's section shows what it now covers.
   const savedOk = c.job?.status === "succeeded";
   useEffect(() => {
     if (savedOk) void qc.invalidateQueries({ queryKey: ["crucible-lifecycle"] });
@@ -1084,7 +1084,7 @@ function RowCard({
             onChange={(e) => onChange({ ...row, upgrade: e.target.checked })}
           />
           {row.lifecycle
-            ? "Upgrades until it's watched (watch-based quality)"
+            ? "Upgrades until it's watched (First-Watch Quality)"
             : "Upgrade later if a better one that fits turns up"}
         </label>
       </div>

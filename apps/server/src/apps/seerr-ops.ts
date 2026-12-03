@@ -147,6 +147,51 @@ export class SeerrOperations {
   }
 
   /** The request and its title, as Seerr has them now. */
+  /**
+   * Who asked for each movie (First-Watch Quality, 12-02): TMDB id to the names the requester goes
+   * by (their Plex and Jellyfin user names and Seerr display name, lower-case). Read-only.
+   */
+  async movieRequesters(service: {
+    id: string;
+    name: string;
+    localUrl: string;
+  }): Promise<Map<number, string[]>> {
+    const out = new Map<number, string[]>();
+    const PAGE = 100;
+    for (let skip = 0; skip < 5000; skip += PAGE) {
+      const r = await this.call<{
+        results?: {
+          type?: string;
+          media?: { tmdbId?: number };
+          requestedBy?: {
+            displayName?: string;
+            username?: string;
+            plexUsername?: string;
+            jellyfinUsername?: string;
+          };
+        }[];
+      }>(
+        service,
+        "GET",
+        `/api/v1/request?take=${PAGE}&skip=${skip}&filter=all&sort=added`,
+        "read who asked for each movie (First-Watch Quality)",
+      );
+      if (!r.ok) throw new Error(`${service.name} answered ${r.status} for its requests.`);
+      const list = r.data?.results ?? [];
+      for (const x of list) {
+        const tmdb = Number(x.media?.tmdbId);
+        if ((x.type && x.type !== "movie") || !(tmdb > 0)) continue;
+        const b = x.requestedBy ?? {};
+        const names = [b.plexUsername, b.jellyfinUsername, b.username, b.displayName]
+          .filter((n): n is string => Boolean(n && n.trim()))
+          .map((n) => n.trim().toLowerCase());
+        out.set(tmdb, [...new Set([...(out.get(tmdb) ?? []), ...names])]);
+      }
+      if (list.length < PAGE) break;
+    }
+    return out;
+  }
+
   private async read(service: { id: string; name: string; localUrl: string }, id: number) {
     const r = await this.call<SeerrRequest>(
       service,

@@ -341,7 +341,7 @@ test("Everyday: rules as sentences, definitions changed with a tap, Ember's sugg
   }
 });
 
-test("Watch-based quality: the first step until watched, a smaller one after, saved as a plan", async ({
+test("First-Watch Quality: the best copy for a first watch, a smaller one after, set up and saved as a plan", async ({
   page,
 }, info) => {
   test.setTimeout(120_000);
@@ -361,8 +361,19 @@ test("Watch-based quality: the first step until watched, a smaller one after, sa
       .filter({ has: page.locator('input[value="Big new releases"]') });
     const lc = big.getByTestId("crucible-lifecycle");
     await lc.getByTestId("crucible-lifecycle-on").check();
-    await expect(lc).toContainText("until it's watched, then 1080p");
+    await expect(lc).toContainText("for the first watch, then 1080p");
     await lc.getByTestId("crucible-lifecycle-after").selectOption("30");
+    await lc.getByTestId("crucible-lifecycle-notice").selectOption("approve");
+    await lc.getByTestId("crucible-lifecycle-more").click();
+    await lc.getByTestId("crucible-lifecycle-savings").selectOption("5");
+    await lc.getByTestId("crucible-lifecycle-keep-atmos").check();
+    // The same plain lines Save's plan and Ember use, from what's set.
+    await expect(lc.getByTestId("crucible-lifecycle-lines")).toContainText(
+      "After it's watched: 1080p up to 10 GB, 30 days after the last watch, only when you approve.",
+    );
+    await expect(lc.getByTestId("crucible-lifecycle-lines")).toContainText(
+      "Only when it saves at least 5 GB; movies with Dolby Atmos are kept as they are.",
+    );
     await lc.scrollIntoViewIfNeeded();
     await panel.screenshot({
       path: `test-results/screens/crucible-lifecycle-${info.project.name}.png`,
@@ -371,32 +382,59 @@ test("Watch-based quality: the first step until watched, a smaller one after, sa
     await panel.getByTestId("crucible-save").click();
     const pop = page.getByTestId("approve-here");
     await expect(pop).toBeVisible({ timeout: 15_000 });
-    await expect(pop).toContainText("Big new releases: watch-based quality");
-    await expect(pop).toContainText("30 days after it's watched");
+    await expect(pop).toContainText("Big new releases: First-Watch Quality");
+    await expect(pop).toContainText("30 days after the last watch, only when you approve");
     await expect(pop).toContainText(
-      "the bigger copy goes only once the smaller one is imported and checked",
+      "The bigger copy goes only once the smaller one is in and checked",
     );
     await pop.getByTestId("approve-here-approve").click();
     await expect(pop).toContainText("verified", { timeout: 30_000 });
     await pop.getByTestId("approve-here-close").click();
 
     const after = (await (await page.request.get(`/api/services/${id}/crucible`)).json()) as {
-      setup?: { movies: { name: string; upgrade: boolean; lifecycle?: Record<string, number> }[] };
+      setup?: { movies: { name: string; upgrade: boolean; lifecycle?: Record<string, unknown> }[] };
     };
     // Only the rule it was switched on for (the others offer it, unticked).
     expect(after.setup?.movies.filter((r) => r.lifecycle).map((r) => r.name)).toEqual([
       "Big new releases",
     ]);
-    const saved = after.setup?.movies.find((r) => r.name === "Big new releases");
-    expect(saved).toMatchObject({
+    expect(after.setup?.movies.find((r) => r.name === "Big new releases")).toMatchObject({
       upgrade: true,
-      lifecycle: { lookAfterDays: 30, watchedStep: 1, shrinkAfterDays: 30, noticeDays: 7 },
+      lifecycle: {
+        lookAfterDays: 30,
+        watchedStep: 1,
+        shrinkAfterDays: 30,
+        approve: true,
+        minSavingsGB: 5,
+        keepAtmos: true,
+      },
     });
-    // The panel shows what it's doing, and a check runs (nothing watched in the stand-in yet).
+    // Ember's explanation comes from the same saved settings.
+    const explain = (await (
+      await page.request.get(`/api/crucible/lifecycle/explain?serviceId=${id}`)
+    ).json()) as { rules: { rule: string; lines: string[] }[]; settingsLines: string[] };
+    expect(explain.rules.map((r) => r.rule)).toEqual(["Big new releases"]);
+    expect(explain.rules[0]!.lines).toContain(
+      "After it's watched: 1080p up to 10 GB, 30 days after the last watch, only when you approve.",
+    );
+    // The panel shows what it's doing; a check runs; who counts is changed and saved.
     const report = panel.getByTestId("crucible-lifecycle-report");
     await expect(report).toBeVisible({ timeout: 20_000 });
     await report.getByTestId("crucible-lifecycle-check").click();
     await expect(report).toContainText("Checked", { timeout: 20_000 });
+    await expect(report.getByTestId("crucible-lifecycle-storage")).toContainText(
+      "Reclaimed this month",
+    );
+    await report.getByTestId("crucible-lifecycle-who-requester").check();
+    await expect
+      .poll(async () => {
+        const r = (await (await page.request.get("/api/crucible/lifecycle")).json()) as {
+          settings: { watchedBy: string };
+        };
+        return r.settings.watchedBy;
+      })
+      .toBe("requester");
+    await report.getByTestId("crucible-lifecycle-who-everyone").check();
     await expect(report.getByTestId("crucible-lifecycle-notify")).toBeChecked();
     await report.scrollIntoViewIfNeeded();
     await panel.screenshot({

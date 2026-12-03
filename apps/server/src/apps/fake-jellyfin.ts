@@ -913,7 +913,7 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
         arrayBuffer: async () => img.buffer.slice(img.byteOffset, img.byteOffset + img.length),
       } as unknown as Awaited<ReturnType<Fetch>>;
     }
-    // Played movies for one user (watch-based quality): as Jellyfin answers /Items with UserId.
+    // Played movies for one user (First-Watch Quality): as Jellyfin answers /Items with UserId.
     if (p === "/Items" && u.searchParams.get("Filters") === "IsPlayed")
       return reply(200, {
         Items: libraryMovies.filter(

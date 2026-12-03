@@ -183,6 +183,9 @@ export interface SettingValues {
     lastChecked: Record<string, string>;
   };
   crucible_near_miss_settings: import("@dragon-control/core").NearMissSettings;
+  /** Watch-based quality (12-02): the daily check's state (crucible-lifecycle.ts). */
+  crucible_lifecycle: import("../apps/crucible-lifecycle").LifecycleState;
+  crucible_lifecycle_settings: import("@dragon-control/core").LifecycleSettings;
   crucible_seerr: Record<
     string,
     {

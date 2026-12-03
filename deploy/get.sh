@@ -417,6 +417,15 @@ url="${1:-$(cat "$dir/app-url")}"
 # A hearth://open/<page> link (Hearth in a browser tab on this PC, "Open the Hearth app"): Hearth's
 # own address and that page. Only a plain page path is kept; anything else opens Hearth's start.
 case "$url" in
+  # hearth://browse/?u=<address>: another site, from Hearth's window, opens in the default browser,
+  # where the person's sign-ins are (Hearth's window has its own profile). http(s) only.
+  hearth://browse*)
+    u="${url#*[?&]u=}"
+    u="${u%%&*}"
+    u="$(printf '%b' "${u//%/\\x}")"
+    [[ "$u" =~ ^https?://[^[:space:]]+$ ]] && exec xdg-open "$u"
+    exit 0
+    ;;
   hearth:*)
     page="${url#hearth://open}"
     [[ "$page" =~ ^/[A-Za-z0-9/_.?=\&%-]*$ ]] || page=""

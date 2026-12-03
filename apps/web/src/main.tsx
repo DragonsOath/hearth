@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { noteAppWindow } from "./lib/appWindow";
+import { installExternalLinks } from "./lib/externalLinks";
 import { createRoot } from "react-dom/client";
 import { applyTheme, cachedTheme } from "./lib/theme";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -185,6 +186,8 @@ window.addEventListener("vite:preloadError", (event) => {
 
 // Opened by the installer's launcher (the desktop icon): this is Hearth's own window.
 noteAppWindow();
+// In that window, other sites open in the PC's own browser, where the person is signed in.
+installExternalLinks();
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={new QueryClient()}>

@@ -92,15 +92,16 @@ export interface CrucibleRow {
   waitHours: number;
   /** Switched off: kept, but no title is placed by it (the last row is always on). */
   off?: boolean;
-  /** Watch-based quality (movies): the first step until watched, a lower one after. */
+  /** First-Watch Quality (movies): the first step until watched, a lower one after. */
   lifecycle?: CrucibleLifecycle;
 }
 
 /**
- * Watch-based quality (owner, 12-02): one lifecycle per rule, not two rules. Unwatched, a movie
- * aims for the rule's first step (the quality it was wanted in); once someone has watched it, it
- * keeps a lower step of the same rule to save space. Watching is read from Plex or Jellyfin
- * (anyone on the server; who is never shown). Needs a rule with at least two steps.
+ * First-Watch Quality (owner, 12-02): one lifecycle per rule, built on one idea: keep premium
+ * storage for movies nobody has experienced yet. Unwatched, a movie aims for the rule's first step
+ * (the quality it was wanted in); once it has been watched (by whoever counts, see
+ * LifecycleSettings.watchedBy), it keeps a smaller step of the same rule. Watching is read from
+ * Plex, Jellyfin or Emby. Needs a rule with at least two steps.
  */
 export interface CrucibleLifecycle {
   /**
@@ -114,15 +115,54 @@ export interface CrucibleLifecycle {
   shrinkAfterDays: number;
   /** Days of notice (with Keep) before it shrinks; 0: none. */
   noticeDays: number;
+  /** Only shrink when it saves at least this many GB (default 2). */
+  minSavingsGB?: number;
+  /** Movies whose copy has Dolby Atmos aren't shrunk (default off). */
+  keepAtmos?: boolean;
+  /** What the smaller copy must keep: any audio, surround sound (5.1 or more), or Atmos. */
+  keepAudio?: "any" | "surround" | "atmos";
+  /** Shrink only when you approve each one (default off: after the notice). */
+  approve?: boolean;
+  /** First watch: prefer HDR (Dolby Vision, HDR10) releases. */
+  preferHdr?: boolean;
+  /** First watch: prefer Atmos or lossless audio (TrueHD, DTS-HD, DTS:X). */
+  preferAudio?: boolean;
 }
 export const DEFAULT_LIFECYCLE: CrucibleLifecycle = {
   lookAfterDays: 30,
   watchedStep: 1,
   shrinkAfterDays: 14,
   noticeDays: 7,
+  minSavingsGB: 2,
 };
 /** Radarr tag that protects a movie from shrinking (as the panel's Protected list does). */
 export const PROTECT_TAG = "hearth-protect";
+
+/** First-watch extras: Hearth's own formats, scored only in rules that ask for them. */
+export const EXTRA_SCORE = 20;
+export const EXTRA_FORMATS = [
+  {
+    key: "preferHdr" as const,
+    name: "Hearth · HDR",
+    words: "HDR (Dolby Vision, HDR10)",
+    pattern: String.raw`\b(HDR10(\+|Plus)?|HDR|DV|DoVi|Dolby[ .-]?Vision)\b`,
+  },
+  {
+    key: "preferAudio" as const,
+    name: "Hearth · Atmos or lossless audio",
+    words: "Atmos or lossless audio",
+    pattern: String.raw`\b(Atmos|TrueHD|DTS[ .-]?HD([ .-]?MA)?|DTS[ .-]?X)\b`,
+  },
+];
+export const extraSpecifications = (pattern: string) => [
+  {
+    name: "In the release name",
+    implementation: "ReleaseTitleSpecification",
+    negate: false,
+    required: true,
+    fields: [{ name: "value", value: pattern }],
+  },
+];
 
 /** The step a watched copy keeps (undefined: no lifecycle, or the rule has one step). */
 export function watchedStepOf(r: CrucibleRow): CrucibleStep | undefined {
@@ -131,23 +171,85 @@ export function watchedStepOf(r: CrucibleRow): CrucibleStep | undefined {
   return r.ladder[Math.min(Math.max(1, l.watchedStep), r.ladder.length - 1)];
 }
 
-/** The lifecycle in words ("4K until it's watched, then 1080p up to 5 GB ..."). */
+const stepSize = (s: CrucibleStep) =>
+  `${QUALITY_WORDS[s.quality]}${s.maxGB === null ? "" : ` up to ${s.maxGB} GB`}`;
+
+/** The lifecycle in words ("4K up to 15 GB for the first watch, then 1080p up to 5 GB ..."). */
 export function lifecycleWords(r: CrucibleRow): string | undefined {
   const l = r.lifecycle;
   const w = watchedStepOf(r);
   if (!l || !w) return undefined;
   const top = r.ladder[0]!;
-  const size = (s: CrucibleStep) =>
-    `${QUALITY_WORDS[s.quality]}${s.maxGB === null ? "" : ` up to ${s.maxGB} GB`}`;
-  return `${size(top)} until it's watched${l.lookAfterDays ? ` (searched for after ${plural(l.lookAfterDays, "day")} if it isn't there yet)` : ""}, then ${size(w)} ${plural(l.shrinkAfterDays, "day")} after it's watched${l.noticeDays ? ` with ${plural(l.noticeDays, "day")}' notice` : ""}`;
+  const extras = EXTRA_FORMATS.filter((x) => l[x.key]).map((x) => x.words);
+  return `${stepSize(top)}${extras.length ? ` (${list(extras, "and")} preferred)` : ""} for the first watch${l.lookAfterDays ? `, searched for after ${plural(l.lookAfterDays, "day")} if it isn't there yet` : ""}; then ${stepSize(w)} ${plural(l.shrinkAfterDays, "day")} after it's watched${l.approve ? ", when you approve" : l.noticeDays ? ` with ${plural(l.noticeDays, "day")}' notice` : ""}`;
 }
 
-/** What the lifecycle check found and did, for the panel and the bell. */
+/** Each part of a rule's lifecycle as its own line, for the panel and Ember (one source of truth). */
+export function lifecycleLines(r: CrucibleRow): string[] {
+  const l = r.lifecycle;
+  const w = watchedStepOf(r);
+  if (!l || !w) return [];
+  const top = r.ladder[0]!;
+  const extras = EXTRA_FORMATS.filter((x) => l[x.key]).map((x) => x.words);
+  return [
+    `First watch: ${stepSize(top)}${extras.length ? `, preferring ${list(extras, "and")}` : ""}.`,
+    r.ladder.length > 1
+      ? `Not there yet: ${stepSize(r.ladder[1]!)} so it can be watched now${r.waitHours > 0 ? `, after waiting ${waitWords(r.waitHours)} for ${QUALITY_WORDS[top.quality]}` : ""}; upgraded when a ${QUALITY_WORDS[top.quality]} that fits turns up, until it's watched.`
+      : "",
+    l.lookAfterDays
+      ? `If it's still not ${QUALITY_WORDS[top.quality]} after ${plural(l.lookAfterDays, "day")}, Hearth searches for one (then every 30 days).`
+      : `Hearth doesn't search on its own; Radarr upgrades when it sees one.`,
+    `After it's watched: ${stepSize(w)}, ${plural(l.shrinkAfterDays, "day")} after the last watch${l.approve ? ", only when you approve" : l.noticeDays ? `, with ${plural(l.noticeDays, "day")}' notice` : ""}.`,
+    `Only when it saves at least ${l.minSavingsGB ?? DEFAULT_LIFECYCLE.minSavingsGB} GB${l.keepAtmos ? "; movies with Dolby Atmos are kept as they are" : ""}${l.keepAudio === "atmos" ? "; the smaller copy must keep Atmos" : l.keepAudio === "surround" ? "; the smaller copy must keep surround sound" : ""}.`,
+    "The bigger copy goes only once the smaller one is in and checked; a watched copy isn't upgraded again.",
+  ].filter(Boolean);
+}
+
+/** Whose watching counts before a movie's first watch is "done". */
+export type WatchedBy = "everyone" | "requester" | "person";
 export interface LifecycleSettings {
-  /** Say in the bell when a movie is upgraded or shrunk (default on). Notices always show. */
+  /**
+   * everyone (default): everyone in the household has watched it. requester: the person who asked
+   * for it in Seerr has. person: one chosen person has.
+   */
+  watchedBy: WatchedBy;
+  /** The household (names as Plex or Jellyfin show them); empty: everyone who watched a movie in the last 6 months. */
+  household: string[];
+  /** For "person". */
+  person?: string;
+  /** Movies anyone in the household marked a favourite (Jellyfin) or rated 4 stars or more (Plex) are protected. */
+  protectFavorites: boolean;
+  /** Tell me in the bell when a movie is upgraded for its first watch. */
+  notifyUpgrades: boolean;
+  /** Tell me in the bell when a movie is shrunk after watching. Notices and problems always show. */
   notify: boolean;
 }
-export const DEFAULT_LIFECYCLE_SETTINGS: LifecycleSettings = { notify: true };
+export const DEFAULT_LIFECYCLE_SETTINGS: LifecycleSettings = {
+  watchedBy: "everyone",
+  household: [],
+  protectFavorites: true,
+  notifyUpgrades: true,
+  notify: true,
+};
+
+/** Whose watching counts, and the rest of Hearth's own First-Watch settings, in words. */
+export function lifecycleSettingsLines(s: LifecycleSettings, householdNow: string[]): string[] {
+  const who =
+    s.watchedBy === "person"
+      ? s.person
+        ? `A movie's first watch is done once ${s.person} has watched it.`
+        : "Choose whose watching counts."
+      : s.watchedBy === "requester"
+        ? "A movie's first watch is done once the person who asked for it in Seerr has watched it; if Hearth can't tell who asked, it's kept as it is."
+        : `A movie's first watch is done once everyone in the household has watched it${householdNow.length ? ` (${list(householdNow, "and")}${s.household.length ? "" : ", everyone who watched a movie in the last 6 months"})` : ""}.`;
+  return [
+    who,
+    s.protectFavorites
+      ? "Favourites (Jellyfin) and movies rated 4 stars or more (Plex) are protected."
+      : "Favourites aren't protected on their own.",
+    `The bell: ${[s.notifyUpgrades ? "upgrades" : "", s.notify ? "shrinks" : ""].filter(Boolean).join(" and ") || "only notices and problems"}${s.notifyUpgrades || s.notify ? ", plus notices and problems" : ""}.`,
+  ];
+}
 
 export type ShrinkStage = "notice" | "grabbed" | "importing" | "done" | "none" | "failed";
 export interface ShrinkItem {
@@ -158,8 +260,10 @@ export interface ShrinkItem {
   stage: ShrinkStage;
   from: { quality?: CrucibleQuality; sizeGB?: number };
   to: { quality: CrucibleQuality; maxGB: number | null };
-  /** Notice: when it shrinks. None: when it's looked for again. */
+  /** Notice: when it shrinks (none: waiting for your approval). None: when it's looked for again. */
   dueAt?: string;
+  /** Waiting for the owner's approval (the rule asks for it, or Radarr has no recycle bin). */
+  needsApproval?: boolean;
   /** The copy grabbed, once there is one. */
   release?: { title: string; sizeGB?: number };
   grabbedAt?: string;
@@ -174,9 +278,41 @@ export interface LifecycleEvent {
   service: string;
   movieId: number;
   title: string;
-  kind: "upgraded" | "shrunk" | "shrink-failed" | "check-failed";
+  kind: "upgraded" | "shrunk" | "shrink-failed" | "check-failed" | "left-alone";
   sentence: string;
+  /** Why it happened, in words (every quality change has one). */
+  reason?: string;
+  /** Space it reclaimed (shrunk). */
+  savedGB?: number;
   at: string;
+}
+
+/** Where one movie is in its lifecycle, with a sentence for the panel. */
+export type LifecycleTitleState =
+  | "waiting"
+  | "temporary"
+  | "ready"
+  | "watched"
+  | "held"
+  | "shrinking"
+  | "kept-small"
+  | "protected"
+  | "left-alone"
+  | "unknown";
+export interface LifecycleTitle {
+  serviceId: string;
+  movieId: number;
+  title: string;
+  state: LifecycleTitleState;
+  sentence: string;
+  sizeGB?: number;
+}
+export interface LifecycleTotals {
+  reclaimedGB: number;
+  shrunk: number;
+  upgraded: number;
+  /** "YYYY-MM": that month's. */
+  months: Record<string, { reclaimedGB: number; shrunk: number; upgraded: number }>;
 }
 export interface LifecycleReport {
   settings: LifecycleSettings;
@@ -184,16 +320,26 @@ export interface LifecycleReport {
   /** Where watching was read from ("Plex", "Jellyfin"), or why it couldn't be. */
   source?: string;
   problem?: string;
-  /** The Radarrs with a watch-based rule saved. */
+  /** Names seen in watch history (for choosing the household or a person). */
+  people: string[];
+  /** The household as it is counted now (the chosen one, or the active people). */
+  householdNow: string[];
+  /** The Radarrs with a First-Watch rule saved. */
   active: string[];
   /** Watched movies Hearth stopped upgrading (they keep the watched step). */
   frozen: number;
   /** Never shrunk: the Protected list (and movies tagged hearth-protect in Radarr). */
   protected: { serviceId: string; movieId: number; title: string }[];
+  /** Left exactly as they are (no upgrade, no shrink): the owner's choice per movie. */
+  leftAlone: { serviceId: string; movieId: number; title: string }[];
   /** Whether Radarr keeps replaced files in its recycle bin, per Radarr (false: deleted). */
   recycleBin: Record<string, boolean>;
+  /** Free space on each Radarr's root folders, in GB. */
+  freeGB: Record<string, number>;
   shrinks: ShrinkItem[];
   events: LifecycleEvent[];
+  titles: LifecycleTitle[];
+  totals: LifecycleTotals;
 }
 
 export type CruciblePreset = "no-limits" | "balanced" | "storage-smart";

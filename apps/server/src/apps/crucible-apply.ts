@@ -30,8 +30,11 @@ import {
   type ArrProfileItem,
   type CrucibleLifecycle,
   type CrucibleRow,
-  lifecycleWords,
+  lifecycleLines,
   DEFAULT_LIFECYCLE,
+  EXTRA_FORMATS,
+  EXTRA_SCORE,
+  extraSpecifications,
   type CrucibleSetup,
   type SettingChange,
   type StepChange,
@@ -297,12 +300,16 @@ async function waitSnapshot(arr: Arr) {
   return { tags: waitTags, delays };
 }
 
-/** A row's watch-based quality, checked (anything Hearth can't use is refused). */
+/** The first-watch extra formats any movie rule asks for. */
+const extraFormatsFor = (rows: CrucibleRow[]) =>
+  EXTRA_FORMATS.filter((x) => rows.some((r) => r.lifecycle?.[x.key]));
+
+/** A row's First-Watch Quality, checked (anything Hearth can't use is refused). */
 function parseLifecycle(raw: unknown, row: CrucibleRow): CrucibleLifecycle | undefined {
   if (raw === null || typeof raw !== "object") return undefined;
   const a = raw as Record<string, unknown>;
   const bad = () =>
-    new CruciblePlanError(`The row "${row.name}" has a watch-based setting Hearth can't use.`);
+    new CruciblePlanError(`The row "${row.name}" has a First-Watch setting Hearth can't use.`);
   const days = (x: unknown, fallback: number) => {
     if (x === undefined) return fallback;
     if (typeof x !== "number" || !Number.isInteger(x) || x < 0 || x > 365) throw bad();
@@ -310,15 +317,28 @@ function parseLifecycle(raw: unknown, row: CrucibleRow): CrucibleLifecycle | und
   };
   if (row.ladder.length < 2)
     throw new CruciblePlanError(
-      `"${row.name}" needs a second step for watch-based quality (what a watched copy keeps).`,
+      `"${row.name}" needs a second step for First-Watch Quality (what a watched copy keeps).`,
     );
   const step = days(a.watchedStep, DEFAULT_LIFECYCLE.watchedStep);
   if (step < 1 || step >= row.ladder.length) throw bad();
+  const saves = a.minSavingsGB ?? DEFAULT_LIFECYCLE.minSavingsGB;
+  if (typeof saves !== "number" || !(saves >= 0 && saves <= 500)) throw bad();
+  if (a.keepAudio !== undefined && !["any", "surround", "atmos"].includes(String(a.keepAudio)))
+    throw bad();
+  const flag = (x: unknown) => x === true;
   return {
     lookAfterDays: days(a.lookAfterDays, DEFAULT_LIFECYCLE.lookAfterDays),
     watchedStep: step,
     shrinkAfterDays: days(a.shrinkAfterDays, DEFAULT_LIFECYCLE.shrinkAfterDays),
     noticeDays: days(a.noticeDays, DEFAULT_LIFECYCLE.noticeDays),
+    minSavingsGB: saves,
+    ...(flag(a.keepAtmos) ? { keepAtmos: true } : {}),
+    ...(a.keepAudio && a.keepAudio !== "any"
+      ? { keepAudio: a.keepAudio as "surround" | "atmos" }
+      : {}),
+    ...(flag(a.approve) ? { approve: true } : {}),
+    ...(flag(a.preferHdr) ? { preferHdr: true } : {}),
+    ...(flag(a.preferAudio) ? { preferAudio: true } : {}),
   };
 }
 
@@ -459,17 +479,24 @@ export async function planCrucible(
       after: `${shape.app === "sonarr" ? ladderWords({ ...r, ladder: r.ladder.map((st) => ({ ...st, maxGB: null })) }) : ladderWords(r)}${r.upgrade ? ", upgrades when a better one fits" : ", no upgrades"}`,
     });
   }
-  // Watch-based quality (movies): done by Hearth day by day, not by Radarr; said here so Save
+  // First-Watch Quality (movies): done by Hearth day by day, not by Radarr; said here so Save
   // approves it (a watched copy is replaced by a smaller one).
   for (const r of shape.app === "radarr" ? rows : []) {
-    const words = lifecycleWords(r);
-    if (words)
+    const lines = lifecycleLines(r);
+    if (lines.length)
       settings.push({
-        name: `${r.name}: watch-based quality`,
+        name: `${r.name}: First-Watch Quality`,
         before: "Radarr's own upgrades",
-        after: `${words}. Hearth reads what's been watched from Plex or Jellyfin once a day; the bigger copy goes only once the smaller one is imported and checked, a watched copy isn't upgraded again, and protected movies are never shrunk`,
+        after: `${lines.join(" ")} Hearth reads what's been watched from Plex, Jellyfin or Emby once a day; protected movies are never shrunk`,
       });
   }
+  for (const f of shape.app === "radarr" ? extraFormatsFor(rows) : [])
+    if (!snap.formats.some((x) => x.name === f.name))
+      settings.push({
+        name: `Prefer ${f.words} for a first watch`,
+        before: "Not set",
+        after: `New format "${f.name}", worth ${EXTRA_SCORE} only in the rules that ask for it`,
+      });
   // Shows: the main TV row's caps are Sonarr's own size limits (per minute, so a season pack is
   // judged per episode), unless Recyclarr or Profilarr manages them.
   let sizes: ReturnType<typeof sizeChanges> = [];
@@ -661,6 +688,35 @@ export async function runCrucible(
   }
   const smallerNames = new Set(smaller ? smallerFormats().map((f) => f.name) : []);
 
+  // 1a+. First-watch extras (HDR, Atmos or lossless audio): only when a rule asks for them.
+  for (const f of shape.app === "radarr" ? extraFormatsFor(rows) : []) {
+    const body = {
+      name: f.name,
+      includeCustomFormatWhenRenaming: false,
+      specifications: extraSpecifications(f.pattern),
+    };
+    const have = snap.formats.find((x) => x.name === f.name);
+    const r = have
+      ? await arr<Json>(
+          "PUT",
+          `/api/v3/customformat/${Number(have.id)}`,
+          `update ${f.name} (approved plan)`,
+          {
+            ...have,
+            ...body,
+          },
+        )
+      : await arr<Json>("POST", "/api/v3/customformat", `add ${f.name} (approved plan)`, body);
+    if (!r.ok)
+      return {
+        ok: false,
+        verified: false,
+        created,
+        result: `${serviceName} refused the format "${f.name}" (${r.status}). Stopped there; Undo puts back what was done.`,
+      };
+    if (!have) created.formats.push(f.name);
+  }
+
   // 1a'. Shows: the season pack format (scored up or down per the choice) and the pack cap.
   const packs = shape.app === "sonarr" ? seasonPacksOf(setup) : DEFAULT_SEASON_PACKS;
   const packFormats = [
@@ -758,6 +814,12 @@ export async function runCrucible(
         result: `${serviceName} has no ${row.ladder[0]!.quality} quality to stop at for "${row.name}". Stopped there; Undo puts back what was done.`,
       };
     const blocks = new Set(shape.app === "radarr" ? rowBlocks(row) : []);
+    // First-watch extras this rule prefers: scored here only, and upgrades go on until they're met.
+    const rowExtras = new Set(
+      shape.app === "radarr"
+        ? EXTRA_FORMATS.filter((x) => row.lifecycle?.[x.key]).map((x) => x.name)
+        : [],
+    );
     const formatItems = allFormats.map((f) => ({
       format: Number(f.id),
       name: f.name,
@@ -768,7 +830,9 @@ export async function runCrucible(
             ? SMALLER_SCORE
             : String(f.name) === SEASON_PACK_FORMAT
               ? packScore
-              : 0
+              : rowExtras.has(String(f.name))
+                ? EXTRA_SCORE
+                : 0
         : (tmplScores.get(Number(f.id)) ?? 0),
     }));
     const body: Json = {
@@ -777,7 +841,10 @@ export async function runCrucible(
       cutoff,
       items,
       minFormatScore: Math.max(0, Number(tmpl.minFormatScore ?? 0)),
-      cutoffFormatScore: Number(tmpl.cutoffFormatScore ?? 0),
+      cutoffFormatScore: Math.max(
+        Number(tmpl.cutoffFormatScore ?? 0),
+        rowExtras.size * EXTRA_SCORE,
+      ),
       // Size bands add at most a few points: never enough to upgrade on their own.
       // Size bands add at most a few points, and a preferred season pack SEASON_PACK_SCORE: never
       // enough to upgrade on their own (episodes on disk aren't swapped for a pack).

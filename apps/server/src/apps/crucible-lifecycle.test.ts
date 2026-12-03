@@ -1,23 +1,24 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { rowSentence, type CrucibleRow, type CrucibleSetup } from "@dragon-control/core";
+import {
+  DEFAULT_LIFECYCLE_SETTINGS,
+  lifecycleLines,
+  type CrucibleRow,
+  type CrucibleSetup,
+  type LifecycleSettings,
+} from "@dragon-control/core";
 import { SERVER_ROOT } from "../config";
 import { openDatabase, runMigrations } from "../db/client";
 import { lifecycleAnalyzer } from "../findings/analyzers/crucible-lifecycle";
 import { setSetting } from "../store/settings";
-import { parseSetup, type Arr } from "./crucible-apply";
-import {
-  LifecycleWatch,
-  pickSmaller,
-  planLifecycle,
-  replacementProblem,
-  type LifecycleState,
-} from "./crucible-lifecycle";
-import { readWatched } from "./crucible-watched";
+import { parseSetup, planCrucible, runCrucible, type Arr } from "./crucible-apply";
+import { LifecycleWatch, checkReplacement, firstWatch, pickSmaller } from "./crucible-lifecycle";
+import { readWatched, type Watched } from "./crucible-watched";
+import { fakeRadarr } from "./fake-radarr";
 
 /**
- * Watch-based quality (owner, 12-02): the first step until a movie is watched, a lower step after.
- * The owner's own story: 1080p now, 4K while unwatched, back to 1080p once watched.
+ * First-Watch Quality (owner, 12-02): premium storage for movies nobody has watched yet. The
+ * workflows the owner listed, against a stand-in Radarr with the real endpoints and shapes.
  */
 
 const DAY = 86_400_000;
@@ -35,21 +36,42 @@ const row: CrucibleRow = {
   ],
   upgrade: true,
   waitHours: 0,
-  lifecycle: { lookAfterDays: 30, watchedStep: 1, shrinkAfterDays: 14, noticeDays: 7 },
+  lifecycle: {
+    lookAfterDays: 30,
+    watchedStep: 1,
+    shrinkAfterDays: 14,
+    noticeDays: 7,
+    minSavingsGB: 2,
+  },
 };
-const setup: CrucibleSetup = { preset: "custom", movies: [row], shows: [] };
-
-const file = (res: number, gb: number, added: number, minutes = 112) => ({
-  id: Math.round(gb * 100) + res,
-  size: Math.round(gb * GiB),
-  dateAdded: new Date(added).toISOString(),
-  quality: { quality: { resolution: res, name: `Bluray-${res}p` } },
-  mediaInfo: { runTime: `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:00` },
+const setupWith = (r: CrucibleRow): CrucibleSetup => ({
+  preset: "custom",
+  movies: [r],
+  shows: [],
 });
 
-/** A small stand-in Radarr with what watch-based quality uses: the real endpoints and shapes. */
-function radarr() {
-  const movies: Record<string, unknown>[] = [
+const file = (
+  res: number,
+  gbs: number,
+  added: number,
+  o: { minutes?: number; audio?: string; channels?: number } = {},
+) => ({
+  id: Math.round(gbs * 100) + res,
+  size: Math.round(gbs * GiB),
+  dateAdded: new Date(added).toISOString(),
+  quality: { quality: { resolution: res, name: `Bluray-${res}p` } },
+  mediaInfo: {
+    runTime: `${Math.floor((o.minutes ?? 112) / 60)}:${String((o.minutes ?? 112) % 60).padStart(2, "0")}:00`,
+    audioCodec: o.audio ?? "EAC3",
+    audioChannels: o.channels ?? 5.1,
+  },
+});
+
+type Movie = Record<string, unknown>;
+
+/** A small stand-in Radarr with what First-Watch Quality uses. */
+function radarr(opts: { recycleBin?: boolean } = {}) {
+  const movies: Movie[] = [
     {
       id: 1,
       title: "Lantern Road",
@@ -91,49 +113,43 @@ function radarr() {
     },
   ];
   const calls: { method: string; path: string; body?: unknown }[] = [];
-  let queue: Record<string, unknown>[] = [];
-  const releases: Record<string, unknown>[] = [
-    {
-      guid: "a",
-      indexerId: 1,
-      title: "Lantern.Road.2026.2160p",
-      size: 14 * GiB,
-      quality: { quality: { resolution: 2160 } },
-      rejections: ["Existing file on disk is of equal or higher preference"],
-    },
-    {
-      guid: "b",
-      indexerId: 1,
-      title: "Lantern.Road.2026.1080p.big",
-      size: 9 * GiB,
-      quality: { quality: { resolution: 1080 } },
-      rejections: [],
-    },
-    {
-      guid: "c",
-      indexerId: 1,
-      title: "Lantern.Road.2026.1080p.LQ",
-      size: 3 * GiB,
-      quality: { quality: { resolution: 1080 } },
-      rejections: ["Custom Formats LQ have score -10000 below Movie's minimum 0"],
-    },
-    {
-      guid: "d",
-      indexerId: 2,
-      title: "Lantern.Road.2026.1080p.Good",
-      size: 4.5 * GiB,
-      customFormatScore: 50,
-      quality: { quality: { resolution: 1080 } },
-      rejections: ["Existing file on disk is of equal or higher preference: Bluray-2160p"],
-    },
-    {
-      guid: "e",
-      indexerId: 2,
-      title: "Lantern.Road.2026.CAM.1080p",
-      size: 2 * GiB,
-      quality: { quality: { resolution: 1080 } },
-      rejections: [],
-    },
+  let queue: Movie[] = [];
+  let importMinutes = 112;
+  const rel = (
+    guid: string,
+    indexerId: number,
+    title: string,
+    gbs: number,
+    res: number,
+    rejections: string[],
+    extra: Movie = {},
+  ) => ({
+    guid,
+    indexerId,
+    title,
+    size: gbs * GiB,
+    quality: { quality: { resolution: res } },
+    rejections,
+    ...extra,
+  });
+  const releases: Movie[] = [
+    rel("a", 1, "Lantern.Road.2026.2160p", 14, 2160, [
+      "Existing file on disk is of equal or higher preference",
+    ]),
+    rel("b", 1, "Lantern.Road.2026.1080p.big", 9, 1080, []),
+    rel("c", 1, "Lantern.Road.2026.1080p.LQ", 3, 1080, [
+      "Custom Formats LQ have score -10000 below Movie's minimum 0",
+    ]),
+    rel(
+      "d",
+      2,
+      "Lantern.Road.2026.1080p.DDP5.1.Good",
+      4.5,
+      1080,
+      ["Existing file on disk is of equal or higher preference: Bluray-2160p"],
+      { customFormatScore: 50 },
+    ),
+    rel("e", 2, "Lantern.Road.2026.CAM.1080p", 2, 1080, []),
   ];
   const find = (id: number) => movies.find((m) => m.id === id)!;
   const ok = (data: unknown) => ({ ok: true, status: 200, data: data as never });
@@ -150,7 +166,9 @@ function radarr() {
         { id: 4, name: "HD-1080p" },
       ]);
     if (route === "/api/v3/tag") return ok([{ id: 7, label: "hearth-protect" }]);
-    if (route === "/api/v3/config/mediamanagement") return ok({ recycleBin: "/data/recycle" });
+    if (route === "/api/v3/config/mediamanagement")
+      return ok({ recycleBin: opts.recycleBin === false ? "" : "/data/recycle" });
+    if (route === "/api/v3/rootfolder") return ok([{ path: "/movies", freeSpace: 500 * GiB }]);
     if (method === "PUT" && route === "/api/v3/movie/editor") {
       const b = body as { movieIds: number[]; monitored: boolean };
       for (const id of b.movieIds) find(id).monitored = b.monitored;
@@ -166,7 +184,6 @@ function radarr() {
           title: r.title,
           status: "downloading",
           trackedDownloadState: "downloading",
-          size: r.size,
         },
       ];
       return ok(r);
@@ -191,10 +208,10 @@ function radarr() {
         },
       ]);
     if (method === "POST" && route === "/api/v3/command") {
-      const b = body as { name: string; files?: { path: string; movieId: number }[] };
+      const b = body as { name: string; files?: { movieId: number }[] };
       if (b.name === "ManualImport") {
         const m = find(b.files![0]!.movieId);
-        m.movieFile = file(1080, 4.5, T0, 112);
+        m.movieFile = file(1080, 4.5, T0, { minutes: importMinutes });
         m.sizeOnDisk = 4.5 * GiB;
         queue = [];
       }
@@ -206,68 +223,133 @@ function radarr() {
     }
     return { ok: false, status: 404, data: undefined as never };
   };
-  return { movies, calls, arr, find };
+  return {
+    movies,
+    calls,
+    arr,
+    find,
+    queue: () => queue,
+    breakImport: (minutes: number) => (importMinutes = minutes),
+  };
 }
 
-async function world() {
+async function world(
+  o: {
+    rule?: CrucibleRow;
+    settings?: Partial<LifecycleSettings>;
+    recycleBin?: boolean;
+    requesters?: Map<number, string[]>;
+  } = {},
+) {
   const handle = openDatabase(":memory:");
   await runMigrations(handle, path.join(SERVER_ROOT, "drizzle"));
-  await setSetting(handle.db, "crucible", { radarr: setup });
-  const r = radarr();
+  await setSetting(handle.db, "crucible", { radarr: setupWith(o.rule ?? row) });
+  await setSetting(handle.db, "crucible_lifecycle_settings", {
+    ...DEFAULT_LIFECYCLE_SETTINGS,
+    household: ["Jon"],
+    ...o.settings,
+  });
+  const r = radarr({ recycleBin: o.recycleBin ?? true });
   let clock = T0;
-  const watched = new Map<number, number>();
+  const w: Watched = {
+    byMovie: new Map(),
+    lastSeen: new Map(),
+    names: new Map(),
+    favorites: new Set(),
+    sources: ["Plex"],
+    failed: [],
+  };
   const watch = new LifecycleWatch(handle, {
     radarrs: async () => [{ id: "radarr", name: "Radarr", localUrl: "http://10.0.0.5:7878" }],
     arrFor: () => r.arr,
-    watched: async () => ({ last: watched, sources: ["Plex"], failed: [] }),
+    watched: async () => w,
+    requesters: async () => o.requesters,
     now: () => clock,
   });
-  return { handle, watch, ...r, watched, at: (days: number) => (clock = T0 + days * DAY) };
+  const saw = (tmdb: number, person: string, day: number) => {
+    const key = person.toLowerCase();
+    w.names.set(key, person);
+    const m = w.byMovie.get(tmdb) ?? new Map<string, number>();
+    m.set(key, T0 + day * DAY);
+    w.byMovie.set(tmdb, m);
+    w.lastSeen.set(key, T0 + day * DAY);
+  };
+  const title = async (id: number) => (await watch.report()).titles.find((x) => x.movieId === id);
+  return { handle, watch, ...r, w, saw, title, at: (days: number) => (clock = T0 + days * DAY) };
 }
 
-describe("watch-based quality: the owner's story", () => {
-  it("1080p now, searched for 4K while unwatched, upgraded, then 1080p again once watched", async () => {
+/** Lantern Road at 4K, watched by Jon on day 0. */
+async function watched4K(o: Parameters<typeof world>[0] = {}) {
+  const x = await world(o);
+  Object.assign(x.find(1), { movieFile: file(2160, 14.2, T0), sizeOnDisk: 14.2 * GiB });
+  x.saw(101, "Jon", 0);
+  return x;
+}
+
+/** Through the notice to a grabbed, downloading copy (day 23). */
+async function toGrabbed(x: Awaited<ReturnType<typeof world>>) {
+  x.at(15);
+  await x.watch.check();
+  x.at(23);
+  await x.watch.progress();
+  expect(x.calls.some((c) => c.method === "POST" && c.path === "/api/v3/release")).toBe(true);
+}
+
+describe("First-Watch Quality: the owner's story", () => {
+  it("1080p now, 4K while unwatched, then a checked 1080p once watched", async () => {
     const w = await world();
-    // Day 0: requested; only 1080p fitted, so that's what Radarr got. Nothing to do yet.
+    // Day 0: only 1080p fitted, so that's what Radarr got: a temporary copy.
     let rep = await w.watch.check();
     expect(rep.shrinks).toEqual([]);
-    expect(w.calls.some((c) => c.path === "/api/v3/command")).toBe(false);
+    expect(await w.title(1)).toMatchObject({
+      state: "temporary",
+      sentence: "1080p (4 GB) for now; waiting for a 4K up to 15 GB copy for its first watch.",
+    });
 
     // Day 31: still unwatched, still 1080p: Hearth searches for the 4K it was wanted in.
     w.at(31);
     await w.watch.check();
-    const search = w.calls.find((c) => c.method === "POST" && c.path === "/api/v3/command");
-    expect(search?.body).toEqual({ name: "MoviesSearch", movieIds: [1] });
+    expect(w.calls.find((c) => c.method === "POST" && c.path === "/api/v3/command")?.body).toEqual({
+      name: "MoviesSearch",
+      movieIds: [1],
+    });
 
-    // Day 33: a 4K copy turned up and Radarr upgraded it: said once, "nobody's watched it yet".
+    // Day 33: a 4K copy turned up and Radarr upgraded it.
     w.at(33);
     Object.assign(w.find(1), {
       movieFile: file(2160, 14.2, T0 + 33 * DAY),
       sizeOnDisk: 14.2 * GiB,
     });
     rep = await w.watch.check();
-    expect(rep.events.map((e) => e.sentence)).toEqual([
-      "Upgraded Lantern Road (2026) to 4K (14.2 GB): nobody's watched it yet.",
-    ]);
-    // Not searched again (it's at its first step now).
-    expect(w.calls.filter((c) => c.path === "/api/v3/command")).toHaveLength(1);
+    expect(rep.events[0]).toMatchObject({
+      kind: "upgraded",
+      sentence: "Upgraded Lantern Road (2026) to 4K (14.2 GB) for its first watch.",
+      reason: "Not watched yet, and a 4K up to 15 GB copy turned up.",
+    });
+    expect(rep.totals.upgraded).toBe(1);
+    expect(await w.title(1)).toMatchObject({ state: "ready" });
 
-    // Day 40: watched (and "Kept Forever" too, but it's tagged hearth-protect).
-    w.watched.set(101, T0 + 40 * DAY);
-    w.watched.set(202, T0 + 40 * DAY);
+    // Day 40: watched. "Kept Forever" too, but it's tagged hearth-protect.
+    w.saw(101, "Jon", 40);
+    w.saw(202, "Jon", 40);
     w.at(41);
     rep = await w.watch.check();
-    expect(rep.shrinks).toEqual([]); // 14 days after watching, not before
+    expect(rep.shrinks).toEqual([]);
+    expect(await w.title(1)).toMatchObject({
+      state: "watched",
+      sentence: "Watched; can shrink to 1080p up to 5 GB in 13 days.",
+    });
+    expect(await w.title(2)).toMatchObject({ state: "protected" });
 
     // Day 55: notice, a week before it shrinks. Nothing grabbed yet.
     w.at(55);
     rep = await w.watch.check();
-    expect(rep.shrinks).toHaveLength(1);
     expect(rep.shrinks[0]).toMatchObject({
       movieId: 1,
       stage: "notice",
       from: { quality: "2160p", sizeGB: 14.2 },
       to: { quality: "1080p", maxGB: 5 },
+      note: "Watched. Shrinks to 1080p up to 5 GB on 2027-02-01, saving about 9.2 GB, unless you keep it.",
     });
     expect(w.calls.some((c) => c.path.startsWith("/api/v3/release"))).toBe(false);
     const finding = await lifecycleAnalyzer().run({ handle: w.handle } as never);
@@ -278,84 +360,304 @@ describe("watch-based quality: the owner's story", () => {
     // Day 62: notice over. The best smaller copy that fits (not too big, no CAM, no LQ) is grabbed.
     w.at(62);
     await w.watch.progress();
-    const grab = w.calls.find((c) => c.method === "POST" && c.path === "/api/v3/release");
-    expect(grab?.body).toEqual({ guid: "d", indexerId: 2 });
+    expect(w.calls.find((c) => c.method === "POST" && c.path === "/api/v3/release")?.body).toEqual({
+      guid: "d",
+      indexerId: 2,
+    });
+    rep = await w.watch.report();
+    expect(rep.shrinks[0]!.note).toBe(
+      "Replacing 4K (14.2 GB) with 1080p (4.5 GB): saves about 9.7 GB. Your copy stays until the new one is in and checked.",
+    );
     // The 4K copy is still there while it downloads.
     expect(w.find(1).movieFile).toMatchObject({ quality: { quality: { resolution: 2160 } } });
 
-    // It finishes; Radarr won't import a smaller copy by itself (import blocked): Hearth checks
-    // the file and imports it by hand (the sample is skipped).
+    // It finishes; Radarr won't put a smaller copy in place by itself (import blocked): Hearth
+    // checks the file (the sample is skipped) and imports it.
     w.at(62.2);
-    (w.calls as unknown[]).length = 0;
-    const q = await w.arr<Record<string, unknown>[]>("GET", "/api/v3/queue/details?movieId=1", "t");
-    Object.assign(q.data[0]!, { status: "completed", trackedDownloadState: "importBlocked" });
+    Object.assign(w.queue()[0]!, { status: "completed", trackedDownloadState: "importBlocked" });
     await w.watch.progress();
-    const imp = w.calls.find((c) => c.method === "POST" && c.path === "/api/v3/command");
-    expect(imp?.body).toMatchObject({
+    expect(
+      w.calls.filter((c) => c.method === "POST" && c.path === "/api/v3/command").at(-1)?.body,
+    ).toMatchObject({
       name: "ManualImport",
       importMode: "auto",
       files: [{ path: "/downloads/Lantern.Road/Lantern.Road.mkv", movieId: 1, downloadId: "DL1" }],
     });
 
-    // Checked after import (1080p, in size, the whole running time): done, and not upgraded back.
+    // Checked after import (1080p, in size, the whole running time): done, not upgraded back.
     w.at(62.3);
     await w.watch.progress();
     rep = await w.watch.report();
     expect(rep.shrinks[0]).toMatchObject({ stage: "done" });
-    expect(rep.events[0]!.sentence).toBe(
-      "Shrank Lantern Road (2026) from 4K (14.2 GB) to 1080p (4.5 GB): saved 9.7 GB.",
-    );
+    expect(rep.events[0]).toMatchObject({
+      kind: "shrunk",
+      sentence: "Shrank Lantern Road (2026) from 4K (14.2 GB) to 1080p (4.5 GB): saved 9.7 GB.",
+      savedGB: 9.7,
+    });
+    expect(rep.totals).toMatchObject({ reclaimedGB: 9.7, shrunk: 1, upgraded: 1 });
+    expect(rep.totals.months["2027-02"]).toEqual({ reclaimedGB: 9.7, shrunk: 1, upgraded: 0 });
     expect(w.find(1).monitored).toBe(false);
     expect(rep.frozen).toBe(1);
+    // The next day it's simply kept small.
+    w.at(63.5);
+    await w.watch.check();
+    expect(await w.title(1)).toMatchObject({
+      state: "kept-small",
+      sentence: "Watched; kept at 1080p (4.5 GB).",
+    });
     // The protected one and the one on another rule were never touched.
     expect(w.find(2)).toMatchObject({ monitored: true });
-    expect(w.find(2).movieFile).toMatchObject({ quality: { quality: { resolution: 2160 } } });
     expect(w.find(3)).toMatchObject({ monitored: true });
+    expect(rep.freeGB.radarr).toBe(500);
+  });
+});
+
+describe("First-Watch Quality: the workflows", () => {
+  it("watched before 4K turned up: kept at 1080p, never upgraded, nothing to shrink", async () => {
+    const w = await world();
+    w.saw(101, "Jon", 0);
+    w.at(1);
+    const rep = await w.watch.check();
+    expect(w.find(1).monitored).toBe(false); // Radarr won't swap in a 4K now
+    expect(rep.shrinks).toEqual([]);
+    expect(await w.title(1)).toMatchObject({ state: "kept-small" });
+    // Days later, no search for 4K either.
+    w.at(40);
+    await w.watch.check();
+    expect(w.calls.some((c) => c.path === "/api/v3/command")).toBe(false);
   });
 
-  it("Protect calls off a shrink on notice; nothing is grabbed", async () => {
-    const w = await world();
-    Object.assign(w.find(1), { movieFile: file(2160, 14, T0), sizeOnDisk: 14 * GiB });
-    w.watched.set(101, T0);
+  it("shared household: one watched isn't everyone; it shrinks once both have", async () => {
+    const w = await watched4K({ settings: { household: ["Jon", "Sam"] } });
     w.at(20);
     let rep = await w.watch.check();
-    expect(rep.shrinks.map((s) => s.stage)).toEqual(["notice"]);
-    rep = await w.watch.protect("radarr", 1, "Lantern Road (2026)");
     expect(rep.shrinks).toEqual([]);
-    expect(rep.protected).toEqual([
-      { serviceId: "radarr", movieId: 1, title: "Lantern Road (2026)" },
-    ]);
+    expect(w.find(1).monitored).toBe(true);
+    expect(await w.title(1)).toMatchObject({
+      state: "held",
+      sentence: "Watched by 1 of 2 in your household; kept for the others' first watch.",
+    });
+    w.saw(101, "Sam", 20);
+    w.at(35);
+    rep = await w.watch.check();
+    expect(rep.shrinks.map((s) => s.stage)).toEqual(["notice"]);
+  });
+
+  it("the household is everyone who watched a movie lately, when not chosen", async () => {
+    const w = await watched4K({ settings: { household: [] } });
+    w.saw(999, "Sam", 10); // Sam watches something else: Sam is part of the household
+    w.at(30);
+    const rep = await w.watch.check();
+    expect(rep.householdNow.sort()).toEqual(["Jon", "Sam"]);
+    expect(rep.shrinks).toEqual([]);
+  });
+
+  it("the requester counts: someone else watching doesn't; an unknown requester keeps it", async () => {
+    const asked = new Map([[101, ["sam"]]]);
+    const w = await watched4K({ settings: { watchedBy: "requester" }, requesters: asked });
+    w.at(20);
+    await w.watch.check();
+    expect(await w.title(1)).toMatchObject({ state: "ready" }); // Jon watched; Sam asked
+    w.saw(101, "Sam", 20);
+    w.at(35);
+    expect((await w.watch.check()).shrinks.map((s) => s.stage)).toEqual(["notice"]);
+
+    const u = await watched4K({ settings: { watchedBy: "requester" }, requesters: new Map() });
+    u.at(30);
+    const rep = await u.watch.check();
+    expect(rep.shrinks).toEqual([]);
+    expect(await u.title(1)).toMatchObject({
+      state: "unknown",
+      sentence: "Not asked for in Seerr, so who it's for isn't known; kept as it is.",
+    });
+  });
+
+  it("watching only partly read: nothing is shrunk, and a notice doesn't move on", async () => {
+    const w = await watched4K();
+    w.at(15);
+    await w.watch.check();
+    w.w.failed.push("Jellyfin: Jellyfin answered 500.");
+    w.at(23);
+    const rep = await w.watch.check();
+    expect(rep.problem).toBe(
+      "Couldn't read Jellyfin: Jellyfin answered 500. Nothing is shrunk until it can be read.",
+    );
+    expect(w.calls.some((c) => c.method === "POST" && c.path === "/api/v3/release")).toBe(false);
+    expect(await w.title(1)).toMatchObject({ state: "unknown" });
+  });
+
+  it("protected: the list, Keep it as it is, and favourites", async () => {
+    const w = await watched4K();
+    w.at(15);
+    expect((await w.watch.check()).shrinks.map((s) => s.stage)).toEqual(["notice"]);
+    let rep = await w.watch.protect("radarr", 1, "Lantern Road (2026)");
+    expect(rep.shrinks).toEqual([]);
     w.at(40);
     rep = await w.watch.check();
     expect(rep.shrinks).toEqual([]);
-    expect(w.calls.some((c) => c.path.startsWith("/api/v3/release"))).toBe(false);
+    expect(await w.title(1)).toMatchObject({ state: "protected" });
+
+    const f = await watched4K();
+    f.w.favorites.add(101);
+    f.at(30);
+    expect((await f.watch.check()).shrinks).toEqual([]);
+    expect(await f.title(1)).toMatchObject({ state: "protected" });
   });
 
-  it("no copy that fits: the big one stays, and it looks again in a week", async () => {
-    const w = await world();
-    Object.assign(w.find(1), { movieFile: file(2160, 4.6, T0), sizeOnDisk: 4.6 * GiB });
-    w.watched.set(101, T0);
-    w.at(30);
-    await w.watch.check();
-    w.at(37.5);
+  it("not worth it, or no copy that fits: the big one stays", async () => {
+    const v = await world();
+    Object.assign(v.find(1), { movieFile: file(2160, 5.2, T0), sizeOnDisk: 5.2 * GiB });
+    v.saw(101, "Jon", 0);
+    v.at(30);
+    // Would save under 2 GB: not worth replacing.
+    expect((await v.watch.check()).shrinks).toEqual([]);
+    expect(await v.title(1)).toMatchObject({ state: "kept-small" });
+
+    const n = await watched4K({
+      rule: { ...row, lifecycle: { ...row.lifecycle!, keepAudio: "atmos" } },
+    });
+    n.at(15);
+    await n.watch.check();
+    n.at(23);
+    await n.watch.progress();
+    // No 1080p copy with Atmos exists: nothing grabbed, looked for again in a week.
+    const rep = await n.watch.report();
+    expect(rep.shrinks[0]).toMatchObject({ stage: "none" });
+    expect(rep.shrinks[0]!.note).toBe(
+      "No 1080p up to 5 GB copy found yet with Atmos; looking again in a week. Your copy is untouched.",
+    );
+    expect(n.calls.some((c) => c.method === "POST" && c.path === "/api/v3/release")).toBe(false);
+  });
+
+  it("failed downloads: another copy is tried, then it stops, and the 4K copy is untouched", async () => {
+    const w = await watched4K();
+    await toGrabbed(w);
+    let day = 23;
+    for (let n = 0; n < 3; n++) {
+      Object.assign(w.queue()[0]!, { status: "failed", trackedDownloadState: "failed" });
+      day += 0.5;
+      w.at(day);
+      await w.watch.progress();
+      if (n < 2) {
+        expect((await w.watch.report()).shrinks[0]).toMatchObject({ stage: "none" });
+        day += 1.1;
+        w.at(day);
+        await w.watch.progress(); // tried again the next day
+        expect((await w.watch.report()).shrinks[0]).toMatchObject({ stage: "grabbed" });
+      }
+    }
+    const rep = await w.watch.report();
+    expect(rep.shrinks[0]).toMatchObject({ stage: "failed" });
+    expect(rep.events[0]).toMatchObject({ kind: "shrink-failed" });
+    expect(w.calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toContain(
+      "/api/v3/queue/55?removeFromClient=true&blocklist=true",
+    );
+    expect(w.find(1).movieFile).toMatchObject({ quality: { quality: { resolution: 2160 } } });
+  });
+
+  it("a replacement that fails its check: said plainly, and the movie is left alone", async () => {
+    const w = await watched4K();
+    await toGrabbed(w);
+    w.breakImport(12);
+    Object.assign(w.queue()[0]!, { status: "completed", trackedDownloadState: "importBlocked" });
+    w.at(23.2);
+    await w.watch.progress();
+    w.at(23.3);
     await w.watch.progress();
     const rep = await w.watch.report();
-    // Every 1080p copy is over 80% of 4.6 GB or turned down: nothing grabbed.
-    expect(rep.shrinks[0]).toMatchObject({ stage: "none" });
-    expect(rep.shrinks[0]!.note).toContain("Your copy is untouched");
-    expect(w.calls.some((c) => c.method === "POST" && c.path === "/api/v3/release")).toBe(false);
+    expect(rep.events[0]).toMatchObject({
+      kind: "check-failed",
+      sentence:
+        "Lantern Road (2026) was replaced, but the new copy plays 12 minutes of 112. The bigger copy is in Radarr's recycle bin. Hearth leaves it alone now.",
+    });
+    expect(rep.leftAlone.map((x) => x.movieId)).toEqual([1]);
   });
 
-  it("switching the rule off lets every held movie upgrade again", async () => {
+  it("Radarr making an optimized movie big again: Hearth doesn't fight it", async () => {
+    const w = await watched4K();
+    await toGrabbed(w);
+    Object.assign(w.queue()[0]!, { status: "completed", trackedDownloadState: "importBlocked" });
+    w.at(23.2);
+    await w.watch.progress();
+    w.at(23.3);
+    await w.watch.progress();
+    expect((await w.watch.report()).shrinks[0]).toMatchObject({ stage: "done" });
+    // Someone grabs 4K again in Radarr.
+    Object.assign(w.find(1), { movieFile: file(2160, 14, T0 + 30 * DAY), sizeOnDisk: 14 * GiB });
+    w.at(40);
+    const rep = await w.watch.check();
+    expect(rep.events[0]).toMatchObject({ kind: "left-alone" });
+    expect(rep.shrinks.filter((s) => s.stage === "notice")).toEqual([]);
+    w.at(70);
+    expect((await w.watch.check()).shrinks.filter((s) => s.stage === "notice")).toEqual([]);
+    expect(await w.title(1)).toMatchObject({ state: "left-alone" });
+  });
+
+  it("no recycle bin, or a rule that asks: it waits for approval, then goes", async () => {
+    const w = await watched4K({ recycleBin: false });
+    w.at(15);
+    const rep = await w.watch.check();
+    expect(rep.shrinks[0]).toMatchObject({ stage: "notice", needsApproval: true });
+    expect(rep.recycleBin.radarr).toBe(false);
+    w.at(60);
+    await w.watch.progress();
+    expect(w.calls.some((c) => c.method === "POST" && c.path === "/api/v3/release")).toBe(false);
+    await w.watch.shrinkNow("radarr", 1);
+    expect(w.calls.some((c) => c.method === "POST" && c.path === "/api/v3/release")).toBe(true);
+
+    const a = await watched4K({
+      rule: { ...row, lifecycle: { ...row.lifecycle!, approve: true } },
+    });
+    a.at(40);
+    expect((await a.watch.check()).shrinks[0]).toMatchObject({ needsApproval: true });
+  });
+
+  it("Dolby Atmos: kept when the rule says so; the smaller copy keeps the audio asked for", async () => {
+    const w = await world({ rule: { ...row, lifecycle: { ...row.lifecycle!, keepAtmos: true } } });
+    Object.assign(w.find(1), {
+      movieFile: file(2160, 14, T0, { audio: "TrueHD Atmos", channels: 7.1 }),
+      sizeOnDisk: 14 * GiB,
+    });
+    w.saw(101, "Jon", 0);
+    w.at(30);
+    expect((await w.watch.check()).shrinks).toEqual([]);
+    expect(await w.title(1)).toMatchObject({
+      sentence: "Has Dolby Atmos, so it's kept as it is.",
+    });
+
+    const keep = { quality: "1080p" as const, maxGB: 5 };
+    const r = (title: string) => ({
+      title,
+      size: 4 * GiB,
+      quality: { quality: { resolution: 1080 } },
+      rejections: [],
+    });
+    expect(pickSmaller([r("A.1080p.AAC2.0")], keep, 14, { keepAudio: "surround" })).toBeUndefined();
+    expect(pickSmaller([r("A.1080p.DDP5.1")], keep, 14, { keepAudio: "surround" })?.title).toBe(
+      "A.1080p.DDP5.1",
+    );
+    expect(pickSmaller([r("A.1080p.DDP5.1")], keep, 14, { keepAudio: "atmos" })).toBeUndefined();
+    expect(pickSmaller([r("A.1080p.DDP5.1.Atmos")], keep, 14, { keepAudio: "atmos" })?.title).toBe(
+      "A.1080p.DDP5.1.Atmos",
+    );
+  });
+
+  it("switching the rule off, or leaving a movie alone, lets it upgrade again", async () => {
     const w = await world();
-    w.watched.set(101, T0); // watched at 1080p: held there
+    w.saw(101, "Jon", 0);
     w.at(1);
     await w.watch.check();
     expect(w.find(1).monitored).toBe(false);
-    await setSetting(w.handle.db, "crucible", {
-      radarr: { ...setup, movies: [{ ...row, lifecycle: undefined }] },
-    });
+    await w.watch.leaveAlone("radarr", 1, "Lantern Road (2026)");
+    expect(w.find(1).monitored).toBe(true);
+    await w.watch.include("radarr", 1);
     w.at(2.5);
+    await w.watch.check();
+    expect(w.find(1).monitored).toBe(false);
+    await setSetting(w.handle.db, "crucible", {
+      radarr: setupWith({ ...row, lifecycle: undefined }),
+    });
+    w.at(4);
     const rep = await w.watch.check();
     expect(w.find(1).monitored).toBe(true);
     expect(rep.frozen).toBe(0);
@@ -363,130 +665,127 @@ describe("watch-based quality: the owner's story", () => {
 
   it("monitored again by hand: left alone from then on", async () => {
     const w = await world();
-    w.watched.set(101, T0);
+    w.saw(101, "Jon", 0);
     w.at(1);
     await w.watch.check();
-    expect(w.find(1).monitored).toBe(false);
     w.find(1).monitored = true;
     w.at(2.5);
     await w.watch.check();
     w.at(4);
     await w.watch.check();
     expect(w.find(1).monitored).toBe(true);
+    expect(await w.title(1)).toMatchObject({ state: "left-alone" });
   });
 });
 
-describe("watch-based quality: the parts", () => {
-  const base = {
-    service: { id: "r", name: "Radarr" },
-    profileName: new Map([[10, PROFILE]]),
-    tagLabel: new Map<number, string>(),
-    rows: [row],
-    state: {
-      frozen: { r: [1] },
-      leftAlone: {},
-      protected: {},
-      looked: {},
-      files: {},
-      shrinks: [],
-      events: [],
-      recycleBin: {},
-    } as LifecycleState,
-    now: T0,
-  };
-  const movie = {
-    id: 1,
-    title: "A",
-    tmdbId: 9,
-    qualityProfileId: 10,
-    monitored: false,
-    hasFile: true,
-    movieFile: file(1080, 4, T0),
-  };
-
-  it("a watch server that didn't answer never makes a held movie upgrade again", () => {
-    const p = planLifecycle({
-      ...base,
-      movies: [movie],
-      watched: new Map(),
-      watchOk: false,
-      known: true,
+describe("First-Watch Quality: the parts", () => {
+  it("first watch: everyone, the requester, one person; unknown when it can't be told", () => {
+    const by = new Map([[1, new Map([["jon", T0]])]]);
+    const s = DEFAULT_LIFECYCLE_SETTINGS;
+    expect(firstWatch(1, by, s, ["jon"], undefined)).toEqual({ done: true, at: T0 });
+    expect(firstWatch(1, by, s, ["jon", "sam"], undefined)).toMatchObject({
+      done: false,
+      seenBy: 1,
+      of: 2,
     });
-    expect(p.thaw).toEqual([]);
-    const p2 = planLifecycle({
-      ...base,
-      movies: [movie],
-      watched: new Map(),
-      watchOk: true,
-      known: true,
+    expect(firstWatch(1, by, s, [], undefined)).toMatchObject({ unknown: true });
+    expect(firstWatch(undefined, by, s, ["jon"], undefined)).toMatchObject({ unknown: true });
+    expect(
+      firstWatch(1, by, { ...s, watchedBy: "person", person: "Jon" }, [], undefined),
+    ).toMatchObject({ done: true });
+    expect(firstWatch(1, by, { ...s, watchedBy: "person" }, [], undefined)).toMatchObject({
+      unknown: true,
     });
-    expect(p2.thaw).toEqual([1]);
+    expect(firstWatch(1, by, { ...s, watchedBy: "requester" }, [], undefined)).toMatchObject({
+      unknown: true,
+    });
   });
 
-  it("nothing known about watching: nothing happens, but movies off the rule are let go", () => {
-    const off = { ...movie, qualityProfileId: 4 };
-    const p = planLifecycle({
-      ...base,
-      movies: [off],
-      watched: new Map(),
-      watchOk: false,
-      known: false,
-    });
-    expect(p).toMatchObject({ freeze: [], look: [], notices: [], thaw: [1] });
-  });
-
-  it("picks the best smaller copy that fits", () => {
-    const r = (title: string, gbs: number, res: number, extra = {}) => ({
-      title,
-      size: gbs * GiB,
-      quality: { quality: { resolution: res } },
-      rejections: [],
-      ...extra,
-    });
+  it("checks the replacement: quality, size, running time and audio", () => {
     const keep = { quality: "1080p" as const, maxGB: 5 };
-    expect(pickSmaller([r("a", 6, 1080), r("b", 3, 720)], keep, 14)).toBeUndefined();
-    expect(pickSmaller([r("small", 2, 1080), r("bigger", 4.8, 1080)], keep, 14)?.title).toBe(
-      "bigger",
-    );
+    expect(checkReplacement({ runtime: 112, movieFile: file(1080, 4.5, T0) }, keep)).toEqual({
+      ok: true,
+    });
     expect(
-      pickSmaller(
-        [r("plain", 4.8, 1080), r("scored", 3, 1080, { customFormatScore: 20 })],
-        keep,
-        14,
-      )?.title,
-    ).toBe("scored");
+      checkReplacement({ runtime: 112, movieFile: file(1080, 4.5, T0, { minutes: 12 }) }, keep),
+    ).toEqual({ bad: "the new copy plays 12 minutes of 112" });
+    expect(checkReplacement({ runtime: 112, movieFile: file(2160, 4.5, T0) }, keep)).toEqual({
+      bad: "the new copy is 4K",
+    });
     expect(
-      pickSmaller([r("blocked", 3, 1080, { rejections: [{ reason: "Blocklisted" }] })], keep, 14),
-    ).toBeUndefined();
-    // Not clearly smaller than what it has: not worth replacing.
-    expect(pickSmaller([r("same", 4.5, 1080)], keep, 5)).toBeUndefined();
+      checkReplacement({ runtime: 112, movieFile: file(1080, 4.5, T0) }, keep, "atmos"),
+    ).toEqual({ bad: "the new copy has no Atmos" });
+    const unread = { ...file(1080, 4.5, T0), mediaInfo: {} };
+    expect(checkReplacement({ runtime: 112, movieFile: unread }, keep)).toMatchObject({
+      wait: expect.any(String),
+    });
   });
 
-  it("checks the replacement: quality, size and running time", () => {
-    const keep = { quality: "1080p" as const, maxGB: 5 };
-    expect(
-      replacementProblem({ runtime: 112, movieFile: file(1080, 4.5, T0, 112) }, keep),
-    ).toBeUndefined();
-    expect(replacementProblem({ runtime: 112, movieFile: file(1080, 4.5, T0, 12) }, keep)).toBe(
-      "the new copy runs 12 minutes of 112",
-    );
-    expect(replacementProblem({ runtime: 112, movieFile: file(2160, 4.5, T0) }, keep)).toBe(
-      "the new copy is 4K",
-    );
-  });
-
-  it("a rule needs a second step, and says the lifecycle in words", () => {
+  it("a rule needs a second step; the lifecycle reads as plain lines", () => {
     expect(() =>
-      parseSetup(JSON.stringify({ ...setup, movies: [{ ...row, ladder: [row.ladder[0]] }] })),
+      parseSetup(
+        JSON.stringify({ ...setupWith(row), movies: [{ ...row, ladder: [row.ladder[0]] }] }),
+      ),
     ).toThrow(/needs a second step/);
-    const s = parseSetup(JSON.stringify({ ...setup, movies: [{ ...row, upgrade: false }] }));
+    const s = parseSetup(JSON.stringify(setupWith({ ...row, upgrade: false })));
     expect(s.movies[0]).toMatchObject({ upgrade: true, lifecycle: row.lifecycle });
-    expect(rowSentence(row, "movie", false)).toBe(
-      "Movies out on digital less than 6 months ago get 4K up to 15 GB, else 1080p up to 5 GB (4K up to 15 GB until it's watched (searched for after 30 days if it isn't there yet), then 1080p up to 5 GB 14 days after it's watched with 7 days' notice).",
-    );
+    expect(
+      lifecycleLines({
+        ...row,
+        lifecycle: { ...row.lifecycle!, preferHdr: true, keepAudio: "surround" },
+      }),
+    ).toEqual([
+      "First watch: 4K up to 15 GB, preferring HDR (Dolby Vision, HDR10).",
+      "Not there yet: 1080p up to 5 GB so it can be watched now; upgraded when a 4K that fits turns up, until it's watched.",
+      "If it's still not 4K after 30 days, Hearth searches for one (then every 30 days).",
+      "After it's watched: 1080p up to 5 GB, 14 days after the last watch, with 7 days' notice.",
+      "Only when it saves at least 2 GB; the smaller copy must keep surround sound.",
+      "The bigger copy goes only once the smaller one is in and checked; a watched copy isn't upgraded again.",
+    ]);
   });
 
-  it("reads watching from Plex (every account) and Jellyfin (every user), by TMDB id", async () => {
+  it("first-watch extras: Hearth's HDR format, scored only in the rule that asks", async () => {
+    const app = fakeRadarr();
+    const arr: Arr = async (method, p, _purpose, body) => {
+      const res = await app.fetch(`http://10.0.0.5:7879${p}`, {
+        method,
+        headers: { "X-Api-Key": "key", "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(5000),
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      return {
+        ok: res.ok,
+        status: res.status,
+        data: (await res.json().catch(() => undefined)) as never,
+      };
+    };
+    const rules = [
+      { ...row, lifecycle: { ...row.lifecycle!, preferHdr: true } },
+      { ...row, id: "rest", name: "Everything else", group: {}, lifecycle: undefined },
+    ];
+    const [plan, params] = await planCrucible(
+      arr,
+      "Radarr",
+      { setup: JSON.stringify({ preset: "custom", movies: rules, shows: [] }) },
+      2026,
+    );
+    expect(JSON.stringify(plan)).toContain("Prefer HDR (Dolby Vision, HDR10) for a first watch");
+    expect(await runCrucible(arr, "Radarr", params)).toMatchObject({ ok: true });
+    const profiles = (await arr<Record<string, unknown>[]>("GET", "/api/v3/qualityprofile", "t"))
+      .data;
+    const scoreIn = (name: string) =>
+      (
+        (profiles.find((p) => p.name === name)!.formatItems as { name: string; score: number }[]) ??
+        []
+      ).find((f) => f.name === "Hearth · HDR")?.score;
+    expect(scoreIn("Hearth · New releases")).toBe(20);
+    expect(scoreIn("Hearth · Everything else")).toBe(0);
+    expect(
+      Number(profiles.find((p) => p.name === "Hearth · New releases")!.cutoffFormatScore),
+    ).toBeGreaterThanOrEqual(20);
+  });
+
+  it("reads watching per person from Plex (accounts) and Jellyfin (users), and favourites", async () => {
     const plex = async (_id: string, p: string) => {
       if (p === "/library/sections")
         return {
@@ -501,8 +800,17 @@ describe("watch-based quality: the parts", () => {
         return {
           MediaContainer: {
             Metadata: [
-              { ratingKey: "50", Guid: [{ id: "tmdb://101" }] },
+              { ratingKey: "50", userRating: 9, Guid: [{ id: "tmdb://101" }] },
               { ratingKey: "51", Guid: [{ id: "imdb://tt1" }] },
+            ],
+          },
+        };
+      if (p === "/accounts")
+        return {
+          MediaContainer: {
+            Account: [
+              { id: 1, name: "Jon" },
+              { id: 7, name: "Sam" },
             ],
           },
         };
@@ -510,16 +818,17 @@ describe("watch-based quality: the parts", () => {
         return {
           MediaContainer: {
             Metadata: [
-              { ratingKey: "50", type: "movie", viewedAt: 1_800_000_000 },
-              { ratingKey: "99", type: "episode", viewedAt: 1 },
+              { ratingKey: "50", type: "movie", viewedAt: 1_800_000_000, accountID: 7 },
+              { ratingKey: "50", type: "movie", viewedAt: 1_700_000_000 }, // no account: not counted
+              { ratingKey: "99", type: "episode", viewedAt: 1, accountID: 1 },
             ],
           },
         };
       throw new Error(p);
     };
     const jf = async (_id: string, p: string) => {
-      if (p === "/Users") return [{ Id: "u1" }, { Id: "u2" }];
-      if (p.includes("UserId=u1&"))
+      if (p === "/Users") return [{ Id: "u1", Name: "jon" }];
+      if (p.includes("UserId=u1&") && p.includes("IsPlayed"))
         return {
           Items: [
             {
@@ -528,7 +837,7 @@ describe("watch-based quality: the parts", () => {
             },
           ],
         };
-      return { Items: [{ ProviderIds: { Tmdb: "202" }, UserData: { Played: true } }] };
+      return { Items: [{ ProviderIds: { Tmdb: "202" } }] };
     };
     const w = await readWatched(
       {
@@ -542,8 +851,21 @@ describe("watch-based quality: the parts", () => {
       T0,
     );
     expect(w.sources).toEqual(["Plex", "Jellyfin"]);
-    expect(w.last.get(101)).toBe(Date.parse("2027-12-01T00:00:00Z")); // the latest of the two
-    expect(w.last.get(202)).toBe(T0); // marked played by hand: as of now
-    expect(w.last.size).toBe(2);
+    expect([...w.byMovie.get(101)!]).toEqual([
+      ["sam", 1_800_000_000_000],
+      ["jon", Date.parse("2027-12-01T00:00:00Z")],
+    ]);
+    expect([...w.favorites].sort()).toEqual([101, 202]);
+  });
+
+  it("each Hearth starts from a fresh empty state (never a shared one)", async () => {
+    const a = await world();
+    a.saw(101, "Jon", 0);
+    a.at(1);
+    await a.watch.check();
+    const b = await world();
+    const rep = await b.watch.report();
+    expect(rep.titles).toEqual([]);
+    expect(rep.frozen).toBe(0);
   });
 });

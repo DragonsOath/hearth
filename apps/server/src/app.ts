@@ -19,7 +19,7 @@ import {
 } from "@dragon-control/core";
 import { timingSafeEqual } from "node:crypto";
 import { hostname } from "node:os";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
 import { HearthSelf } from "./agent/hearth-self";
 import { MemoryOperations } from "./monitor/memory-ops";
@@ -5694,7 +5694,19 @@ export async function buildApp({
       !request.headers["x-forwarded-for"] &&
       !request.headers.forwarded;
     const home = config.dataDir ? path.dirname(config.dataDir) : "";
+    // This PC's hearth:// handler can open another site in the default browser (12-03).
+    const browse =
+      here &&
+      Boolean(home) &&
+      ["open-hearth", "open-hearth.ps1"].some((f) => {
+        try {
+          return readFileSync(path.join(home, f), "utf8").includes("hearth://browse");
+        } catch {
+          return false;
+        }
+      });
     return {
+      browse,
       app:
         here &&
         Boolean(home) &&

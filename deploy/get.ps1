@@ -468,6 +468,16 @@ switch (`$Do) {
     @"
 # Opens a hearth://open/<page> link in Hearth's own window. Only a plain page path is kept.
 param([string]`$Link = "")
+# hearth://browse/?u=<address>: another site, from Hearth's window, opens in this PC's default
+# browser, where the person's sign-ins are (Hearth's window has its own profile). http(s) only.
+if (`$Link -like "hearth://browse*") {
+  if (`$Link -match "[?&]u=([^&]*)") {
+    `$to = `$null
+    if ([Uri]::TryCreate([Uri]::UnescapeDataString(`$Matches[1]), [UriKind]::Absolute, [ref]`$to) -and
+        (`$to.Scheme -eq "http" -or `$to.Scheme -eq "https")) { Start-Process `$to.AbsoluteUri }
+  }
+  exit
+}
 `$page = `$Link -replace '^hearth://open', ''
 if (`$page -notmatch '^/[A-Za-z0-9/_.?=&%-]*$') { `$page = "/" }
 `$sep = if (`$page.Contains("?")) { "&" } else { "?" }

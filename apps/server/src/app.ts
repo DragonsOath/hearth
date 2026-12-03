@@ -163,6 +163,8 @@ import { hello } from "./pcs/discover";
 import { selfUninstall } from "./pcs/uninstall";
 import { SeerrOperations } from "./apps/seerr-ops";
 import { NearMissWatch } from "./apps/crucible-near-miss";
+import { LifecycleWatch } from "./apps/crucible-lifecycle";
+import { readWatched } from "./apps/crucible-watched";
 import { registerEngine, type Engine } from "./engine/service";
 import type { Notifier } from "./notify/notifier";
 import { MediaWatcher, mediaWatcherFor } from "./media/watcher";
@@ -1095,7 +1097,11 @@ export async function buildApp({
     install: () => readInstallInfo(),
     uninstall: (deleteData) => selfUninstall(readInstallInfo(), deleteData),
     // Before your Hearth removes itself: the Crucible's clean exit (no request left waiting).
-    beforeUninstall: () => crucibleKeeper.exit(),
+    beforeUninstall: async () => {
+      // Movies held back by watch-based quality are monitored again first.
+      await lifecycle.release().catch(() => undefined);
+      return crucibleKeeper.exit();
+    },
     // Before a PC that has its own account joins another Hearth: its own backup first.
     ...(backups
       ? {
@@ -3348,6 +3354,83 @@ export async function buildApp({
   app.post("/api/crucible/near-misses/check", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     return nearMisses.check();
+  });
+  // Watch-based quality (12-02): a rule's first step until a movie is watched, a lower step after.
+  // Watching comes from Plex, Jellyfin or Emby (real ones before sample data); who is never kept.
+  const lifecycle = new LifecycleWatch(handle, {
+    radarrs: async () =>
+      (await db.select().from(tables.services).all())
+        .filter(
+          (s) =>
+            s.localUrl && appKindOf({ name: s.name, image: s.image ?? undefined }) === "radarr",
+        )
+        .map((s) => ({ id: s.id, name: s.name, localUrl: s.localUrl! })),
+    arrFor: (service) => (method, path, purpose, body) =>
+      crucibleLib.arr(service, method, path, purpose, body !== undefined ? { body } : {}),
+    watched: () =>
+      readWatched({
+        servers: async () => {
+          const rows = (await db.select().from(tables.services)).filter(
+            (x) =>
+              x.lifecycle === "active" && ["plex", "jellyfin", "emby"].includes(appOf(x) ?? ""),
+          );
+          const real = rows.filter((x) => !x.checkTarget?.startsWith("demo:"));
+          return (real.length ? real : rows).map((x) => ({
+            id: x.id,
+            name: x.name,
+            app: appOf(x) as "plex" | "jellyfin" | "emby",
+          }));
+        },
+        plexGet: (id, path, purpose) => apps.plexGet(id, path, purpose),
+        jellyfinGet: (id, path, purpose) => apps.jellyfinGet(id, path, purpose),
+      }),
+  });
+  if (process.env.NODE_ENV === "production") {
+    const lifecycleTimer = setInterval(() => {
+      void lifecycle
+        .due()
+        .then((due) => (due ? lifecycle.check().then(() => undefined) : lifecycle.progress()))
+        .catch((e: unknown) => console.warn("[crucible] watch-based quality failed:", e));
+    }, 60 * 60_000);
+    lifecycleTimer.unref();
+    app.addHook("onClose", async () => clearInterval(lifecycleTimer));
+  }
+  app.get("/api/crucible/lifecycle", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return lifecycle.report();
+  });
+  app.put("/api/crucible/lifecycle/settings", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const body = z.object({ notify: z.boolean().optional() }).strict().parse(request.body);
+    return { settings: await lifecycle.setSettings(body) };
+  });
+  app.post("/api/crucible/lifecycle/check", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return lifecycle.check();
+  });
+  const lifecycleMovie = z
+    .object({
+      serviceId: z.string().min(1).max(100),
+      movieId: z.number().int().positive(),
+      title: z.string().max(300).optional(),
+    })
+    .strict();
+  // Protect: never shrunk (a shrink on notice is called off). Hearth's own list; Radarr unchanged.
+  app.post("/api/crucible/lifecycle/protect", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const b = lifecycleMovie.parse(request.body);
+    return lifecycle.protect(b.serviceId, b.movieId, b.title ?? `Movie #${b.movieId}`);
+  });
+  app.post("/api/crucible/lifecycle/unprotect", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const b = lifecycleMovie.parse(request.body);
+    return lifecycle.unprotect(b.serviceId, b.movieId);
+  });
+  // Shrink now: the rest of the notice skipped (the owner's own tap; the rule was approved at Save).
+  app.post("/api/crucible/lifecycle/shrink-now", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const b = lifecycleMovie.parse(request.body);
+    return lifecycle.shrinkNow(b.serviceId, b.movieId);
   });
   // The clean exit's preview (the uninstall dialog says what will happen first).
   app.get("/api/crucible/exit", async (request) => {

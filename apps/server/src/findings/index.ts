@@ -6,6 +6,7 @@ import type { MonitorProbes } from "../monitor/probes";
 import { appsAnalyzer } from "./analyzers/apps";
 import { downloadsAnalyzer } from "./analyzers/downloads";
 import { nearMissAnalyzer } from "./analyzers/near-misses";
+import { lifecycleAnalyzer } from "./analyzers/crucible-lifecycle";
 import { seedingAnalyzer } from "./analyzers/seeding";
 import { blueprintAnalyzer } from "./analyzers/blueprint";
 import { dockerAnalyzer } from "./analyzers/docker";
@@ -40,6 +41,7 @@ export function createFindingsEngine(
     appsAnalyzer(),
     downloadsAnalyzer(),
     nearMissAnalyzer(),
+    lifecycleAnalyzer(),
     ...(deps.seeding ? [seedingAnalyzer(deps.seeding)] : []),
     releasesAnalyzer(),
     hostAnalyzer(),

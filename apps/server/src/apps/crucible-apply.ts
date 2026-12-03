@@ -28,7 +28,10 @@ import {
   rowFor,
   rowProfileName,
   type ArrProfileItem,
+  type CrucibleLifecycle,
   type CrucibleRow,
+  lifecycleWords,
+  DEFAULT_LIFECYCLE,
   type CrucibleSetup,
   type SettingChange,
   type StepChange,
@@ -294,6 +297,31 @@ async function waitSnapshot(arr: Arr) {
   return { tags: waitTags, delays };
 }
 
+/** A row's watch-based quality, checked (anything Hearth can't use is refused). */
+function parseLifecycle(raw: unknown, row: CrucibleRow): CrucibleLifecycle | undefined {
+  if (raw === null || typeof raw !== "object") return undefined;
+  const a = raw as Record<string, unknown>;
+  const bad = () =>
+    new CruciblePlanError(`The row "${row.name}" has a watch-based setting Hearth can't use.`);
+  const days = (x: unknown, fallback: number) => {
+    if (x === undefined) return fallback;
+    if (typeof x !== "number" || !Number.isInteger(x) || x < 0 || x > 365) throw bad();
+    return x;
+  };
+  if (row.ladder.length < 2)
+    throw new CruciblePlanError(
+      `"${row.name}" needs a second step for watch-based quality (what a watched copy keeps).`,
+    );
+  const step = days(a.watchedStep, DEFAULT_LIFECYCLE.watchedStep);
+  if (step < 1 || step >= row.ladder.length) throw bad();
+  return {
+    lookAfterDays: days(a.lookAfterDays, DEFAULT_LIFECYCLE.lookAfterDays),
+    watchedStep: step,
+    shrinkAfterDays: days(a.shrinkAfterDays, DEFAULT_LIFECYCLE.shrinkAfterDays),
+    noticeDays: days(a.noticeDays, DEFAULT_LIFECYCLE.noticeDays),
+  };
+}
+
 export function parseSetup(text: unknown, shape: ArrShape = SHAPES.radarr): CrucibleSetup {
   let s: CrucibleSetup;
   try {
@@ -346,6 +374,14 @@ export function parseSetup(text: unknown, shape: ArrShape = SHAPES.radarr): Cruc
         )
       )
         throw new CruciblePlanError(`The row "${r.name}" has a condition Hearth can't use (${k}).`);
+    if (r.lifecycle !== undefined) {
+      // Shows: not yet (episodes are watched one by one); a movie row's is checked.
+      const l = shape.app === "radarr" ? parseLifecycle(r.lifecycle, r) : undefined;
+      if (l) {
+        r.lifecycle = l;
+        r.upgrade = true; // unwatched, it aims for the first step
+      } else delete r.lifecycle;
+    }
   }
   const names = rows.map((r) => r.name.trim().toLowerCase());
   if (new Set(names).size !== names.length)
@@ -422,6 +458,17 @@ export async function planCrucible(
       before: have ? `Profile "${name}" (being updated)` : "No profile yet",
       after: `${shape.app === "sonarr" ? ladderWords({ ...r, ladder: r.ladder.map((st) => ({ ...st, maxGB: null })) }) : ladderWords(r)}${r.upgrade ? ", upgrades when a better one fits" : ", no upgrades"}`,
     });
+  }
+  // Watch-based quality (movies): done by Hearth day by day, not by Radarr; said here so Save
+  // approves it (a watched copy is replaced by a smaller one).
+  for (const r of shape.app === "radarr" ? rows : []) {
+    const words = lifecycleWords(r);
+    if (words)
+      settings.push({
+        name: `${r.name}: watch-based quality`,
+        before: "Radarr's own upgrades",
+        after: `${words}. Hearth reads what's been watched from Plex or Jellyfin once a day; the bigger copy goes only once the smaller one is imported and checked, a watched copy isn't upgraded again, and protected movies are never shrunk`,
+      });
   }
   // Shows: the main TV row's caps are Sonarr's own size limits (per minute, so a season pack is
   // judged per episode), unless Recyclarr or Profilarr manages them.

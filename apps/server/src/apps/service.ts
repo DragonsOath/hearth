@@ -2635,6 +2635,35 @@ export class AppWatcher {
   }
 
   /**
+   * The Crucible's after-watching check (12-02): one read-only Jellyfin or Emby GET, the key
+   * through the broker. Sample data reads the stand-in.
+   */
+  async jellyfinGet<T>(serviceId: string, path: string, purpose: string): Promise<T> {
+    const target = (await this.targets([serviceId]))[0];
+    if (!target || !jellyfinLike(target.app))
+      throw new NotFoundError("Not a watched Jellyfin or Emby.");
+    const { service } = target;
+    const get = async (f: Fetch, base: string, key: string) => {
+      const r = await jellyfinCall<T>(f, base, key, "GET", path);
+      if (r.status === 401) throw new ConflictError(`${service.name} refused its key.`);
+      if (!r.ok)
+        throw new ConflictError(`${service.name} answered ${r.status} for ${path.split("?")[0]}.`);
+      return r.data;
+    };
+    if (service.checkTarget?.startsWith("demo:")) {
+      const sample = (demoJellyfin ??= fakeJellyfin());
+      return get(sample.fetch, "http://demo.invalid:8096", "e2e-demo");
+    }
+    if (!service.localUrl)
+      throw new ConflictError(`Hearth does not know ${service.name}'s address.`);
+    const base = service.localUrl;
+    return this.broker.use(
+      { serviceId: service.id, purpose, access: "read", destination: base },
+      ({ value }) => get(this.fetchImpl ?? (fetch as unknown as Fetch), base, value),
+    );
+  }
+
+  /**
    * One view of the native Tautulli panel's History, People, Libraries, Graphs and System tabs
    * (tautulli-panel.ts), read with its key through the broker; sample data reads the stand-in.
    */

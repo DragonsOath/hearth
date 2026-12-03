@@ -1,5 +1,5 @@
-import { createContext, useContext, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import {
   CRUCIBLE_PRESETS,
@@ -32,6 +32,7 @@ import { ToolImage } from "../panels/ToolImage";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import { Button, cx } from "../ui";
 import { NearMisses } from "./NearMisses";
+import { Lifecycle, LifecycleControls } from "./Lifecycle";
 import { RulesEveryday, RulesPreview } from "./CrucibleRules";
 import { api, useWorkspace } from "../../data/api";
 
@@ -168,6 +169,12 @@ function Movies() {
           serviceName={name}
           library={q.data.library}
           saved={q.data.setup}
+        />
+      )}
+      {id && k.app === "radarr" && (
+        <Lifecycle
+          serviceId={id}
+          active={Boolean(q.data?.setup?.movies?.some((r) => r.lifecycle))}
         />
       )}
       {id && k.app === "radarr" && <NearMisses serviceId={id} />}
@@ -405,6 +412,12 @@ function Editor({
 }) {
   const k = useKind();
   const c = useApproveHere(serviceId, "Proposed from the Crucible.");
+  const qc = useQueryClient();
+  // Saved: watch-based quality's section shows what it now covers.
+  const savedOk = c.job?.status === "succeeded";
+  useEffect(() => {
+    if (savedOk) void qc.invalidateQueries({ queryKey: ["crucible-lifecycle"] });
+  }, [savedOk, qc]);
   const ws = useWorkspace().data;
   const seerrs = (ws?.services ?? []).filter((x) => appKindOf(x) === "seerr");
   // Seerr's search off (or back on) and the Crucible's rows told, in one plan you approve.
@@ -1067,11 +1080,15 @@ function RowCard({
           <input
             type="checkbox"
             checked={row.upgrade}
+            disabled={Boolean(row.lifecycle)}
             onChange={(e) => onChange({ ...row, upgrade: e.target.checked })}
           />
-          Upgrade later if a better one that fits turns up
+          {row.lifecycle
+            ? "Upgrades until it's watched (watch-based quality)"
+            : "Upgrade later if a better one that fits turns up"}
         </label>
       </div>
+      {k.app === "radarr" && <LifecycleControls row={row} onChange={onChange} />}
     </li>
   );
 }

@@ -92,6 +92,108 @@ export interface CrucibleRow {
   waitHours: number;
   /** Switched off: kept, but no title is placed by it (the last row is always on). */
   off?: boolean;
+  /** Watch-based quality (movies): the first step until watched, a lower one after. */
+  lifecycle?: CrucibleLifecycle;
+}
+
+/**
+ * Watch-based quality (owner, 12-02): one lifecycle per rule, not two rules. Unwatched, a movie
+ * aims for the rule's first step (the quality it was wanted in); once someone has watched it, it
+ * keeps a lower step of the same rule to save space. Watching is read from Plex or Jellyfin
+ * (anyone on the server; who is never shown). Needs a rule with at least two steps.
+ */
+export interface CrucibleLifecycle {
+  /**
+   * Unwatched and still below the first step this many days after its file came: Hearth searches
+   * for the first step (then every 30 days until it's watched). 0: Radarr's own upgrades only.
+   */
+  lookAfterDays: number;
+  /** Watched: the ladder step it keeps (1: the second step), with that step's size limit. */
+  watchedStep: number;
+  /** Days after the last watch before it shrinks. */
+  shrinkAfterDays: number;
+  /** Days of notice (with Keep) before it shrinks; 0: none. */
+  noticeDays: number;
+}
+export const DEFAULT_LIFECYCLE: CrucibleLifecycle = {
+  lookAfterDays: 30,
+  watchedStep: 1,
+  shrinkAfterDays: 14,
+  noticeDays: 7,
+};
+/** Radarr tag that protects a movie from shrinking (as the panel's Protected list does). */
+export const PROTECT_TAG = "hearth-protect";
+
+/** The step a watched copy keeps (undefined: no lifecycle, or the rule has one step). */
+export function watchedStepOf(r: CrucibleRow): CrucibleStep | undefined {
+  const l = r.lifecycle;
+  if (!l || r.ladder.length < 2) return undefined;
+  return r.ladder[Math.min(Math.max(1, l.watchedStep), r.ladder.length - 1)];
+}
+
+/** The lifecycle in words ("4K until it's watched, then 1080p up to 5 GB ..."). */
+export function lifecycleWords(r: CrucibleRow): string | undefined {
+  const l = r.lifecycle;
+  const w = watchedStepOf(r);
+  if (!l || !w) return undefined;
+  const top = r.ladder[0]!;
+  const size = (s: CrucibleStep) =>
+    `${QUALITY_WORDS[s.quality]}${s.maxGB === null ? "" : ` up to ${s.maxGB} GB`}`;
+  return `${size(top)} until it's watched${l.lookAfterDays ? ` (searched for after ${plural(l.lookAfterDays, "day")} if it isn't there yet)` : ""}, then ${size(w)} ${plural(l.shrinkAfterDays, "day")} after it's watched${l.noticeDays ? ` with ${plural(l.noticeDays, "day")}' notice` : ""}`;
+}
+
+/** What the lifecycle check found and did, for the panel and the bell. */
+export interface LifecycleSettings {
+  /** Say in the bell when a movie is upgraded or shrunk (default on). Notices always show. */
+  notify: boolean;
+}
+export const DEFAULT_LIFECYCLE_SETTINGS: LifecycleSettings = { notify: true };
+
+export type ShrinkStage = "notice" | "grabbed" | "importing" | "done" | "none" | "failed";
+export interface ShrinkItem {
+  serviceId: string;
+  service: string;
+  movieId: number;
+  title: string;
+  stage: ShrinkStage;
+  from: { quality?: CrucibleQuality; sizeGB?: number };
+  to: { quality: CrucibleQuality; maxGB: number | null };
+  /** Notice: when it shrinks. None: when it's looked for again. */
+  dueAt?: string;
+  /** The copy grabbed, once there is one. */
+  release?: { title: string; sizeGB?: number };
+  grabbedAt?: string;
+  /** A plain sentence about where it is. */
+  note?: string;
+  /** Copies tried (a download that failed counts); it stops after three. */
+  attempts?: number;
+  updatedAt: string;
+}
+export interface LifecycleEvent {
+  serviceId: string;
+  service: string;
+  movieId: number;
+  title: string;
+  kind: "upgraded" | "shrunk" | "shrink-failed" | "check-failed";
+  sentence: string;
+  at: string;
+}
+export interface LifecycleReport {
+  settings: LifecycleSettings;
+  checkedAt?: string;
+  /** Where watching was read from ("Plex", "Jellyfin"), or why it couldn't be. */
+  source?: string;
+  problem?: string;
+  /** The Radarrs with a watch-based rule saved. */
+  active: string[];
+  /** Watched movies Hearth stopped upgrading (they keep the watched step). */
+  frozen: number;
+  /** Never shrunk: the Protected list (and movies tagged hearth-protect in Radarr). */
+  protected: { serviceId: string; movieId: number; title: string }[];
+  /** Whether Radarr keeps replaced files in its recycle bin, per Radarr (false: deleted). */
+  recycleBin: Record<string, boolean>;
+  shrinks: ShrinkItem[];
+  events: LifecycleEvent[];
 }
 
 export type CruciblePreset = "no-limits" | "balanced" | "storage-smart";
@@ -852,6 +954,7 @@ export function rowSentence(r: CrucibleRow, kind: "movie" | "show", last: boolea
   const more = [
     r.upgrade ? "" : "no upgrades later",
     r.waitHours > 0 ? `wait ${waitWords(r.waitHours)} for the best first` : "",
+    kind === "movie" ? (lifecycleWords(r) ?? "") : "",
   ].filter(Boolean);
   return `${head} ${verb} ${body}${more.length ? ` (${more.join(", ")})` : ""}.`;
 }

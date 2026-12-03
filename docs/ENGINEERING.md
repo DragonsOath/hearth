@@ -141,6 +141,7 @@ known, not accepted: browser tests only run nightly, which is how they went unno
 | Seeding rules; Seerr Discover season packs (desktop) | Pass alone, fail in the full run: an earlier test leaves a service the later one expects missing ("No such service"). | Verified as order-dependent; the test responsible isn't found yet |
 | Workspace plans (desktop, mobile) | Fails alone too: the plan ends "Not allowed" instead of running. | Verified failing; cause not investigated |
 | Chat pictures and Settings (mobile) | Fails alone too, mobile only. | Verified failing; cause not investigated |
+| Curator: Ember suggests, mark it watched, Players (mobile) | Pass alone; fail when run after the other Jellyfin, Plex and Emby specs. Same result on `seerr-quality` without the watch-based quality branch. | Verified as order-dependent (2026-12-02); the test responsible isn't found yet |
 | Command center closes back to the hub (desktop) | The address keeps an empty `?panels=` after closing; either the app or the test's expectation is out of date. | Suspected |
 | Vault renders accessibly, calm and attention (mobile) | Times out on mobile only. | Suspected (slow page, or a check waiting for something that never appears) |
 
@@ -150,6 +151,15 @@ pass, so it can't drift again.
 ## Open investigations
 
 Things that look wrong but need confirming before changing:
+
+- Watch-based quality (the Crucible, 12-02) is tested against stand-ins built from Radarr's
+  documented API, not yet against a real Radarr. Two things to confirm there before release: that
+  `ManualImport` with `importMode: auto` puts a smaller copy in place over a bigger one (Radarr's
+  manual import builds its decision without the upgrade check, so it should), and that a queue item
+  turned down only as "not an upgrade" shows as `importBlocked`. The old copy is removed by Radarr
+  at import (into its recycle bin when one is set); the running-time check happens after, so
+  without a recycle bin a bad copy is only caught, not undone. Watching counts anyone on the server;
+  "only the person who asked for it" would need Seerr's requester matched to Plex or Jellyfin users.
 
 - `get.sh`: a failure after the service stops but before the health check (a full disk while
   writing the unit file) may leave Hearth stopped; a `trap` that restores the previous version is

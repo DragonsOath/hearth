@@ -340,3 +340,70 @@ test("Everyday: rules as sentences, definitions changed with a tap, Ember's sugg
     await page.request.post("/api/test/fake-apps", { data: { reset: true } });
   }
 });
+
+test("Watch-based quality: the first step until watched, a smaller one after, saved as a plan", async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  await page.request.post("/api/test/fake-apps", { data: { reset: true } });
+  const id = await addRadarr(page.request, `${info.project.name}lc${Date.now() % 100000}`);
+  try {
+    await page.goto(`/?panels=${encodeURIComponent("tool:crucible")}`);
+    const panel = page.getByTestId("crucible-panel");
+    await expect(panel.getByTestId("crucible-movies")).toBeVisible({ timeout: 20_000 });
+    const pick = panel.getByTestId("crucible-app");
+    if ((await pick.count()) > 0) await pick.selectOption(id);
+    await expect(panel.getByTestId("crucible-start")).toBeVisible({ timeout: 20_000 });
+    await panel.locator('[data-preset="storage-smart"]').click();
+    await panel.getByTestId("crucible-level-expert").click();
+    const big = panel
+      .getByTestId("crucible-row")
+      .filter({ has: page.locator('input[value="Big new releases"]') });
+    const lc = big.getByTestId("crucible-lifecycle");
+    await lc.getByTestId("crucible-lifecycle-on").check();
+    await expect(lc).toContainText("until it's watched, then 1080p");
+    await lc.getByTestId("crucible-lifecycle-after").selectOption("30");
+    await lc.scrollIntoViewIfNeeded();
+    await panel.screenshot({
+      path: `test-results/screens/crucible-lifecycle-${info.project.name}.png`,
+    });
+
+    await panel.getByTestId("crucible-save").click();
+    const pop = page.getByTestId("approve-here");
+    await expect(pop).toBeVisible({ timeout: 15_000 });
+    await expect(pop).toContainText("Big new releases: watch-based quality");
+    await expect(pop).toContainText("30 days after it's watched");
+    await expect(pop).toContainText(
+      "the bigger copy goes only once the smaller one is imported and checked",
+    );
+    await pop.getByTestId("approve-here-approve").click();
+    await expect(pop).toContainText("verified", { timeout: 30_000 });
+    await pop.getByTestId("approve-here-close").click();
+
+    const after = (await (await page.request.get(`/api/services/${id}/crucible`)).json()) as {
+      setup?: { movies: { name: string; upgrade: boolean; lifecycle?: Record<string, number> }[] };
+    };
+    // Only the rule it was switched on for (the others offer it, unticked).
+    expect(after.setup?.movies.filter((r) => r.lifecycle).map((r) => r.name)).toEqual([
+      "Big new releases",
+    ]);
+    const saved = after.setup?.movies.find((r) => r.name === "Big new releases");
+    expect(saved).toMatchObject({
+      upgrade: true,
+      lifecycle: { lookAfterDays: 30, watchedStep: 1, shrinkAfterDays: 30, noticeDays: 7 },
+    });
+    // The panel shows what it's doing, and a check runs (nothing watched in the stand-in yet).
+    const report = panel.getByTestId("crucible-lifecycle-report");
+    await expect(report).toBeVisible({ timeout: 20_000 });
+    await report.getByTestId("crucible-lifecycle-check").click();
+    await expect(report).toContainText("Checked", { timeout: 20_000 });
+    await expect(report.getByTestId("crucible-lifecycle-notify")).toBeChecked();
+    await report.scrollIntoViewIfNeeded();
+    await panel.screenshot({
+      path: `test-results/screens/crucible-lifecycle-report-${info.project.name}.png`,
+    });
+  } finally {
+    await page.request.post(`/api/services/${id}/remove`, { data: {} });
+    await page.request.post("/api/test/fake-apps", { data: { reset: true } });
+  }
+});

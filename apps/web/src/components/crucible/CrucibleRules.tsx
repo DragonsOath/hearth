@@ -22,6 +22,7 @@ import { useCave } from "../shell/cave-context";
 import { EmberMark } from "../ember/EmberMark";
 import { Button, Switch, cx } from "../ui";
 import { api } from "../../data/api";
+import { LifecycleControls } from "./Lifecycle";
 
 /**
  * Your rules in plain words (11-18, the owner): each rule is a sentence with a switch, and every
@@ -322,9 +323,14 @@ function RuleCard({
             <button
               type="button"
               className="min-h-9 underline-offset-4 hover:text-gold hover:underline"
+              disabled={Boolean(row.lifecycle)}
               onClick={() => onChange({ ...row, upgrade: !row.upgrade })}
             >
-              {row.upgrade ? "Upgrades later when a better one fits" : "No upgrades later"}
+              {row.lifecycle
+                ? "Upgrades until it's watched"
+                : row.upgrade
+                  ? "Upgrades later when a better one fits"
+                  : "No upgrades later"}
             </button>
             {row.ladder.length > 1 && (
               <label className="flex items-center gap-1">
@@ -343,6 +349,7 @@ function RuleCard({
               </label>
             )}
           </p>
+          {k.app === "radarr" && <LifecycleControls row={row} onChange={onChange} />}
         </div>
         <div className="flex shrink-0">
           {!last && (
@@ -852,7 +859,7 @@ function AddRule({
         `My rules now, first match wins: ${rows.map((r, i) => `${i + 1}. ${r.name}`).join("; ")}.`,
         "If any word in my wish is vague (old, new, recent, small, big, classic, best), ask me what it means for me before writing the rule; never assume.",
         `Then add it as a suggestion with hearth_api: POST /api/crucible/suggestions with {"serviceId":"${serviceId}","kind":"${kind}","row":{...},"note":"one line on what you understood"}.`,
-        'A row is {"name":"...","group":{conditions},"ladder":[{"quality":"2160p|1080p|720p|sd","maxGB":number|null}],"upgrade":true,"waitHours":0}. Conditions (all must hold unless "any":true): digitalWithinMonths, newerThanYears, olderThanYears, fromYear, toYear, genres[], notGenres[], tags[], minRating, maxRating (0-10), minRuntime, maxRuntime (minutes), languages[], popular.',
+        'A row is {"name":"...","group":{conditions},"ladder":[{"quality":"2160p|1080p|720p|sd","maxGB":number|null}],"upgrade":true,"waitHours":0} (movie rows with 2+ steps may add "lifecycle":{"lookAfterDays":30,"watchedStep":1,"shrinkAfterDays":14,"noticeDays":7}: the first step until watched, that step after). Conditions (all must hold unless "any":true): digitalWithinMonths, newerThanYears, olderThanYears, fromYear, toYear, genres[], notGenres[], tags[], minRating, maxRating (0-10), minRuntime, maxRuntime (minutes), languages[], popular.',
         kind === "show"
           ? "Shows: maxGB is per episode, and only the last rule's sizes are used (Sonarr's limits)."
           : "Movies: maxGB is per movie.",
@@ -864,7 +871,7 @@ function AddRule({
       [
         `For the Crucible (Quality & Size) for ${serviceName} (service id ${serviceId}, ${k.many}): look at what I actually watch (my media server's watch history) and what's in the library, then suggest two to four rules that fit how I watch.`,
         "Spell out every definition (how many years is old, how many GB is small) and tell me why each rule fits me. Ask me anything you're not sure of.",
-        `Add each as a suggestion with hearth_api: POST /api/crucible/suggestions with {"serviceId":"${serviceId}","kind":"${kind}","row":{...},"note":"why it fits"}. A row is {"name":"...","group":{conditions},"ladder":[{"quality":"2160p|1080p|720p|sd","maxGB":number|null}],"upgrade":true,"waitHours":0}; conditions: digitalWithinMonths, newerThanYears, olderThanYears, fromYear, toYear, genres[], notGenres[], tags[], minRating, maxRating, minRuntime, maxRuntime, languages[], popular.`,
+        `Add each as a suggestion with hearth_api: POST /api/crucible/suggestions with {"serviceId":"${serviceId}","kind":"${kind}","row":{...},"note":"why it fits"}. A row is {"name":"...","group":{conditions},"ladder":[{"quality":"2160p|1080p|720p|sd","maxGB":number|null}],"upgrade":true,"waitHours":0} (movie rows with 2+ steps may add "lifecycle":{"lookAfterDays":30,"watchedStep":1,"shrinkAfterDays":14,"noticeDays":7}: the first step until watched, that step after); conditions: digitalWithinMonths, newerThanYears, olderThanYears, fromYear, toYear, genres[], notGenres[], tags[], minRating, maxRating, minRuntime, maxRuntime, languages[], popular.`,
         "Suggestions only: don't save the Crucible or change the app.",
       ].join(" "),
     );

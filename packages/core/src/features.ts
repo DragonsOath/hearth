@@ -785,7 +785,7 @@ export const FEATURES: Feature[] = [
     id: "crucible",
     name: "The Crucible: Quality & Size",
     summary:
-      "Quality and size for movies in plain words, for anyone. Start from No limits, Balanced or Storage-smart, or answer a few questions; then each row is a group of movies (by age, genre, popularity or tag) and a ladder: the quality it tries first and the most it may cost in GB, stepping down when nothing fits, so not finding 4K never means not getting the movie. Each row shows how many of your movies are in it and how many are bigger. Save is one plan you approve, with Undo; moving the movies you already have is a separate choice. It makes Radarr's own profiles and formats (named Hearth · ...), so Radarr enforces them by itself, and never touches profiles you, Recyclarr or Profilarr made. Free. Appears once Radarr or Sonarr is connected. Shows (the Shows tab, Sonarr) work the same way per episode: the last row's sizes become Sonarr's own size limits (a season pack is judged per episode), the other rows choose their qualities; left alone when Recyclarr or Profilarr manages them. Season packs (Shows): Preferred, No preference or Not preferred, and the largest a whole season pack may be.",
+      "Quality and size for movies in plain words, for anyone. Start from No limits, Balanced or Storage-smart, or answer a few questions; then each row is a group of movies (by age, genre, popularity or tag) and a ladder: the quality it tries first and the most it may cost in GB, stepping down when nothing fits, so not finding 4K never means not getting the movie. Each row shows how many of your movies are in it and how many are bigger. Save is one plan you approve, with Undo; moving the movies you already have is a separate choice. It makes Radarr's own profiles and formats (named Hearth · ...), so Radarr enforces them by itself, and never touches profiles you, Recyclarr or Profilarr made. Free. Appears once Radarr or Sonarr is connected. Shows (the Shows tab, Sonarr) work the same way per episode: the last row's sizes become Sonarr's own size limits (a season pack is judged per episode), the other rows choose their qualities; left alone when Recyclarr or Profilarr manages them. Season packs (Shows): Preferred, No preference or Not preferred, and the largest a whole season pack may be. Watch-based quality (movie rules with two or more steps): a movie aims for the rule's first step until someone has watched it (Hearth searches for it again after a set number of days if Radarr hasn't found it), then keeps a lower step of the same rule: after a set wait and notice (with Keep it as it is), Hearth grabs a copy that fits, imports it, checks its quality, size and running time, and only then is the bigger copy gone; a watched copy isn't upgraded again. Watching is read from Plex, Jellyfin or Emby (when, never who). Protected movies (the panel's list, or the Radarr tag hearth-protect) never shrink.",
     aliases: [
       "crucible",
       "quality",
@@ -799,6 +799,11 @@ export const FEATURES: Feature[] = [
       "season packs",
       "season pack",
       "prefer season packs",
+      "watch-based quality",
+      "shrink watched movies",
+      "downgrade after watching",
+      "upgrade unwatched",
+      "keep 4k until watched",
     ],
     where: { path: "The Lair: The Crucible (once Radarr or Sonarr is connected)" },
     labels: [
@@ -815,6 +820,10 @@ export const FEATURES: Feature[] = [
       "Largest season pack",
       "Season packs first",
       "Try a season pack for this request",
+      "Watch-based quality",
+      "Keep it as it is",
+      "Shrink now",
+      "Protected (never shrunk)",
     ],
     status: "working",
     evidence: [
@@ -838,11 +847,15 @@ export const FEATURES: Feature[] = [
         file: "apps/server/src/apps/crucible-apply.test.ts",
         test: "makes a delay profile on the row's tag, tags its movies before any search, and Undo removes it",
       },
+      {
+        file: "apps/server/src/apps/crucible-lifecycle.test.ts",
+        test: "1080p now, searched for 4K while unwatched, upgraded, then 1080p again once watched",
+      },
     ],
     open: { panel: "crucible" },
     ember: {
       prepare: READS(
-        "Set up quality and size: hearth_api GET /api/services/<radarr id>/crucible (the movies, Hearth's profiles, the saved rows). To change it, propose app-crucible-apply (on a Radarr for movie rows, a Sonarr for show rows) with params.setup = the rows as JSON ({preset, movies:[{id,name,group,ladder:[{quality,maxGB}],upgrade,waitHours}], shows:[]}) and params.resort (move existing movies, only if asked) and params.hookBase (Hearth's address, for Radarr's On Movie Added webhook); the owner approves it. Adding a movie: give it its Crucible row's profile (GET /api/crucible has the rows; the row's profile is named Hearth · <row name>), so Radarr's first search uses it. Near misses: GET /api/crucible/near-misses (the daily check's results and settings); a blocked one's closest release is grabbed with an app-arr-grab plan (guid, indexerId, release, title)",
+        "Set up quality and size: hearth_api GET /api/services/<radarr id>/crucible (the movies, Hearth's profiles, the saved rows). To change it, propose app-crucible-apply (on a Radarr for movie rows, a Sonarr for show rows) with params.setup = the rows as JSON ({preset, movies:[{id,name,group,ladder:[{quality,maxGB}],upgrade,waitHours,lifecycle?:{lookAfterDays,watchedStep,shrinkAfterDays,noticeDays}}], shows:[]}; lifecycle is watch-based quality, movie rows with 2+ steps) and params.resort (move existing movies, only if asked) and params.hookBase (Hearth's address, for Radarr's On Movie Added webhook); the owner approves it. Adding a movie: give it its Crucible row's profile (GET /api/crucible has the rows; the row's profile is named Hearth · <row name>), so Radarr's first search uses it. Near misses: GET /api/crucible/near-misses (the daily check's results and settings); a blocked one's closest release is grabbed with an app-arr-grab plan (guid, indexerId, release, title). Watch-based quality: GET /api/crucible/lifecycle (shrinks on notice, protected, recent); POST /api/crucible/lifecycle/protect or /unprotect or /shrink-now with {serviceId, movieId, title}",
         ["hearth_api"],
       ),
     },

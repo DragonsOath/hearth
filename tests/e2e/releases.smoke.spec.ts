@@ -421,6 +421,8 @@ test("Overseerr panel: a show request, Sonarr's state, and Stop tracking that st
     await expect(show.getByTestId("seerr-show-next")).not.toBeEmpty();
     await expect(show.getByTestId("seerr-show-next-episode")).toHaveText("S03E01 · Premiere");
     await expect(show.getByTestId("seerr-show-seasons")).toHaveText("2 of 2 seasons");
+    // Coming back: Sonarr already has season 3's premiere.
+    await expect(show.getByTestId("seerr-show-outlook")).toContainText("Yes, season 3 starts");
     await expect(show.getByTestId("seerr-show-complete")).toHaveCount(0);
     await page.screenshot({
       path: `test-results/screens/${testInfo.project.name}/seerr-show-card.png`,

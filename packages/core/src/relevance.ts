@@ -30,6 +30,7 @@ export const HOMELAB_WORDS = [
   "readarr",
   "prowlarr",
   "bazarr",
+  "holyarrs",
   "overseerr",
   "jellyseerr",
   "tautulli",

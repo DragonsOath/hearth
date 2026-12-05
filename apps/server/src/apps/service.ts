@@ -134,6 +134,7 @@ import { sabHistory, sabJobFiles, sabnzbdDashboard } from "./sabnzbd-live";
 import { nzbgetDashboard, nzbgetHistory, nzbgetJobFiles, readNzbget } from "./nzbget";
 import { prowlarrDashboard } from "./prowlarr-live";
 import { bazarrDashboard } from "./bazarr-live";
+import { holyarrsDashboard, readHolyArrs } from "./holyarrs";
 import { homeAssistantDashboard } from "./homeassistant-live";
 import { syncthingDashboard } from "./syncthing-live";
 import { libraryDashboard } from "./arr-v1-live";
@@ -238,6 +239,7 @@ import {
   sampleProwlarr,
   sampleAdguard,
   sampleBazarr,
+  sampleHolyArrs,
   sampleHomeAssistant,
   sampleSyncthing,
   sampleLibrary,
@@ -374,6 +376,10 @@ function demoReport(
     bazarr: [
       { label: "Episodes missing subtitles", value: failing ? "38" : "4" },
       { label: "Movies missing subtitles", value: "2" },
+    ],
+    holyarrs: [
+      { label: "Waiting for approval", value: failing ? "5" : "2" },
+      { label: "Downloading now", value: "1" },
     ],
     tautulli: [
       { label: "Streams now", value: "2 (1 transcoding)" },
@@ -1685,83 +1691,85 @@ export class AppWatcher {
                           ? sampleProwlarr()
                           : target.app === "bazarr"
                             ? sampleBazarr()
-                            : target.app === "homeassistant"
-                              ? sampleHomeAssistant()
-                              : target.app === "syncthing"
-                                ? sampleSyncthing()
-                                : target.app === "lidarr" || target.app === "chaptarr"
-                                  ? sampleLibrary(target.app)
-                                  : jellyfinLike(target.app)
-                                    ? sampleJellyfin()
-                                    : target.app === "immich"
-                                      ? sampleImmich()
-                                      : target.app === "audiobookshelf"
-                                        ? sampleAudiobookshelf()
-                                        : target.app === "kavita"
-                                          ? sampleKavita()
-                                          : target.app === "portainer"
-                                            ? samplePortainer()
-                                            : target.app === "uptimekuma"
-                                              ? sampleUptimeKuma()
-                                              : target.app === "nextcloud"
-                                                ? sampleNextcloud()
-                                                : target.app === "paperless"
-                                                  ? samplePaperless()
-                                                  : target.app === "vaultwarden"
-                                                    ? sampleVaultwarden()
-                                                    : target.app === "tailscale"
-                                                      ? sampleTailscale()
-                                                      : target.app === "wgeasy"
-                                                        ? sampleWgEasy()
-                                                        : target.app === "navidrome"
-                                                          ? sampleNavidrome()
-                                                          : target.app === "komga"
-                                                            ? sampleKomga()
-                                                            : target.app === "mealie"
-                                                              ? sampleMealie()
-                                                              : target.app === "actual"
-                                                                ? sampleActual()
-                                                                : target.app === "authentik"
-                                                                  ? sampleAuthentik()
-                                                                  : target.app === "frigate"
-                                                                    ? sampleFrigate()
-                                                                    : target.app === "authelia"
-                                                                      ? sampleAuthelia()
-                                                                      : target.app === "gitea"
-                                                                        ? sampleGitea()
-                                                                        : target.app === "traefik"
-                                                                          ? sampleTraefik()
-                                                                          : target.app === "npm"
-                                                                            ? sampleNpm()
-                                                                            : target.app ===
-                                                                                "proxmox"
-                                                                              ? sampleProxmox()
+                            : target.app === "holyarrs"
+                              ? sampleHolyArrs()
+                              : target.app === "homeassistant"
+                                ? sampleHomeAssistant()
+                                : target.app === "syncthing"
+                                  ? sampleSyncthing()
+                                  : target.app === "lidarr" || target.app === "chaptarr"
+                                    ? sampleLibrary(target.app)
+                                    : jellyfinLike(target.app)
+                                      ? sampleJellyfin()
+                                      : target.app === "immich"
+                                        ? sampleImmich()
+                                        : target.app === "audiobookshelf"
+                                          ? sampleAudiobookshelf()
+                                          : target.app === "kavita"
+                                            ? sampleKavita()
+                                            : target.app === "portainer"
+                                              ? samplePortainer()
+                                              : target.app === "uptimekuma"
+                                                ? sampleUptimeKuma()
+                                                : target.app === "nextcloud"
+                                                  ? sampleNextcloud()
+                                                  : target.app === "paperless"
+                                                    ? samplePaperless()
+                                                    : target.app === "vaultwarden"
+                                                      ? sampleVaultwarden()
+                                                      : target.app === "tailscale"
+                                                        ? sampleTailscale()
+                                                        : target.app === "wgeasy"
+                                                          ? sampleWgEasy()
+                                                          : target.app === "navidrome"
+                                                            ? sampleNavidrome()
+                                                            : target.app === "komga"
+                                                              ? sampleKomga()
+                                                              : target.app === "mealie"
+                                                                ? sampleMealie()
+                                                                : target.app === "actual"
+                                                                  ? sampleActual()
+                                                                  : target.app === "authentik"
+                                                                    ? sampleAuthentik()
+                                                                    : target.app === "frigate"
+                                                                      ? sampleFrigate()
+                                                                      : target.app === "authelia"
+                                                                        ? sampleAuthelia()
+                                                                        : target.app === "gitea"
+                                                                          ? sampleGitea()
+                                                                          : target.app === "traefik"
+                                                                            ? sampleTraefik()
+                                                                            : target.app === "npm"
+                                                                              ? sampleNpm()
                                                                               : target.app ===
-                                                                                  "pihole"
-                                                                                ? samplePihole()
+                                                                                  "proxmox"
+                                                                                ? sampleProxmox()
                                                                                 : target.app ===
-                                                                                    "adguard"
-                                                                                  ? sampleAdguard()
+                                                                                    "pihole"
+                                                                                  ? samplePihole()
                                                                                   : target.app ===
-                                                                                      "romm"
-                                                                                    ? sampleRomm()
+                                                                                      "adguard"
+                                                                                    ? sampleAdguard()
                                                                                     : target.app ===
-                                                                                        "ersatztv"
-                                                                                      ? sampleErsatz()
+                                                                                        "romm"
+                                                                                      ? sampleRomm()
                                                                                       : target.app ===
-                                                                                          "transmission"
-                                                                                        ? {
-                                                                                            ...sampleQbittorrent(),
-                                                                                            app: "transmission" as const,
-                                                                                            labelsEnabled: true,
-                                                                                            alternativeLimits: false,
-                                                                                          }
-                                                                                        : {
-                                                                                            ...sampleQbittorrent(),
-                                                                                            vpn: await this.vpnOf(
-                                                                                              service.id,
-                                                                                            ),
-                                                                                          },
+                                                                                          "ersatztv"
+                                                                                        ? sampleErsatz()
+                                                                                        : target.app ===
+                                                                                            "transmission"
+                                                                                          ? {
+                                                                                              ...sampleQbittorrent(),
+                                                                                              app: "transmission" as const,
+                                                                                              labelsEnabled: true,
+                                                                                              alternativeLimits: false,
+                                                                                            }
+                                                                                          : {
+                                                                                              ...sampleQbittorrent(),
+                                                                                              vpn: await this.vpnOf(
+                                                                                                service.id,
+                                                                                              ),
+                                                                                            },
       };
     }
     if (target.app === "authelia") {
@@ -2069,6 +2077,12 @@ export class AppWatcher {
       if (target.app === "bazarr") {
         const data = await this.broker.use(use, ({ value }) =>
           bazarrDashboard(this.fetchImpl ?? (fetch as unknown as Fetch), base, value),
+        );
+        return { serviceId, at: new Date().toISOString(), data };
+      }
+      if (target.app === "holyarrs") {
+        const data = await this.broker.use(use, ({ value }) =>
+          holyarrsDashboard(this.fetchImpl ?? (fetch as unknown as Fetch), base, value),
         );
         return { serviceId, at: new Date().toISOString(), data };
       }
@@ -4942,77 +4956,70 @@ export class AppWatcher {
                           ? readArrV1(app, base, value, fetchImpl)
                           : app === "bazarr"
                             ? readBazarr(base, value, fetchImpl)
-                            : app === "tautulli"
-                              ? readTautulli(base, value, fetchImpl)
-                              : app === "seerr"
-                                ? readSeerr(base, value, fetchImpl, service.name)
-                                : app === "syncthing"
-                                  ? readSyncthing(base, value, fetchImpl)
-                                  : app === "wizarr"
-                                    ? readWizarr(base, value, fetchImpl)
-                                    : jellyfinLike(app)
-                                      ? readJellyfin(base, value, fetchImpl).then((r) => ({
-                                          ...r,
-                                          app,
-                                        }))
-                                      : app === "immich"
-                                        ? readImmich(base, value, fetchImpl)
-                                        : app === "audiobookshelf"
-                                          ? readAudiobookshelf(base, value, fetchImpl)
-                                          : app === "kavita"
-                                            ? readKavita(base, value, fetchImpl)
-                                            : app === "portainer"
-                                              ? readPortainer(base, value, fetchImpl)
-                                              : app === "uptimekuma"
-                                                ? readUptimeKuma(
-                                                    base,
-                                                    { username: username ?? "", password: value },
-                                                    fetchImpl,
-                                                  )
-                                                : app === "paperless"
-                                                  ? readPaperless(base, value, fetchImpl)
-                                                  : app === "vaultwarden"
-                                                    ? readVaultwarden(base, value, fetchImpl)
-                                                    : app === "tailscale"
-                                                      ? readTailscale(value, fetchImpl)
-                                                      : app === "komga"
-                                                        ? readKomga(base, value, fetchImpl)
-                                                        : app === "mealie"
-                                                          ? readMealie(base, value, fetchImpl)
-                                                          : app === "actual"
-                                                            ? readActual(base, value, fetchImpl)
-                                                            : app === "frigate"
-                                                              ? readFrigate(
-                                                                  base,
-                                                                  {
-                                                                    username: username ?? "",
-                                                                    password: value,
-                                                                  },
-                                                                  this.fetchImpl ?? localTlsFetch,
-                                                                )
-                                                              : app === "authentik"
-                                                                ? readAuthentik(
+                            : app === "holyarrs"
+                              ? readHolyArrs(base, value, fetchImpl)
+                              : app === "tautulli"
+                                ? readTautulli(base, value, fetchImpl)
+                                : app === "seerr"
+                                  ? readSeerr(base, value, fetchImpl, service.name)
+                                  : app === "syncthing"
+                                    ? readSyncthing(base, value, fetchImpl)
+                                    : app === "wizarr"
+                                      ? readWizarr(base, value, fetchImpl)
+                                      : jellyfinLike(app)
+                                        ? readJellyfin(base, value, fetchImpl).then((r) => ({
+                                            ...r,
+                                            app,
+                                          }))
+                                        : app === "immich"
+                                          ? readImmich(base, value, fetchImpl)
+                                          : app === "audiobookshelf"
+                                            ? readAudiobookshelf(base, value, fetchImpl)
+                                            : app === "kavita"
+                                              ? readKavita(base, value, fetchImpl)
+                                              : app === "portainer"
+                                                ? readPortainer(base, value, fetchImpl)
+                                                : app === "uptimekuma"
+                                                  ? readUptimeKuma(
+                                                      base,
+                                                      { username: username ?? "", password: value },
+                                                      fetchImpl,
+                                                    )
+                                                  : app === "paperless"
+                                                    ? readPaperless(base, value, fetchImpl)
+                                                    : app === "vaultwarden"
+                                                      ? readVaultwarden(base, value, fetchImpl)
+                                                      : app === "tailscale"
+                                                        ? readTailscale(value, fetchImpl)
+                                                        : app === "komga"
+                                                          ? readKomga(base, value, fetchImpl)
+                                                          : app === "mealie"
+                                                            ? readMealie(base, value, fetchImpl)
+                                                            : app === "actual"
+                                                              ? readActual(base, value, fetchImpl)
+                                                              : app === "frigate"
+                                                                ? readFrigate(
                                                                     base,
-                                                                    value,
-                                                                    fetchImpl,
+                                                                    {
+                                                                      username: username ?? "",
+                                                                      password: value,
+                                                                    },
+                                                                    this.fetchImpl ?? localTlsFetch,
                                                                   )
-                                                                : app === "gitea"
-                                                                  ? readGitea(
+                                                                : app === "authentik"
+                                                                  ? readAuthentik(
                                                                       base,
                                                                       value,
                                                                       fetchImpl,
                                                                     )
-                                                                  : app === "navidrome"
-                                                                    ? readNavidrome(
+                                                                  : app === "gitea"
+                                                                    ? readGitea(
                                                                         base,
-                                                                        {
-                                                                          username: username ?? "",
-                                                                          password: value,
-                                                                        },
+                                                                        value,
                                                                         fetchImpl,
                                                                       )
-                                                                    : app === "wgeasy"
-                                                                      ? readWgEasy(
+                                                                    : app === "navidrome"
+                                                                      ? readNavidrome(
                                                                           base,
                                                                           {
                                                                             username:
@@ -5021,8 +5028,8 @@ export class AppWatcher {
                                                                           },
                                                                           fetchImpl,
                                                                         )
-                                                                      : app === "nextcloud"
-                                                                        ? readNextcloud(
+                                                                      : app === "wgeasy"
+                                                                        ? readWgEasy(
                                                                             base,
                                                                             {
                                                                               username:
@@ -5031,8 +5038,8 @@ export class AppWatcher {
                                                                             },
                                                                             fetchImpl,
                                                                           )
-                                                                        : app === "npm"
-                                                                          ? readNpm(
+                                                                        : app === "nextcloud"
+                                                                          ? readNextcloud(
                                                                               base,
                                                                               {
                                                                                 username:
@@ -5041,68 +5048,78 @@ export class AppWatcher {
                                                                               },
                                                                               fetchImpl,
                                                                             )
-                                                                          : app === "proxmox"
-                                                                            ? readProxmox(
+                                                                          : app === "npm"
+                                                                            ? readNpm(
                                                                                 base,
-                                                                                value,
-                                                                                this.fetchImpl ??
-                                                                                  localTlsFetch,
+                                                                                {
+                                                                                  username:
+                                                                                    username ?? "",
+                                                                                  password: value,
+                                                                                },
+                                                                                fetchImpl,
                                                                               )
-                                                                            : app === "pihole"
-                                                                              ? readPihole(
+                                                                            : app === "proxmox"
+                                                                              ? readProxmox(
                                                                                   base,
                                                                                   value,
-                                                                                  fetchImpl,
+                                                                                  this.fetchImpl ??
+                                                                                    localTlsFetch,
                                                                                 )
-                                                                              : app === "adguard"
-                                                                                ? readAdguard(
+                                                                              : app === "pihole"
+                                                                                ? readPihole(
                                                                                     base,
-                                                                                    {
-                                                                                      username:
-                                                                                        username ??
-                                                                                        "",
-                                                                                      password:
-                                                                                        value,
-                                                                                    },
+                                                                                    value,
                                                                                     fetchImpl,
                                                                                   )
-                                                                                : app === "romm"
-                                                                                  ? readRomm(
+                                                                                : app === "adguard"
+                                                                                  ? readAdguard(
                                                                                       base,
                                                                                       {
-                                                                                        value,
-                                                                                        ...(username
-                                                                                          ? {
-                                                                                              username,
-                                                                                            }
-                                                                                          : {}),
+                                                                                        username:
+                                                                                          username ??
+                                                                                          "",
+                                                                                        password:
+                                                                                          value,
                                                                                       },
                                                                                       fetchImpl,
                                                                                     )
-                                                                                  : app === "plex"
-                                                                                    ? (this.plex ??=
-                                                                                        new PlexLive(
-                                                                                          fetchImpl,
-                                                                                        ))
-                                                                                        .dashboard(
-                                                                                          service.id,
-                                                                                          base,
-                                                                                          value,
-                                                                                        )
-                                                                                        .then(
-                                                                                          plexReport,
-                                                                                        )
-                                                                                    : readQbittorrent(
+                                                                                  : app === "romm"
+                                                                                    ? readRomm(
                                                                                         base,
                                                                                         {
-                                                                                          username:
-                                                                                            username ??
-                                                                                            "",
-                                                                                          password:
-                                                                                            value,
+                                                                                          value,
+                                                                                          ...(username
+                                                                                            ? {
+                                                                                                username,
+                                                                                              }
+                                                                                            : {}),
                                                                                         },
                                                                                         fetchImpl,
-                                                                                      ),
+                                                                                      )
+                                                                                    : app === "plex"
+                                                                                      ? (this.plex ??=
+                                                                                          new PlexLive(
+                                                                                            fetchImpl,
+                                                                                          ))
+                                                                                          .dashboard(
+                                                                                            service.id,
+                                                                                            base,
+                                                                                            value,
+                                                                                          )
+                                                                                          .then(
+                                                                                            plexReport,
+                                                                                          )
+                                                                                      : readQbittorrent(
+                                                                                          base,
+                                                                                          {
+                                                                                            username:
+                                                                                              username ??
+                                                                                              "",
+                                                                                            password:
+                                                                                              value,
+                                                                                          },
+                                                                                          fetchImpl,
+                                                                                        ),
       );
     } catch (error) {
       return {

@@ -2660,3 +2660,87 @@ export function sampleAuthelia(): import("@dragon-control/core").AutheliaDashboa
     serverErrors: 0,
   };
 }
+
+/** Sample HolyArrs for demo services: two requests waiting, a download, a paused source. */
+export function sampleHolyArrs(now = Date.now()): import("@dragon-control/core").HolyArrsDashboard {
+  const at = (h: number) => new Date(now + h * 3_600_000).toISOString();
+  return {
+    app: "holyarrs",
+    version: "1.3.26",
+    uptimeS: 5 * 86_400,
+    totals: { waiting: 2, working: 3, failing: 0, downloading: 1 },
+    problems: [
+      {
+        key: "disk_space:/tv",
+        level: "warning",
+        subject: "TV disk",
+        text: "Less than 10% free",
+        since: at(-20),
+      },
+    ],
+    parts: [
+      { kind: "source", name: "Indexer A", ok: true, state: "Working" },
+      { kind: "source", name: "Indexer B", ok: false, state: "Paused" },
+      { kind: "downloader", name: "qBittorrent", ok: true, state: "Working" },
+    ],
+    waiting: [
+      { id: 41, kind: "movie", title: "Arrival", year: 2016, by: "Alex", at: at(-30) },
+      {
+        id: 42,
+        kind: "show",
+        title: "Severance",
+        year: 2022,
+        what: "Season 2",
+        by: "Sam",
+        at: at(-3),
+      },
+    ],
+    downloads: [
+      {
+        id: 7,
+        title: "Dune: Part Two (2024)",
+        phase: "downloading",
+        text: "2160p WEB-DL",
+        progressPct: 64,
+        etaS: 1260,
+        downloader: "qBittorrent",
+      },
+    ],
+    upcoming: [
+      {
+        title: "Ghosts",
+        kind: "episode",
+        at: at(30),
+        timed: true,
+        episode: { season: 5, episode: 9, name: "The Return" },
+      },
+      { title: "Wicked: For Good (2025)", kind: "digital", at: at(80), timed: false },
+    ],
+    disks: [
+      { path: "/movies", label: "Movies", freeBytes: 2.1e12, totalBytes: 8e12 },
+      { path: "/tv", label: "TV", freeBytes: 0.6e12, totalBytes: 8e12 },
+    ],
+    update: { latest: "1.3.27" },
+    library: [
+      { kind: "movie", titles: 412, onDisk: 398, missing: 14, downloading: 1, sizeBytes: 5.2e12 },
+      { kind: "show", titles: 61, onDisk: 4990, missing: 130, downloading: 0, sizeBytes: 9.8e12 },
+    ],
+    arrived: [
+      { title: "Ghosts", kind: "show", line: "Season 5 is here", at: at(-2) },
+      { title: "Conclave (2024)", kind: "movie", at: at(-5) },
+    ],
+    decisions: {
+      count: 1,
+      items: [{ title: "Nosferatu (2024)", why: "Ran out of releases to try" }],
+    },
+    held: { count: 0, items: [] },
+    reports: { count: 1, items: [{ title: "Conclave", what: "No sound", by: "Alex", at: at(-4) }] },
+    subtitles: { missing: 4, titles: 2 },
+    activity: [
+      { at: at(-5), text: "Imported Conclave (2024) in HD" },
+      { at: at(-6), text: "Sent Conclave (2024) to qBittorrent" },
+    ],
+    mediaServers: [{ name: "Plex", kind: "plex", ok: true }],
+    jobs: [{ label: "Refresh titles", running: true, progressPct: 40 }],
+  };
+}

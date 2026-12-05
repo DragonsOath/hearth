@@ -874,6 +874,94 @@ export interface BazarrDashboard {
   history: { title: string; text: string; at?: IsoTime }[];
 }
 
+/**
+ * HolyArrs: one app in place of Sonarr, Radarr, Lidarr, Prowlarr, Bazarr and Seerr (12-04, the
+ * owner: "create a panel for it for those who do have it"). Read with a key of the read scope.
+ */
+export interface HolyArrsDashboard {
+  app: "holyarrs";
+  version?: string;
+  uptimeS?: number;
+  totals: {
+    /** Requests waiting for someone to approve them. */
+    waiting: number;
+    /** Approved and still being fetched. */
+    working: number;
+    /** Approved but not going to reach the library on their own. */
+    failing: number;
+    /** Downloads moving now. */
+    downloading: number;
+  };
+  /** Health checks, and its own stages or linked apps, that are not fine, the worst first. */
+  problems: {
+    key: string;
+    level: "warning" | "error";
+    subject: string;
+    text: string;
+    since?: IsoTime;
+  }[];
+  /** Its Sources (indexers) and Downloaders, and whether each works. */
+  parts: { kind: "source" | "downloader"; name: string; ok: boolean; state: string }[];
+  /** Up to 10 requests waiting for approval, oldest first. */
+  waiting: {
+    id: number;
+    kind: "movie" | "show" | "artist";
+    title: string;
+    year?: number;
+    /** Which seasons or albums, in HolyArrs' words; absent for a movie or the whole thing. */
+    what?: string;
+    by: string;
+    at: IsoTime;
+  }[];
+  /** Up to 10 downloads not finished, the ones moving first. */
+  downloads: {
+    id: number;
+    title: string;
+    phase: string;
+    text?: string;
+    progressPct?: number;
+    etaS?: number;
+    downloader?: string;
+  }[];
+  /** What airs or comes out in the next 7 days (up to 12). */
+  upcoming: {
+    title: string;
+    kind: "cinema" | "digital" | "physical" | "episode" | "album";
+    at: IsoTime;
+    timed: boolean;
+    episode?: { season: number; episode: number; name?: string };
+  }[];
+  /** Library disks: free and total bytes (absent when HolyArrs cannot tell). */
+  disks: { path: string; label: string; freeBytes?: number; totalBytes?: number }[];
+  /** A newer HolyArrs is out. */
+  update?: { latest: string; link?: string };
+  /** The library by kind: titles, what is on disk, missing and downloading, and its size. */
+  library: {
+    kind: "movie" | "show" | "artist";
+    titles: number;
+    onDisk: number;
+    missing: number;
+    downloading: number;
+    sizeBytes: number;
+  }[];
+  /** What arrived lately (up to 8), newest first. */
+  arrived: { title: string; kind: string; line?: string; at?: IsoTime }[];
+  /** Downloads HolyArrs will not finish without a person's choice (up to 5 shown). */
+  decisions: { count: number; items: { title: string; why: string }[] };
+  /** Releases held back for now (up to 5 shown). */
+  held: { count: number; items: { title: string; release: string; until?: IsoTime }[] };
+  /** Problems people reported (bad picture, no sound, won't play), still open (up to 5 shown). */
+  reports: { count: number; items: { title: string; what: string; by: string; at?: IsoTime }[] };
+  /** Subtitles still wanted, and for how many titles. */
+  subtitles: { missing: number; titles: number };
+  /** What HolyArrs did lately (up to 10), newest first. */
+  activity: { at?: IsoTime; text: string }[];
+  /** Plex, Jellyfin or Emby servers it tells about new files, and whether the last call worked. */
+  mediaServers: { name: string; kind: string; ok: boolean; error?: string }[];
+  /** Jobs running or queued now (up to 6). */
+  jobs: { label: string; running: boolean; progressPct?: number; note?: string }[];
+}
+
 export interface HomeAssistantDashboard {
   app: "homeassistant";
   version?: string;
@@ -2413,6 +2501,7 @@ export type AppDashboardData =
   | SyncthingDashboard
   | HomeAssistantDashboard
   | BazarrDashboard
+  | HolyArrsDashboard
   | ProwlarrDashboard
   | SabnzbdDashboard
   | NzbgetDashboard
@@ -2454,6 +2543,7 @@ export const DASHBOARD_APPS = [
   "nzbget",
   "prowlarr",
   "bazarr",
+  "holyarrs",
   "homeassistant",
   "syncthing",
   "lidarr",

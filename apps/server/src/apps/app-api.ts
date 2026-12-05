@@ -63,6 +63,7 @@ const KEY_HEADER: Partial<Record<AppKind, string>> = {
   prowlarr: "X-Api-Key",
   seerr: "X-Api-Key",
   bazarr: "X-API-KEY",
+  holyarrs: "X-Api-Key",
   syncthing: "X-API-Key",
   wizarr: "X-API-Key",
   immich: "x-api-key",

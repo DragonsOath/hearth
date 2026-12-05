@@ -29,6 +29,7 @@ import { fakeTautulli } from "./fake-tautulli";
 import { fakeSabnzbd } from "./fake-sabnzbd";
 import { fakeProwlarr } from "./fake-prowlarr";
 import { fakeBazarr } from "./fake-bazarr";
+import { fakeHolyArrs } from "./fake-holyarrs";
 import { fakeHomeAssistant } from "./fake-homeassistant";
 import { fakeSyncthing } from "./fake-syncthing";
 import { fakeArrV1 } from "./fake-arr-v1";
@@ -219,6 +220,8 @@ export function fakeApps(): FakeApps {
   const prowlarr = fakeProwlarr();
   // And a stand-in Bazarr (port 6767).
   const bazarr = fakeBazarr();
+  // And a stand-in HolyArrs (port 6262).
+  const holyarrs = fakeHolyArrs();
   // And a stand-in Home Assistant (port 8123).
   const ha = fakeHomeAssistant();
   // And a stand-in Syncthing (port 8384).
@@ -457,6 +460,7 @@ export function fakeApps(): FakeApps {
     if (u.port === "9092" || u.port === "9959") return authelia.fetch(url, init);
     if (u.port === "9696") return prowlarr.fetch(url, init);
     if (u.port === "6767") return bazarr.fetch(url, init);
+    if (u.port === "6262") return holyarrs.fetch(url, init);
     if (u.port === "8123") return ha.fetch(url, init);
     if (u.port === "8384") return syncthing.fetch(url, init);
     if (u.port === "8686") return lidarr.fetch(url, init);
@@ -735,6 +739,7 @@ export function fakeApps(): FakeApps {
         authelia.reset();
         prowlarr.reset();
         bazarr.reset();
+        holyarrs.reset();
         ha.reset();
         syncthing.reset();
         lidarr.reset();

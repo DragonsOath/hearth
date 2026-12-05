@@ -569,6 +569,13 @@ export const APP_PANELS: Partial<Record<AppKind, AppPanel>> = {
     ),
     tabs: [],
   },
+  holyarrs: {
+    overview: view(
+      () => import("../dashboards/HolyArrsDashboard"),
+      (m) => m.HolyArrsDashboard,
+    ),
+    tabs: [],
+  },
   ersatztv: {
     overview: view(
       () => import("../dashboards/ErsatzDashboard"),

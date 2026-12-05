@@ -398,6 +398,7 @@ export class AppOperations {
       tautulli: "Tautulli",
       sabnzbd: "SABnzbd",
       bazarr: "Bazarr",
+      holyarrs: "HolyArrs",
       homeassistant: "Home Assistant",
       syncthing: "Syncthing",
       lidarr: "Lidarr",

@@ -22,6 +22,7 @@ export type AppKind =
   | "lidarr"
   | "chaptarr"
   | "bazarr"
+  | "holyarrs"
   | "tautulli"
   | "seerr"
   | "syncthing"
@@ -290,6 +291,16 @@ export const APP_INTEGRATIONS: Record<AppKind, AppIntegration> = {
       "Bazarr: Settings > General > Security > API Key (Find my keys in Secure Vault imports it)",
     keyPage: "/settings/general",
     topics: /\b(subtitles?|subs|srt)\b/i,
+  },
+  holyarrs: {
+    name: "HolyArrs",
+    image: /holyarrs/i,
+    reads:
+      "version, its health checks, sources and downloaders, requests waiting for approval, downloads, what airs or releases soon, and free disk space",
+    credential: "api-key",
+    where: "HolyArrs: Settings > API > API keys (make a key with the read scope)",
+    keyPage: "/settings/api",
+    topics: /(holyarrs|holy arrs)/i,
   },
   tautulli: {
     name: "Tautulli",

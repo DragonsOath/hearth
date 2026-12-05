@@ -182,6 +182,14 @@ export const CATALOG: CatalogEntry[] = [
     webPort: 6767,
   },
   {
+    id: "holyarrs",
+    name: "HolyArrs",
+    category: "Automation",
+    area: "automation",
+    images: img("holyarrs"),
+    webPort: 6262,
+  },
+  {
     id: "prowlarr",
     name: "Prowlarr",
     category: "Automation",

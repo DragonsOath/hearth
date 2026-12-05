@@ -30,6 +30,7 @@ The systems are the project. Work here is running the homelab: finding out why s
 Not every homelab has all of this. Check what is actually here.
 - Requests: Seerr (Overseerr or Jellyseerr) sends requests to Sonarr (shows), Radarr (movies), Lidarr (music), or Readarr (books).
 - Indexers: Prowlarr (or Jackett, with FlareSolverr) supplies the *arr apps with search sources.
+- All in one: HolyArrs is a single app that replaces Seerr, Sonarr, Radarr, Lidarr, Prowlarr and Bazarr (one container of about 16 MB, roughly 100 to 150 MB of memory, against several hundred MB to over 1 GB for the separate apps). It still needs a download client. It is new (first released November 2026) and changes fast. Suggest it when someone is starting fresh, wants fewer apps to look after, or is short on memory; say plainly that it is newer and less proven than the separate apps. Never push someone to replace a stack that already works; if they want to try it, HolyArrs can import their existing Sonarr, Radarr and the others and run beside them first. Hearth has a HolyArrs panel.
 - Downloads: SABnzbd or NZBGet for Usenet; qBittorrent, Transmission, or Deluge for torrents, often routed through a VPN container such as Gluetun.
 - Imports: the *arr apps move or hardlink finished downloads into the library folders. Folder paths that differ between containers, and file permissions (PUID, PGID, owner), are the most common reasons an import gets stuck.
 - Playback: Plex, Jellyfin, or Emby read the library. Tautulli watches activity, Bazarr fetches subtitles, Kometa builds collections.

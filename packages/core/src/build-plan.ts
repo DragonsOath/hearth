@@ -1766,7 +1766,12 @@ const ALTERNATIVES: Record<string, string[]> = {
   "smart-home": [
     "Home Assistant on a small box of its own (a Raspberry Pi or a Home Assistant Green), leaving this computer's memory for the rest.",
   ],
-  request: ["Add films yourself for now: the media server plays whatever you put on the drive."],
+  request: [
+    // HolyArrs (12-04, the owner: "a recommendation for a streamlined arr stack without taking
+    // up huge memory"): one app in place of four, at about a tenth of the memory.
+    "HolyArrs: one app that does the asking, finding and searching that Seerr, Radarr, Sonarr and Prowlarr do, in about 150 MB of memory instead of about 1 GB. It is new (first released November 2026), so expect some rough edges; Hearth has a panel for it.",
+    "Add films yourself for now: the media server plays whatever you put on the drive.",
+  ],
 };
 
 /** What leaving one app out would do, said before it happens. */

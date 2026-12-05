@@ -3972,10 +3972,13 @@ export const FEATURES: Feature[] = [
     id: "other-panels",
     name: "Other app panels",
     summary:
-      "Prowlarr, Bazarr, Recyclarr, Caddy, Tinyauth, Gluetun, FlareSolverr, Audiobookshelf, Kavita, Immich, ErsatzTV, Syncthing.",
+      "Prowlarr, Bazarr, HolyArrs, Recyclarr, Caddy, Tinyauth, Gluetun, FlareSolverr, Audiobookshelf, Kavita, Immich, ErsatzTV, Syncthing.",
     aliases: [
       "prowlarr",
       "bazarr",
+      "holyarrs",
+      "holy arrs",
+      "all-in-one arr app",
       "recyclarr",
       "caddy",
       "tinyauth",

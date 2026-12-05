@@ -475,6 +475,14 @@ describe("leaving something out says what it breaks before it happens", () => {
     ]);
     expect(req(plan, "want:photos")!.alternatives).toBeUndefined(); // included, nothing to offer
   });
+
+  it("offers HolyArrs, one lighter app, when the request apps wait for memory", () => {
+    const tight = scan({ memoryBytes: 4 * GB, freeMemoryBytes: 1.2 * GB });
+    const plan = recommendBuild(answers({ wants: ["watch", "request"] }), tight);
+    const r = req(plan, "want:request")!;
+    expect(r.status).toBe("deferred");
+    expect(r.alternatives?.[0]).toMatch(/^HolyArrs: one app .* about 150 MB .* It is new/);
+  });
 });
 
 describe("the three groups: included, requested but not included, saved for later", () => {

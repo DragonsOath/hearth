@@ -300,7 +300,7 @@ export const APP_INTEGRATIONS: Record<AppKind, AppIntegration> = {
     credential: "api-key",
     where: "HolyArrs: Settings > API > API keys (make a key with the read scope)",
     keyPage: "/settings/api",
-    topics: /(holyarrs|holy arrs)/i,
+    topics: /\b(holyarrs|holy arrs)\b/i,
   },
   tautulli: {
     name: "Tautulli",

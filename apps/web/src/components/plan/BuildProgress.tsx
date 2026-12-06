@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../data/api";
 import { useLocation } from "react-router";
 import {
   VPN_LOGIN_PAGES,
@@ -87,6 +89,45 @@ function CopyCommand({ command, label }: { command: string; label: string }) {
  * vendor's own commands are the other way.
  */
 export function HelperNeed({ need }: { need: Extract<HomelabNeed, { kind: "helper" }> }) {
+  // One button and the computer's own password box, where this PC's Hearth can do it (12-05, the
+  // owner: a beginner should never go into a terminal and type a command).
+  const q = useQuery({
+    queryKey: ["app-window"],
+    queryFn: () => api<{ app: boolean; helper?: boolean }>("GET", "/api/app-window"),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const [asked, setAsked] = useState(false);
+  const terminal = <TerminalWays need={need} />;
+  if (q.data?.helper)
+    return (
+      <div className="mt-2 space-y-2" data-testid="helper-button">
+        <Button
+          tone="primary"
+          onClick={() => {
+            setAsked(true);
+            window.location.href = "hearth://helper";
+          }}
+          data-testid="helper-install"
+        >
+          Install it: type your computer&apos;s password
+        </Button>
+        <p className="text-[0.82rem] leading-relaxed text-muted" aria-live="polite">
+          {asked
+            ? "Your computer's password box is open (it may be behind this window). Type the password you sign in to this computer with. This step carries on by itself once it's done."
+            : "Your computer asks for its password once, in its own box. It sets up Hearth's admin helper, which can only install Docker and Tailscale, and only when you approve."}
+        </p>
+        <details className="text-[0.8rem] text-faint">
+          <summary className="cursor-pointer hover:text-gold">Prefer a terminal?</summary>
+          {terminal}
+        </details>
+      </div>
+    );
+  return terminal;
+}
+
+/** The two terminal ways: the helper's one command, or the vendor's own install. */
+function TerminalWays({ need }: { need: Extract<HomelabNeed, { kind: "helper" }> }) {
   return (
     <div className="mt-2 grid gap-3 sm:grid-cols-2" data-testid="helper-choice">
       <section className="rounded-xl border border-line p-3" aria-label="Set up the admin helper">

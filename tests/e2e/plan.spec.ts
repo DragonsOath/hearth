@@ -275,6 +275,21 @@ test("Docker without the admin helper: the reason, then the helper or Docker's o
   await page.getByTestId("build-progress").screenshot({
     path: `test-results/screens/${testInfo.project.name}/plan-8-helper-choice.png`,
   });
+
+  // 12-05: where this PC's Hearth can ask with the computer's own password box, it is one
+  // button, and the terminal ways wait behind "Prefer a terminal?".
+  await page.route("**/api/app-window", (r) =>
+    r.fulfill({ json: { app: true, browse: true, helper: true } }),
+  );
+  await page.reload();
+  const install = page.getByTestId("helper-install");
+  await expect(install).toBeVisible({ timeout: 15_000 });
+  await expect(install).toHaveText(/Install it: type your computer's password/);
+  await expect(page.getByText("Prefer a terminal?")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Install it yourself" })).toBeHidden();
+  await page.getByTestId("build-progress").screenshot({
+    path: `test-results/screens/${testInfo.project.name}/plan-8b-helper-button.png`,
+  });
 });
 
 test("help me build: they rank what matters most, the plan follows, and says what changed", async ({

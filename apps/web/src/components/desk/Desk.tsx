@@ -76,6 +76,7 @@ import {
 } from "./layout";
 import { PanelLifecycleProvider } from "../panels/lifecycle";
 import { TOUR_PANELS, useTouring } from "../../data/show";
+import { LabLookDesk, useLabLook } from "./labLooks";
 
 /**
  * The desktop command center: Ember docked on the left, any number of
@@ -238,6 +239,7 @@ export function Desk({ ws }: { ws: Workspace }) {
   const areaRef = useRef<HTMLDivElement>(null);
   const width = useWidth(areaRef);
   const convo = useCaveConversation(cave.conversationId);
+  const look = useLabLook();
 
   const setDock = (d: Dock) => {
     setDockState(d);
@@ -419,6 +421,107 @@ export function Desk({ ws }: { ws: Workspace }) {
   // ember open to full screen"): Ember fills the Lair, with the systems and the Lair's bar still
   // along the top. Turning a system on goes back to Ember beside its panel.
   const empty = panels.length === 0;
+
+  // One panel's contents, whichever look lays it out (UI lab: the looks share every panel as is).
+  const renderBody = (
+    p: Panel,
+    o: { controls?: React.ReactNode; covered?: boolean; compact?: boolean },
+  ) => (
+    <PanelScope panel={p}>
+      <PanelLifecycleProvider
+        value={{ panel: keyOf(p), visibility: o.covered ? "covered" : "visible" }}
+      >
+        <PanelChromeProvider
+          value={{
+            idPrefix: `${p.kind}-${p.id}-`,
+            controls: o.controls,
+            compact: Boolean(o.compact),
+            focused: keyOf(p) === focus,
+            onFocus: () => touch(keyOf(p)),
+          }}
+        >
+          {p.kind === "tool" && p.id === "browser" ? (
+            <BrowserPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "curator" ? (
+            <CuratorPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "movie-nights" ? (
+            <MovieNightsPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "crucible" ? (
+            <CruciblePanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "home-rows" ? (
+            <HomeRowsPanel
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : p.kind === "tool" && p.id === "downloads" ? (
+            <DownloadHealthPanel
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : p.kind === "tool" && p.id === "todo" ? (
+            <TodoToolPanel
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : p.kind === "tool" ? (
+            <StorageCenterPanel
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : p.kind === "workspace" ? (
+            <WorkspacePanel
+              id={p.id}
+              onClose={() => close(keyOf(p))}
+              onMinimize={() => close(keyOf(p))}
+            />
+          ) : p.kind === "project" ? (
+            <ProjectWorkspace
+              id={p.id}
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : (
+            <ServiceWorkspace
+              ws={ws}
+              id={p.id}
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          )}
+        </PanelChromeProvider>
+      </PanelLifecycleProvider>
+    </PanelScope>
+  );
+
+  if (look !== "classic")
+    return (
+      <LabLookDesk
+        look={look}
+        ws={ws}
+        panels={panels}
+        focus={focus}
+        order={order}
+        aiName={aiName}
+        working={convo.data?.status === "working"}
+        renderBody={renderBody}
+        onFocus={touch}
+        onClose={close}
+        chat={
+          <CavePanel
+            className="min-h-0 flex-1"
+            focus={chip}
+            onClearFocus={() => (selected ? cave.selectItem(undefined) : setClearedFor(focus))}
+          />
+        }
+        systems={<LairSystems ws={ws} open={panels.map(keyOf)} />}
+      />
+    );
 
   return (
     <div
@@ -770,76 +873,11 @@ export function Desk({ ws }: { ws: Workspace }) {
                     data-panel={key}
                     data-expanded={isExpanded || undefined}
                   >
-                    <PanelScope panel={p}>
-                      <PanelLifecycleProvider
-                        value={{ panel: key, visibility: covered ? "covered" : "visible" }}
-                      >
-                        <PanelChromeProvider
-                          value={{
-                            idPrefix: `${p.kind}-${p.id}-`,
-                            controls,
-                            compact: visible.length > 1 && !isExpanded,
-                            focused: key === focus,
-                            onFocus: () => touch(key),
-                          }}
-                        >
-                          {p.kind === "tool" && p.id === "browser" ? (
-                            <BrowserPanel onClose={() => close(key)} />
-                          ) : p.kind === "tool" && p.id === "curator" ? (
-                            <CuratorPanel onClose={() => close(key)} />
-                          ) : p.kind === "tool" && p.id === "movie-nights" ? (
-                            <MovieNightsPanel onClose={() => close(key)} />
-                          ) : p.kind === "tool" && p.id === "crucible" ? (
-                            <CruciblePanel onClose={() => close(key)} />
-                          ) : p.kind === "tool" && p.id === "home-rows" ? (
-                            <HomeRowsPanel
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : p.kind === "tool" && p.id === "downloads" ? (
-                            <DownloadHealthPanel
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : p.kind === "tool" && p.id === "todo" ? (
-                            <TodoToolPanel
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : p.kind === "tool" ? (
-                            <StorageCenterPanel
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : p.kind === "workspace" ? (
-                            <WorkspacePanel
-                              id={p.id}
-                              onClose={() => close(key)}
-                              onMinimize={() => close(key)}
-                            />
-                          ) : p.kind === "project" ? (
-                            <ProjectWorkspace
-                              id={p.id}
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : (
-                            <ServiceWorkspace
-                              ws={ws}
-                              id={p.id}
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          )}
-                        </PanelChromeProvider>
-                      </PanelLifecycleProvider>
-                    </PanelScope>
+                    {renderBody(p, {
+                      controls,
+                      covered,
+                      compact: visible.length > 1 && !isExpanded,
+                    })}
                   </div>
                 </div>
               );

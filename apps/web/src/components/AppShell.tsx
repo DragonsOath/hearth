@@ -25,6 +25,7 @@ import { UpdateNotice } from "./shell/UpdateNotice";
 import { OpenInApp } from "./shell/OpenInApp";
 import { PremiumSetup } from "./shell/PremiumSetup";
 import { BuildFinished } from "./plan/BuildFinished";
+import { LookSwitcher } from "./desk/labLooks";
 import { useViewingPcName } from "../lib/viewingPc";
 import { useLayoutKeeper } from "../lib/layoutKeeper";
 import { SCREEN_ID, ScreenCapture } from "./shell/ScreenCapture";
@@ -313,6 +314,7 @@ export function AppShell() {
       <UpdateNotice />
       <OpenInApp />
       <BuildFinished />
+      <LookSwitcher />
       <PremiumSetup />
     </CaveProvider>
   );

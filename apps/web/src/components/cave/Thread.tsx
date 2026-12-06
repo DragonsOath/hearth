@@ -40,6 +40,92 @@ const MODE_LABEL: Record<CaveAnswerMeta["mode"], string> = {
   remote: "Remote Control, live with the Claude app",
 };
 
+/** Copies text, with a fallback where the clipboard API is not allowed. */
+async function copyText(value: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const t = document.createElement("textarea");
+    t.value = value;
+    t.setAttribute("readonly", "");
+    t.style.position = "fixed";
+    t.style.opacity = "0";
+    document.body.appendChild(t);
+    t.select();
+    document.execCommand("copy");
+    t.remove();
+  }
+}
+
+/** One click copies it (12-05: an address the owner had to type by hand). */
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void copyText(value).then(() => {
+          setDone(true);
+          setTimeout(() => setDone(false), 1600);
+        });
+      }}
+      aria-label={done ? "Copied" : label}
+      className="inline-flex min-h-8 items-center gap-1 rounded-md border border-gold/50 px-2 align-middle text-[0.76rem] text-gold hover:bg-gold/10"
+      data-testid="answer-copy"
+    >
+      {done ? (
+        <Check strokeWidth={1.75} className="h-3.5 w-3.5" aria-hidden />
+      ) : (
+        <Copy strokeWidth={1.5} className="h-3.5 w-3.5" aria-hidden />
+      )}
+      {done ? "Copied" : "Copy"}
+    </button>
+  );
+}
+
+/** A block the AI fenced with ``` (a value to paste): shown on its own line with Copy. */
+function CopyBlock({ value }: { value: string }) {
+  return (
+    <span
+      className="my-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-line-strong bg-bg/60 px-3 py-2"
+      data-testid="answer-copy-block"
+    >
+      <code className="min-w-0 flex-1 font-mono text-[0.86rem] break-all whitespace-pre-wrap text-ink">
+        {value}
+      </code>
+      <CopyButton value={value} label={`Copy ${value}`} />
+    </span>
+  );
+}
+
+/** Web addresses in an answer: a link that opens it, and Copy beside it. */
+const URL_IN_TEXT = /`?(https?:\/\/[^\s`<>()"']+[^\s`<>()"'.,;:!?])`?/g;
+function withAddresses(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(URL_IN_TEXT)) {
+    out.push(<Fragment key={`t${last}`}>{inlineMarks(text.slice(last, m.index))}</Fragment>);
+    const url = m[1]!;
+    out.push(
+      <span key={`u${m.index}`} className="inline-flex flex-wrap items-center gap-1.5">
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="break-all text-gold underline decoration-gold/40 underline-offset-2 hover:decoration-gold"
+          data-testid="answer-address"
+        >
+          {url}
+        </a>
+        <CopyButton value={url} label={`Copy ${url}`} />
+      </span>,
+    );
+    last = m.index + m[0].length;
+  }
+  out.push(<Fragment key={`t${last}`}>{inlineMarks(text.slice(last))}</Fragment>);
+  return out;
+}
+
 /** The answer text: [E1] and [C1] citations become links to their evidence; **bold** and `code` show as such. */
 /**
  * Plain answer text with the AI's [Open X](hearth:feature) links as in-app links. A link to
@@ -49,7 +135,7 @@ function withHearthLinks(text: string, resolve: (id: string) => FeatureLink | un
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(HEARTH_LINK)) {
-    out.push(<Fragment key={`t${last}`}>{inlineMarks(text.slice(last, m.index))}</Fragment>);
+    out.push(<Fragment key={`t${last}`}>{withAddresses(text.slice(last, m.index))}</Fragment>);
     const link = resolve(m[2]!);
     out.push(
       link ? (
@@ -67,18 +153,27 @@ function withHearthLinks(text: string, resolve: (id: string) => FeatureLink | un
     );
     last = m.index + m[0].length;
   }
-  out.push(<Fragment key={`t${last}`}>{inlineMarks(text.slice(last))}</Fragment>);
+  out.push(<Fragment key={`t${last}`}>{withAddresses(text.slice(last))}</Fragment>);
   return out;
 }
 
 function AnswerText({ text, evidence }: { text: string; evidence: CaveEvidence[] }) {
   const hrefOf = usePanelHref();
   const featureLink = useFeatureLink();
-  // Evidence marks: [E2] from what Hearth gathered first, [C2] from what the AI looked at.
-  const parts = text.split(/(\[(?:E|C)\d+\])/g);
+  // Fenced values (```) become Copy blocks; evidence marks: [E2] from what Hearth gathered
+  // first, [C2] from what the AI looked at.
+  const parts = text.split(/(```[^\n`]*\n?[\s\S]*?```|\[(?:E|C)\d+\])/g);
   return (
     <p className="text-[0.92rem] leading-relaxed whitespace-pre-wrap text-ink">
       {parts.map((p, i) => {
+        if (p.startsWith("```") && p.endsWith("```") && p.length >= 6) {
+          // Drop the fence and an optional language word on its first line.
+          const body = p
+            .slice(3, -3)
+            .replace(/^[a-z]*\n/i, "")
+            .trim();
+          return body ? <CopyBlock key={i} value={body} /> : null;
+        }
         const m = /^\[((?:E|C)\d+)\]$/.exec(p);
         if (!m) return <Fragment key={i}>{withHearthLinks(p, featureLink)}</Fragment>;
         const e = evidence.find((x) => x.id === m[1]);

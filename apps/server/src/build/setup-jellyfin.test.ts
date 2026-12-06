@@ -57,3 +57,42 @@ describe("setupJellyfin", () => {
     expect(jf.config()).toEqual({ ServerName: "Hearth", Other: 1 });
   });
 });
+
+describe("setupSeerr", () => {
+  it("signs in without the address when Seerr's own page already has it, then finishes setup", async () => {
+    const { setupSeerr } = await import("./setup");
+    const calls: string[] = [];
+    const bodies: Record<string, unknown>[] = [];
+    const fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url.pathname}`);
+      if (url.pathname === "/api/v1/status") return new Response("{}");
+      if (url.pathname === "/api/v1/auth/jellyfin") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        bodies.push(body);
+        if (body.hostname)
+          return new Response(JSON.stringify({ error: "Jellyfin hostname already configured" }), {
+            status: 500,
+          });
+        return new Response("{}", { headers: { "set-cookie": "connect.sid=abc; Path=/" } });
+      }
+      if (url.pathname === "/api/v1/settings/jellyfin/library/sync")
+        return new Response(JSON.stringify([{ id: "m", enabled: false }]));
+      if (url.pathname.startsWith("/api/v1/settings/jellyfin/library/")) return new Response("{}");
+      if (url.pathname === "/api/v1/settings/main")
+        return new Response(JSON.stringify({ apiKey: "seerr-key" }));
+      if (url.pathname === "/api/v1/settings/initialize") return new Response("{}");
+      return new Response("{}", { status: 404 });
+    };
+    const r = await setupSeerr(
+      "http://seerr:5055",
+      { host: "jellyfin", port: 8096, username: "sam", password: "pw", email: "s@x" },
+      { fetch: fetch as never, wait: async () => undefined },
+    );
+    expect(r.apiKey).toBe("seerr-key");
+    expect(bodies.map((b) => Boolean(b.hostname))).toEqual([true, false]);
+    expect(calls).toContain("PUT /api/v1/settings/jellyfin/library/m");
+    expect(calls).toContain("POST /api/v1/settings/initialize");
+  });
+});

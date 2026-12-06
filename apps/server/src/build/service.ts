@@ -1453,6 +1453,25 @@ export class HomelabBuilder {
   }
 
   private async runConnect(): Promise<StepOutcome> {
+    // Seerr left unset up (12-05 laptop test: a false Jellyfin failure skipped it, and connecting
+    // hit Seerr's 403): finish Jellyfin's and Seerr's own setup first, with the owner's saved
+    // account, so trying again is the only thing they do.
+    if ((await this.usesJellyfin()) && !(await this.seerrSettings()).initialized) {
+      const healDeps: SetupDeps = {
+        ...this.d.setup,
+        logs: this.logs,
+        ...(this.d.wait ? { wait: this.d.wait } : {}),
+      };
+      try {
+        await this.finishSetup("jellyfin", healDeps);
+        await this.finishSetup("seerr", healDeps);
+      } catch (e) {
+        return {
+          ok: false,
+          result: `Seerr is not set up yet, and Hearth could not set it up with your Jellyfin account: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+    }
     const st = await this.status();
     const have = (id: HomelabStepId) => st.steps.some((s) => s.id === id && s.status === "done");
     const ctx = await this.context("qbittorrent");

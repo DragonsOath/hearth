@@ -441,18 +441,25 @@ export async function setupSeerr(
   deps: SetupDeps = {},
 ): Promise<{ apiKey: string; cookie: string }> {
   await waitForApp(`${base}/api/v1/status`, deps);
-  const login = await call(deps, `${base}/api/v1/auth/jellyfin`, {
-    method: "POST",
-    json: {
-      username: jellyfin.username,
-      password: jellyfin.password,
-      hostname: jellyfin.host,
-      port: jellyfin.port,
-      useSsl: false,
-      urlBase: "",
-      email: jellyfin.email,
-      serverType: 2,
-    },
+  const signIn = (withServer: boolean) =>
+    call(deps, `${base}/api/v1/auth/jellyfin`, {
+      method: "POST",
+      json: {
+        username: jellyfin.username,
+        password: jellyfin.password,
+        ...(withServer
+          ? { hostname: jellyfin.host, port: jellyfin.port, useSsl: false, urlBase: "" }
+          : {}),
+        email: jellyfin.email,
+        serverType: 2,
+      },
+    });
+  // Someone who began Seerr's own setup page already gave it Jellyfin's address, and Seerr then
+  // refuses a second one: sign in without it (12-05 laptop test).
+  const login = await signIn(true).catch((e: unknown) => {
+    if (e instanceof SetupError && /hostname already configured/i.test(e.message))
+      return signIn(false);
+    throw e;
   });
   const cookie = /connect\.sid=([^;]+)/.exec(login.headers.get("set-cookie") ?? "")?.[1];
   if (!cookie) throw new SetupError("Seerr did not sign in with the Jellyfin account.");

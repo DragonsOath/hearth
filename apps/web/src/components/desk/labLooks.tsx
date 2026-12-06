@@ -84,7 +84,7 @@ export function LookSwitcher() {
   );
 }
 
-function PanelIcon({ p, ws }: { p: Panel; ws: Workspace }) {
+export function PanelIcon({ p, ws }: { p: Panel; ws: Workspace }) {
   if (p.kind === "tool")
     return (
       <ToolImage id={p.id as Parameters<typeof ToolImage>[0]["id"]} className="h-full w-full" />
@@ -95,7 +95,7 @@ function PanelIcon({ p, ws }: { p: Panel; ws: Workspace }) {
   );
 }
 
-function panelName(p: Panel, ws: Workspace) {
+export function panelName(p: Panel, ws: Workspace) {
   if (p.kind === "service")
     return [...ws.services, ...ws.inactiveServices].find((x) => x.id === p.id)?.name ?? p.id;
   return p.id.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase());

@@ -26,6 +26,7 @@ import { OpenInApp } from "./shell/OpenInApp";
 import { PremiumSetup } from "./shell/PremiumSetup";
 import { BuildFinished } from "./plan/BuildFinished";
 import { LookSwitcher } from "./desk/labLooks";
+import { SkinLayer } from "./desk/skins";
 import { useViewingPcName } from "../lib/viewingPc";
 import { useLayoutKeeper } from "../lib/layoutKeeper";
 import { SCREEN_ID, ScreenCapture } from "./shell/ScreenCapture";
@@ -315,6 +316,7 @@ export function AppShell() {
       <OpenInApp />
       <BuildFinished />
       <LookSwitcher />
+      <SkinLayer />
       <PremiumSetup />
     </CaveProvider>
   );

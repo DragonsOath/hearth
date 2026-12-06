@@ -77,6 +77,7 @@ import {
 import { PanelLifecycleProvider } from "../panels/lifecycle";
 import { TOUR_PANELS, useTouring } from "../../data/show";
 import { LabLookDesk, useLabLook } from "./labLooks";
+import { FoldButton, FoldSpine, useFolded } from "./fold";
 
 /**
  * The desktop command center: Ember docked on the left, any number of
@@ -240,6 +241,7 @@ export function Desk({ ws }: { ws: Workspace }) {
   const width = useWidth(areaRef);
   const convo = useCaveConversation(cave.conversationId);
   const look = useLabLook();
+  const [folded, toggleFold] = useFolded();
 
   const setDock = (d: Dock) => {
     setDockState(d);
@@ -264,7 +266,11 @@ export function Desk({ ws }: { ws: Workspace }) {
       ? 0
       : touring
         ? Math.min(TOUR_PANELS, slotsFor(width, dockWidth))
-        : slotsFor(width, dockWidth);
+        : // Lab: a folded panel is a slim spine, so the room it frees lets the next panel in.
+          slotsFor(
+            width + panels.filter((p) => folded.has(keyOf(p))).length * (PANEL_MIN_WIDTH - 76),
+            dockWidth,
+          );
   // The panels slide (11-16, the owner): a window of `slots` along the row; a panel opened while
   // the row is full joins the queue at the end instead of squeezing the others, and the arrows
   // (or its name below) bring it in. Ember's chat never moves.
@@ -766,8 +772,14 @@ export function Desk({ ws }: { ws: Workspace }) {
               const share = (weights[key] ?? 1) / totalWeight;
               const isExpanded = expanded === key;
               const covered = Boolean(expanded) && !isExpanded;
+              const isFolded = folded.has(key) && visible.length > 1 && !expanded;
               const controls = (
                 <div className="flex shrink-0 items-center">
+                  {visible.length > 1 &&
+                    !expanded &&
+                    (isFolded || visible.filter((v) => !folded.has(keyOf(v))).length > 1) && (
+                      <FoldButton folded={isFolded} onToggle={() => toggleFold(key)} />
+                    )}
                   {visible.length > 1 && (
                     <button
                       type="button"
@@ -838,10 +850,20 @@ export function Desk({ ws }: { ws: Workspace }) {
                 <div
                   key={key}
                   // Covered panels keep their place, size, and scroll; they are only hidden.
-                  className={cx("flex min-w-0", covered && "invisible")}
+                  className={cx("fold-slot relative flex min-w-0", covered && "invisible")}
                   inert={covered}
                   aria-hidden={covered || undefined}
-                  style={{ flex: `${share} 1 0`, minWidth: 320 }}
+                  data-folded={isFolded || undefined}
+                  style={{
+                    // Lab: a folded panel's share goes back to the open ones.
+                    flex: `${
+                      (weights[key] ?? 1) /
+                      (visible
+                        .filter((v) => !(folded.has(keyOf(v)) && visible.length > 1 && !expanded))
+                        .reduce((n, v) => n + (weights[keyOf(v)] ?? 1), 0) || 1)
+                    } 1 0`,
+                    minWidth: 320,
+                  }}
                 >
                   {i > 0 && expanded && <div className="w-4 shrink-0" aria-hidden />}
                   {i > 0 && !expanded && (
@@ -863,21 +885,25 @@ export function Desk({ ws }: { ws: Workspace }) {
                       onDone={() => setDragging(null)}
                     />
                   )}
-                  <div
-                    className={cx(
-                      "flex min-h-0 min-w-0 flex-1 flex-col",
-                      // Over the whole panel area; its own slot stays reserved underneath.
-                      isExpanded && "absolute inset-0 z-10",
-                    )}
-                    data-testid="desk-panel"
-                    data-panel={key}
-                    data-expanded={isExpanded || undefined}
-                  >
-                    {renderBody(p, {
-                      controls,
-                      covered,
-                      compact: visible.length > 1 && !isExpanded,
-                    })}
+                  <div className="relative flex min-h-0 min-w-0 flex-1">
+                    <FoldSpine p={p} ws={ws} onOpen={() => toggleFold(key)} />
+                    <div
+                      inert={isFolded}
+                      className={cx(
+                        "fold-body flex min-h-0 min-w-0 flex-1 flex-col",
+                        // Over the whole panel area; its own slot stays reserved underneath.
+                        isExpanded && "absolute inset-0 z-10",
+                      )}
+                      data-testid="desk-panel"
+                      data-panel={key}
+                      data-expanded={isExpanded || undefined}
+                    >
+                      {renderBody(p, {
+                        controls,
+                        covered,
+                        compact: visible.length > 1 && !isExpanded,
+                      })}
+                    </div>
                   </div>
                 </div>
               );

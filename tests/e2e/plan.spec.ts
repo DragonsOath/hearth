@@ -116,6 +116,10 @@ test("help me build: human questions, a look at this computer when allowed, and 
   await expect(page.getByTestId("plan-approvals")).toContainText(
     "Linking your VPN before any download starts",
   );
+  // 12-05: the one a beginner skips is in bold, with a reminder.
+  const vpnLine = page.getByTestId("plan-approval-vpn");
+  await expect(vpnLine).toContainText("Don't forget to do this.");
+  await expect(vpnLine).toHaveCSS("font-weight", "600");
   // Downloads are part of this starter, and a P2P VPN is recommended for a free budget.
   await expect(
     page.getByTestId("plan-choice-downloads").getByRole("radio", { name: /Yes, request it/ }),

@@ -1170,8 +1170,12 @@ export function PlanPage() {
                 <ul className="list-disc space-y-1 pl-5 text-[0.85rem] leading-relaxed text-muted">
                   {result.approvals.map((x) =>
                     // The VPN is the one a beginner skips, and downloads can't start without it.
-                    /VPN/.test(x) ? (
-                      <li key={x} className="font-semibold text-ink" data-testid="plan-approval-vpn">
+                    x.includes("VPN") ? (
+                      <li
+                        key={x}
+                        className="font-semibold text-ink"
+                        data-testid="plan-approval-vpn"
+                      >
                         {x}. <span className="text-gold">Don&apos;t forget to do this.</span>
                       </li>
                     ) : (

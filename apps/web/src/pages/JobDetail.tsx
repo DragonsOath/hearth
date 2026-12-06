@@ -1,6 +1,7 @@
-import { Link, useParams } from "react-router";
+import { useEffect } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 import type { Job, JobStep, JobStepStatus } from "@dragon-control/core";
-import { Button, EmptyState, PageSkeleton, Panel, Section, Tag, cx } from "../components/ui";
+import { Button, LinkButton, EmptyState, PageSkeleton, Panel, Section, Tag, cx } from "../components/ui";
 import { useJob, useJobDecision, useStopJob } from "../data/jobs";
 import { ago, dateTime, fullDateTime } from "../lib/format";
 import { BackLink } from "./ServiceDetail";
@@ -9,6 +10,7 @@ import { WHO, jobTag } from "./Jobs";
 import { askToNotify, markApproved } from "../components/shell/PlanNotices";
 import { ApprovalError } from "../components/jobs/ApprovalError";
 import { useOnScreen } from "../components/jobs/onScreen";
+import { useAiName } from "../data/api";
 
 const STEP_LABEL: Record<JobStepStatus, string> = {
   pending: "Waiting",
@@ -149,6 +151,51 @@ function Steps({ job }: { job: Job }) {
   );
 }
 
+/**
+ * A step of the owner's homelab setup (12-05 beginner test: after approving Docker the owner was
+ * left on this page with no way back but finding the Lair). Where to keep going, and the words.
+ */
+function setupReturn(job: Job, aiName: string): { to: string; label: string } | undefined {
+  const build = job.steps.some((s) => s.kind.startsWith("build-"));
+  if (job.conversationId)
+    return { to: `/ask/${encodeURIComponent(job.conversationId)}`, label: `Back to ${aiName}` };
+  if (build) return { to: "/plan", label: "Back to your setup" };
+  return undefined;
+}
+
+/** Keep going: one clear button, and once the step is done and checked, straight back. */
+function KeepGoing({ job, to, label }: { job: Job; to: string; label: string }) {
+  const navigate = useNavigate();
+  const ok = job.status === "succeeded";
+  useEffect(() => {
+    if (!ok) return;
+    const t = setTimeout(() => void navigate(to), 2500);
+    return () => clearTimeout(t);
+  }, [ok, to, navigate]);
+  const text =
+    job.status === "running"
+      ? "This keeps going on its own. You can go back now; you'll see it finish there."
+      : ok
+        ? "Done and checked. Taking you back to keep going..."
+        : job.status === "awaiting-approval"
+          ? "Approve it here, then you'll go straight back to keep going."
+          : "Go back and keep going from where you were.";
+  return (
+    <div data-testid="job-keep-going">
+    <Panel className="mb-8 border-gold/40 p-5 sm:p-6">
+      <p className="text-[0.9rem] leading-relaxed text-ink" aria-live="polite">
+        {text}
+      </p>
+      <div className="mt-4">
+        <LinkButton to={to} tone="primary">
+          {label}
+        </LinkButton>
+      </div>
+    </Panel>
+    </div>
+  );
+}
+
 function Decision({ job }: { job: Job }) {
   const decide = useJobDecision();
   const stop = useStopJob();
@@ -213,6 +260,7 @@ function Decision({ job }: { job: Job }) {
 export function JobDetailPage() {
   const { id } = useParams();
   const job = useJob(id);
+  const aiName = useAiName();
   useOnScreen(id);
   if (job.isLoading) return <PageSkeleton />;
   if (!job.data) {
@@ -227,9 +275,10 @@ export function JobDetailPage() {
   }
   const j = job.data;
   const finished = j.steps.filter((s) => s.status !== "pending" && s.status !== "running").length;
+  const back = setupReturn(j, aiName);
   return (
     <>
-      <BackLink to="/jobs">Jobs</BackLink>
+      {back ? <BackLink to={back.to}>{back.label}</BackLink> : <BackLink to="/jobs">Jobs</BackLink>}
       <header className="mb-10">
         <div className="mb-4 flex flex-wrap items-center gap-2">
           {jobTag(j.status)}
@@ -256,7 +305,9 @@ export function JobDetailPage() {
         </p>
       </header>
 
+      {back && j.status !== "awaiting-approval" && <KeepGoing job={j} {...back} />}
       <Decision job={j} />
+      {back && j.status === "awaiting-approval" && <KeepGoing job={j} {...back} />}
       {j.summary && (
         <Panel className="mb-12 p-6 sm:p-8">
           <p className="eyebrow mb-3">Outcome</p>

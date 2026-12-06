@@ -55,13 +55,14 @@ box-shadow:0 30px 80px -30px rgba(0,0,0,.8),0 0 60px -30px rgba(255,138,42,.4);t
 .jewel.warn circle{stroke:var(--amber);stroke-width:1.6}
 .seg image{pointer-events:none}
 .hand{transition:transform 900ms var(--ease-io);transform-origin:360px 360px}
-.face{position:absolute;left:50%;top:50%;width:440px;height:440px;margin:-220px 0 0 -220px;border-radius:50%;
+.over{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2}
+.face{position:absolute;left:50%;top:50%;width:400px;height:400px;margin:-200px 0 0 -200px;border-radius:50%;
 background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.018) 0 1deg,transparent 1deg 3deg),radial-gradient(circle,#1a1611,#0e0c0a 70%);
 box-shadow:inset 0 0 0 1px rgba(201,167,104,.35),inset 0 0 60px rgba(0,0,0,.8),0 40px 120px rgba(0,0,0,.7)}
 .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px}
 .center .t{font-family:"Cormorant Garamond";font-size:40px;font-weight:300;line-height:1}
 .center .s{font-size:10px;letter-spacing:.34em;color:var(--gold);text-transform:uppercase;margin:8px 0 20px}
-.apps{display:grid;grid-template-columns:repeat(3,92px);gap:12px 10px;justify-content:center}
+.apps{display:grid;grid-template-columns:repeat(3,88px);gap:10px 8px;justify-content:center}
 .app{display:flex;flex-direction:column;align-items:center;gap:7px;background:none;border:0;cursor:pointer;padding:6px 0;border-radius:10px;transition:background-color 200ms ease,transform 160ms var(--ease)}
 @media (hover:hover){.app:hover{background:rgba(201,167,104,.08)}}
 .app:active{transform:scale(.96)}
@@ -158,7 +159,7 @@ box-shadow:inset 0 0 0 1px rgba(201,167,104,.35),inset 0 0 60px rgba(0,0,0,.8),0
 <div class="ask"><input id="ask" placeholder="Ask Ember anything…" aria-label="Ask Ember"><button id="send" aria-label="Send">↑</button></div>
 </aside>
 
-<div class="dial" id="dial"><svg viewBox="0 0 720 720" id="svg"></svg><div class="face" id="face"><div class="center swap" id="center"></div></div></div>
+<div class="dial" id="dial"><svg viewBox="0 0 720 720" id="svg"></svg><svg class="over" viewBox="0 0 720 720" id="over"></svg><div class="face" id="face"><div class="center swap" id="center"></div></div></div>
 <section class="right home-only fade swap" id="detail"></section>
 <section class="chamber" id="chamber"></section>
 <div class="legend home-only fade">Turn the bezel · ← → · Enter to open</div>
@@ -210,14 +211,14 @@ const pt=(a,r)=>[C+r*Math.sin(a*Math.PI/180),C-r*Math.cos(a*Math.PI/180)];
 let h="";
 for(let i=0;i<120;i++){const a=i*3,long=i%10===0;const[x1,y1]=pt(a,R+32),[x2,y2]=pt(a,R+(long?46:38));
  h+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(201,167,104,${long?.6:.25})" stroke-width="${long?1.4:.8}"/>`}
-G.forEach((g,i)=>{const a0=i*360/N+GAP,a1=(i+1)*360/N-GAP,[x0,y0]=pt(a0,R),[x1,y1]=pt(a1,R),[tx,ty]=pt((a0+a1)/2,R-66);
+G.forEach((g,i)=>{const a0=i*360/N+GAP,a1=(i+1)*360/N-GAP,[x0,y0]=pt(a0,R),[x1,y1]=pt(a1,R),[tx,ty]=pt((a0+a1)/2,R-60);
  const d=`M${x0} ${y0} A${R} ${R} 0 0 1 ${x1} ${y1}`;
  // the apps of this container, set into the bezel like jewels
  const n=g.apps.length,span=a1-a0-4,step=Math.min(7.2,span/n),start=(a0+a1)/2-step*(n-1)/2;
  const jewels=g.apps.map((a,k)=>{const[jx,jy]=pt(start+k*step,R);return`<g class="jewel ${a[3]?"warn":""}"><circle cx="${jx}" cy="${jy}" r="15"/><image href="${L(a[0])}" x="${jx-9}" y="${jy-9}" width="18" height="18"/></g>`}).join("");
  h+=`<g class="seg ${g.warn?"warn":""}" data-i="${i}"><path class="hit" d="${d}"/><path class="arc" d="${d}"/>${jewels}<text x="${tx}" y="${ty+4}" text-anchor="middle">${g.name.toUpperCase()}</text></g>`});
-h+=`<g class="hand" id="hand"><line x1="360" y1="${C-222}" x2="360" y2="${C-246}" stroke="#ecd29c" stroke-width="1.6"/><circle cx="360" cy="${C-250}" r="4" fill="#ecd29c"/></g>`;
-document.getElementById("svg").innerHTML=h;
+h+=`<g class="hand" id="hand"><path d="M354 ${C-196} L360 ${C-210} L366 ${C-196} Z" fill="#ecd29c"/></g>`;
+const handSvg=h.slice(h.indexOf('<g class="hand"'));document.getElementById("svg").innerHTML=h.slice(0,h.indexOf('<g class="hand"'));document.getElementById("over").innerHTML=handSvg;
 
 const $=id=>document.getElementById(id);
 const center=$("center"),detail=$("detail"),hand=$("hand"),chamber=$("chamber");

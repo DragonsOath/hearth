@@ -8,11 +8,12 @@ import { HelperNeed, TailscaleNeed, VpnNeed } from "./BuildProgress";
 import { ApproveDialog, useApproveJob } from "../jobs/ApproveHere";
 
 /**
- * Opens one of the plan's apps in its own window, not another browser tab (11-22: the beginner
- * never left Chrome). From Hearth's app window it is a window of its own; the panel link stays.
+ * Opens one of the plan's apps. From Hearth's own window it goes to the PC's default browser,
+ * where the person is already signed in (externalLinks hands noopener opens over): a popup stayed
+ * in Hearth's separate profile and asked them to sign in again every time (12-05, the owner).
  */
-export function openApp(url: string, id: string) {
-  window.open(url, `hearth-app-${id}`, "popup,width=1280,height=860");
+export function openApp(url: string, _id: string) {
+  window.open(url, "_blank", "noopener");
 }
 
 /** How to sign in to an app Hearth set up, in the words the owner needs. */

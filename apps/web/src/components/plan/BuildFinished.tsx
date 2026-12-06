@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { PartyPopper } from "lucide-react";
 import { buildDoneText, type HomelabBuild } from "@dragon-control/core";
-import { api } from "../../data/api";
+import { api, useAiName } from "../../data/api";
 import { useHomelabBuild } from "../../data/plan";
 import { openApp } from "./BuildNext";
 import { CopyPassword } from "./CopyPassword";
@@ -31,6 +31,8 @@ export function BuildFinished() {
     mutationFn: () => api<{ ok: boolean }>("POST", "/api/plan/build/celebrated", {}),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["plan-build"] }),
   });
+  const navigate = useNavigate();
+  const aiName = useAiName();
   const b = build.data;
   const show = showFinished(b) && !close.isPending && !close.isSuccess;
   const first = useRef<HTMLButtonElement>(null);
@@ -76,16 +78,34 @@ export function BuildFinished() {
             ))}
           </ul>
         )}
-        <div className="mt-5 flex flex-wrap gap-2">
+        {/* Next, the first time: make Hearth theirs, the steps the build skipped (12-05, the
+            owner: name and icon for this computer, their picture, Ember's look and personality,
+            a theme). The one orange button; opening the media app stays right beside it. */}
+        <p className="mt-4 text-[0.9rem] text-ink" data-testid="build-finished-next">
+          Next, make it yours: name this computer and pick its icon, add your picture, choose how{" "}
+          {aiName} looks, sounds and talks, and pick a theme.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            ref={first}
+            type="button"
+            onClick={() => {
+              close.mutate();
+              void navigate("/welcome?step=you");
+            }}
+            className="inline-flex min-h-11 items-center rounded-lg bg-gold px-4 text-[0.92rem] font-semibold text-bg hover:bg-gold-bright"
+            data-testid="build-finished-yours"
+          >
+            Next: make it yours
+          </button>
           {media?.url ? (
             <button
-              ref={first}
               type="button"
               onClick={() => {
                 openApp(media.url!, media.id);
                 close.mutate();
               }}
-              className="inline-flex min-h-11 items-center rounded-lg bg-gold px-4 text-[0.92rem] font-semibold text-bg hover:bg-gold-bright"
+              className="inline-flex min-h-11 items-center rounded-lg border border-line px-4 text-[0.92rem] font-semibold text-ink hover:border-gold/60"
               data-testid="build-finished-open"
             >
               Open {media.name}
@@ -100,7 +120,6 @@ export function BuildFinished() {
           </Link>
           {media && <CopyPassword app={media.id} />}
           <button
-            ref={media?.url ? undefined : first}
             type="button"
             onClick={() => close.mutate()}
             className="inline-flex min-h-11 items-center rounded-lg px-4 text-[0.92rem] font-semibold text-muted hover:text-ink"

@@ -144,7 +144,11 @@ export function useApproveJob() {
     askToNotify();
     markApproved(j.id);
     try {
-      await decide.mutateAsync({ id: j.id, decision: "approve", fingerprint: j.approval.fingerprint });
+      await decide.mutateAsync({
+        id: j.id,
+        decision: "approve",
+        fingerprint: j.approval.fingerprint,
+      });
     } catch (e) {
       setApproveError(e instanceof Error ? e : new Error(String(e)));
     }

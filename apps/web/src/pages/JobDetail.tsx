@@ -2,7 +2,6 @@ import { Link, useParams } from "react-router";
 import type { Job, JobStep, JobStepStatus } from "@dragon-control/core";
 import {
   Button,
-  LinkButton,
   EmptyState,
   PageSkeleton,
   Panel,
@@ -293,11 +292,9 @@ export function JobDetailPage() {
           label={back.label}
           done={j.status === "succeeded"}
           doing={
-            j.status === "awaiting-approval"
-              ? "Approve it here, then you'll go straight back to keep going."
-              : j.status === "running"
-                ? "This keeps going on its own. You can go back now and watch it finish there."
-                : "Go back and keep going from where you were."
+            j.status === "running"
+              ? "This keeps going on its own. You can go back now and watch it finish there."
+              : "Go back and keep going from where you were."
           }
         />
       )}
@@ -306,14 +303,8 @@ export function JobDetailPage() {
         <ReturnToChat
           to={back.to}
           label={back.label}
-          done={j.status === "succeeded"}
-          doing={
-            j.status === "awaiting-approval"
-              ? "Approve it here, then you'll go straight back to keep going."
-              : j.status === "running"
-                ? "This keeps going on its own. You can go back now and watch it finish there."
-                : "Go back and keep going from where you were."
-          }
+          done={false}
+          doing="Approve it here, then you'll go straight back to keep going."
         />
       )}
       {j.summary && (

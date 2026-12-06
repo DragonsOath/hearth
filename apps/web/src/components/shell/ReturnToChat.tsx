@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useAiName } from "../../data/api";
 import { LinkButton, Panel, type ButtonTone } from "../ui";
@@ -52,14 +52,14 @@ export function ReturnToChat({
   const navigate = useNavigate();
   const fromParam = useBackTarget();
   const target = to ?? fromParam;
-  const wasDone = useRef(done);
-  const returning = done && !wasDone.current;
+  // Done already when this opened: no bounce, only the button.
+  const [doneAtOpen] = useState(done);
+  const returning = done && !doneAtOpen;
   useEffect(() => {
-    if (!target || !done) return;
-    if (wasDone.current) return;
+    if (!target || !returning) return;
     const t = setTimeout(() => void navigate(target), 2500);
     return () => clearTimeout(t);
-  }, [target, done, navigate]);
+  }, [target, returning, navigate]);
   if (!target) return null;
   return (
     <div data-testid="return-to-chat">

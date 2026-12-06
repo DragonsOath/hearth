@@ -769,11 +769,20 @@ test("Where do your apps live: a NAS is found on the home network and its apps a
   expect((await workspace()).journey).toBe("existing");
 });
 
-test("Where do your apps live: starting from nothing goes straight to Build my setup", async () => {
+test("Where do your apps live: starting from nothing connects the AI, then goes to Build my setup", async () => {
   await page.request.patch("/api/settings", { data: { onboardingDone: false } });
+  const before = (await (await page.request.get("/api/workspace")).json()) as {
+    operator: { agentId?: string | null };
+  };
+  // No AI yet: the wizard asks for one before the plan (12-05: it used to skip straight past).
+  await page.request.post("/api/agent/disconnect", { data: {} });
   await page.goto("/welcome?step=where");
   await page.getByTestId("where-new").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Connect .+'s AI$/);
+  await page.getByTestId("ai-skip").click();
   await expect(page).toHaveURL(/\/plan$/);
+  if (before.operator.agentId)
+    await page.request.post(`/api/agent/providers/${before.operator.agentId}/connect`, { data: {} });
   const ws = await workspace();
   expect(ws.journey).toBe("build");
   expect(ws.onboardingDoneAt).toBeTruthy();

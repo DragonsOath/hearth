@@ -3,7 +3,8 @@ import { Check, X } from "lucide-react";
 import type { GettingStartedItem } from "@dragon-control/core";
 import { useAiName, useWorkspace } from "../data/api";
 import { useGettingStarted, useMeetCove, useUpdateGettingStarted } from "../data/gettingStarted";
-import { Button, LinkButton, cx } from "./ui";
+import { Button, cx } from "./ui";
+import { LinkButtonWithBack, LinkWithBack } from "./shell/ReturnToChat";
 
 /**
  * Getting started: what is left to set up, built by Hearth from what is really there.
@@ -37,9 +38,9 @@ export function MeetButton({
         <p className="mb-2 text-[0.82rem] text-muted">
           {aiName} needs an AI service connected before it can look at your server.
         </p>
-        <LinkButton to="/agent" tone={tone === "primary" ? "primary" : "outline"}>
+        <LinkButtonWithBack to="/agent" tone={tone === "primary" ? "primary" : "outline"}>
           Connect your AI
-        </LinkButton>
+        </LinkButtonWithBack>
       </div>
     );
   return (
@@ -59,9 +60,9 @@ export function MeetButton({
       {meet.error && (
         <p role="alert" className="mt-2 text-[0.82rem] text-bad">
           {meet.error.message}{" "}
-          <Link to="/agent" className="text-gold underline underline-offset-4">
+          <LinkWithBack to="/agent" className="text-gold underline underline-offset-4">
             Agents
-          </Link>
+          </LinkWithBack>
         </p>
       )}
     </div>

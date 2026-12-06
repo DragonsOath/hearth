@@ -86,7 +86,7 @@ function CopyCommand({ command, label }: { command: string; label: string }) {
  * (the step's detail). Neither is pushed: the helper's fixed list and source are shown, and the
  * vendor's own commands are the other way.
  */
-function HelperNeed({ need }: { need: Extract<HomelabNeed, { kind: "helper" }> }) {
+export function HelperNeed({ need }: { need: Extract<HomelabNeed, { kind: "helper" }> }) {
   return (
     <div className="mt-2 grid gap-3 sm:grid-cols-2" data-testid="helper-choice">
       <section className="rounded-xl border border-line p-3" aria-label="Set up the admin helper">
@@ -270,7 +270,7 @@ export function VpnNeed({ provider: given }: { provider?: VpnProvider }) {
   );
 }
 
-function TailscaleNeed({ url: given }: { url?: string }) {
+export function TailscaleNeed({ url: given }: { url?: string }) {
   const link = useTailscaleLink();
   const url = link.data?.url ?? given;
   return (

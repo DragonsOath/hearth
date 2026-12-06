@@ -12,7 +12,7 @@ import { Button, Tag, cx } from "../ui";
 import { FormError } from "../../pages/auth/AuthFrame";
 import { BuildProgress, VpnNeed } from "./BuildProgress";
 import { ExportBuildLogins } from "./CopyPassword";
-import { LinkButtonWithBack } from "../shell/ReturnToChat";
+import { ConnectAiStep } from "../onboarding/ConnectAi";
 
 /**
  * After "Next: your apps and accounts": the apps the plan picked, each with its logo, what it does, and why
@@ -76,13 +76,13 @@ function StartBuilding({ aiName }: { aiName: string }) {
   if (ws.data && !ws.data.operator.agentId)
     return (
       <div className="mt-4" data-testid="build-needs-ai">
-        <p className="mb-2 text-[0.86rem] text-muted">
-          {aiName} needs an AI service connected to build this with you. You can also go step by
-          step with the list below.
+        {/* Connected right here, not on another page (12-05 beginner test): once it is,
+            Build it with Ember appears in its place. */}
+        <p className="mb-3 text-[0.86rem] text-muted">
+          Connect an AI service so {aiName} can build this with you. Or go step by step with the
+          list below.
         </p>
-        <LinkButtonWithBack to="/agent" tone="outline">
-          Connect your AI
-        </LinkButtonWithBack>
+        <ConnectAiStep />
       </div>
     );
   return (

@@ -1,10 +1,11 @@
 import { ExternalLink } from "lucide-react";
-import { Link } from "react-router";
 import type { HomelabBuild, HomelabStep } from "@dragon-control/core";
 import { useConfirmBuildStep, useHomelabBuild, useProposeBuildStep } from "../../data/plan";
 import { FormError } from "../../pages/auth/AuthFrame";
 import { Button } from "../ui";
 import { CopyPassword } from "./CopyPassword";
+import { HelperNeed, TailscaleNeed, VpnNeed } from "./BuildProgress";
+import { ApproveDialog, useApproveJob } from "../jobs/ApproveHere";
 
 /**
  * Opens one of the plan's apps in its own window, not another browser tab (11-22: the beginner
@@ -84,6 +85,7 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
   const build = useHomelabBuild();
   const propose = useProposeBuildStep();
   const confirm = useConfirmBuildStep();
+  const ap = useApproveJob();
   const b = build.data;
   if (!buildUnfinished(b)) return null;
   const a = nextAction(b);
@@ -120,9 +122,21 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
           </p>
         )}
         {a.kind === "approve" && (
-          <p className="text-[0.9rem] text-ink">
-            Approve {a.step.name}: its card is right above. Nothing happens until you do.
-          </p>
+          // Approved right here, in a pop-up: never "find its card" or another page (12-05).
+          <div className="space-y-2">
+            <p className="text-[0.9rem] text-ink">
+              {a.step.name} is ready to set up. Nothing happens until you approve it.
+            </p>
+            {a.step.jobId && (
+              <Button
+                tone="primary"
+                onClick={() => ap.show(a.step.jobId!)}
+                data-testid="build-approve"
+              >
+                Review and approve {a.step.name}
+              </Button>
+            )}
+          </div>
         )}
         {a.kind === "running" && (
           <p className="text-[0.9rem] text-ink">
@@ -159,7 +173,13 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
             <Button
               tone="primary"
               disabled={propose.isPending}
-              onClick={() => propose.mutate(a.step.id)}
+              onClick={() =>
+                propose.mutate(a.step.id, {
+                  onSuccess: (j) => {
+                    if (j.status === "awaiting-approval") ap.show(j.id);
+                  },
+                })
+              }
               data-testid="build-retry"
             >
               Try {a.step.name} again
@@ -180,17 +200,20 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
           </div>
         )}
         {a.kind === "needs" && (
-          <p className="text-[0.9rem] text-ink">
-            {a.step.name}: {a.step.detail ?? "it needs you first"}{" "}
-            {/* Straight to that step on the build's page, not the plan's first question (11-22). */}
-            <Link
-              to={`/plan?step=build#build-step-${a.step.id}`}
-              className="text-gold underline underline-offset-2"
-              data-testid="build-needs-link"
-            >
-              Do it on the plan page
-            </Link>
-          </p>
+          // What the step needs from you, right here in the chat (12-05: it used to send you to
+          // the plan page and leave you to find your way back).
+          <div className="space-y-2" data-testid="build-needs">
+            <p className="text-[0.9rem] text-ink">
+              {a.step.name}: {a.step.detail ?? "it needs you first"}
+            </p>
+            {a.step.need?.kind === "helper" && <HelperNeed need={a.step.need} />}
+            {a.step.need?.kind === "vpn-login" && (
+              <VpnNeed {...(a.step.need.provider ? { provider: a.step.need.provider } : {})} />
+            )}
+            {a.step.need?.kind === "tailscale-login" && (
+              <TailscaleNeed {...(a.step.need.url ? { url: a.step.need.url } : {})} />
+            )}
+          </div>
         )}
         {a.kind === "continue" && (
           <p className="mb-2 text-[0.9rem] text-ink">Ready to continue with {a.step.name}?</p>
@@ -199,7 +222,13 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
           <Button
             tone="primary"
             disabled={propose.isPending}
-            onClick={() => propose.mutate(a.step.id)}
+            onClick={() =>
+              propose.mutate(a.step.id, {
+                onSuccess: (j) => {
+                  if (j.status === "awaiting-approval") ap.show(j.id);
+                },
+              })
+            }
             data-testid="build-continue"
           >
             {propose.isPending ? "Making the plan…" : `Continue: set up ${a.step.name}`}
@@ -218,6 +247,7 @@ export function BuildNext({ fresh = false }: { fresh?: boolean }) {
           </div>
         )}
         <FormError error={propose.error ?? confirm.error} />
+        <ApproveDialog c={ap} />
       </div>
     </li>
   );

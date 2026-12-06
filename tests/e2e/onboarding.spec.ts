@@ -782,7 +782,9 @@ test("Where do your apps live: starting from nothing connects the AI, then goes 
   await page.getByTestId("ai-skip").click();
   await expect(page).toHaveURL(/\/plan$/);
   if (before.operator.agentId)
-    await page.request.post(`/api/agent/providers/${before.operator.agentId}/connect`, { data: {} });
+    await page.request.post(`/api/agent/providers/${before.operator.agentId}/connect`, {
+      data: {},
+    });
   const ws = await workspace();
   expect(ws.journey).toBe("build");
   expect(ws.onboardingDoneAt).toBeTruthy();

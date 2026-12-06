@@ -380,9 +380,6 @@ function Finished({
   const name = aiDisplayName(ws.data?.aiName);
   const building = ws.data?.journey !== "existing";
   const connected = aiConnected(ws.data);
-  // Starting from nothing: after the AI step comes the plan, not the "Make it yours" steps.
-  const afterAi = () =>
-    ws.data?.journey === "build" ? void leave("/plan") : go(nextOf(index));
   const service = ws.data?.agents.find((a) => a.id === ws.data?.operator.agentId)?.name;
   return (
     <>
@@ -532,6 +529,8 @@ export function WelcomePage() {
     theme: "Theme",
   };
   const title = done ? "All set" : titles[id];
+  // Starting from nothing: after the AI step comes the plan, not the "Make it yours" steps.
+  const afterAi = () => (ws.data?.journey === "build" ? void leave("/plan") : go(nextOf(index)));
   const stage: OnboardingStage = done ? "finish" : current.stage;
   const connected = aiConnected(ws.data);
 
@@ -608,8 +607,7 @@ export function WelcomePage() {
                   if (choice === "new") {
                     if (aiConnected(ws.data)) void leave("/plan");
                     else go("ai");
-                  }
-                  else if (choice === "here") go(nextOf(index));
+                  } else if (choice === "here") go(nextOf(index));
                 });
               }}
               onDone={() => go(nextOf(index))}

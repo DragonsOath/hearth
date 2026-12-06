@@ -25,7 +25,8 @@ import { UpdateNotice } from "./shell/UpdateNotice";
 import { OpenInApp } from "./shell/OpenInApp";
 import { PremiumSetup } from "./shell/PremiumSetup";
 import { BuildFinished } from "./plan/BuildFinished";
-import { LookSwitcher } from "./desk/labLooks";
+import { LookSwitcher, useLabLook } from "./desk/labLooks";
+import { InstrumentNav } from "./shell/InstrumentNav";
 import { SkinLayer } from "./desk/skins";
 import { useViewingPcName } from "../lib/viewingPc";
 import { useLayoutKeeper } from "../lib/layoutKeeper";
@@ -227,6 +228,8 @@ function Shell() {
   const commandCenter = pathname === "/";
   const split =
     commandCenter && (params.has("project") || params.has("service") || params.has("panels"));
+  // UI lab: the Instrument look puts the sidebar's places in the top band instead.
+  const instrument = useLabLook() === "instrument";
 
   return (
     // Desktop: the app fits the window (sidebar and top bar stay, the content area scrolls,
@@ -241,9 +244,9 @@ function Shell() {
       >
         Skip to content
       </a>
-      <Sidebar />
+      {!instrument && <Sidebar />}
       <div className="flex min-w-0 flex-1 flex-col md:min-h-0">
-        <TopBar />
+        <TopBar lead={instrument ? <InstrumentNav /> : undefined} />
         <MobileTopBar />
         <PhoneDock />
         <main

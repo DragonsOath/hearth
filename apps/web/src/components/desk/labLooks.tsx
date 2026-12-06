@@ -5,6 +5,7 @@ import { cx, Monogram } from "../ui";
 import { DragonEmblem } from "../shell/DragonEmblem";
 import { ToolImage } from "../panels/ToolImage";
 import { keyOf, type Panel } from "./layout";
+import { InstrumentDesk } from "./instrument";
 
 /**
  * UI lab only (never shipped): other ways to lay out Ember's chat and the app panels, switched
@@ -12,18 +13,19 @@ import { keyOf, type Panel } from "./layout";
  * differs. Kept in this browser.
  */
 
-export type Look = "classic" | "sheets" | "dock" | "windows";
+export type Look = "instrument" | "classic" | "sheets" | "dock" | "windows";
 const KEY = "lab-look";
 const EVENT = "lab-look-change";
 
 function readLook(): Look {
   try {
     const v = localStorage.getItem(KEY);
-    if (v === "sheets" || v === "dock" || v === "windows" || v === "classic") return v;
+    if (v === "instrument" || v === "sheets" || v === "dock" || v === "windows" || v === "classic")
+      return v;
   } catch {
     /* private window: the default */
   }
-  return "sheets";
+  return "instrument";
 }
 
 export function setLook(l: Look) {
@@ -48,6 +50,7 @@ export function useLabLook(): Look {
 }
 
 const LOOKS: { id: Look; name: string }[] = [
+  { id: "instrument", name: "Instrument" },
   { id: "sheets", name: "Sheets" },
   { id: "dock", name: "Dock" },
   { id: "windows", name: "Windows" },
@@ -140,6 +143,7 @@ function EmberHead({ aiName, working }: { aiName: string; working: boolean }) {
 }
 
 export function LabLookDesk(props: Props) {
+  if (props.look === "instrument") return <InstrumentDesk {...props} />;
   if (props.look === "sheets") return <Sheets {...props} />;
   if (props.look === "dock") return <DockFocus {...props} />;
   return <Windows {...props} />;

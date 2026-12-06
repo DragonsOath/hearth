@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cx } from "../ui";
 import "./skins.css";
+import { useLabLook } from "./labLooks";
 
 /** UI lab only: whole-app looks with live backdrops, over Hearth's real screens and panels. */
 export type Skin = "none" | "inferno" | "orbit" | "glass";
@@ -291,7 +292,10 @@ function usePointerLight(skin: Skin) {
 }
 
 export function SkinLayer() {
-  const skin = useSkin();
+  const chosen = useSkin();
+  // The Instrument is its own look: no skin under it, and no skin switcher.
+  const instrument = useLabLook() === "instrument";
+  const skin = instrument ? "none" : chosen;
   useEffect(() => {
     const root = document.documentElement;
     if (skin === "none") delete root.dataset.skin;
@@ -309,29 +313,31 @@ export function SkinLayer() {
   return (
     <>
       {skin !== "none" && <Backdrop skin={skin} />}
-      <div
-        className="fixed bottom-16 left-4 z-[95] flex items-center gap-1 rounded-full border border-white/10 bg-black/60 p-1 shadow-2xl backdrop-blur-xl"
-        role="group"
-        aria-label="UI lab: look"
-      >
-        <span className="px-2 text-[0.66rem] font-semibold tracking-[0.16em] text-gold uppercase">
-          Look
-        </span>
-        {SKINS.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            aria-pressed={skin === s.id}
-            onClick={() => pick(s.id)}
-            className={cx(
-              "min-h-8 rounded-full px-3 text-[0.78rem] transition-colors active:scale-[0.97]",
-              skin === s.id ? "bg-gold text-bg" : "text-muted hover:text-ink",
-            )}
-          >
-            {s.name}
-          </button>
-        ))}
-      </div>
+      {!instrument && (
+        <div
+          className="fixed bottom-16 left-4 z-[95] flex items-center gap-1 rounded-full border border-white/10 bg-black/60 p-1 shadow-2xl backdrop-blur-xl"
+          role="group"
+          aria-label="UI lab: look"
+        >
+          <span className="px-2 text-[0.66rem] font-semibold tracking-[0.16em] text-gold uppercase">
+            Look
+          </span>
+          {SKINS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={skin === s.id}
+              onClick={() => pick(s.id)}
+              className={cx(
+                "min-h-8 rounded-full px-3 text-[0.78rem] transition-colors active:scale-[0.97]",
+                skin === s.id ? "bg-gold text-bg" : "text-muted hover:text-ink",
+              )}
+            >
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
     </>
   );
 }

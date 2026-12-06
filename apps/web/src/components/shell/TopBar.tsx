@@ -1,7 +1,7 @@
 import { aiDisplayName } from "@dragon-control/core";
 import { useDashboardBriefing } from "../../data/findings";
 import { NEEDS_YOU_HREF, attentionItems } from "../../lib/attention";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { usePanelHref } from "../desk/links";
 import { Bell, ChevronRight, Search } from "lucide-react";
@@ -43,7 +43,7 @@ export function useOverall() {
  * Desktop top bar: where you are, one box to find a service or ask
  * Ember (Ctrl+K), the overall state, and what needs you.
  */
-export function TopBar() {
+export function TopBar({ lead }: { lead?: ReactNode } = {}) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { data: ws } = useWorkspace();
@@ -75,12 +75,14 @@ export function TopBar() {
   const panelHref = usePanelHref();
   return (
     <header className="sticky top-0 z-30 hidden h-16 items-center gap-3 border-b border-gold/15 bg-bg/85 px-4 backdrop-blur-md md:flex lg:gap-5 lg:px-6">
-      <p className="flex shrink-0 items-center gap-2 text-[0.95rem] text-ink">
-        <span className="font-display text-[1.2rem] text-gold">{title}</span>
-      </p>
+      {lead ?? (
+        <p className="flex shrink-0 items-center gap-2 text-[0.95rem] text-ink">
+          <span className="font-display text-[1.2rem] text-gold">{title}</span>
+        </p>
+      )}
       <form
         role="search"
-        className="relative max-w-xl flex-1"
+        className={cx("relative flex-1", lead ? "max-w-[15rem]" : "max-w-xl")}
         onSubmit={(e) => {
           e.preventDefault();
           const text = q.trim();

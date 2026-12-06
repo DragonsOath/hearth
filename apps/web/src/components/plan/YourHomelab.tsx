@@ -8,10 +8,11 @@ import {
   useStartBuild,
 } from "../../data/plan";
 import { useWorkspace } from "../../data/api";
-import { Button, LinkButton, Tag, cx } from "../ui";
+import { Button, Tag, cx } from "../ui";
 import { FormError } from "../../pages/auth/AuthFrame";
 import { BuildProgress, VpnNeed } from "./BuildProgress";
 import { ExportBuildLogins } from "./CopyPassword";
+import { LinkButtonWithBack } from "../shell/ReturnToChat";
 
 /**
  * After "Next: your apps and accounts": the apps the plan picked, each with its logo, what it does, and why
@@ -79,9 +80,9 @@ function StartBuilding({ aiName }: { aiName: string }) {
           {aiName} needs an AI service connected to build this with you. You can also go step by
           step with the list below.
         </p>
-        <LinkButton to="/agent" tone="outline">
+        <LinkButtonWithBack to="/agent" tone="outline">
           Connect your AI
-        </LinkButton>
+        </LinkButtonWithBack>
       </div>
     );
   return (

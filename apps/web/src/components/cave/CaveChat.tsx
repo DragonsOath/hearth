@@ -48,6 +48,7 @@ import {
 import { useMic } from "./useMic";
 import { AttachButton } from "./AttachButton";
 import { fileBlock } from "./attachFile";
+import { LinkWithBack } from "../shell/ReturnToChat";
 
 /**
  * One Ember conversation: the thread and the message box. The same
@@ -478,9 +479,9 @@ export function CaveChat({
       {ws.data && !connected && (
         <Notice>
           No AI is connected, so answers come straight from Hearth's records.{" "}
-          <Link to="/agent" className="text-gold underline underline-offset-4">
+          <LinkWithBack to="/agent" className="text-gold underline underline-offset-4">
             Connect one
-          </Link>
+          </LinkWithBack>
         </Notice>
       )}
       {state === "reached" && (

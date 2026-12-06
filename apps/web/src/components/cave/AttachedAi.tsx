@@ -1,8 +1,8 @@
 import { Cpu } from "lucide-react";
-import { Link } from "react-router";
 import { useWorkspace } from "../../data/api";
 import { useConnectAgent } from "../../data/agent";
 import { cx } from "../ui";
+import { LinkWithBack } from "../shell/ReturnToChat";
 
 /** The AIs the Lair can switch between, in this order. */
 const CHOICES = ["claude-code", "codex", "ollama"] as const;
@@ -60,9 +60,9 @@ export function AttachedAi({ className }: { className?: string }) {
       {connect.isError && (
         <p className="text-[0.74rem] text-amber" role="alert">
           {(connect.error as Error).message}{" "}
-          <Link to="/agent" className="underline hover:text-gold">
+          <LinkWithBack to="/agent" className="underline hover:text-gold">
             Set it up
-          </Link>
+          </LinkWithBack>
         </p>
       )}
     </div>

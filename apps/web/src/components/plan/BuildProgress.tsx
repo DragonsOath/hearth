@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router";
+import { useLocation } from "react-router";
 import {
   VPN_LOGIN_PAGES,
   VPN_PROVIDERS,
@@ -18,6 +18,7 @@ import { Button, LinkButton, cx } from "../ui";
 import { openApp } from "./BuildNext";
 import { FormError } from "../../pages/auth/AuthFrame";
 import { CopyPassword } from "./CopyPassword";
+import { ApproveDialog, useApproveJob } from "../jobs/ApproveHere";
 
 /**
  * Build my plan, step by step (docs/design/BUILDER.md): every step in order with where it stands,
@@ -336,6 +337,7 @@ export function BuildProgress({
 }) {
   const build = useHomelabBuild();
   const propose = useProposeBuildStep();
+  const ap = useApproveJob();
   const b = build.data;
   const { hash } = useLocation();
   const loaded = Boolean(b);
@@ -389,12 +391,13 @@ export function BuildProgress({
               </div>
               <p className="text-[0.82rem] leading-relaxed text-muted">{s.detail ?? s.what}</p>
               {s.jobId && (s.status === "awaiting-approval" || s.status === "failed") && (
-                <Link
-                  to={`/jobs/${encodeURIComponent(s.jobId)}`}
+                <button
+                  type="button"
+                  onClick={() => ap.show(s.jobId!)}
                   className="text-[0.82rem] text-gold underline underline-offset-2"
                 >
                   {s.status === "awaiting-approval" ? "Review and approve it" : "See what happened"}
-                </Link>
+                </button>
               )}
               {s.status === "needs-you" && s.need?.kind === "helper" && (
                 <HelperNeed need={s.need} />
@@ -465,7 +468,14 @@ export function BuildProgress({
           <Button
             tone={b.conversationId ? "quiet" : "outline"}
             disabled={propose.isPending}
-            onClick={() => propose.mutate(next.id)}
+            onClick={() =>
+              propose.mutate(next.id, {
+                // The approval opens right here, so you never leave setup to give it.
+                onSuccess: (j) => {
+                  if (j.status === "awaiting-approval") ap.show(j.id);
+                },
+              })
+            }
             data-testid="build-next"
           >
             {propose.isPending
@@ -476,12 +486,13 @@ export function BuildProgress({
           </Button>
         )}
         {propose.data?.status === "awaiting-approval" && (
-          <Link
-            to={`/jobs/${encodeURIComponent(propose.data.id)}`}
+          <button
+            type="button"
+            onClick={() => ap.show(propose.data!.id)}
             className="text-[0.86rem] text-gold underline underline-offset-2"
           >
             Review and approve it
-          </Link>
+          </button>
         )}
         {b.done && (
           <p role="status" className="text-[0.9rem] text-live">
@@ -490,6 +501,7 @@ export function BuildProgress({
         )}
       </div>
       <FormError error={propose.error} />
+      <ApproveDialog c={ap} />
     </section>
   );
 }

@@ -16,6 +16,7 @@ import type { Workspace } from "@dragon-control/core";
 import { useAgentEscalation, useConnectAgent, useDisconnectAgent } from "../data/agent";
 import { ago } from "../lib/format";
 import { ConnectAiStep } from "../components/onboarding/ConnectAi";
+import { ReturnToChat } from "../components/shell/ReturnToChat";
 
 const can = [
   "Investigate through Hearth's own tools: health checks, web address tests, incidents, storage, backups, and each container's live CPU, memory, restarts, and how it last stopped",
@@ -71,6 +72,10 @@ function AgentContent({ ws }: { ws: Workspace }) {
         eyebrow="AI Agent"
         title="Your operator"
         subtitle="Hearth watches and applies known fixes on its own. The operator is called when a problem needs reasoning, or when you want to talk it through."
+      />
+      <ReturnToChat
+        done={Boolean(connected)}
+        doing="Connect an AI below. Once it's connected you'll go straight back."
       />
 
       {connected ? (

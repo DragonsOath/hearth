@@ -426,6 +426,19 @@ case "$url" in
     [[ "$u" =~ ^https?://[^[:space:]]+$ ]] && exec xdg-open "$u"
     exit 0
     ;;
+  # hearth://helper: Hearth's Install button (12-05: a beginner was told to paste a sudo command
+  # into a terminal). The desktop's own password box asks, then this install's own helper setup
+  # runs with its fixed list. Nothing is taken from the link but its name.
+  hearth://helper*)
+    svc="$(sed -n 's/.*"service": *"\([^"]*\)".*/\1/p' "$dir/install.json" 2>/dev/null)"
+    svc="${svc:-hearth}"
+    [[ "$svc" =~ ^[A-Za-z0-9_.-]+$ ]] || exit 1
+    command -v pkexec >/dev/null || exit 1
+    if grep -qs '"docker.install"' /etc/hearth/elevation.json; then exit 0; fi
+    if [[ -f /etc/hearth/elevation.json ]]; then ops=(--add-operation build)
+    else ops=(--operations docker.install,tailscale.install); fi
+    exec pkexec /bin/bash "$dir/app/deploy/linux/install-elevation.sh" --service "$svc" --user-service "${ops[@]}"
+    ;;
   hearth:*)
     page="${url#hearth://open}"
     [[ "$page" =~ ^/[A-Za-z0-9/_.?=\&%-]*$ ]] || page=""

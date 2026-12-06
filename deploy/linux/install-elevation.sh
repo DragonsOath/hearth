@@ -133,6 +133,8 @@ env_of() { { grep -m1 -E "^Environment=\"?$2=" "$1" 2>/dev/null || true; } | sed
 # get.sh's installation: a systemd user service of the account that ran sudo.
 if [[ -n "$user_service" ]]; then
   user="${SUDO_USER:-}"
+  # Or through the desktop's own password box (pkexec, from Hearth's Install button, 12-05).
+  if [[ -z "$user" && -n "${PKEXEC_UID:-}" ]]; then user="$(id -nu "$PKEXEC_UID" 2>/dev/null || true)"; fi
   [[ -n "$user" && "$user" != root ]] || { echo "Run it with sudo from the account Hearth runs as."; exit 1; }
   user_home="$(getent passwd "$user" | cut -d: -f6)"
   unit="$user_home/.config/systemd/user/$service.service"

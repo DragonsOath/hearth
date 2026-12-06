@@ -5705,8 +5705,21 @@ export async function buildApp({
           return false;
         }
       });
+    // ...and set up the admin helper with the desktop's password box (12-05).
+    const helper =
+      here &&
+      Boolean(home) &&
+      (() => {
+        try {
+          return readFileSync(path.join(home, "open-hearth"), "utf8").includes("hearth://helper");
+        } catch {
+          return false;
+        }
+      })() &&
+      ["/usr/bin/pkexec", "/bin/pkexec", "/usr/local/bin/pkexec"].some((f) => existsSync(f));
     return {
       browse,
+      helper,
       app:
         here &&
         Boolean(home) &&

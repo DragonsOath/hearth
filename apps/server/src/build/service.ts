@@ -201,6 +201,9 @@ export async function mediaFolders(drive: string) {
 }
 
 /** A port something already listens on, on this computer. */
+/** What Jellyfin calls itself on TVs and phones: one plain word, not its container's id. */
+const jellyfinName = () => "Hearth";
+
 function portInUse(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const s = net.connect({ port, host: "127.0.0.1" });
@@ -1050,6 +1053,51 @@ export class HomelabBuilder {
     return job;
   }
 
+  /** Whether this plan's media app is Jellyfin (Seerr then signs in with its account). */
+  private async usesJellyfin(): Promise<boolean> {
+    if (await this.secret("jellyfin", "login")) return true;
+    return (await this.status()).steps.some((s) => s.id === "jellyfin");
+  }
+
+  /** The setup Hearth does after an app starts, for the apps where it can be repeated safely. */
+  private async finishSetup(app: RecipeId, setupDeps: SetupDeps): Promise<true> {
+    const recipe = RECIPES[app];
+    if (app === "jellyfin") {
+      const cred = await this.credentials(app);
+      await this.keep(app, cred);
+      const ctx = await this.context(app);
+      const folders = await mediaFolders(ctx.drive);
+      const rel = (p: string) =>
+        path.posix.join("/media", path.relative(ctx.drive, p).split(path.sep).join("/"));
+      const r = await setupJellyfin(
+        recipe.local,
+        cred,
+        [
+          {
+            name: "Movies",
+            type: "movies",
+            path: folders.foundMovies ? rel(folders.movies) : "/media",
+          },
+          { name: "Shows", type: "tvshows", path: rel(folders.shows) },
+        ],
+        setupDeps,
+        jellyfinName(),
+      );
+      await this.keep(app, cred, r.apiKey);
+    } else if (app === "seerr" && (await this.usesJellyfin())) {
+      const jf = await this.secret("jellyfin", "login");
+      const a = await this.accounts();
+      if (!jf || !a) throw new SetupError("Jellyfin's login is not in Secure Vault yet");
+      const r = await setupSeerr(
+        recipe.local,
+        { host: "jellyfin", port: 8096, username: a.username, password: jf, email: a.email },
+        setupDeps,
+      );
+      await this.keep(app, undefined, r.apiKey);
+    }
+    return true;
+  }
+
   private async runConfirm(step: StepRun): Promise<StepOutcome> {
     const app = String(step.params?.app) as RecipeId;
     const recipe = RECIPES[app];
@@ -1066,6 +1114,13 @@ export class HomelabBuilder {
       };
     }
     let keyNote = "";
+    // The app answers, so finish what Hearth's setup would have done (12-05: "I checked it myself"
+    // on Jellyfin skipped saving its login, so Seerr was never set up). Each setup is safe to repeat.
+    const finished = await this.finishSetup(app, setupDeps).catch((e: unknown) =>
+      e instanceof Error ? e.message : String(e),
+    );
+    if (typeof finished === "string")
+      keyNote += ` Hearth could not finish its own setup of it yet (${finished}); it tries again when you retry.`;
     if (app === "radarr" || app === "sonarr" || app === "prowlarr") {
       const dir = path.join(this.d.appsRoot, app);
       const key = await arrKey(path.join(dir, "config", "config.xml"), {
@@ -1322,7 +1377,10 @@ export class HomelabBuilder {
         },
         { name: "Shows", type: "tvshows" as const, path: rel(folders.shows, "/media") },
       ];
-      const r = await setupJellyfin(recipe.local, cred, libs, setupDeps);
+      // The login is in Secure Vault before anything can go wrong, so a later step (Seerr signs in
+      // with it) never finds it missing (12-05: a timeout here left Seerr half set up).
+      await this.keep(app, cred);
+      const r = await setupJellyfin(recipe.local, cred, libs, setupDeps, jellyfinName());
       await this.keep(app, cred, r.apiKey);
       note = ` Libraries: ${r.libraries.join(", ")}.`;
     } else if (app === "radarr" || app === "sonarr" || app === "prowlarr") {
@@ -1355,7 +1413,7 @@ export class HomelabBuilder {
     } else if (app === "plex") {
       note =
         " Open it and sign in with your Plex account to make the server yours; then Hearth adds your Movies and Shows libraries.";
-    } else if (app === "seerr" && !(await this.secret("jellyfin", "login"))) {
+    } else if (app === "seerr" && !(await this.usesJellyfin())) {
       // With Plex, the owner signs in on Seerr's own page; its API key is in its settings.
       let key: string | undefined;
       for (let i = 0; i < 40 && !key; i++) {
@@ -1365,7 +1423,13 @@ export class HomelabBuilder {
       if (key) await this.keep(app, undefined, key);
       note = " Open it and choose Sign in with Plex, then pick your Plex server.";
     } else if (app === "seerr") {
-      const jf = (await this.secret("jellyfin", "login"))!;
+      const jf = await this.secret("jellyfin", "login");
+      if (!jf)
+        return {
+          ok: false,
+          result:
+            "Seerr signs in with your Jellyfin account, and that login is not in Secure Vault yet. Try Jellyfin's step again first, then Seerr's.",
+        };
       const a = (await this.accounts())!;
       const r = await setupSeerr(
         recipe.local,
@@ -1382,13 +1446,32 @@ export class HomelabBuilder {
     return {
       ok: true,
       result:
-        app === "plex" || (app === "seerr" && !(await this.secret("jellyfin", "login")))
+        app === "plex" || (app === "seerr" && !(await this.usesJellyfin()))
           ? `${recipe.name} is running at http://${os.hostname()}:${recipe.port}.${note}`
           : `${recipe.name} is set up and running at http://${os.hostname()}:${recipe.port}, with your account in it (saved in Secure Vault).${note}`,
     };
   }
 
   private async runConnect(): Promise<StepOutcome> {
+    // Seerr left unset up (12-05 laptop test: a false Jellyfin failure skipped it, and connecting
+    // hit Seerr's 403): finish Jellyfin's and Seerr's own setup first, with the owner's saved
+    // account, so trying again is the only thing they do.
+    if ((await this.usesJellyfin()) && !(await this.seerrSettings()).initialized) {
+      const healDeps: SetupDeps = {
+        ...this.d.setup,
+        logs: this.logs,
+        ...(this.d.wait ? { wait: this.d.wait } : {}),
+      };
+      try {
+        await this.finishSetup("jellyfin", healDeps);
+        await this.finishSetup("seerr", healDeps);
+      } catch (e) {
+        return {
+          ok: false,
+          result: `Seerr is not set up yet, and Hearth could not set it up with your Jellyfin account: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+    }
     const st = await this.status();
     const have = (id: HomelabStepId) => st.steps.some((s) => s.id === id && s.status === "done");
     const ctx = await this.context("qbittorrent");

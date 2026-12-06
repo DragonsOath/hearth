@@ -1,14 +1,6 @@
 import { Link, useParams } from "react-router";
 import type { Job, JobStep, JobStepStatus } from "@dragon-control/core";
-import {
-  Button,
-  EmptyState,
-  PageSkeleton,
-  Panel,
-  Section,
-  Tag,
-  cx,
-} from "../components/ui";
+import { Button, EmptyState, PageSkeleton, Panel, Section, Tag, cx } from "../components/ui";
 import { useJob, useJobDecision, useStopJob } from "../data/jobs";
 import { ago, dateTime, fullDateTime } from "../lib/format";
 import { BackLink } from "./ServiceDetail";

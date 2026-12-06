@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Instrument</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#ece6dc;--soft:#a8a196;--faint:#625d56;--gold:#c9a768;--gold-hi:#ecd29c;--amber:#e6b768;--ok:#8cc79a;--line:rgba(201,167,104,.2);--card:rgba(22,19,15,.82);
+--ease:cubic-bezier(0.23,1,0.32,1);--ease-io:cubic-bezier(0.77,0,0.175,1)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;color:var(--ink);font-family:Inter,sans-serif;font-weight:300;
+background:radial-gradient(circle at 50% 46%,#16130f 0,#0b0a09 42%,#050505 80%)}
+button{font:inherit;color:inherit}
+header{position:fixed;top:0;left:0;right:0;display:flex;padding:30px 56px;font-size:11px;letter-spacing:.5em;color:var(--gold);z-index:10;pointer-events:none}
+header span:last-child{margin-left:auto;letter-spacing:.2em;color:var(--soft)}
+.kick{font-size:10px;letter-spacing:.34em;color:var(--gold);text-transform:uppercase}
+.fade{transition:opacity 420ms ease,filter 420ms ease}
+.inside .home-only{opacity:0;filter:blur(4px);pointer-events:none}
+/* ---------- Ember: a card you can actually see ---------- */
+.ember{position:fixed;left:48px;top:50%;transform:translateY(-50%);width:390px;z-index:6;display:flex;flex-direction:column;
+background:var(--card);border:1px solid rgba(201,167,104,.32);backdrop-filter:blur(16px);padding:22px 22px 18px;
+box-shadow:0 30px 80px -30px rgba(0,0,0,.8),0 0 60px -30px rgba(255,138,42,.4);transition:top 0s,height 0s}
+.inside .ember{top:auto;bottom:40px;transform:none;height:calc(100vh - 470px);min-height:300px}
+.e-head{display:flex;align-items:center;gap:14px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.e-head img{width:56px;height:56px;border-radius:50%;box-shadow:0 0 0 1px rgba(201,167,104,.45),0 0 30px rgba(255,138,42,.5);transition:box-shadow 600ms ease}
+.thinking .e-head img{box-shadow:0 0 0 1px rgba(255,180,100,.8),0 0 50px rgba(255,150,60,.95)}
+.e-head b{display:block;font-family:"Cormorant Garamond";font-weight:500;font-size:28px;color:var(--gold-hi);line-height:1}
+.e-head small{font-size:11px;letter-spacing:.14em;color:var(--soft);text-transform:uppercase}
+.e-head small i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);margin-right:7px;vertical-align:1px;box-shadow:0 0 8px var(--ok)}
+.thread{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:12px;padding:16px 0;overflow:hidden;min-height:120px;max-height:360px;
+-webkit-mask-image:linear-gradient(transparent,#000 22%);mask-image:linear-gradient(transparent,#000 22%)}
+.inside .thread{max-height:none}
+.msg{font-family:"Cormorant Garamond";font-size:21px;line-height:1.4;color:var(--ink);animation:msg 600ms var(--ease) both}
+.msg.you{align-self:flex-end;max-width:85%;font-family:Inter;font-size:14px;line-height:1.5;background:rgba(201,167,104,.12);border:1px solid var(--line);padding:9px 13px;color:var(--ink)}
+@keyframes msg{from{opacity:0;transform:translateY(8px)}}
+.ask{display:flex;gap:8px;align-items:center;border:1px solid rgba(201,167,104,.35);background:rgba(0,0,0,.35);padding:4px 4px 4px 14px;transition:border-color 200ms ease}
+.ask:focus-within{border-color:var(--gold)}
+.ask input{flex:1;background:none;border:0;outline:0;color:var(--ink);font:400 15px Inter}
+.ask input::placeholder{color:var(--faint)}
+.ask button{width:38px;height:38px;border:0;background:var(--gold);color:#0b0a09;cursor:pointer;font-size:16px;transition:background-color 200ms ease,transform 140ms var(--ease)}
+.ask button:hover{background:var(--gold-hi)}.ask button:active{transform:scale(.95)}
+/* ---------- the dial ---------- */
+.dial{position:fixed;left:50%;top:50%;width:720px;height:720px;z-index:3;transform:translate(-50%,-50%);transition:transform 900ms var(--ease-io)}
+.inside .dial{transform:translate(calc(-50% + 238px - 50vw),calc(-50% + 236px - 50vh)) scale(.52)}
+.dial svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.seg{cursor:pointer}
+.seg path.hit{fill:none;stroke:transparent;stroke-width:96}
+.seg path.arc{fill:none;stroke:rgba(201,167,104,.16);stroke-width:40;transition:stroke 400ms ease}
+.seg.on path.arc{stroke:rgba(201,167,104,.42)}
+.seg.warn path.arc{stroke:rgba(230,170,80,.3)}
+.seg.warn.on path.arc{stroke:rgba(236,180,90,.6)}
+@media (hover:hover){.seg:hover path.arc{stroke:rgba(201,167,104,.32)}}
+.seg text{font:500 10px Inter;letter-spacing:.3em;fill:var(--soft);transition:fill 300ms ease;pointer-events:none}
+.inside .seg text{font-size:16px;letter-spacing:.12em}
+.seg.on text{fill:var(--gold-hi)}
+.jewel circle{fill:#0d0b09;stroke:rgba(201,167,104,.45);stroke-width:1}
+.jewel.warn circle{stroke:var(--amber);stroke-width:1.6}
+.seg image{pointer-events:none}
+.hand{transition:transform 900ms var(--ease-io);transform-origin:360px 360px}
+.face{position:absolute;left:50%;top:50%;width:440px;height:440px;margin:-220px 0 0 -220px;border-radius:50%;
+background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.018) 0 1deg,transparent 1deg 3deg),radial-gradient(circle,#1a1611,#0e0c0a 70%);
+box-shadow:inset 0 0 0 1px rgba(201,167,104,.35),inset 0 0 60px rgba(0,0,0,.8),0 40px 120px rgba(0,0,0,.7)}
+.center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px}
+.center .t{font-family:"Cormorant Garamond";font-size:40px;font-weight:300;line-height:1}
+.center .s{font-size:10px;letter-spacing:.34em;color:var(--gold);text-transform:uppercase;margin:8px 0 20px}
+.apps{display:grid;grid-template-columns:repeat(3,92px);gap:12px 10px;justify-content:center}
+.app{display:flex;flex-direction:column;align-items:center;gap:7px;background:none;border:0;cursor:pointer;padding:6px 0;border-radius:10px;transition:background-color 200ms ease,transform 160ms var(--ease)}
+@media (hover:hover){.app:hover{background:rgba(201,167,104,.08)}}
+.app:active{transform:scale(.96)}
+.app span.ic{position:relative;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:#0d0b09;box-shadow:0 0 0 1px rgba(201,167,104,.4)}
+.app span.ic img{width:24px;height:24px}
+.app span.ic i{position:absolute;right:1px;bottom:1px;width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px #0d0b09}
+.app span.ic i.w{background:var(--amber)}
+.app b{font-weight:400;font-size:12px;color:var(--ink)}
+.swap{transition:opacity 260ms ease,transform 420ms var(--ease),filter 260ms ease}
+.swap.out{opacity:0;transform:translateY(6px);filter:blur(4px)}
+/* ---------- right: the selected container ---------- */
+.right{position:fixed;right:56px;top:50%;transform:translateY(-50%);width:360px;z-index:4}
+.right h2{font-family:"Cormorant Garamond";font-weight:300;font-size:52px;line-height:1.02;margin:12px 0 16px}
+.li{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid var(--line);font-size:14px}
+.li .nm{display:flex;align-items:center;gap:10px}.li img{width:18px;height:18px}
+.li span.v{color:var(--soft);font-size:13px;text-align:right}.li span.v.w{color:var(--amber)}
+.btn{font:400 11px Inter;letter-spacing:.24em;text-transform:uppercase;padding:14px 24px;background:var(--gold);color:#0b0a09;border:0;cursor:pointer;transition:background-color 200ms ease,transform 140ms var(--ease)}
+.btn:hover{background:var(--gold-hi)}.btn:active{transform:scale(.97)}
+.btn.ghost{background:none;border:1px solid rgba(201,167,104,.4);color:var(--ink)}
+.btn.ghost:hover{border-color:var(--gold)}
+.right .btn{margin-top:24px}
+.legend{position:fixed;bottom:30px;left:0;right:0;text-align:center;font-size:10px;letter-spacing:.3em;color:var(--faint);text-transform:uppercase}
+/* ---------- the chamber: a container opened, every app's full panel ---------- */
+.chamber{position:fixed;left:480px;right:48px;top:84px;bottom:40px;z-index:2;display:flex;flex-direction:column;opacity:0;transform:translateX(30px);pointer-events:none;transition:opacity 500ms ease 250ms,transform 800ms var(--ease) 250ms}
+.inside .chamber{opacity:1;transform:none;pointer-events:auto}
+.ch-top{display:flex;align-items:flex-end;gap:26px;border-bottom:1px solid var(--line)}
+.ch-top h1{font-family:"Cormorant Garamond";font-weight:300;font-size:30px;padding-bottom:14px;white-space:nowrap}
+.apptabs{position:relative;display:flex;gap:4px;flex:1;min-width:0;flex-wrap:wrap}
+.apptab{display:flex;align-items:center;gap:9px;padding:12px 16px 14px;background:none;border:0;cursor:pointer;color:var(--soft);font-size:14px;transition:color 200ms ease}
+.apptab img{width:18px;height:18px;opacity:.7;transition:opacity 200ms ease}
+.apptab[aria-selected=true]{color:var(--ink)}.apptab[aria-selected=true] img{opacity:1}
+.apptab i{width:6px;height:6px;border-radius:50%;background:var(--ok)}.apptab i.w{background:var(--amber)}
+.ink{position:absolute;bottom:-1px;left:0;height:2px;background:var(--gold);transition:transform 380ms var(--ease-io),width 380ms var(--ease-io)}
+.close{background:none;border:0;color:var(--soft);font-size:10px;letter-spacing:.3em;text-transform:uppercase;cursor:pointer;padding-bottom:16px;white-space:nowrap}
+.close:hover{color:var(--gold-hi)}
+.panel{flex:1;min-height:0;display:flex;flex-direction:column;padding-top:22px;transition:opacity 220ms ease,transform 360ms var(--ease),filter 220ms ease}
+.panel.out{opacity:0;transform:translateY(6px);filter:blur(4px)}
+.p-head{display:flex;align-items:center;gap:18px}
+.p-head .lg{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:#0d0b09;box-shadow:0 0 0 1px rgba(201,167,104,.4)}
+.p-head .lg img{width:30px;height:30px}
+.p-head h2{font-family:"Cormorant Garamond";font-weight:300;font-size:58px;line-height:1}
+.p-head .st{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--soft);margin-top:6px}
+.p-head .st i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.p-head .acts{margin-left:auto;display:flex;gap:10px}
+.subtabs{display:flex;gap:28px;margin:20px 0 0;border-bottom:1px solid var(--line);position:relative}
+.subtab{background:none;border:0;cursor:pointer;color:var(--soft);font-size:13px;letter-spacing:.06em;padding:0 0 12px;transition:color 200ms ease}
+.subtab[aria-selected=true]{color:var(--gold-hi)}
+.body{flex:1;min-height:0;overflow-y:auto;padding:24px 4px 8px 0;scrollbar-width:thin;scrollbar-color:rgba(201,167,104,.3) transparent}
+.gauges{display:flex;gap:40px;margin-bottom:28px;flex-wrap:wrap}
+.gauge{display:flex;align-items:center;gap:14px}
+.gauge svg{width:84px;height:84px;transform:rotate(-90deg)}
+.gauge circle{fill:none;stroke-width:2}
+.gauge .bg{stroke:rgba(201,167,104,.15)}
+.gauge .fg{stroke:var(--gold-hi);stroke-linecap:round;stroke-dasharray:283;stroke-dashoffset:283;transition:stroke-dashoffset 1200ms var(--ease-io),stroke 400ms ease}
+.gauge .fg.w{stroke:var(--amber)}
+.gauge b{display:block;font-family:"Cormorant Garamond";font-weight:400;font-size:36px;line-height:1}
+.gauge small{font-size:10px;letter-spacing:.22em;color:var(--soft);text-transform:uppercase}
+.cols{display:grid;grid-template-columns:1.1fr 1fr;gap:44px}
+.hero{position:relative;height:210px;overflow:hidden}
+.hero::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(8,7,6,.95),transparent 65%)}
+.hero>div{position:absolute;left:22px;bottom:20px;right:22px;z-index:1}
+.hero b{display:block;font-family:"Cormorant Garamond";font-weight:400;font-size:36px;margin:6px 0 10px}
+.bar{height:1px;background:rgba(236,230,220,.2)}.bar i{display:block;height:100%;width:0;background:var(--gold-hi);transition:width 1200ms var(--ease-io)}
+.hero em{display:block;margin-top:9px;font-style:normal;font-size:12px;color:var(--soft)}
+.posters{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:16px}
+.poster{aspect-ratio:2/3;position:relative;overflow:hidden;opacity:0;transform:translateY(8px);animation:rise 600ms var(--ease) forwards}
+.poster::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(8,7,6,.9),transparent 55%)}
+.poster span{position:absolute;left:10px;right:10px;bottom:10px;z-index:1;font-family:"Cormorant Garamond";font-size:17px;line-height:1.15}
+.poster small{display:block;font:400 10px Inter;color:var(--soft);margin-top:3px}
+@keyframes rise{to{opacity:1;transform:none}}
+.toggle{display:flex;align-items:center;justify-content:space-between;padding:16px 0;border-bottom:1px solid var(--line)}
+.toggle p{font-size:14px}.toggle p small{display:block;color:var(--soft);font-size:12px;margin-top:3px}
+.sw{width:42px;height:24px;border-radius:12px;background:rgba(201,167,104,.18);border:0;position:relative;cursor:pointer;transition:background-color 220ms ease}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--ink);transition:transform 260ms var(--ease)}
+.sw[aria-checked=true]{background:var(--gold)}.sw[aria-checked=true]::after{transform:translateX(18px);background:#0b0a09}
+.matter{margin-top:22px;border:1px solid rgba(230,183,104,.45);padding:20px 22px;background:rgba(230,183,104,.04)}
+.matter h3{font-family:"Cormorant Garamond";font-weight:400;font-size:26px;margin:8px 0}
+.matter p{color:var(--soft);font-size:14px;line-height:1.6}
+.hold{position:relative;margin-top:16px;overflow:hidden;font:400 11px Inter;letter-spacing:.26em;text-transform:uppercase;padding:15px 26px;border:1px solid var(--gold);background:none;color:var(--gold-hi);cursor:pointer;user-select:none;touch-action:none;transition:transform 160ms var(--ease)}
+.hold:active{transform:scale(.98)}
+.hold i{position:absolute;inset:0;background:var(--gold);clip-path:inset(0 100% 0 0);transition:clip-path 220ms var(--ease)}
+.hold.down i{clip-path:inset(0 0 0 0);transition:clip-path 1200ms linear}
+.hold span{position:relative;transition:color 300ms ease}.hold.down span{color:#0b0a09;transition:color 900ms linear}
+.matter.done{border-color:var(--line);background:none}.matter.done .hold{display:none}
+.sealed{display:none;margin-top:12px;font-family:"Cormorant Garamond";font-size:20px;color:var(--gold-hi)}
+.matter.done .sealed{display:block;animation:msg 600ms var(--ease) both}
+@media (prefers-reduced-motion:reduce){.dial,.hand,.fade,.swap,.chamber,.panel,.gauge .fg,.bar i,.ink{transition:none!important}.msg,.poster{animation:none;opacity:1;transform:none}}
+</style></head><body>
+<header><span>HEARTH</span><span id="clock">9:42 PM</span></header>
+
+<aside class="ember" id="ember">
+<div class="e-head"><img src="../../apps/web/public/avatars/ember.webp" alt=""><div><b>Ember</b><small><i></i>Watching over 31 apps</small></div></div>
+<div class="thread" id="thread"><div class="msg">Good evening. Two films are playing and Conclave lands at 9:55. One thing needs you: a download is stuck in <b>Find</b>, marked amber on the bezel.</div></div>
+<div class="ask"><input id="ask" placeholder="Ask Ember anything…" aria-label="Ask Ember"><button id="send" aria-label="Send">↑</button></div>
+</aside>
+
+<div class="dial" id="dial"><svg viewBox="0 0 720 720" id="svg"></svg><div class="face" id="face"><div class="center swap" id="center"></div></div></div>
+<section class="right home-only fade swap" id="detail"></section>
+<section class="chamber" id="chamber"></section>
+<div class="legend home-only fade">Turn the bezel · ← → · Enter to open</div>
+
+<script>
+const L=(id)=>`../../apps/web/public/logos/${id}.${["actual","authelia","kometa","komga","mealie","navidrome","paperless","vaultwarden"].includes(id)?"png":"svg"}`;
+// Each app: [logo, name, one-line status, warn?]
+const G=[
+ {name:"Watch",head:"Two screens lit",apps:[["jellyfin","Jellyfin","Playing on 2 screens"],["plex","Plex","Idle"],["tautulli","Tautulli","Watching the watchers"],["ersatztv","ErsatzTV","3 channels live"]]},
+ {name:"Find",head:"One needs you",warn:1,apps:[["radarr","Radarr","1 stalled",1],["sonarr","Sonarr","Severance ready"],["lidarr","Lidarr","Up to date"],["bazarr","Bazarr","12 subtitles today"],["prowlarr","Prowlarr","9 indexers healthy"]]},
+ {name:"Download",head:"Moving quietly",apps:[["qbittorrent","qBittorrent","3 active · 41 MB/s"],["sabnzbd","SABnzbd","Idle"],["flaresolverr","FlareSolverr","Ready"],["gluetun","Gluetun VPN","Connected · Proton"]]},
+ {name:"Requests",head:"From the family",apps:[["seerr","Seerr","3 open requests"],["wizarr","Wizarr","1 invite pending"]]},
+ {name:"Read",head:"By the fire",apps:[["audiobookshelf","Audiobookshelf","Hail Mary · ch. 18"],["kavita","Kavita","214 books"],["komga","Komga","Comics up to date"],["navidrome","Navidrome","Music · 8,412 songs"]]},
+ {name:"Keep",head:"Safe and backed up",apps:[["immich","Immich","60 photos today"],["nextcloud","Nextcloud","Synced"],["paperless","Paperless","4 documents filed"],["vaultwarden","Vaultwarden","Locked"]]},
+ {name:"Home",head:"Settled for the night",apps:[["home-assistant","Home Assistant","Doors locked · 68°"],["frigate","Frigate","4 cameras · quiet"],["mealie","Mealie","Tacos tomorrow"]]},
+ {name:"Guard",head:"Private and secure",apps:[["adguard-home","AdGuard Home","14,208 blocked today"],["caddy","Caddy","5 addresses served"],["authelia","Authelia","Passkeys only"],["tailscale","Tailscale","3 devices linked"],["uptime-kuma","Uptime Kuma","All 31 up"]]},
+];
+// Rich panels for a few apps; the rest get a sensible one built from their line.
+const P={
+ radarr:{tabs:["Overview","Library","Wanted","Activity","Settings"],gauges:[[.72,"72%","Conclave"],[.31,"31%","Wild Robot"],[.02,"0%","Anora",1]],
+  hero:["Arriving · 9:55 PM","Conclave",.72,"Twelve minutes · then straight to the cinema","linear-gradient(150deg,#6b2626,#200b0b 60%,#0b0706)"],
+  matter:["For your approval","Move downloads to a faster private server","Anora has been stuck since 7:10 on a congested VPN server. Los Angeles #118 would finish it in about twenty minutes. You can undo it any time."],
+  list:["Coming this week",[["The Wild Robot","31% · 40 min"],["Anora","Stalled",1],["Gladiator II","Searching"],["Moana 2","When released"]]],
+  lib:["Dune: Part Two","Conclave","The Substance","Nosferatu","Wicked","Heat","Arrival","Blade Runner 2049","Oppenheimer","Past Lives","Anora","The Holdovers"]},
+ sonarr:{tabs:["Overview","Series","Calendar","Wanted","Settings"],gauges:[[1,"Ready","Severance S2E1"],[.4,"9","This week"],[.1,"3","Missing"]],
+  hero:["Ready tonight","Severance · S2E1",1,"Downloaded 8:40 PM · in the cinema now","linear-gradient(150deg,#2a4a5a,#0b161c 60%,#06080a)"],
+  list:["This week",[["The Bear · S3E5","Saturday"],["Shōgun · S1E9","Waiting for you"],["The Penguin · S1E8","Downloaded"]]],
+  lib:["Severance","The Bear","Shōgun","The Penguin","Slow Horses","Andor","Fallout","Silo","The Last of Us","Succession"]},
+ jellyfin:{tabs:["Overview","Library","Users","Devices","Settings"],gauges:[[.64,"64%","Dune watched"],[.82,"412","Films"],[.4,"3","Viewers tonight"]],
+  hero:["Now showing · Living room","Dune: Part Two",.64,"1h 47m of 2h 46m","linear-gradient(150deg,#9a5a22,#2c140a 60%,#0b0706)"],
+  list:["Watching now",[["Living room TV","Dune: Part Two"],["Sam's phone","Wicked"],["Kim's iPad","Paused · Moana"]]],
+  lib:["Dune: Part Two","Wicked","The Substance","Nosferatu","Heat","Arrival","Moana","Past Lives","Oppenheimer","Conclave"]},
+ qbittorrent:{tabs:["Torrents","Speed","Settings"],gauges:[[.41,"41","MB/s down"],[.12,"6","MB/s up"],[1,"On","VPN only"]],
+  hero:["Downloading","Conclave.2024.2160p",.72,"72% · 12 min left","linear-gradient(150deg,#2f4a7a,#0c1424 60%,#06070a)"],
+  list:["Torrents",[["Conclave","72%"],["The.Wild.Robot","31%"],["Anora","Stalled · slow server",1]]]},
+ "home-assistant":{tabs:["Overview","Rooms","Scenes","Settings"],gauges:[[.68,"68°","Inside"],[.3,"30%","Living room"],[1,"All","Doors locked"]],
+  hero:["Scene · Evening","Movie night",.3,"Lights dimmed when Dune started","linear-gradient(150deg,#3a3a52,#12121c 60%,#070709)"],
+  list:["Tonight",[["Front door","Locked · 8:12 PM"],["Garage","Closed"],["Back porch","Light off"]]],
+  toggles:[["Porch light","Off since 9:00"],["Living room lamps","30%",1],["Night mode","Thermostat 68°",1]]},
+ immich:{tabs:["Photos","Albums","People","Settings"],gauges:[[.38,"38k","Photographs"],[.6,"60","Today"],[.1,"7","Faces to name"]],
+  hero:["On this day · 2019","Lake Tahoe",1,"212 photographs · the whole family","linear-gradient(150deg,#2a4a62,#0b1620 60%,#06080a)"],
+  list:["Recently added",[["Kim's phone","48 today"],["Your phone","12 today"],["Thanksgiving","Shared album"]]]},
+};
+function panelFor(app){return P[app[0]]||{tabs:["Overview","Activity","Settings"],gauges:[[1,"Up","Running"],[.5,"12d","Uptime"],[.2,"0","Problems"]],
+ hero:["Status",app[2],1,`${app[1]} is running normally`,"linear-gradient(150deg,#4a4030,#171310 60%,#080706)"],list:["Recent",[["Last checked","1 minute ago"],["Version","Latest"],["Backups","Included nightly"]]]}}
+
+const N=G.length,C=360,R=316,GAP=2.2;
+const pt=(a,r)=>[C+r*Math.sin(a*Math.PI/180),C-r*Math.cos(a*Math.PI/180)];
+let h="";
+for(let i=0;i<120;i++){const a=i*3,long=i%10===0;const[x1,y1]=pt(a,R+32),[x2,y2]=pt(a,R+(long?46:38));
+ h+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(201,167,104,${long?.6:.25})" stroke-width="${long?1.4:.8}"/>`}
+G.forEach((g,i)=>{const a0=i*360/N+GAP,a1=(i+1)*360/N-GAP,[x0,y0]=pt(a0,R),[x1,y1]=pt(a1,R),[tx,ty]=pt((a0+a1)/2,R-66);
+ const d=`M${x0} ${y0} A${R} ${R} 0 0 1 ${x1} ${y1}`;
+ // the apps of this container, set into the bezel like jewels
+ const n=g.apps.length,span=a1-a0-4,step=Math.min(7.2,span/n),start=(a0+a1)/2-step*(n-1)/2;
+ const jewels=g.apps.map((a,k)=>{const[jx,jy]=pt(start+k*step,R);return`<g class="jewel ${a[3]?"warn":""}"><circle cx="${jx}" cy="${jy}" r="15"/><image href="${L(a[0])}" x="${jx-9}" y="${jy-9}" width="18" height="18"/></g>`}).join("");
+ h+=`<g class="seg ${g.warn?"warn":""}" data-i="${i}"><path class="hit" d="${d}"/><path class="arc" d="${d}"/>${jewels}<text x="${tx}" y="${ty+4}" text-anchor="middle">${g.name.toUpperCase()}</text></g>`});
+h+=`<g class="hand" id="hand"><line x1="360" y1="${C-222}" x2="360" y2="${C-246}" stroke="#ecd29c" stroke-width="1.6"/><circle cx="360" cy="${C-250}" r="4" fill="#ecd29c"/></g>`;
+document.getElementById("svg").innerHTML=h;
+
+const $=id=>document.getElementById(id);
+const center=$("center"),detail=$("detail"),hand=$("hand"),chamber=$("chamber");
+let cur=-1,angle=0,inside=false,appIdx=0,subIdx=0;
+const dot=a=>`<i class="${a[3]?"w":""}"></i>`;
+function pick(i,keepInside){if(i===cur)return;const g=G[i];
+ const target=(i+.5)*360/N;angle+=((target-angle)%360+540)%360-180;hand.style.transform=`rotate(${angle}deg)`;
+ document.querySelectorAll(".seg").forEach(s=>s.classList.toggle("on",+s.dataset.i===i));
+ const first=cur<0;cur=i;
+ [center,detail].forEach(e=>e.classList.add("out"));
+ if(inside){appIdx=Math.max(0,g.apps.findIndex(a=>a[3]));subIdx=0;buildChamber()}
+ setTimeout(()=>{
+  center.innerHTML=`<div class="t">${g.name}</div><div class="s">${g.head}</div><div class="apps">${g.apps.map((a,k)=>`<button class="app" data-k="${k}"><span class="ic"><img src="${L(a[0])}" alt="">${dot(a)}</span><b>${a[1]}</b></button>`).join("")}</div>`;
+  detail.innerHTML=`<div class="kick">${g.apps.length} apps</div><h2>${g.head}</h2>${g.apps.map(a=>`<div class="li"><span class="nm"><img src="${L(a[0])}" alt="">${a[1]}</span><span class="v ${a[3]?"w":""}">${a[2]}</span></div>`).join("")}<button class="btn" id="enter">Open ${g.name}</button>`;
+  $("enter").onclick=()=>enter(0);
+  [center,detail].forEach(e=>e.classList.remove("out"));
+ },first?0:240);
+}
+center.addEventListener("click",e=>{const b=e.target.closest(".app");if(!b)return;e.stopPropagation();
+ if(inside){appIdx=+b.dataset.k;subIdx=0;buildChamber();return}enter(+b.dataset.k)});
+function enter(k){const g=G[cur];appIdx=k??Math.max(0,g.apps.findIndex(a=>a[3]));subIdx=0;
+ if(!inside){inside=true;document.body.classList.add("inside")}buildChamber()}
+function leave(){if(!inside)return;inside=false;document.body.classList.remove("inside")}
+function buildChamber(){const g=G[cur];
+ chamber.innerHTML=`<div class="ch-top"><h1>${g.name}</h1><div class="apptabs" id="apptabs" role="tablist">${g.apps.map((a,k)=>`<button class="apptab" role="tab" data-k="${k}" aria-selected="${k===appIdx}"><img src="${L(a[0])}" alt="">${a[1]}${dot(a)}</button>`).join("")}<span class="ink" id="ink"></span></div><button class="close" id="close">Close · Esc</button></div><div class="panel" id="panel"></div>`;
+ $("close").onclick=leave;
+ $("apptabs").addEventListener("click",e=>{const t=e.target.closest(".apptab");if(!t)return;appIdx=+t.dataset.k;subIdx=0;
+  chamber.querySelectorAll(".apptab").forEach(x=>x.setAttribute("aria-selected",x===t));placeInk();swapPanel()});
+ requestAnimationFrame(placeInk);renderPanel();
+}
+function placeInk(){const t=chamber.querySelector('.apptab[aria-selected=true]'),ink=$("ink");if(!t||!ink)return;ink.style.width=t.offsetWidth+"px";ink.style.transform=`translate(${t.offsetLeft}px,${t.offsetTop+t.offsetHeight-ink.parentElement.offsetHeight}px)`}
+function swapPanel(){const p=$("panel");p.classList.add("out");setTimeout(()=>{renderPanel();p.classList.remove("out")},200)}
+function renderPanel(){const a=G[cur].apps[appIdx],d=panelFor(a),p=$("panel");
+ p.innerHTML=`<div class="p-head"><span class="lg"><img src="${L(a[0])}" alt=""></span><div><h2>${a[1]}</h2><div class="st"><i></i>Running · ${a[2]}</div></div>
+ <div class="acts"><button class="btn ghost">Open ${a[1]} ↗</button><button class="btn ghost">Restart</button></div></div>
+ <div class="subtabs" role="tablist">${d.tabs.map((t,k)=>`<button class="subtab" role="tab" data-k="${k}" aria-selected="${k===subIdx}">${t}</button>`).join("")}</div>
+ <div class="body" id="body"></div>`;
+ p.querySelector(".subtabs").addEventListener("click",e=>{const t=e.target.closest(".subtab");if(!t)return;subIdx=+t.dataset.k;
+  p.querySelectorAll(".subtab").forEach(x=>x.setAttribute("aria-selected",x===t));renderBody(d)});
+ renderBody(d);
+}
+const grads=["#6b2626","#2a4a5a","#9a5a22","#3a3a52","#2b4a3a","#5a3a6a","#4a4030","#2f4a7a"];
+function renderBody(d){const b=$("body"),tab=d.tabs[subIdx];
+ if(/Library|Series|Photos|Albums/.test(tab)&&d.lib){
+  b.innerHTML=`<div class="posters">${d.lib.map((t,k)=>`<div class="poster" style="background:linear-gradient(160deg,${grads[k%grads.length]},#0b0706 75%);animation-delay:${k*40}ms"><span>${t}<small>${2016+(k*3)%9}</small></span></div>`).join("")}</div>`;return}
+ if(tab==="Settings"){
+  const tg=d.toggles||[["Ask before changing anything","Ember asks you first",1],["Include in nightly backup","2:00 AM",1],["Notify me about problems","On this device",1],["Automatic updates","Off",0]];
+  b.innerHTML=tg.map(([t,s,on])=>`<div class="toggle"><p>${t}<small>${s}</small></p><button class="sw" role="switch" aria-checked="${!!on}"></button></div>`).join("");
+  b.querySelectorAll(".sw").forEach(s=>s.onclick=()=>s.setAttribute("aria-checked",s.getAttribute("aria-checked")!=="true"));return}
+ if(tab!==d.tabs[0]){b.innerHTML=`<div class="kick" style="margin-bottom:6px">${tab}</div>`+d.list[1].concat([["Earlier today","All quiet"]]).map(([x,y,w])=>`<div class="li">${x}<span class="v ${w?"w":""}">${y}</span></div>`).join("");return}
+ b.innerHTML=`<div class="gauges">${d.gauges.map(([v,x,l,w])=>`<div class="gauge"><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="45"/><circle class="fg ${w?"w":""}" data-v="${v}" cx="50" cy="50" r="45"/></svg><div><b>${x}</b><small>${l}</small></div></div>`).join("")}</div>
+ <div class="cols"><div><div class="hero" style="background:${d.hero[4]}"><div><div class="kick">${d.hero[0]}</div><b>${d.hero[1]}</b><div class="bar"><i data-v="${d.hero[2]}"></i></div><em>${d.hero[3]}</em></div></div>
+ ${d.matter?`<div class="matter" id="matter"><div class="kick" style="color:var(--amber)">${d.matter[0]}</div><h3>${d.matter[1]}</h3><p>${d.matter[2]}</p><button class="hold" id="hold"><i></i><span>Hold to approve</span></button><div class="sealed">Approved. Ember is moving the downloads now.</div></div>`:""}</div>
+ <div><div class="kick" style="margin-bottom:6px">${d.list[0]}</div>${d.list[1].map(([x,y,w])=>`<div class="li">${x}<span class="v ${w?"w":""}">${y}</span></div>`).join("")}</div></div>`;
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{b.querySelectorAll(".gauge .fg").forEach(c=>c.style.strokeDashoffset=283*(1-c.dataset.v));b.querySelectorAll(".bar i").forEach(x=>x.style.width=x.dataset.v*100+"%")}));
+ wireHold();
+}
+function wireHold(){const b=$("hold");if(!b)return;let t;
+ const start=()=>{b.classList.add("down");t=setTimeout(approve,1200)},stop=()=>{b.classList.remove("down");clearTimeout(t)};
+ b.addEventListener("pointerdown",start);["pointerup","pointerleave","pointercancel"].forEach(ev=>b.addEventListener(ev,stop));
+ b.addEventListener("keydown",e=>{if((e.key===" "||e.key==="Enter")&&!e.repeat){e.preventDefault();e.stopPropagation();start()}});
+ b.addEventListener("keyup",e=>{if(e.key===" "||e.key==="Enter")stop()});}
+function approve(){const m=$("matter");if(!m||m.classList.contains("done"))return;m.classList.add("done");
+ delete P.radarr.matter;P.radarr.gauges[2]=[.12,"12%","Anora"];P.radarr.list[1][1]=["Anora","Resumed · 38 MB/s"];
+ G[1].warn=0;G[1].head="Back on course";G[1].apps[0]=["radarr","Radarr","All moving"];P.qbittorrent.list[1][2]=["Anora","38 MB/s"];
+ document.querySelector('.seg[data-i="1"]').classList.remove("warn");document.querySelectorAll(".jewel.warn").forEach(j=>j.classList.remove("warn"));
+ chamber.querySelectorAll(".apptab i.w").forEach(x=>x.classList.remove("w"));
+ const g=chamber.querySelectorAll(".gauge .fg")[2];if(g){g.classList.remove("w");g.style.strokeDashoffset=283*(1-.12)}
+ const gb=chamber.querySelectorAll(".gauge b")[2];if(gb)gb.textContent="12%";
+ say("Done. Anora is moving again at 38 MB/s and will be in the cinema by ten. The whole bezel is gold.")}
+$("svg").addEventListener("click",e=>{const s=e.target.closest(".seg");if(s)pick(+s.dataset.i)});
+$("face").addEventListener("click",e=>{if(inside&&!e.target.closest(".app"))leave()});
+addEventListener("keydown",e=>{if(e.key==="Escape"){leave();return}if(e.target.tagName==="INPUT")return;
+ if(e.key==="ArrowRight")pick((cur+1)%N);if(e.key==="ArrowLeft")pick((cur-1+N)%N);if(e.key==="Enter"&&!inside)enter()});
+addEventListener("resize",placeInk);
+const thread=$("thread"),ask=$("ask");
+function say(text,you){const d=document.createElement("div");d.className="msg"+(you?" you":"");d.textContent=text;thread.appendChild(d);while(thread.children.length>8)thread.firstChild.remove()}
+function send(){const q=ask.value.trim();if(!q)return;ask.value="";say(q,1);document.body.classList.add("thinking");
+ setTimeout(()=>{document.body.classList.remove("thinking");const ql=q.toLowerCase();
+  let gi=-1,ai=-1;G.forEach((g,i)=>g.apps.forEach((a,k)=>{if(ql.includes(a[1].toLowerCase())){gi=i;ai=k}}));
+  const map=[[/watch|movie|film|playing|tv/,0],[/download|stuck|torrent/,2],[/request/,3],[/book|read|listen|music/,4],[/photo|picture|backup|file/,5],[/door|light|lock|temp|camera/,6],[/vpn|secure|network|ads|block/,7]];
+  if(gi<0)for(const[re,i]of map)if(re.test(ql)){gi=i;break}
+  if(gi>=0){pick(gi);const a=G[gi].apps[ai<0?0:ai];say(`${a[1]}: ${a[2].toLowerCase()}. I've turned the dial to ${G[gi].name}.`);if(inside){appIdx=ai<0?0:ai;subIdx=0;setTimeout(buildChamber,260)}}
+  else say("Nothing is failing. Backups finished at 2:00, the network is quiet, and I'll tell you the moment Conclave arrives.");
+ },900)}
+ask.addEventListener("keydown",e=>{if(e.key==="Enter")send()});$("send").onclick=send;
+pick(1);
+const c=$("clock");const tick=()=>c.textContent=new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});tick();setInterval(tick,30000);
+</script>
+</body></html>

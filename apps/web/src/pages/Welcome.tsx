@@ -40,6 +40,7 @@ import { EngineChoice } from "./VoiceSettings";
 import { ConnectAiStep, aiConnected } from "../components/onboarding/ConnectAi";
 import { OnboardingStages, type OnboardingStage } from "../components/onboarding/Stages";
 import { WhereStep, type Where } from "../components/onboarding/WhereStep";
+import { useHomelabBuild } from "../data/plan";
 
 /**
  * The first-run welcome, after the owner creates the account: where their apps live (a NAS or
@@ -378,7 +379,10 @@ function Finished({
 }) {
   const ws = useWorkspace();
   const name = aiDisplayName(ws.data?.aiName);
-  const building = ws.data?.journey !== "existing";
+  // Their homelab is already built (they came here from its congratulations, 12-05): no "Build
+  // my setup" again, straight into Hearth.
+  const built = Boolean(useHomelabBuild().data?.done);
+  const building = ws.data?.journey !== "existing" && !built;
   const connected = aiConnected(ws.data);
   const service = ws.data?.agents.find((a) => a.id === ws.data?.operator.agentId)?.name;
   return (
@@ -396,7 +400,9 @@ function Finished({
       </p>
       <Lead>
         Everything you chose is saved, and you can change any of it in Settings.{" "}
-        {building
+        {built
+          ? `Your homelab is built, and Hearth is yours. ${name} is here whenever you want to add more.`
+          : building
           ? `When you're ready, tell ${name} what you'd love to do, and it works out a plan that suits your computer.`
           : `When you're ready, ${name} finds what already runs on this computer${connected ? ", or introduces itself and checks up on your server" : ""}.`}
       </Lead>
@@ -436,6 +442,7 @@ function Finished({
           <AppWindowSteps className="mt-2" />
         </div>
       )}
+      {!built && (
       <p className="mt-5 text-[0.82rem] text-faint">
         {building ? "Already run apps after all? " : "New to this after all? "}
         <button
@@ -447,6 +454,7 @@ function Finished({
           {building ? "Find what I already run" : "Build my setup"}
         </button>
       </p>
+      )}
     </>
   );
 }

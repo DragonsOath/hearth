@@ -56,7 +56,10 @@ test("after the congratulations, the next step is making Hearth yours", async ({
   await page.route("**/api/plan/build", (r) =>
     r.fulfill({
       json: {
-        steps: [done("docker", "Docker"), { ...done("jellyfin", "Jellyfin"), url: "http://x:8096" }],
+        steps: [
+          done("docker", "Docker"),
+          { ...done("jellyfin", "Jellyfin"), url: "http://x:8096" },
+        ],
         notBuilt: [],
         appsFolder: "/home/sam/hearth-apps",
         done: true,
@@ -74,6 +77,11 @@ test("after the congratulations, the next step is making Hearth yours", async ({
   await expect(page).toHaveURL(/\/welcome\?step=you$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Let's start with you");
   expect(closed).toBe(true);
+  // At the end of those steps: into Hearth, never "Build my setup" again.
+  await page.goto("/welcome?step=done");
+  const paths = page.getByTestId("welcome-paths");
+  await expect(paths.getByRole("button", { name: "Enter Hearth" })).toBeVisible({ timeout: 15_000 });
+  await expect(paths.getByRole("button", { name: "Build my setup" })).toHaveCount(0);
   // Back to the app afterwards, so other tests start there.
   await page.request.patch("/api/settings", { data: { onboardingDone: true } });
 });

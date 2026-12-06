@@ -182,9 +182,9 @@ test("walks all seven steps, saving each one as it goes", async () => {
   await expect(progress).toHaveText("Step 2 of 7: This PC");
   await expect.poll(async () => (await workspace()).ownerName).toBe("Alex");
 
-  // 3. This PC: its name (the computer's own to start) and one of the ten icons, saved as chosen.
+  // 3. This PC: its name (the computer's own to start) and one of its icons, saved as chosen.
   const editor = page.getByTestId("pc-editor");
-  await expect(editor.getByRole("radio")).toHaveCount(10);
+  await expect(editor.getByRole("radio")).toHaveCount(11);
   // It gets the first icon at once, so its marks show everywhere even if nothing is picked.
   await expect
     .poll(async () => (await (await page.request.get("/api/pcs")).json()).hub.icon)
@@ -769,11 +769,22 @@ test("Where do your apps live: a NAS is found on the home network and its apps a
   expect((await workspace()).journey).toBe("existing");
 });
 
-test("Where do your apps live: starting from nothing goes straight to Build my setup", async () => {
+test("Where do your apps live: starting from nothing connects the AI, then goes to Build my setup", async () => {
   await page.request.patch("/api/settings", { data: { onboardingDone: false } });
+  const before = (await (await page.request.get("/api/workspace")).json()) as {
+    operator: { agentId?: string | null };
+  };
+  // No AI yet: the wizard asks for one before the plan (12-05: it used to skip straight past).
+  await page.request.post("/api/agent/disconnect", { data: {} });
   await page.goto("/welcome?step=where");
   await page.getByTestId("where-new").click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Connect .+'s AI$/);
+  await page.getByTestId("ai-skip").click();
   await expect(page).toHaveURL(/\/plan$/);
+  if (before.operator.agentId)
+    await page.request.post(`/api/agent/providers/${before.operator.agentId}/connect`, {
+      data: {},
+    });
   const ws = await workspace();
   expect(ws.journey).toBe("build");
   expect(ws.onboardingDoneAt).toBeTruthy();

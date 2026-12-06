@@ -7,6 +7,7 @@ import { useJob, useJobDecision, usePlanJob } from "../../data/jobs";
 import { Button } from "../ui";
 import { ApprovalError } from "./ApprovalError";
 import { useOnScreen } from "./onScreen";
+import { askToNotify, markApproved } from "../shell/PlanNotices";
 
 /**
  * Approve a change where you asked for it: a panel's button plans the change (the same plan,
@@ -126,7 +127,57 @@ export function useApproveHere(
 
 export type ApproveHere = ReturnType<typeof useApproveHere>;
 
-export function ApproveDialog({ c }: { c: ApproveHere }) {
+/**
+ * Approve a plan that already exists (a setup step) in the same pop-up, where you are, instead of
+ * on its own page (12-05: a beginner approving Docker was taken away from setup). Closing it
+ * leaves the plan waiting, so it can still be approved from where it was.
+ */
+export function useApproveJob() {
+  const decide = useJobDecision();
+  const [jobId, setJobId] = useState<string>();
+  const [approveError, setApproveError] = useState<Error | null>(null);
+  const job = useJob(jobId);
+  const approve = async () => {
+    const j = job.data;
+    if (!j?.approval) return;
+    setApproveError(null);
+    askToNotify();
+    markApproved(j.id);
+    try {
+      await decide.mutateAsync({
+        id: j.id,
+        decision: "approve",
+        fingerprint: j.approval.fingerprint,
+      });
+    } catch (e) {
+      setApproveError(e instanceof Error ? e : new Error(String(e)));
+    }
+  };
+  return {
+    job: job.data,
+    open: Boolean(jobId),
+    error: undefined as string | undefined,
+    approveError,
+    busy: decide.isPending || job.data?.status === "running",
+    show: (id: string) => {
+      setApproveError(null);
+      setJobId(id);
+    },
+    approve,
+    close: async () => {
+      setJobId(undefined);
+      setApproveError(null);
+    },
+  };
+}
+
+/** What the pop-up needs: a plan made here, or one that already exists. */
+type DialogSource = Pick<
+  ApproveHere,
+  "job" | "open" | "error" | "approveError" | "busy" | "approve" | "close"
+>;
+
+export function ApproveDialog({ c }: { c: DialogSource }) {
   const j = c.job;
   useOnScreen(j?.id, c.open);
   useEffect(() => {

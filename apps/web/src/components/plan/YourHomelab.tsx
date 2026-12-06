@@ -8,10 +8,11 @@ import {
   useStartBuild,
 } from "../../data/plan";
 import { useWorkspace } from "../../data/api";
-import { Button, LinkButton, Tag, cx } from "../ui";
+import { Button, Tag, cx } from "../ui";
 import { FormError } from "../../pages/auth/AuthFrame";
 import { BuildProgress, VpnNeed } from "./BuildProgress";
 import { ExportBuildLogins } from "./CopyPassword";
+import { ConnectAiStep } from "../onboarding/ConnectAi";
 
 /**
  * After "Next: your apps and accounts": the apps the plan picked, each with its logo, what it does, and why
@@ -75,13 +76,13 @@ function StartBuilding({ aiName }: { aiName: string }) {
   if (ws.data && !ws.data.operator.agentId)
     return (
       <div className="mt-4" data-testid="build-needs-ai">
-        <p className="mb-2 text-[0.86rem] text-muted">
-          {aiName} needs an AI service connected to build this with you. You can also go step by
-          step with the list below.
+        {/* Connected right here, not on another page (12-05 beginner test): once it is,
+            Build it with Ember appears in its place. */}
+        <p className="mb-3 text-[0.86rem] text-muted">
+          Connect an AI service so {aiName} can build this with you. Or go step by step with the
+          list below.
         </p>
-        <LinkButton to="/agent" tone="outline">
-          Connect your AI
-        </LinkButton>
+        <ConnectAiStep />
       </div>
     );
   return (
@@ -128,6 +129,8 @@ export function YourHomelab({ apps, aiName }: { apps: BuildApp[]; aiName: string
   const vpnStep = build.data?.steps.find(
     (s) => s.id === "qbittorrent" && s.status === "needs-you" && s.need?.kind === "vpn-login",
   );
+  // Linked: say so where the reminder was, so it's clear nothing is left to do there.
+  const vpnLinked = Boolean(build.data?.steps.some((s) => s.id === "qbittorrent")) && !vpnStep;
 
   return (
     <div data-testid="your-homelab">
@@ -159,6 +162,32 @@ export function YourHomelab({ apps, aiName }: { apps: BuildApp[]; aiName: string
           </li>
         ))}
       </ul>
+
+      {/* The VPN login first, then Save and Build (12-05, the owner: the button comes after the
+          VPN connection), so it can't be passed by. */}
+      {vpnStep?.need?.kind === "vpn-login" && (
+        <section
+          className="mb-6 rounded-2xl border-2 border-gold/70 bg-gold/5 p-5"
+          aria-label="Your VPN login"
+          data-testid="plan-vpn-login"
+        >
+          <h3 className="mb-1 text-[1.1rem] font-bold text-ink">Link your VPN</h3>
+          <p className="text-[0.9rem] font-bold text-gold" data-testid="plan-vpn-reminder">
+            Don&apos;t forget to do this: downloads can&apos;t start until your VPN is linked.
+          </p>
+          <VpnNeed {...(vpnStep.need.provider ? { provider: vpnStep.need.provider } : {})} />
+        </section>
+      )}
+
+      {vpnLinked && (
+        <p
+          role="status"
+          className="mb-6 rounded-lg border border-live/40 px-3 py-2 text-[0.88rem] font-semibold text-live"
+          data-testid="plan-vpn-linked"
+        >
+          Your VPN is linked: downloads only ever go through it.
+        </p>
+      )}
 
       <form
         className="rounded-2xl border border-line-strong p-5"
@@ -284,16 +313,6 @@ export function YourHomelab({ apps, aiName }: { apps: BuildApp[]; aiName: string
       </form>
       {(done || current) && (
         <>
-          {vpnStep?.need?.kind === "vpn-login" && (
-            <section
-              className="mt-6 rounded-2xl border border-line-strong p-5"
-              aria-label="Your VPN login"
-              data-testid="plan-vpn-login"
-            >
-              <h3 className="mb-1 text-[1.05rem] text-ink">Your VPN login</h3>
-              <VpnNeed {...(vpnStep.need.provider ? { provider: vpnStep.need.provider } : {})} />
-            </section>
-          )}
           <StartBuilding aiName={aiName} />
           <div className="mt-6">
             <BuildProgress aiName={aiName} vpnAbove={Boolean(vpnStep)} />

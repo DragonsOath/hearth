@@ -431,7 +431,7 @@ export function Tag({
 
 /* ---------- Controls ---------- */
 
-type ButtonTone = "primary" | "outline" | "quiet";
+export type ButtonTone = "primary" | "outline" | "quiet";
 
 const buttonTones: Record<ButtonTone, string> = {
   primary: "dc-primary",

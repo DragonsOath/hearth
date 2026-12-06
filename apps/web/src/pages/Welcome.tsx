@@ -529,6 +529,8 @@ export function WelcomePage() {
     theme: "Theme",
   };
   const title = done ? "All set" : titles[id];
+  // Starting from nothing: after the AI step comes the plan, not the "Make it yours" steps.
+  const afterAi = () => (ws.data?.journey === "build" ? void leave("/plan") : go(nextOf(index)));
   const stage: OnboardingStage = done ? "finish" : current.stage;
   const connected = aiConnected(ws.data);
 
@@ -600,8 +602,12 @@ export function WelcomePage() {
                   // Starting from nothing: straight to Build my setup. On this computer: on with
                   // the setup (the finish offers to find its apps). A NAS or another computer
                   // is found first, right here.
-                  if (choice === "new") void leave("/plan");
-                  else if (choice === "here") go(nextOf(index));
+                  // Without an AI, Build it with Ember can't start: connect one here first, in
+                  // the wizard, rather than being sent off to find it later (12-05 beginner test).
+                  if (choice === "new") {
+                    if (aiConnected(ws.data)) void leave("/plan");
+                    else go("ai");
+                  } else if (choice === "here") go(nextOf(index));
                 });
               }}
               onDone={() => go(nextOf(index))}
@@ -638,7 +644,7 @@ export function WelcomePage() {
             ) : id === "ai" ? (
               <div className="flex flex-wrap items-center justify-end gap-3">
                 {!connected && (
-                  <Button tone="quiet" onClick={() => go(nextOf(index))} data-testid="ai-skip">
+                  <Button tone="quiet" onClick={afterAi} data-testid="ai-skip">
                     Skip for now
                   </Button>
                 )}
@@ -646,7 +652,7 @@ export function WelcomePage() {
                   tone="primary"
                   disabled={!connected}
                   title={connected ? undefined : "Connect an AI service, or skip for now"}
-                  onClick={() => go(nextOf(index))}
+                  onClick={afterAi}
                 >
                   Next
                 </Button>

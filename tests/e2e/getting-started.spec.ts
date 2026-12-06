@@ -199,7 +199,7 @@ test("Meet Ember: introduces itself, checks up read only, recommends three, save
     path: `test-results/screens/${testInfo.project.name}/meet-cove-connect-first.png`,
   });
   await connectFirst.getByRole("link", { name: "Connect your AI" }).click();
-  await expect(page).toHaveURL(/\/agent$/);
+  await expect(page).toHaveURL(/\/agent(\?|$)/);
 
   await page.request.post("/api/agent/providers/claude-code/connect", { data: {} });
   try {

@@ -307,7 +307,11 @@ export function YourHomelab({ apps, aiName }: { apps: BuildApp[]; aiName: string
           type="submit"
           disabled={!ready || save.isPending}
         >
-          {save.isPending ? "Saving…" : done || current ? "Save changes" : "Save my account details"}
+          {save.isPending
+            ? "Saving…"
+            : done || current
+              ? "Save changes"
+              : "Save my account details"}
         </Button>
         <FormError error={save.error} />
         {done && (

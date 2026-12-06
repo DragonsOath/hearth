@@ -403,8 +403,8 @@ function Finished({
         {built
           ? `Your homelab is built, and Hearth is yours. ${name} is here whenever you want to add more.`
           : building
-          ? `When you're ready, tell ${name} what you'd love to do, and it works out a plan that suits your computer.`
-          : `When you're ready, ${name} finds what already runs on this computer${connected ? ", or introduces itself and checks up on your server" : ""}.`}
+            ? `When you're ready, tell ${name} what you'd love to do, and it works out a plan that suits your computer.`
+            : `When you're ready, ${name} finds what already runs on this computer${connected ? ", or introduces itself and checks up on your server" : ""}.`}
       </Lead>
       <div className="flex flex-wrap items-start gap-3" data-testid="welcome-paths">
         {/* A beginner came to build: that is the bright button (11-20 blind test). */}
@@ -443,17 +443,17 @@ function Finished({
         </div>
       )}
       {!built && (
-      <p className="mt-5 text-[0.82rem] text-faint">
-        {building ? "Already run apps after all? " : "New to this after all? "}
-        <button
-          type="button"
-          className="text-gold underline underline-offset-2"
-          disabled={busy}
-          onClick={() => onOpen(building ? "/discover" : "/plan")}
-        >
-          {building ? "Find what I already run" : "Build my setup"}
-        </button>
-      </p>
+        <p className="mt-5 text-[0.82rem] text-faint">
+          {building ? "Already run apps after all? " : "New to this after all? "}
+          <button
+            type="button"
+            className="text-gold underline underline-offset-2"
+            disabled={busy}
+            onClick={() => onOpen(building ? "/discover" : "/plan")}
+          >
+            {building ? "Find what I already run" : "Build my setup"}
+          </button>
+        </p>
       )}
     </>
   );

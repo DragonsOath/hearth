@@ -80,7 +80,9 @@ test("after the congratulations, the next step is making Hearth yours", async ({
   // At the end of those steps: into Hearth, never "Build my setup" again.
   await page.goto("/welcome?step=done");
   const paths = page.getByTestId("welcome-paths");
-  await expect(paths.getByRole("button", { name: "Enter Hearth" })).toBeVisible({ timeout: 15_000 });
+  await expect(paths.getByRole("button", { name: "Enter Hearth" })).toBeVisible({
+    timeout: 15_000,
+  });
   await expect(paths.getByRole("button", { name: "Build my setup" })).toHaveCount(0);
   // Back to the app afterwards, so other tests start there.
   await page.request.patch("/api/settings", { data: { onboardingDone: true } });

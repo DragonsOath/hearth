@@ -182,9 +182,9 @@ test("walks all seven steps, saving each one as it goes", async () => {
   await expect(progress).toHaveText("Step 2 of 7: This PC");
   await expect.poll(async () => (await workspace()).ownerName).toBe("Alex");
 
-  // 3. This PC: its name (the computer's own to start) and one of the ten icons, saved as chosen.
+  // 3. This PC: its name (the computer's own to start) and one of its icons, saved as chosen.
   const editor = page.getByTestId("pc-editor");
-  await expect(editor.getByRole("radio")).toHaveCount(10);
+  await expect(editor.getByRole("radio")).toHaveCount(11);
   // It gets the first icon at once, so its marks show everywhere even if nothing is picked.
   await expect
     .poll(async () => (await (await page.request.get("/api/pcs")).json()).hub.icon)

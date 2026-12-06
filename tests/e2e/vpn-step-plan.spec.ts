@@ -60,7 +60,7 @@ test("the VPN login: not the Proton sign-in, Proton's labels and page, no browse
   expect((await form.boundingBox())!.y).toBeLessThan((await build.boundingBox())!.y);
   // 12-05: the VPN comes first, in bold with a reminder, and Save comes after it.
   await expect(page.getByTestId("plan-vpn-reminder")).toContainText("Don't forget to do this");
-  const saveDetails = page.getByRole("button", { name: /Save my account details|Saving/ });
+  const saveDetails = page.getByRole("button", { name: /Save my account details|Save changes|Saving/ });
   expect((await form.boundingBox())!.y).toBeLessThan((await saveDetails.boundingBox())!.y);
   await expect(page.getByTestId("build-progress").getByRole("form")).toHaveCount(0);
   const where = form.getByTestId("vpn-login-where");

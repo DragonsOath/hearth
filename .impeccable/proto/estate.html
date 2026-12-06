@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Estate</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;1,300&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#e9e4da;--soft:#968f84;--faint:#5b574f;--gold:#c9a768;--gold-hi:#ecd29c;--line:rgba(201,167,104,.2);
+--ease:cubic-bezier(0.23,1,0.32,1);--ease-io:cubic-bezier(0.77,0,0.175,1);--drawer:cubic-bezier(0.32,0.72,0,1)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#07080a;color:var(--ink);font-family:Inter,sans-serif;font-weight:300}
+header{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;padding:30px 52px;z-index:5}
+.mark{font-size:11px;letter-spacing:.5em;color:var(--gold)}
+.title{margin-left:44px;font-family:"Cormorant Garamond";font-size:22px;font-style:italic;color:var(--soft)}
+.hr{margin-left:auto;font-size:11px;letter-spacing:.22em;color:var(--soft);text-transform:uppercase;display:flex;gap:30px}
+.plan{position:fixed;inset:0}
+svg{width:100%;height:100%;display:block}
+#world{transition:transform 1100ms var(--ease-io);transform-origin:0 0}
+.grid line{stroke:rgba(140,150,170,.06)}
+.wall{fill:none;stroke:rgba(201,167,104,.55);stroke-width:2}
+.thin{fill:none;stroke:rgba(201,167,104,.22);stroke-width:1}
+.room{cursor:pointer}
+.room rect.floor{fill:rgba(255,170,90,.05);transition:fill 500ms ease}
+.room.lit rect.floor{fill:url(#warm)}
+.room.warn rect.floor{fill:url(#amber)}
+@media (hover:hover){.room:hover rect.floor{fill:rgba(255,190,120,.16)}}
+.room.sel rect.floor{fill:rgba(255,190,120,.2)}
+.room .lbl{font:400 9px Inter;letter-spacing:.34em;fill:var(--gold);text-transform:uppercase}
+.room .nm{font:300 30px "Cormorant Garamond";fill:var(--ink)}
+.room .st{font:400 10px Inter;fill:var(--soft);letter-spacing:.06em}
+.room.warn .st{fill:#e6b768}
+.pulse{fill:none;stroke:#e6b768;stroke-width:1;opacity:0;animation:pulse 3.2s ease-out infinite}
+@keyframes pulse{0%{opacity:.7;transform:scale(1)}100%{opacity:0;transform:scale(1.08)}}
+.door{stroke:#07080a;stroke-width:6}
+.ember{transition:transform 2400ms var(--ease-io)}
+.ember-glow{fill:url(#glow)}
+.compass{font:400 9px Inter;letter-spacing:.3em;fill:var(--faint)}
+/* dossier */
+.dossier{position:fixed;top:0;right:0;bottom:0;width:440px;z-index:6;padding:110px 44px 44px;
+background:linear-gradient(180deg,rgba(14,13,12,.94),rgba(10,10,10,.97));border-left:1px solid var(--line);backdrop-filter:blur(14px);
+transform:translateX(100%);transition:transform 600ms var(--drawer)}
+.dossier.open{transform:none}
+.close{position:absolute;top:34px;right:40px;background:none;border:0;color:var(--soft);font-size:11px;letter-spacing:.3em;text-transform:uppercase;cursor:pointer}
+.close:hover{color:var(--gold-hi)}
+.kick{font-size:10px;letter-spacing:.36em;color:var(--gold);text-transform:uppercase;display:flex;align-items:center;gap:12px}
+.kick img{width:22px;height:22px}
+.d h2{font-family:"Cormorant Garamond";font-weight:300;font-size:64px;line-height:1;margin:14px 0 10px}
+.d p{font-family:"Cormorant Garamond";font-size:21px;line-height:1.45;color:#d5cec2}
+.li{display:flex;justify-content:space-between;padding:15px 0;border-bottom:1px solid var(--line);font-size:14px}
+.li span{color:var(--soft);font-size:13px}.li span.w{color:#e6b768}
+.rows{margin:26px 0}
+.btn{font:400 11px Inter;letter-spacing:.26em;text-transform:uppercase;padding:15px 26px;background:var(--gold);color:#0b0a09;border:0;cursor:pointer;transition:background-color 200ms ease,transform 140ms var(--ease)}
+.btn:hover{background:var(--gold-hi)}.btn:active{transform:scale(.97)}
+.d>*{opacity:0;transform:translateY(8px);transition:opacity 400ms ease,transform 500ms var(--ease)}
+.dossier.open .d>*{opacity:1;transform:none}
+.dossier.open .d>*:nth-child(2){transition-delay:60ms}.dossier.open .d>*:nth-child(3){transition-delay:110ms}.dossier.open .d>*:nth-child(4){transition-delay:150ms}.dossier.open .d>*:nth-child(5){transition-delay:190ms}
+/* ember note */
+.note.hide{opacity:0;transform:translateY(10px);pointer-events:none}
+.note{transition:opacity 300ms ease,transform 400ms var(--ease);position:fixed;left:52px;bottom:44px;z-index:5;display:flex;gap:16px;align-items:center;max-width:560px}
+.note img{width:46px;height:46px;border-radius:50%;box-shadow:0 0 28px rgba(255,138,42,.45)}
+.note p{font-family:"Cormorant Garamond";font-size:21px;line-height:1.4;color:#d9d2c6}
+.note small{display:block;font:400 10px Inter;letter-spacing:.3em;color:var(--gold);text-transform:uppercase;margin-bottom:4px}
+.note input{margin-top:10px;width:100%;background:none;border:0;border-bottom:1px solid var(--line);outline:0;color:var(--ink);font:italic 300 18px "Cormorant Garamond";padding-bottom:6px}
+.note input::placeholder{color:var(--faint)}
+@media (prefers-reduced-motion:reduce){#world,.ember,.dossier,.d>*{transition:none!important}.pulse{animation:none}}
+</style></head><body>
+<header><span class="mark">HEARTH</span><span class="title">The Estate · ground floor</span><div class="hr"><span id="clock">9:42 PM</span><span>Six rooms lit</span></div></header>
+<div class="plan"><svg viewBox="0 90 1600 960" preserveAspectRatio="xMidYMid meet">
+<defs>
+<radialGradient id="warm"><stop offset="0" stop-color="rgba(255,180,100,.22)"/><stop offset="1" stop-color="rgba(255,150,70,.05)"/></radialGradient>
+<radialGradient id="amber"><stop offset="0" stop-color="rgba(240,170,70,.32)"/><stop offset="1" stop-color="rgba(220,140,40,.06)"/></radialGradient>
+<radialGradient id="glow"><stop offset="0" stop-color="rgba(255,150,50,.75)"/><stop offset=".4" stop-color="rgba(255,120,30,.25)"/><stop offset="1" stop-color="rgba(255,100,20,0)"/></radialGradient>
+</defs>
+<g id="world">
+<g class="grid" id="grid"></g>
+<rect class="wall" x="220" y="170" width="1160" height="620"/>
+<rect class="thin" x="200" y="150" width="1200" height="660"/>
+<g id="rooms"></g>
+<path class="thin" d="M220 480 H1380 M800 170 V790" stroke-dasharray="4 8"/>
+<g class="ember" id="ember"><circle class="ember-glow" r="70"/><circle r="7" fill="#ffd9a0"/></g>
+<text class="compass" x="1360" y="840" text-anchor="end">SCALE 1 : 100 · NORTH ↑</text>
+</g></svg></div>
+<aside class="dossier" id="dossier"><button class="close" id="close">Close ✕</button><div class="d" id="d"></div></aside>
+<div class="note"><img src="../../apps/web/public/avatars/ember.webp" alt=""><div><small>Ember · in Acquisitions</small><p id="say">I'm looking after a stalled download in Acquisitions. The rest of the house is settled for the evening.</p><input id="ask" placeholder="Ask Ember…"></div></div>
+<script>
+const R=[
+ {id:"cinema",x:220,y:170,w:580,h:310,name:"Cinema",app:"Jellyfin",logo:"jellyfin",st:"Two screens lit",p:"Dune: Part Two is playing in the living room; Sam is watching Wicked.",
+  rows:[["Living room","Dune · 1h 47m in"],["Sam's phone","Wicked · 28m in"],["Library","412 films · 86 series"]],act:"Enter the cinema"},
+ {id:"acq",x:800,y:170,w:330,h:310,name:"Acquisitions",app:"Radarr · Sonarr",logo:"radarr",st:"Needs your signature",warn:1,p:"Anora has stalled on a congested VPN server. A quieter one nearby would finish it in twenty minutes.",
+  rows:[["Conclave","72% · 9:55 PM"],["The Wild Robot","31%"],["Anora","Stalled",1]],act:"Approve the faster server"},
+ {id:"req",x:1130,y:170,w:250,h:310,name:"Requests",app:"Seerr",logo:"overseerr",st:"Three open",p:"Three requests from the family; one arrives Friday.",
+  rows:[["Gladiator II · Alex","Searching"],["Moana 2 · Kim","Friday"],["The Penguin · Sam","Complete"]],act:"Review requests"},
+ {id:"vault",x:220,y:480,w:400,h:310,name:"The Vault",app:"Storage",logo:"nextcloud",st:"61% · healthy",p:"Six drives, all healthy. Last night's backup finished at 2:00.",
+  rows:[["Media array","61%"],["Photos","38%"],["Backups","Last night"]],act:"Open the vault"},
+ {id:"arch",x:620,y:480,w:400,h:310,name:"Archive",app:"Immich",logo:"immich",st:"38,412 photographs",p:"Sixty new photographs today. On this day in 2019: Lake Tahoe.",
+  rows:[["Kim's phone","48 today"],["Your phone","12 today"],["Faces to confirm","7"]],act:"Open the archive"},
+ {id:"perim",x:1020,y:480,w:360,h:310,name:"Perimeter",app:"VPN · AdGuard",logo:"adguard-home",st:"Private and secure",p:"Downloads travel through your private network. 14,208 trackers turned away today.",
+  rows:[["VPN","Connected"],["Devices","23 on the network"],["Remote access","Passkey only"]],act:"Open the perimeter"},
+];
+let g="";for(let x=0;x<=1600;x+=40)g+=`<line x1="${x}" y1="0" x2="${x}" y2="960"/>`;for(let y=0;y<=960;y+=40)g+=`<line x1="0" y1="${y}" x2="1600" y2="${y}"/>`;
+document.getElementById("grid").innerHTML=g;
+document.getElementById("rooms").innerHTML=R.map(r=>`<g class="room lit ${r.warn?"warn":""}" data-id="${r.id}">
+<rect class="floor" x="${r.x+6}" y="${r.y+6}" width="${r.w-12}" height="${r.h-12}"/>
+<rect class="thin" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"/>
+${r.warn?`<rect class="pulse" x="${r.x+10}" y="${r.y+10}" width="${r.w-20}" height="${r.h-20}" style="transform-origin:${r.x+r.w/2}px ${r.y+r.h/2}px"/>`:""}
+<line class="door" x1="${r.x+r.w/2-26}" y1="${r.y+r.h}" x2="${r.x+r.w/2+26}" y2="${r.y+r.h}"/>
+<image href="../../apps/web/public/logos/${r.logo}.svg" x="${r.x+28}" y="${r.y+28}" width="22" height="22" opacity=".85"/>
+<text class="lbl" x="${r.x+28}" y="${r.y+r.h-74}">${r.app}</text>
+<text class="nm" x="${r.x+28}" y="${r.y+r.h-42}">${r.name}</text>
+<text class="st" x="${r.x+28}" y="${r.y+r.h-22}">${r.st}</text></g>`).join("");
+const world=document.getElementById("world"),dossier=document.getElementById("dossier"),d=document.getElementById("d"),ember=document.getElementById("ember");
+const emberTo=(r)=>ember.style.transform=`translate(${r.x+r.w-60}px,${r.y+70}px)`;
+emberTo(R[1]);
+function open(id){const r=R.find(x=>x.id===id);
+ document.querySelectorAll(".room").forEach(n=>n.classList.toggle("sel",n.dataset.id===id));
+ // glide in on the room, leaving room on the right for the dossier
+ const s=Math.min(1.35,Math.min(900/r.w,620/r.h));const cx=r.x+r.w/2,cy=r.y+r.h/2;
+ world.style.transform=`translate(${560-cx*s}px,${560-cy*s}px) scale(${s})`;document.querySelector(".note").classList.add("hide");
+ d.innerHTML=`<div class="kick"><img src="../../apps/web/public/logos/${r.logo}.svg" alt="">${r.app}</div><h2>${r.name}</h2><p>${r.p}</p><div class="rows">${r.rows.map(([a,b,w])=>`<div class="li">${a}<span class="${w?"w":""}">${b}</span></div>`).join("")}</div><button class="btn">${r.act}</button>`;
+ dossier.classList.remove("open");requestAnimationFrame(()=>requestAnimationFrame(()=>dossier.classList.add("open")));
+}
+function closeIt(){world.style.transform="";document.querySelector(".note").classList.remove("hide");dossier.classList.remove("open");document.querySelectorAll(".room").forEach(n=>n.classList.remove("sel"))}
+document.getElementById("rooms").addEventListener("click",e=>{const g=e.target.closest(".room");if(g)open(g.dataset.id)});
+document.getElementById("close").onclick=closeIt;addEventListener("keydown",e=>{if(e.key==="Escape")closeIt()});
+const ask=document.getElementById("ask"),say=document.getElementById("say");
+ask.addEventListener("keydown",e=>{if(e.key!=="Enter"||!ask.value.trim())return;ask.value="";emberTo(R[0]);
+ say.textContent="Walking the house now… The cinema is fine, the vault is sound, and Conclave lands at 9:55.";setTimeout(()=>emberTo(R[1]),2600)});
+const c=document.getElementById("clock");const tick=()=>c.textContent=new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});tick();setInterval(tick,30000);
+</script>
+</body></html>

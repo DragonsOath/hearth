@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Residence</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#efe6d8;--soft:#a39886;--faint:#6f665a;--gold:#c8a465;--gold-hi:#e7c88d;--ember:#ff8a2a;--line:rgba(200,164,101,.18);--bg:#0a0908;
+--ease:cubic-bezier(0.23,1,0.32,1);--ease-io:cubic-bezier(0.77,0,0.175,1)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);font-family:Inter,sans-serif;font-weight:300;overflow:hidden}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;
+background:radial-gradient(ellipse 60% 70% at 18% 110%,rgba(255,138,42,.10),transparent 70%),radial-gradient(ellipse 50% 50% at 85% -10%,rgba(200,164,101,.07),transparent 70%)}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;opacity:.05;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+.serif{font-family:"Cormorant Garamond",serif}
+header{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;padding:34px 64px;z-index:3}
+.mark{font-size:11px;letter-spacing:.5em;color:var(--gold)}
+.hdr-r{margin-left:auto;display:flex;gap:40px;font-size:12px;letter-spacing:.14em;color:var(--soft);text-transform:uppercase}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#7fbf8e;margin-right:10px;vertical-align:1px;box-shadow:0 0 10px #7fbf8e}
+.view{position:fixed;inset:0;padding:104px 64px 120px;overflow-y:auto;display:grid;transition:opacity 420ms ease,transform 600ms var(--ease),filter 420ms ease}
+.view.away{opacity:0;transform:translateY(14px);filter:blur(6px);pointer-events:none}
+/* home */
+#home{grid-template-columns:1.25fr .9fr;gap:96px;align-items:start}
+.greet{font-size:92px;font-weight:300;line-height:.95;letter-spacing:-.02em}
+.greet em{color:var(--gold-hi);font-style:italic}
+.brief{margin-top:28px;max-width:640px;font-size:24px;line-height:1.45;color:#d9cfbf;font-weight:300}
+.brief a{color:var(--ink);text-decoration:none;background:linear-gradient(var(--gold),var(--gold)) 0 100%/100% 1px no-repeat;cursor:pointer;transition:color 200ms ease}
+.brief a:hover{color:var(--gold-hi)}
+.by{display:flex;align-items:center;gap:14px;margin-top:26px;font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:var(--soft)}
+.by img{width:38px;height:38px;border-radius:50%;object-fit:cover;box-shadow:0 0 0 1px var(--line),0 0 24px rgba(255,138,42,.35)}
+.sign{margin-top:34px;max-width:640px;border-top:1px solid var(--line);padding-top:26px}
+.kick{font-size:11px;letter-spacing:.32em;color:var(--gold);text-transform:uppercase}
+.sign h3{font-family:"Cormorant Garamond";font-weight:400;font-size:34px;margin:12px 0 8px}
+.sign p{color:var(--soft);font-size:15px;line-height:1.6}
+.terms{display:grid;grid-template-columns:auto 1fr;gap:6px 28px;margin:16px 0 22px;font-size:14px}
+.terms span{color:var(--faint);letter-spacing:.08em;text-transform:uppercase;font-size:11px;padding-top:3px}
+.acts{display:flex;align-items:center;gap:28px}
+.btn{font:400 12px Inter;letter-spacing:.24em;text-transform:uppercase;padding:16px 30px;border:1px solid var(--gold);color:var(--bg);background:var(--gold);cursor:pointer;transition:background-color 200ms ease,transform 140ms var(--ease)}
+.btn:hover{background:var(--gold-hi)}.btn:active{transform:scale(.97)}
+.link{font:400 12px Inter;letter-spacing:.24em;text-transform:uppercase;color:var(--soft);background:none;border:0;cursor:pointer}
+.link:hover{color:var(--ink)}
+.sigline{height:64px;margin-top:8px;display:none}
+.sigline path{fill:none;stroke:var(--gold-hi);stroke-width:1.4;stroke-linecap:round;stroke-dasharray:900;stroke-dashoffset:900}
+.signed .sigline{display:block}.signed .sigline path{animation:draw 1.4s var(--ease-io) forwards}
+.signed .acts{display:none}
+@keyframes draw{to{stroke-dashoffset:0}}
+.sealed{display:none;font-size:13px;color:var(--soft);letter-spacing:.06em}
+.signed .sealed{display:block;animation:in 500ms var(--ease) 1.2s both}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+/* the house index */
+.idx-h{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:16px}
+.idx-h h2{font-family:"Cormorant Garamond";font-weight:400;font-size:30px}
+.idx-h span{font-size:11px;letter-spacing:.3em;color:var(--faint);text-transform:uppercase}
+.room{display:grid;grid-template-columns:44px 1fr auto;align-items:center;gap:18px;padding:22px 0;border-bottom:1px solid var(--line);cursor:pointer;position:relative}
+.room::after{content:"";position:absolute;left:0;bottom:-1px;height:1px;width:100%;background:var(--gold);transform:scaleX(0);transform-origin:left;transition:transform 500ms var(--ease)}
+@media (hover:hover){.room:hover::after{transform:scaleX(1)}.room:hover .rn{color:var(--gold-hi)}.room:hover .rt{transform:translateX(6px)}}
+.rn{font-family:"Cormorant Garamond";font-size:18px;color:var(--faint);font-style:italic;transition:color 200ms ease}
+.rt{transition:transform 400ms var(--ease)}
+.rt b{display:block;font-family:"Cormorant Garamond";font-weight:400;font-size:30px;line-height:1}
+.rt small{display:block;margin-top:6px;font-size:12px;color:var(--faint);letter-spacing:.06em}
+.rs{font-size:13px;color:var(--soft);text-align:right}
+.rs.warn{color:#e2b86b}
+.rooms{animation:none}
+.room{opacity:0;transform:translateY(8px);animation:rise 700ms var(--ease) forwards}
+@keyframes rise{to{opacity:1;transform:none}}
+/* ask */
+.ask{position:fixed;left:64px;right:64px;bottom:0;padding-bottom:30px;background:linear-gradient(transparent,var(--bg) 30%);display:flex;align-items:center;gap:16px;border-top:1px solid var(--line);padding-top:18px;z-index:3}
+.ask img{width:26px;height:26px;border-radius:50%}
+.ask input{flex:1;background:none;border:0;outline:0;color:var(--ink);font:300 italic 22px "Cormorant Garamond"}
+.ask input::placeholder{color:var(--faint)}
+.ask kbd{font:400 10px Inter;letter-spacing:.2em;color:var(--faint);border:1px solid var(--line);padding:5px 8px}
+/* a room */
+.roomv{grid-template-columns:1fr 1fr;gap:80px;align-content:start}
+.back{grid-column:1/-1;font-size:11px;letter-spacing:.3em;text-transform:uppercase;color:var(--soft);cursor:pointer;background:none;border:0;justify-self:start}
+.back:hover{color:var(--gold-hi)}
+.rtitle{grid-column:1/-1;display:flex;align-items:end;gap:28px;margin-top:-30px}
+.rtitle h1{font-family:"Cormorant Garamond";font-weight:300;font-size:140px;line-height:.9;letter-spacing:-.02em}
+.rtitle p{color:var(--soft);font-size:14px;letter-spacing:.06em;padding-bottom:20px}
+.rtitle img{width:34px;height:34px;opacity:.85;margin-bottom:28px}
+.feature{position:relative;height:330px;overflow:hidden;background:linear-gradient(150deg,#8a4b1c,#2a120a 55%,#0c0706)}
+.feature::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(10,9,8,.95),transparent 60%)}
+.feature div{position:absolute;left:28px;bottom:26px;z-index:1}
+.feature small{font-size:11px;letter-spacing:.3em;color:var(--gold);text-transform:uppercase}
+.feature b{display:block;font-family:"Cormorant Garamond";font-weight:400;font-size:46px;margin:8px 0 14px}
+.prog{width:360px;height:1px;background:rgba(239,230,216,.2)}.prog i{display:block;height:100%;width:64%;background:var(--gold-hi)}
+.feature em{display:block;margin-top:10px;font-style:normal;font-size:12px;color:var(--soft)}
+.list h4{font-size:11px;letter-spacing:.3em;color:var(--gold);text-transform:uppercase;font-weight:400;margin-bottom:8px}
+.li{display:flex;justify-content:space-between;padding:16px 0;border-bottom:1px solid var(--line);font-size:15px}
+.li span{color:var(--soft);font-size:13px}
+@media (prefers-reduced-motion:reduce){.view,.room,.rt,.room::after{transition:none!important;animation:none!important;opacity:1;transform:none}.signed .sigline path{animation:none;stroke-dashoffset:0}}
+</style></head><body>
+<header><span class="mark">HEARTH</span><div class="hdr-r"><span id="clock">9:42 PM</span><span><i class="dot"></i>The house is well</span></div></header>
+
+<main class="view" id="home">
+<section>
+<h1 class="greet serif">Good<br><em>evening.</em></h1>
+<p class="brief serif" id="brief"><a data-room="cinema">Dune: Part Two</a> is playing in the living room, and Sam is halfway through <a data-room="cinema">Wicked</a>. <a data-room="acq">Conclave</a> arrives at 9:55; the new <a data-room="acq">Severance</a> is already waiting. Everything else is quiet. One matter needs your signature.</p>
+<div class="by"><img src="../../apps/web/public/avatars/ember.webp" alt="">Ember, your house manager</div>
+<div class="sign" id="sign">
+<div class="kick">For your signature</div>
+<h3>Move downloads to a faster private server</h3>
+<p>Anora has been stuck since 7:10. Your VPN chose a congested server; a quieter one nearby would finish it in about twenty minutes. Nothing else changes.</p>
+<div class="terms"><span>From</span>US Free #34 &nbsp;·&nbsp; 0.3 MB/s<span>To</span>Los Angeles #118 &nbsp;·&nbsp; about 40 MB/s<span>Undo</span>Any time, one tap</div>
+<div class="acts"><button class="btn" id="signBtn">Sign</button><button class="link">Not tonight</button></div>
+<svg class="sigline" viewBox="0 0 420 64"><path d="M6 44c18-30 30-34 34-20s-8 26 4 18 20-34 30-30-10 28 2 26 18-22 26-20 0 18 12 16 30-20 46-18 6 14 20 12 40-14 60-16 30 6 50 4 60-8 120-10"/></svg>
+<p class="sealed">Signed 9:43 PM. Ember is moving the downloads now; Anora will be in the cinema by ten.</p>
+</div>
+</section>
+<aside>
+<div class="idx-h"><h2>The House</h2><span>Six rooms</span></div>
+<div class="rooms" id="rooms"></div>
+</aside>
+</main>
+
+<main class="view roomv away" id="roomv"></main>
+
+<div class="ask"><img src="../../apps/web/public/avatars/ember.webp" alt=""><input id="ask" placeholder="Ask Ember anything about the house…"><kbd>ENTER</kbd></div>
+
+<script>
+const ROOMS = [
+ {id:"cinema",n:"I",name:"Cinema",apps:"Jellyfin",logo:"jellyfin",status:"Playing in two rooms",
+  feature:["Now showing · Living room","Dune: Part Two","1h 47m of 2h 46m"],
+  list:["Recently arrived",[["The Substance","Yesterday"],["Nosferatu","Monday"],["Wicked","Sunday"],["Library","412 films · 86 series"]]]},
+ {id:"acq",n:"II",name:"Acquisitions",apps:"Radarr · Sonarr",logo:"radarr",status:"Two arriving tonight",
+  feature:["Arriving · 9:55 PM","Conclave","72% · twelve minutes"],
+  list:["On the way",[["Conclave","72%"],["The Wild Robot","31%"],["Anora","Stalled · awaiting signature"],["Severance · S2E1","Ready"]]]},
+ {id:"req",n:"III",name:"Requests",apps:"Seerr",logo:"overseerr",status:"Three from the family",
+  feature:["Requested by Alex","Gladiator II","Approved · searching"],
+  list:["Requests",[["Gladiator II · Alex","Searching"],["Moana 2 · Kim","Arriving Friday"],["The Penguin · Sam","Complete"]]]},
+ {id:"vault",n:"IV",name:"The Vault",apps:"Storage",logo:"nextcloud",status:"61% of 28 TB",
+  feature:["Health · all six drives","10.7 TB free","Last checked 6 minutes ago"],
+  list:["Drives",[["Media array","61% · healthy"],["Photos","38% · healthy"],["Backups","Last night, 2:00 AM"]]]},
+ {id:"perim",n:"V",name:"Perimeter",apps:"VPN · AdGuard",logo:"adguard-home",status:"Private and secure",
+  feature:["Private network","Proton · US Free #34","Downloads are hidden from your internet provider"],
+  list:["Tonight",[["Ads and trackers blocked","14,208"],["Devices on the network","23"],["Remote access","Only you, by passkey"]]]},
+ {id:"arch",n:"VI",name:"Archive",apps:"Immich",logo:"immich",status:"38,412 photographs",
+  feature:["On this day · 2019","Lake Tahoe","212 photographs"],
+  list:["Recently added",[["Kim's phone","48 today"],["Your phone","12 today"],["Faces to confirm","7"]]]},
+];
+const roomsEl=document.getElementById("rooms");
+roomsEl.innerHTML=ROOMS.map((r,i)=>`<div class="room" data-room="${r.id}" style="animation-delay:${120+i*60}ms"><span class="rn">${r.n}</span><span class="rt"><b>${r.name}</b><small>${r.apps}</small></span><span class="rs ${r.id==="acq"?"warn":""}">${r.status}</span></div>`).join("");
+const home=document.getElementById("home"), roomv=document.getElementById("roomv");
+function openRoom(id){const r=ROOMS.find(x=>x.id===id);if(!r)return;
+ roomv.innerHTML=`<button class="back" id="back">← The Residence</button>
+ <div class="rtitle"><img src="../../apps/web/public/logos/${r.logo}.svg" alt=""><h1>${r.name}</h1><p>${r.apps} · ${r.status}</p></div>
+ <div class="feature"><div><small>${r.feature[0]}</small><b>${r.feature[1]}</b><div class="prog"><i></i></div><em>${r.feature[2]}</em></div></div>
+ <div class="list"><h4>${r.list[0]}</h4>${r.list[1].map(([a,b])=>`<div class="li">${a}<span>${b}</span></div>`).join("")}</div>`;
+ home.classList.add("away");roomv.classList.remove("away");
+ document.getElementById("back").onclick=()=>{roomv.classList.add("away");home.classList.remove("away")};}
+document.addEventListener("click",e=>{const t=e.target.closest("[data-room]");if(t)openRoom(t.dataset.room)});
+addEventListener("keydown",e=>{if(e.key==="Escape"){roomv.classList.add("away");home.classList.remove("away")}});
+document.getElementById("signBtn").onclick=()=>document.getElementById("sign").classList.add("signed");
+const ask=document.getElementById("ask"),brief=document.getElementById("brief");
+ask.addEventListener("keydown",e=>{if(e.key!=="Enter"||!ask.value.trim())return;ask.value="";
+ brief.style.transition="opacity 300ms ease";brief.style.opacity=0;
+ setTimeout(()=>{brief.innerHTML=`Of course. Everyone is settled: two films playing, nothing failing, backups finished at 2:00. I'll keep an eye on <a data-room="acq">Conclave</a> and tell you when it lands.`;brief.style.opacity=1},360)});
+const c=document.getElementById("clock");const tick=()=>c.textContent=new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});tick();setInterval(tick,30000);
+</script>
+</body></html>

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Instrument</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#ece6dc;--soft:#9b958b;--faint:#5f5b55;--gold:#c9a768;--gold-hi:#ecd29c;--ember:#ff8a2a;--line:rgba(201,167,104,.2);
+--ease:cubic-bezier(0.23,1,0.32,1);--ease-io:cubic-bezier(0.77,0,0.175,1)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;color:var(--ink);font-family:Inter,sans-serif;font-weight:300;
+background:radial-gradient(circle at 50% 46%,#16130f 0,#0b0a09 42%,#050505 80%)}
+header{position:fixed;top:0;left:0;right:0;display:flex;padding:32px 56px;font-size:11px;letter-spacing:.5em;color:var(--gold)}
+header span:last-child{margin-left:auto;letter-spacing:.2em;color:var(--soft)}
+.stage{position:fixed;inset:0;display:grid;grid-template-columns:1fr 720px 1fr;align-items:center;padding:0 56px}
+.col{max-width:360px}
+.col.r{justify-self:end;text-align:left;width:360px}
+.kick{font-size:10px;letter-spacing:.36em;color:var(--gold);text-transform:uppercase}
+.big{font-family:"Cormorant Garamond";font-weight:300;font-size:52px;line-height:1.02;margin:14px 0 18px}
+.p{font-family:"Cormorant Garamond";font-size:22px;line-height:1.45;color:#d6cfc3}
+.ember{display:flex;gap:12px;align-items:center;margin-top:28px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--soft)}
+.ember img{width:34px;height:34px;border-radius:50%;box-shadow:0 0 22px rgba(255,138,42,.4)}
+.ask{margin-top:44px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.ask input{width:100%;background:none;border:0;outline:0;color:var(--ink);font:italic 300 20px "Cormorant Garamond"}
+.ask input::placeholder{color:var(--faint)}
+.rows .li{display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--line);font-size:14px}
+.rows .li span{color:var(--soft);font-size:13px}
+.rows .li span.w{color:#e6b768}
+.btn{margin-top:26px;font:400 11px Inter;letter-spacing:.26em;text-transform:uppercase;padding:15px 26px;background:var(--gold);color:#0b0a09;border:0;cursor:pointer;transition:background-color 200ms ease,transform 140ms var(--ease)}
+.btn:hover{background:var(--gold-hi)}.btn:active{transform:scale(.97)}
+.swap{transition:opacity 260ms ease,transform 420ms var(--ease),filter 260ms ease}
+.swap.out{opacity:0;transform:translateY(6px);filter:blur(4px)}
+/* dial */
+.dial{position:relative;width:720px;height:720px}
+svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.seg{cursor:pointer}
+.seg path.arc{fill:none;stroke:rgba(201,167,104,.22);stroke-width:30;transition:stroke 300ms ease}
+.seg.on path.arc{stroke:rgba(201,167,104,.55)}
+.seg.warn path.arc{stroke:rgba(230,170,80,.42)}
+.seg.warn.on path.arc{stroke:rgba(236,180,90,.8)}
+@media (hover:hover){.seg:hover path.arc{stroke:rgba(201,167,104,.45)}}
+.seg text{font:400 10px Inter;letter-spacing:.32em;fill:var(--soft);text-transform:uppercase;transition:fill 300ms ease}
+.seg.on text{fill:var(--gold-hi)}
+.hand{transition:transform 900ms var(--ease-io);transform-origin:360px 360px}
+.face{position:absolute;left:50%;top:50%;width:420px;height:420px;margin:-210px 0 0 -210px;border-radius:50%;
+background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.018) 0 1deg,transparent 1deg 3deg),radial-gradient(circle,#1a1611,#0e0c0a 70%);
+box-shadow:inset 0 0 0 1px rgba(201,167,104,.35),inset 0 0 60px rgba(0,0,0,.8),0 40px 120px rgba(0,0,0,.7)}
+.center{position:absolute;inset:0;padding-bottom:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.center img{width:74px;height:74px;border-radius:50%;box-shadow:0 0 0 1px rgba(201,167,104,.4),0 0 50px rgba(255,138,42,.35)}
+.center .t{font-family:"Cormorant Garamond";font-size:38px;font-weight:300;margin-top:14px;line-height:1}
+.center .s{font-size:10px;letter-spacing:.36em;color:var(--gold);text-transform:uppercase;margin-top:8px}
+.subs{position:absolute;left:0;right:0;bottom:44px;display:flex;justify-content:center;gap:18px}
+.sub{width:80px;height:80px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(201,167,104,.3);display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.25)}
+.sub b{font-family:"Cormorant Garamond";font-weight:400;font-size:28px;line-height:1}
+.sub small{font-size:8px;letter-spacing:.24em;color:var(--soft);text-transform:uppercase;margin-top:6px}
+.subs.top{bottom:auto;top:62px;gap:0}
+.legend{position:fixed;bottom:34px;left:0;right:0;text-align:center;font-size:10px;letter-spacing:.3em;color:var(--faint);text-transform:uppercase}
+@media (prefers-reduced-motion:reduce){.hand,.swap{transition:none!important}}
+</style></head><body>
+<header><span>HEARTH</span><span id="clock">9:42 PM</span></header>
+<div class="stage">
+<div class="col">
+<div class="kick">This evening</div>
+<div class="big">Everything is<br><i>composed.</i></div>
+<p class="p" id="brief">Two films are playing. Conclave lands at 9:55. One small matter waits in Acquisitions, marked in amber on the bezel.</p>
+<div class="ember"><img src="../../apps/web/public/avatars/ember.webp" alt="">Ember, at your service</div>
+<div class="ask"><input id="ask" placeholder="Ask Ember…"></div>
+</div>
+<div class="dial">
+<svg viewBox="0 0 720 720" id="svg"></svg>
+<div class="face"><div class="center swap" id="center"></div></div>
+</div>
+<div class="col r swap" id="detail"></div>
+</div>
+<div class="legend">Turn the bezel · or press ← →</div>
+<script>
+const S=[
+ {id:"cinema",name:"Cinema",app:"Jellyfin",sub:[["2","Playing"],["412","Films"],["86","Series"]],head:"Two screens lit",
+  rows:[["Living room","Dune: Part Two"],["Sam's phone","Wicked"],["Arrived this week","4 titles"]],act:"Open the cinema"},
+ {id:"acq",name:"Acquisitions",app:"Radarr · Sonarr",warn:1,sub:[["2","Tonight"],["1","Stalled"],["7","Sought"]],head:"One needs you",
+  rows:[["Conclave","72% · 12 min"],["The Wild Robot","31%"],["Anora","Stalled · slow server",1]],act:"Approve the faster server"},
+ {id:"req",name:"Requests",app:"Seerr",sub:[["3","Open"],["1","Friday"],["12","This month"]],head:"From the family",
+  rows:[["Gladiator II · Alex","Searching"],["Moana 2 · Kim","Friday"],["The Penguin · Sam","Complete"]],act:"See all requests"},
+ {id:"vault",name:"Vault",app:"Storage",sub:[["61%","Used"],["6","Drives"],["2AM","Backup"]],head:"Sound and backed up",
+  rows:[["Media array","61% · healthy"],["Photos","38% · healthy"],["Backups","Last night"]],act:"Open the vault"},
+ {id:"perim",name:"Perimeter",app:"VPN · AdGuard",sub:[["ON","Private"],["14k","Blocked"],["23","Devices"]],head:"Private and secure",
+  rows:[["VPN","Proton · connected"],["Blocked today","14,208 trackers"],["Remote access","Passkey only"]],act:"Open the perimeter"},
+ {id:"arch",name:"Archive",app:"Immich",sub:[["38k","Photos"],["60","Today"],["7","Faces"]],head:"On this day, 2019",
+  rows:[["Lake Tahoe","212 photographs"],["Kim's phone","48 today"],["Faces to confirm","7"]],act:"Open the archive"},
+];
+const svg=document.getElementById("svg"),C=360,R=318,N=S.length,GAP=3;
+const pt=(a,r)=>[C+r*Math.sin(a*Math.PI/180),C-r*Math.cos(a*Math.PI/180)];
+let html="";
+// minute ticks
+for(let i=0;i<120;i++){const a=i*3,long=i%10===0;const[x1,y1]=pt(a,R+28),[x2,y2]=pt(a,R+(long?42:34));
+ html+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(201,167,104,${long?.6:.25})" stroke-width="${long?1.4:.8}"/>`}
+S.forEach((s,i)=>{const a0=i*360/N+GAP,a1=(i+1)*360/N-GAP,[x0,y0]=pt(a0,R),[x1,y1]=pt(a1,R);
+ const mid=(a0+a1)/2,[tx,ty]=pt(mid,R-44);
+ html+=`<g class="seg ${s.warn?"warn":""}" data-i="${i}"><path class="arc" d="M${x0} ${y0} A${R} ${R} 0 0 1 ${x1} ${y1}"/><text x="${tx}" y="${ty+4}" text-anchor="middle">${s.name}</text></g>`});
+html+=`<g class="hand" id="hand"><line x1="360" y1="${C-212}" x2="360" y2="${C-252}" stroke="#ecd29c" stroke-width="1.6"/><circle cx="360" cy="${C-256}" r="4" fill="#ecd29c"/><path d="M${C-R} ${C} A${R} ${R} 0 0 1 ${C} ${C-R}" fill="none" stroke="transparent"/></g>`;
+svg.innerHTML=html;
+const center=document.getElementById("center"),detail=document.getElementById("detail"),hand=document.getElementById("hand");
+let cur=-1,angle=0;
+function pick(i){if(i===cur)return;const s=S[i];
+ const target=(i+.5)*360/N;let d=((target-angle)%360+540)%360-180;angle+=d;hand.style.transform=`rotate(${angle}deg)`;
+ document.querySelectorAll(".seg").forEach(g=>g.classList.toggle("on",+g.dataset.i===i));
+ [center,detail].forEach(e=>e.classList.add("out"));
+ setTimeout(()=>{
+  center.innerHTML=`<img src="../../apps/web/public/avatars/ember.webp" alt=""><div class="t">${s.name}</div><div class="s">${s.head}</div><div class="subs">${s.sub.map(([b,l])=>`<div class="sub"><b>${b}</b><small>${l}</small></div>`).join("")}</div>`;
+  detail.innerHTML=`<div class="kick">${s.app}</div><div class="big">${s.head}</div><div class="rows">${s.rows.map(([a,b,w])=>`<div class="li">${a}<span class="${w?"w":""}">${b}</span></div>`).join("")}</div><button class="btn">${s.act}</button>`;
+  [center,detail].forEach(e=>e.classList.remove("out"))},cur<0?0:240);
+ cur=i}
+svg.addEventListener("click",e=>{const g=e.target.closest(".seg");if(g)pick(+g.dataset.i)});
+addEventListener("keydown",e=>{if(e.key==="ArrowRight")pick((cur+1)%N);if(e.key==="ArrowLeft")pick((cur-1+N)%N)});
+pick(1);
+const ask=document.getElementById("ask"),brief=document.getElementById("brief");
+ask.addEventListener("keydown",e=>{if(e.key!=="Enter"||!ask.value.trim())return;ask.value="";brief.classList.add("swap","out");
+ setTimeout(()=>{brief.textContent="Nothing is failing. Backups finished at 2:00, the perimeter is quiet, and I'll tell you the moment Conclave arrives.";brief.classList.remove("out")},280)});
+const c=document.getElementById("clock");const tick=()=>c.textContent=new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});tick();setInterval(tick,30000);
+</script>
+</body></html>

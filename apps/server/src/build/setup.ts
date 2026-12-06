@@ -19,6 +19,8 @@ export interface SetupDeps {
   wait?: (ms: number) => Promise<void>;
   /** `docker logs` of a container (qBittorrent's first password is printed there). */
   logs?: (container: string) => Promise<string>;
+  /** How long one call to an app may take (default 2 minutes). */
+  callTimeoutMs?: number;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -35,7 +37,9 @@ async function call(
     ...rest,
     headers,
     ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
-    signal: AbortSignal.timeout(30_000),
+    // A slow laptop reading a USB drive can take well over 30 s on one call (12-05 laptop test:
+    // Jellyfin "timed out" while it was fine).
+    signal: AbortSignal.timeout(deps.callTimeoutMs ?? 120_000),
   });
   const text = await res.text();
   if (ok ? !ok.includes(res.status) : !res.ok)
@@ -90,6 +94,8 @@ export async function setupJellyfin(
   account: { username: string; password: string },
   libraries: Library[],
   deps: SetupDeps = {},
+  /** What Jellyfin calls itself on TVs and phones (12-05: it showed its container's id). */
+  serverName?: string,
 ): Promise<{ apiKey: string; libraries: string[] }> {
   await waitForApp(`${base}/System/Info/Public`, deps);
   const info = parse<{ StartupWizardCompleted?: boolean }>(
@@ -146,7 +152,9 @@ export async function setupJellyfin(
     const qs = new URLSearchParams({
       name: lib.name,
       collectionType: lib.type,
-      refreshLibrary: "true",
+      // Adding a library must not wait for its scan: on a big USB drive that call outlasted every
+      // timeout (12-05). The scan starts right after, in the background.
+      refreshLibrary: "false",
     });
     await call(deps, `${base}/Library/VirtualFolders?${qs}`, {
       method: "POST",
@@ -155,6 +163,10 @@ export async function setupJellyfin(
       ok: [200, 204],
     });
   }
+  await call(deps, `${base}/Library/Refresh`, { method: "POST", headers: h, ok: [200, 204] }).catch(
+    () => undefined,
+  );
+  if (serverName) await nameJellyfin(base, h, serverName, deps).catch(() => undefined);
   const after = parse<{ Name: string }[]>(
     (await call(deps, `${base}/Library/VirtualFolders`, { headers: h })).text,
   ).map((l) => l.Name);
@@ -162,6 +174,25 @@ export async function setupJellyfin(
     if (!after.includes(lib.name) && !existing.some((e) => e.Locations?.includes(lib.path)))
       throw new SetupError(`Jellyfin does not list the ${lib.name} library after adding it.`);
   return { apiKey: key, libraries: after };
+}
+
+/** Jellyfin's own name, the one its apps show: by default it is the container's random id. */
+async function nameJellyfin(
+  base: string,
+  h: Record<string, string>,
+  name: string,
+  deps: SetupDeps,
+): Promise<void> {
+  const config = parse<Record<string, unknown>>(
+    (await call(deps, `${base}/System/Configuration`, { headers: h })).text,
+  );
+  if (!config || config.ServerName === name) return;
+  await call(deps, `${base}/System/Configuration`, {
+    method: "POST",
+    headers: h,
+    json: { ...config, ServerName: name },
+    ok: [200, 204],
+  });
 }
 
 /* ---------- Radarr, Sonarr, Prowlarr ---------- */

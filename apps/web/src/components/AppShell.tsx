@@ -226,6 +226,7 @@ function Shell() {
 
   // The command center uses the full width; other pages keep a readable column.
   const commandCenter = pathname === "/";
+  const askPage = pathname === "/ask" || pathname.startsWith("/ask/");
   const split =
     commandCenter && (params.has("project") || params.has("service") || params.has("panels"));
   // UI lab: the Instrument look puts the sidebar's places in the top band instead.
@@ -254,7 +255,8 @@ function Shell() {
           ref={mainRef}
           className={cx(
             "w-full flex-1 md:min-h-0 md:overflow-y-auto",
-            split && "md:overflow-hidden",
+            // Full Ember (12-06, the owner): only the conversation scrolls, never the page.
+            (split || askPage) && "md:overflow-hidden",
           )}
         >
           <div
@@ -263,7 +265,9 @@ function Shell() {
               commandCenter ? "fade-in-flat" : "fade-in",
               commandCenter
                 ? "h-full px-4 pt-5 pb-28 sm:px-6 md:pb-5 lg:px-7 lg:pt-6"
-                : "mx-auto w-full max-w-[1080px] px-5 pt-10 pb-32 sm:px-10 md:pb-20 lg:px-14 lg:pt-12",
+                : askPage
+                  ? "mx-auto w-full max-w-[1080px] px-5 pt-10 pb-32 sm:px-10 md:h-full md:pt-6 md:pb-4 lg:px-14"
+                  : "mx-auto w-full max-w-[1080px] px-5 pt-10 pb-32 sm:px-10 md:pb-20 lg:px-14 lg:pt-12",
             )}
           >
             <Outlet />

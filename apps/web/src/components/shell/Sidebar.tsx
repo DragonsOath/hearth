@@ -42,7 +42,6 @@ import { useSavedWorkspaces } from "../../data/workspaces";
 import { useOpenWorkspace } from "../workspace/dock";
 import { cx, BrandMark } from "../ui";
 import { MONITORING_PATHS } from "./MonitoringTabs";
-import { LayoutChoices } from "../desk/labLooks";
 import { openAppearance } from "../settings/AppearanceDrawer";
 
 /**
@@ -506,8 +505,6 @@ export function Sidebar() {
             >
               Themes and layout
             </button>
-            <p className="px-3 pt-2 text-[0.7rem] tracking-[0.14em] text-faint uppercase">Layout</p>
-            <LayoutChoices />
           </Item>
         </div>
       </nav>

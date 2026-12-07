@@ -257,6 +257,8 @@ export function Desk({ ws }: { ws: Workspace }) {
             maxDock,
             // A tablet held upright (11-15): the chat narrows so one panel still fits beside it.
             Math.max(280, width - PANEL_MIN_WIDTH - 16),
+            // Lab (12-06, the owner): with two or more open, the chat narrows so two fit.
+            panels.length >= 2 ? Math.max(300, width - 2 * PANEL_MIN_WIDTH - 32) : Infinity,
             Math.max(DOCK_MIN, dragDock ?? dock.width),
           );
   // While Ember shows you something: at most three panels beside the chat (data/show.ts).

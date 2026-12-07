@@ -26,7 +26,7 @@ export function AppearanceDrawer() {
   if (!open) return null;
   return (
     <aside
-      className="appearance-drawer fixed top-3 right-3 bottom-3 z-[90] flex w-[min(30rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-line-strong bg-[#0d0a08] shadow-[0_30px_90px_-20px_rgba(0,0,0,0.85)]"
+      className="appearance-drawer fixed top-3 right-3 bottom-3 z-[90] flex w-[min(38rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-line-strong bg-[#0d0a08] shadow-[0_30px_90px_-20px_rgba(0,0,0,0.85)]"
       aria-label="Appearance"
       data-testid="appearance-drawer"
     >

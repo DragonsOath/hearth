@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { MessageCircle, Minus, X } from "lucide-react";
+import { MessageCircle, X } from "lucide-react";
+import { Link } from "react-router";
+import { useCave } from "../shell/cave-context";
 import type { Workspace } from "@dragon-control/core";
 import { cx, Monogram } from "../ui";
-import { DragonEmblem } from "../shell/DragonEmblem";
 import { ToolImage } from "../panels/ToolImage";
 import { keyOf, type Panel } from "./layout";
 import { InstrumentDesk } from "./instrument";
@@ -61,35 +62,6 @@ export const LOOKS: { id: Look; name: string; blurb: string }[] = [
   { id: "windows", name: "Windows", blurb: "Open apps are windows you move, resize, and arrange." },
 ];
 
-/** The layout choices as a short list: the side menu's fold-out and Instrument's More menu. */
-export function LayoutChoices({ className }: { className?: string }) {
-  const look = useLabLook();
-  // Opened at the bottom of a scrolling menu: bring the choices into view.
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.scrollIntoView({ block: "nearest" });
-  }, []);
-  return (
-    <div ref={ref} role="radiogroup" aria-label="Layout" className={className}>
-      {LOOKS.map((l) => (
-        <button
-          key={l.id}
-          type="button"
-          role="radio"
-          aria-checked={look === l.id}
-          onClick={() => setLook(l.id)}
-          className={cx(
-            "flex min-h-9 w-full items-center rounded-md px-3 text-left text-[0.84rem] transition-colors",
-            look === l.id ? "text-gold" : "text-muted hover:text-ink",
-          )}
-        >
-          {l.name}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function PanelIcon({ p, ws }: { p: Panel; ws: Workspace }) {
   if (p.kind === "tool")
     return (
@@ -127,23 +99,6 @@ interface Props {
 
 const glass =
   "border border-white/[0.08] bg-[color-mix(in_srgb,var(--color-panel)_78%,transparent)] backdrop-blur-xl shadow-[0_30px_80px_-20px_rgba(0,0,0,0.65)]";
-
-function EmberHead({ aiName, working }: { aiName: string; working: boolean }) {
-  return (
-    <div className="mb-3 flex items-center gap-3">
-      <span className="relative">
-        <DragonEmblem className="h-10 w-10 drop-shadow-[0_0_18px_rgba(255,138,0,0.55)]" />
-        {working && (
-          <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full bg-gold motion-reduce:animate-none" />
-        )}
-      </span>
-      <div>
-        <p className="font-display text-[1.05rem] font-semibold text-ink">{aiName}</p>
-        <p className="text-[0.74rem] text-muted">{working ? "Working on it" : "Here with you"}</p>
-      </div>
-    </div>
-  );
-}
 
 export function LabLookDesk(props: Props) {
   if (props.look === "instrument") return <InstrumentDesk {...props} />;
@@ -244,164 +199,100 @@ function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus, onClose
 
 /* ---------- Dock and focus ---------- */
 
-function DockFocus({
-  ws,
-  panels,
-  focus,
-  aiName,
-  working,
-  chat,
-  systems,
-  renderBody,
-  onFocus,
-  onClose,
-}: Props) {
-  const [stage, setStage] = useState<"chat" | "panel">(focus ? "panel" : "chat");
-  const [bubble, setBubble] = useState(false);
-  const lastFocus = useRef(focus);
-  useEffect(() => {
-    if (focus && focus !== lastFocus.current) setStage("panel");
-    lastFocus.current = focus;
-  }, [focus]);
-  const front =
-    stage === "panel" ? (panels.find((p) => keyOf(p) === focus) ?? panels.at(-1)) : undefined;
+function DockFocus({ ws, panels, focus, aiName, chat, systems, renderBody, onFocus, onClose }: Props) {
+  const front = panels.find((p) => keyOf(p) === focus) ?? panels.at(-1);
+  const { conversationId } = useCave();
   return (
     <div
-      className="relative flex h-[calc(100dvh-7.5rem)] min-h-[32rem] w-full flex-col md:h-full"
+      className="flex h-[calc(100dvh-7.5rem)] min-h-[32rem] w-full flex-col md:h-full"
       data-testid="desk"
     >
       <div className="mb-3">{systems}</div>
-      <div className="relative min-h-0 flex-1 pb-24">
-        {/* Ember owns the stage until an app takes it. */}
+      <div className="flex min-h-0 flex-1 gap-5">
+        {/* Ember's chat stays, so you can always type. */}
         <section
-          className={cx(
-            "mx-auto flex h-full max-w-3xl flex-col rounded-3xl p-5",
-            glass,
-            front && "hidden",
-          )}
+          className={cx("flex w-[min(30rem,34%)] shrink-0 flex-col rounded-3xl p-4", glass)}
           data-testid="desk-dock"
         >
-          <div className="mb-2 flex flex-col items-center text-center">
-            <DragonEmblem className="h-16 w-16 drop-shadow-[0_0_30px_rgba(255,138,0,0.6)]" />
-            <p className="mt-2 font-display text-[1.4rem] font-semibold text-ink">{aiName}</p>
-          </div>
-          {!front && chat}
+          {chat}
         </section>
-        {panels.map((p) => {
-          const on = p === front;
-          return (
-            <div
-              key={keyOf(p)}
-              className={cx(
-                "absolute inset-x-0 top-0 bottom-24 flex flex-col overflow-hidden rounded-3xl p-1",
-                glass,
-                !on && "invisible",
-              )}
-              inert={!on}
-              data-testid="desk-panel"
-              data-panel={keyOf(p)}
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <div className="relative min-h-0 flex-1">
+            {!front && (
+              <p className="absolute inset-0 grid place-items-center text-[0.9rem] text-faint">
+                Open an app from the row above; it shows here, one at a time.
+              </p>
+            )}
+            {panels.map((p) => {
+              const on = p === front;
+              return (
+                <div
+                  key={keyOf(p)}
+                  className={cx(
+                    "absolute inset-0 flex flex-col overflow-hidden rounded-3xl p-1",
+                    glass,
+                    !on && "invisible",
+                  )}
+                  inert={!on}
+                  data-testid="desk-panel"
+                  data-panel={keyOf(p)}
+                >
+                  {renderBody(p, { covered: !on })}
+                </div>
+              );
+            })}
+          </div>
+          {/* The dock: your open apps, and Ember full screen. */}
+          <nav
+            aria-label="Open apps"
+            className={cx(
+              "mx-auto mt-3 flex items-end gap-3 rounded-[1.75rem] px-4 py-2.5",
+              glass,
+            )}
+          >
+            <Link
+              to={conversationId ? `/ask/${conversationId}` : "/ask"}
+              className="flex w-16 flex-col items-center gap-1 text-[0.7rem] text-muted hover:text-ink"
+              title={`${aiName}, full screen`}
             >
-              {renderBody(p, { covered: !on })}
-            </div>
-          );
-        })}
-        {/* Ember as a bubble while an app is on stage. */}
-        {front && (
-          <>
-            {bubble && (
-              <section
-                className={cx(
-                  "absolute right-4 bottom-28 z-[60] flex h-[min(34rem,70%)] w-[26rem] flex-col rounded-3xl p-4",
-                  glass,
-                )}
-              >
-                <div className="flex items-start justify-between">
-                  <EmberHead aiName={aiName} working={working} />
+              <span className="grid h-11 w-11 place-items-center rounded-2xl bg-gold/15">
+                <MessageCircle className="h-5 w-5 text-gold" />
+              </span>
+              {aiName}
+            </Link>
+            {panels.length > 0 && <span className="mb-6 h-8 w-px bg-white/10" />}
+            {panels.map((p) => {
+              const on = p === front;
+              return (
+                <div
+                  key={keyOf(p)}
+                  className="group relative flex w-16 flex-col items-center gap-1 text-[0.7rem] text-muted"
+                >
                   <button
                     type="button"
-                    onClick={() => setBubble(false)}
-                    aria-label="Hide chat"
-                    className="text-faint hover:text-gold"
+                    onClick={() => onFocus(keyOf(p))}
+                    className={cx(
+                      "h-11 w-11 overflow-hidden rounded-2xl transition-transform hover:-translate-y-0.5",
+                      on && "ring-2 ring-gold",
+                    )}
+                    title={panelName(p, ws)}
                   >
-                    <Minus className="h-4 w-4" />
+                    <PanelIcon p={p} ws={ws} />
+                  </button>
+                  <span className="max-w-16 truncate">{panelName(p, ws)}</span>
+                  <button
+                    type="button"
+                    onClick={() => onClose(keyOf(p))}
+                    aria-label={`Close ${panelName(p, ws)}`}
+                    className="absolute -top-1 -right-0 hidden h-5 w-5 place-items-center rounded-full bg-raised text-faint group-hover:grid hover:text-gold"
+                  >
+                    <X className="h-3 w-3" />
                   </button>
                 </div>
-                {chat}
-              </section>
-            )}
-            <button
-              type="button"
-              onClick={() => setBubble((b) => !b)}
-              aria-label={bubble ? `Hide ${aiName}` : `Talk to ${aiName}`}
-              className="absolute right-6 bottom-28 z-[61] translate-y-[-0.5rem] rounded-full shadow-[0_0_40px_rgba(255,138,0,0.45)]"
-              style={{ display: bubble ? "none" : undefined }}
-            >
-              <DragonEmblem className="h-14 w-14" />
-            </button>
-          </>
-        )}
-        {/* The dock */}
-        <nav
-          aria-label="Open apps"
-          className={cx(
-            "absolute bottom-0 left-1/2 flex -translate-x-1/2 items-end gap-3 rounded-[1.75rem] px-4 py-3",
-            glass,
-          )}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setStage("chat");
-              setBubble(false);
-            }}
-            className="flex w-16 flex-col items-center gap-1 text-[0.7rem] text-muted"
-          >
-            <span
-              className={cx(
-                "grid h-12 w-12 place-items-center rounded-2xl bg-gold/15",
-                stage === "chat" && "ring-2 ring-gold",
-              )}
-            >
-              <MessageCircle className="h-6 w-6 text-gold" />
-            </span>
-            {aiName}
-          </button>
-          {panels.length > 0 && <span className="mb-6 h-8 w-px bg-white/10" />}
-          {panels.map((p) => {
-            const on = p === front;
-            return (
-              <div
-                key={keyOf(p)}
-                className="group relative flex w-16 flex-col items-center gap-1 text-[0.7rem] text-muted"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    onFocus(keyOf(p));
-                    setStage("panel");
-                  }}
-                  className={cx(
-                    "h-12 w-12 overflow-hidden rounded-2xl transition-transform hover:-translate-y-1",
-                    on && "ring-2 ring-gold",
-                  )}
-                  title={panelName(p, ws)}
-                >
-                  <PanelIcon p={p} ws={ws} />
-                </button>
-                <span className="max-w-16 truncate">{panelName(p, ws)}</span>
-                <span className={cx("h-1 w-1 rounded-full", on ? "bg-gold" : "bg-muted/60")} />
-                <button
-                  type="button"
-                  onClick={() => onClose(keyOf(p))}
-                  aria-label={`Close ${panelName(p, ws)}`}
-                  className="absolute -top-1 -right-0 hidden h-5 w-5 place-items-center rounded-full bg-raised text-faint group-hover:grid hover:text-gold"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            );
-          })}
-        </nav>
+              );
+            })}
+          </nav>
+        </div>
       </div>
     </div>
   );

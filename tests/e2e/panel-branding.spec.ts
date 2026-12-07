@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-// Service panel looks (components/panels/brands.tsx): Minimal (the default), Service branding
+// Service panel looks (components/panels/brands.tsx): Minimal, Service branding (the default)
 // (Prowlarr's own colors and artwork with Hearth's controls), and Hearth branding. Decoration
 // only: the panel's controls and layout are the same in every look.
 
@@ -55,8 +55,17 @@ test("service panel looks: each service in its own colors, Hearth's, or plain; k
     isMobile ? `/?service=${id}` : `/?panels=${encodeURIComponent(`service:${id}`)}`;
   const panel = page.locator('[data-brand="prowlarr"]');
 
-  // The default is Minimal: nothing decorated.
+  // The default is Service branding (12-06, the owner); Minimal is a choice: nothing decorated.
+  // A theme with no panel look chosen, whatever an earlier run left.
+  const reset = await page.request.patch("/api/settings", {
+    data: { theme: { preset: "hearth" } },
+  });
+  expect(reset.ok(), await reset.text()).toBe(true);
   await page.goto(open("prowlarr"));
+  await expect(panel).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-panels", "service");
+  await setLook(page, "minimal");
+  await page.reload();
   await expect(panel).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-panels", "minimal");
   await expect(serviceLayer(page)).toBeHidden();
@@ -125,12 +134,12 @@ test("service panel looks: each service in its own colors, Hearth's, or plain; k
     await page.screenshot({ path: shots(`${id}-service`, project) });
   }
 
-  // Ember's own panel: its painted lava frame beside the services, the conversation in front.
+  // Ember's own panel: no lava frame with Service branding alone (12-06, the owner: the
+  // frames are the Hearth branding switch on top of Service branding).
   if (!isMobile) {
     await page.goto(open("sonarr"));
     const ember = page.getByRole("region", { name: "Ember" }).first();
-    await expect(ember.locator('[data-frame="ember"]')).toBeVisible();
-    await expect(ember.locator('[data-frame="ember"]')).toHaveCSS("pointer-events", "none");
+    await expect(ember.locator('[data-frame="ember"]')).toBeHidden();
     await page.waitForTimeout(800);
     await page.screenshot({ path: shots("ember-and-sonarr-service", project) });
   }
@@ -177,15 +186,20 @@ test("service panel looks: each service in its own colors, Hearth's, or plain; k
   await page.screenshot({ path: shots("prowlarr-service-error", project) });
   await page.unroute("**/api/services/prowlarr/dashboard*");
 
-  // Hearth branding: Hearth's ember look instead of Prowlarr's, on every service panel.
+  // Hearth branding (12-06, the owner): Service branding with Hearth's lava frames added.
+  // Each service keeps its own artwork; Ember's panel wears its lava frame.
   await setLook(page, "hearth");
   await page.goto(open("prowlarr"));
-  await expect(hearthLayer(page)).toBeVisible();
-  await expect(serviceLayer(page)).toBeHidden();
+  await expect(serviceLayer(page)).toBeVisible();
+  await expect(hearthLayer(page)).toBeHidden();
   await page.screenshot({ path: shots("prowlarr-hearth", project) });
   await page.goto(open("plex"));
-  await expect(page.locator('[data-brand="plex"] [data-layer="hearth"]')).toBeVisible();
-  await expect(page.locator('[data-brand="plex"] [data-layer="service"]')).toBeHidden();
+  await expect(page.locator('[data-brand="plex"] [data-layer="service"]')).toBeVisible();
+  if (!isMobile) {
+    const ember = page.getByRole("region", { name: "Ember" }).first();
+    await expect(ember.locator('[data-frame="ember"]')).toBeVisible();
+    await expect(ember.locator('[data-frame="ember"]')).toHaveCSS("pointer-events", "none");
+  }
 
   // Minimal again: plain.
   await setLook(page, "minimal");
@@ -219,7 +233,8 @@ test("Hearth's own panels (Storage & Files) wear Hearth's frame with branding on
     "true",
   );
 
+  // Hearth branding keeps Storage's own artwork, with Hearth's frames added.
   await setLook(page, "hearth");
   await page.reload();
-  await expect(storage.locator('[data-layer="hearth"]')).toBeVisible();
+  await expect(layer).toBeVisible();
 });

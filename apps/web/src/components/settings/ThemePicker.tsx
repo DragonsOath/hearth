@@ -105,15 +105,18 @@ function ColorField({
   );
 }
 
-/** How service panels look: the plain panel, each service's own look, or Hearth's on all. */
-const PANEL_LOOK_OPTIONS: { id: PanelLook; label: string; blurb: string }[] = [
+/**
+ * How service panels look (12-06, the owner): Minimal or Service branding, and with Service
+ * branding, Hearth branding on or off (Hearth's lava frames around the panels and Ember's chat).
+ * Stored as before: "hearth" is Service branding with Hearth branding on.
+ */
+const PANEL_LOOK_OPTIONS: { id: "minimal" | "service"; label: string; blurb: string }[] = [
   { id: "minimal", label: "Minimal", blurb: "The plain dark panel, no artwork." },
   {
     id: "service",
     label: "Service branding",
     blurb: "Each service's own colors and artwork, with Hearth's controls.",
   },
-  { id: "hearth", label: "Hearth branding", blurb: "Hearth's ember look on every panel." },
 ];
 
 type Target = "desktop" | "phone";
@@ -186,7 +189,7 @@ export function ThemePicker({ bare = false }: { bare?: boolean }) {
   const headings = tokensFor(current).headings;
   // The panels' look is its own choice: picking another theme keeps it.
   const keep = current.panels ? { panels: current.panels } : {};
-  const panels: PanelLook = current.panels ?? "minimal";
+  const panels: PanelLook = current.panels ?? "service";
 
   const presets = Object.entries(PRESETS) as [
     Exclude<ThemePreset, "custom">,
@@ -331,27 +334,57 @@ export function ThemePicker({ bare = false }: { bare?: boolean }) {
 
       <div className="mt-5" data-testid="panel-look">
         <p className="mb-2 text-[0.86rem] text-muted">Service panels</p>
-        <div role="radiogroup" aria-label="Service panels" className="grid gap-2 sm:grid-cols-3">
-          {PANEL_LOOK_OPTIONS.map((o) => (
-            <button
-              key={o.id}
-              type="button"
-              role="radio"
-              aria-checked={panels === o.id}
-              onClick={() => choose({ ...current, panels: o.id })}
-              className={cx(
-                "flex min-h-11 flex-col gap-1 rounded-xl border p-2.5 text-left transition-colors",
-                panels === o.id ? "border-gold bg-gold/10" : "border-line hover:border-line-strong",
-              )}
-            >
-              <span className="flex items-center justify-between gap-2 text-[0.9rem] text-ink">
-                {o.label}
-                {panels === o.id && <Check className="h-4 w-4 text-gold" aria-hidden />}
-              </span>
-              <span className="text-[0.76rem] leading-snug text-faint">{o.blurb}</span>
-            </button>
-          ))}
+        <div role="radiogroup" aria-label="Service panels" className="grid gap-2 sm:grid-cols-2">
+          {PANEL_LOOK_OPTIONS.map((o) => {
+            const on = o.id === "minimal" ? panels === "minimal" : panels !== "minimal";
+            return (
+              <button
+                key={o.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                // Choosing Service branding again keeps Hearth branding as it was.
+                onClick={() => !on && choose({ ...current, panels: o.id })}
+                className={cx(
+                  "flex min-h-11 flex-col gap-1 rounded-xl border p-2.5 text-left transition-colors",
+                  on ? "border-gold bg-gold/10" : "border-line hover:border-line-strong",
+                )}
+              >
+                <span className="flex items-center justify-between gap-2 text-[0.9rem] text-ink">
+                  {o.label}
+                  {on && <Check className="h-4 w-4 text-gold" aria-hidden />}
+                </span>
+                <span className="text-[0.76rem] leading-snug text-faint">{o.blurb}</span>
+              </button>
+            );
+          })}
         </div>
+        <label
+          className={cx(
+            "mt-2 flex min-h-11 items-center justify-between gap-3 rounded-xl border border-line p-2.5",
+            panels === "minimal" ? "opacity-50" : "cursor-pointer",
+          )}
+        >
+          <span>
+            <span className="block text-[0.9rem] text-ink">Hearth branding</span>
+            <span className="block text-[0.76rem] leading-snug text-faint">
+              {panels === "minimal"
+                ? "Turn on Service branding first: Hearth's lava frames go around the service artwork."
+                : "Hearth's lava frames around the service panels and Ember's chat."}
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            className="h-5 w-9 shrink-0 accent-[var(--color-gold)]"
+            checked={panels === "hearth"}
+            disabled={panels === "minimal"}
+            onChange={(e) =>
+              choose({ ...current, panels: e.target.checked ? "hearth" : "service" })
+            }
+            data-testid="hearth-branding"
+          />
+        </label>
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">

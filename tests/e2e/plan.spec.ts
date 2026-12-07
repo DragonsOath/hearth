@@ -183,9 +183,11 @@ test("help me build: human questions, a look at this computer when allowed, and 
   await accounts.getByLabel("Password", { exact: true }).fill("correct horse battery staple");
   await accounts.getByLabel("Password again").fill("correct horse battery");
   await expect(accounts).toContainText("The two passwords don't match.");
-  await expect(accounts.getByRole("button", { name: "Save my account details" })).toBeDisabled();
+  await expect(
+    accounts.getByRole("button", { name: /^(Save my account details|Save changes)$/ }),
+  ).toBeDisabled();
   await accounts.getByLabel("Password again").fill("correct horse battery staple");
-  await accounts.getByRole("button", { name: "Save my account details" }).click();
+  await accounts.getByRole("button", { name: /^(Save my account details|Save changes)$/ }).click();
   await expect(page.getByTestId("accounts-saved")).toContainText(
     "Your password is in Secure Vault.",
   );

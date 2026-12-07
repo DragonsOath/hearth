@@ -142,7 +142,8 @@ export function deskSearch(base: URLSearchParams, panels: Panel[], focus?: strin
 }
 
 /** Width one panel needs to be useful. */
-export const PANEL_MIN_WIDTH = 340;
+// Lab (12-06): 300, so two panels fit beside the chat on a 1280-wide window.
+export const PANEL_MIN_WIDTH = 300;
 
 /**
  * The Lair's standard (11-16, the owner): Ember's chat and at most three panels beside it, never

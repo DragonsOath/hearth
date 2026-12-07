@@ -138,10 +138,36 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  /* The Hearth theme: its backgrounds are smoked glass, so the page under them is a still
+     firelight glow (the lab's Inferno colors, without the moving fire). */
+  html[data-theme="hearth"] {
+    background: #070403;
+  }
   html[data-theme="hearth"] body {
+    background-color: transparent;
     background-image:
-      radial-gradient(ellipse 70% 45% at 100% 0%, rgb(255 90 31 / 0.07), transparent 70%),
-      radial-gradient(ellipse 60% 40% at 0% 100%, rgb(255 138 0 / 0.05), transparent 70%);
+      radial-gradient(ellipse 95% 70% at 50% 115%, rgb(255 110 20 / 0.5), transparent 72%),
+      radial-gradient(ellipse 50% 45% at 6% 106%, rgb(255 60 0 / 0.38), transparent 70%),
+      radial-gradient(ellipse 50% 45% at 96% 106%, rgb(255 70 10 / 0.32), transparent 70%),
+      radial-gradient(ellipse 70% 50% at 100% 0%, rgb(255 90 31 / 0.12), transparent 70%),
+      radial-gradient(ellipse 60% 45% at 0% 0%, rgb(200 40 0 / 0.1), transparent 70%);
+    background-attachment: fixed;
+  }
+  html[data-theme="hearth"] h1,
+  html[data-theme="hearth"] h2 {
+    text-shadow: 0 0 28px rgb(255 120 30 / 0.35);
+  }
+  html[data-theme="hearth"] [data-testid="desk-panel"],
+  html[data-theme="hearth"] [data-testid="desk-dock"],
+  html[data-theme="hearth"] nav[aria-label],
+  html[data-theme="hearth"] aside {
+    backdrop-filter: blur(22px) saturate(1.3);
+  }
+  html[data-theme="hearth"] [data-testid="desk-panel"] {
+    box-shadow:
+      0 0 0 1px rgb(255 140 60 / 0.25),
+      0 -1px 0 0 rgb(255 190 120 / 0.35) inset,
+      0 40px 120px -30px rgb(255 80 0 / 0.35);
   }
 
   body {
@@ -484,27 +510,23 @@
 .panel-brand {
   display: none;
 }
+/* Hearth branding (12-06, the owner) is Service branding with Hearth's lava frames added. */
 :root[data-panels="service"] .panel-brand[data-layer="service"],
-:root[data-panels="hearth"] .panel-brand[data-layer="hearth"] {
+:root[data-panels="hearth"] .panel-brand[data-layer="service"] {
   display: block;
 }
 /* The service's own color rings its icon; Hearth's ember stays in the controls. */
-:root[data-panels="service"] [data-brand] .panel-icon {
+:root[data-panels="service"] [data-brand] .panel-icon,
+:root[data-panels="hearth"] [data-brand] .panel-icon {
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--brand-primary) 70%, transparent),
     0 0 22px color-mix(in srgb, var(--brand-primary) 45%, transparent);
-}
-:root[data-panels="hearth"] [data-brand] .panel-icon {
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--color-gold) 55%, transparent),
-    0 0 20px color-mix(in srgb, var(--color-gold) 35%, transparent);
 }
 
 /*
  * A painted frame (a service with its own artwork): Hearth's lava glow around the whole panel,
  * strong on the outside, with the service's own color glowing just inside.
  */
-:root[data-panels="service"] [data-painted],
 :root[data-panels="hearth"] [data-painted] {
   border-color: #ff7a1a;
   box-shadow:
@@ -518,11 +540,9 @@
 .ember-frame {
   display: none;
 }
-:root[data-panels="service"] .ember-frame,
 :root[data-panels="hearth"] .ember-frame {
   display: block;
 }
-:root[data-panels="service"] [data-ember-frame],
 :root[data-panels="hearth"] [data-ember-frame] {
   border-color: #ff8a1e;
   box-shadow:
@@ -531,16 +551,14 @@
     0 0 50px 10px rgb(255 72 0 / 0.3);
 }
 /* With branding on, Ember's picture in its panel is larger, like the artwork's own mascot. */
-:root[data-panels="service"] [data-ember-frame] .ember-avatar,
 :root[data-panels="hearth"] [data-ember-frame] .ember-avatar {
   width: 3.5rem;
   height: 3.5rem;
   filter: drop-shadow(0 0 10px rgb(255 122 26 / 0.55));
 }
-/* Hearth branding: Hearth's orange inside the frame too, whatever the service. */
-:root[data-panels="hearth"] [data-painted] {
-  --brand-primary: #ff8a1e;
-  --brand-secondary: #73380a;
+/* Service branding alone: the service's own color edges its panel, without Hearth's lava. */
+:root[data-panels="service"] [data-painted] {
+  border-color: color-mix(in srgb, var(--brand-primary) 60%, transparent);
 }
 /* The seam between a branded panel's header and its content: the line under the tabs glows. */
 :root[data-panels="service"] [data-painted] > div > nav,
@@ -669,4 +687,29 @@ html:has([data-testid="carousel"]) {
   .tv-root .tv-focus:focus {
     transform: none;
   }
+}
+
+/* The Hearth theme's floating windows overlap: each sits on its own dark base so the one behind
+   never reads through (outside the layers, so it outranks the window's own glass). */
+html[data-theme="hearth"][data-look="windows"] [data-testid="desk-panel"] {
+  background-color: #0e0907;
+}
+
+/* The Appearance panel is narrow: its choices sit two to a row there. */
+.appearance-drawer [data-testid="theme-picker"],
+.appearance-drawer [data-testid="layout-picker"],
+.appearance-drawer [data-testid="panel-look"] [role="radiogroup"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* The Hearth theme's background is see-through (smoked glass), so anything drawn in the
+   background color on top of a color (a selected tab's text on orange) uses its solid shade. */
+html[data-theme="hearth"] .text-bg {
+  color: #070403;
+}
+html[data-theme="hearth"] .fill-bg {
+  fill: #070403;
+}
+html[data-theme="hearth"] .stroke-bg {
+  stroke: #070403;
 }

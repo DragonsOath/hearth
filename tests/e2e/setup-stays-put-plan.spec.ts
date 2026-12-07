@@ -126,3 +126,47 @@ test("Connect your AI, reached from the chat, leads back to it", async ({ page }
     page.getByTestId("return-to-chat").getByRole("link", { name: /^Back to / }),
   ).toHaveAttribute("href", "/ask/abc", { timeout: 15_000 });
 });
+
+test("once saved, with an AI connected, Build it with Ember is the one next button", async ({
+  page,
+}, testInfo) => {
+  // 12-05, the owner: Save, Build it with Ember and Docker's Install were all orange at once.
+  const ws = (await (await page.request.get("/api/workspace")).json()) as {
+    operator: { agentId?: string | null };
+  };
+  await page.request.post("/api/agent/providers/claude-code/connect", { data: {} });
+  try {
+    await page.request.delete("/api/plan");
+    await page.request.post("/api/plan/scan", { data: {} });
+    await page.request.put("/api/plan", {
+      data: { answers: { wants: ["watch"], devices: [] }, removed: [], confirmed: true },
+    });
+    await page.request.put("/api/plan/accounts", {
+      data: { email: "sam@example.com", username: "sam", passwords: "generate" },
+    });
+    await page.route("**/api/plan/build", (r) =>
+      r.fulfill({
+        json: {
+          notBuilt: [],
+          appsFolder: "/home/sam/hearth-apps",
+          steps: [
+            { id: "docker", name: "Docker", what: "", status: "needs-you", detail: "Needs you" },
+            { id: "jellyfin", name: "Jellyfin", what: "", status: "waiting" },
+          ],
+        },
+      }),
+    );
+    await page.goto("/plan?step=7");
+    await expect(page.getByTestId("build-start")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+    const list = page.getByTestId("build-step-by-step");
+    await expect(list).toBeVisible();
+    await expect(list).not.toHaveAttribute("open", "");
+    await expect(page.getByTestId("build-steps")).toBeHidden();
+    await page.getByTestId("your-homelab").screenshot({
+      path: `test-results/screens/${testInfo.project.name}/plan-one-next-button.png`,
+    });
+  } finally {
+    if (!ws.operator.agentId) await page.request.post("/api/agent/disconnect", { data: {} });
+  }
+});

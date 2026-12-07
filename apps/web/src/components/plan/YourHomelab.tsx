@@ -126,6 +126,13 @@ export function YourHomelab({ apps, aiName }: { apps: BuildApp[]; aiName: string
     (m === "generate" || keepsSaved || (password.length >= 12 && password === again));
 
   // The VPN login comes before the Build button (11-22), so the build doesn't stop for it later.
+  const ws = useWorkspace();
+  const withAi = Boolean(ws.data?.operator.agentId);
+  // Started already (a step planned or done): the list shows open, as progress.
+  const building = Boolean(
+    build.data?.conversationId ||
+    build.data?.steps.some((x) => x.jobId || x.status === "done" || x.status === "running"),
+  );
   const vpnStep = build.data?.steps.find(
     (s) => s.id === "qbittorrent" && s.status === "needs-you" && s.need?.kind === "vpn-login",
   );
@@ -292,8 +299,19 @@ export function YourHomelab({ apps, aiName }: { apps: BuildApp[]; aiName: string
             </p>
           </div>
         )}
-        <Button tone="primary" type="submit" disabled={!ready || save.isPending}>
-          {save.isPending ? "Saving…" : "Save my account details"}
+        {/* One orange button on the page at a time, the next thing to press (12-05, the owner:
+            three orange buttons and no way to tell which comes next). Once saved, this one is
+            plain, and Build it with Ember is the orange one. */}
+        <Button
+          tone={done || current ? "outline" : "primary"}
+          type="submit"
+          disabled={!ready || save.isPending}
+        >
+          {save.isPending
+            ? "Saving…"
+            : done || current
+              ? "Save changes"
+              : "Save my account details"}
         </Button>
         <FormError error={save.error} />
         {done && (
@@ -314,9 +332,22 @@ export function YourHomelab({ apps, aiName }: { apps: BuildApp[]; aiName: string
       {(done || current) && (
         <>
           <StartBuilding aiName={aiName} />
-          <div className="mt-6">
-            <BuildProgress aiName={aiName} vpnAbove={Boolean(vpnStep)} />
-          </div>
+          {withAi && !building ? (
+            // With an AI, Ember builds it with you: the step-by-step list (its own buttons) waits
+            // here, closed, for anyone who'd rather do it without Ember.
+            <details className="mt-6" data-testid="build-step-by-step">
+              <summary className="cursor-pointer text-[0.86rem] text-muted hover:text-gold">
+                Or go step by step without {aiName}
+              </summary>
+              <div className="mt-3">
+                <BuildProgress aiName={aiName} vpnAbove={Boolean(vpnStep)} />
+              </div>
+            </details>
+          ) : (
+            <div className="mt-6">
+              <BuildProgress aiName={aiName} vpnAbove={Boolean(vpnStep)} />
+            </div>
+          )}
           <ExportBuildLogins />
         </>
       )}

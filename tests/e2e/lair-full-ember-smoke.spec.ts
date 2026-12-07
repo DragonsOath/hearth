@@ -13,12 +13,13 @@ test("an empty Lair is Ember across the whole space; picking a system splits it"
   await expect(desk).toHaveAttribute("data-empty", "true", { timeout: 15_000 });
   const strip = page.getByTestId("lair-systems");
   await expect(strip).toBeVisible();
-  const dock = page.getByTestId("desk-dock");
-  // Ember takes the full width, below the systems.
+  // Ember like its full page (12-06, the owner): a centered conversation below the systems,
+  // with the AI switch, not a stretched panel.
+  const full = page.getByTestId("ember-full");
+  await expect(full).toBeVisible();
+  await expect(full.getByTestId("lair-ai")).toBeVisible();
   const d = (await desk.boundingBox())!;
-  const e = (await dock.boundingBox())!;
-  expect(e.width).toBeGreaterThan(d.width - 4);
-  expect(e.y).toBeGreaterThan((await strip.boundingBox())!.y);
+  expect((await full.boundingBox())!.y).toBeGreaterThan((await strip.boundingBox())!.y);
   await expect(page.getByTestId("lair-start")).toHaveCount(0);
   await page.screenshot({ path: `test-results/screens/${testInfo.project.name}/lair-empty.png` });
 
@@ -28,6 +29,7 @@ test("an empty Lair is Ember across the whole space; picking a system splits it"
   await chip.click();
   await expect(page.getByRole("region", { name: `Service: ${name}` })).toBeVisible();
   await expect(desk).not.toHaveAttribute("data-empty", "true");
+  const dock = page.getByTestId("desk-dock");
   expect((await dock.boundingBox())!.width).toBeLessThan(d.width * 0.7);
 
   // Close that last panel with its own X: still the Lair, Ember full again (not Home).

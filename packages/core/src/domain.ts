@@ -322,6 +322,7 @@ export const DEMO_SCENARIOS: readonly DemoScenario[] = ["calm", "attention", "fr
 /** The look of Hearth: a built-in theme, or your own two colors. */
 export const THEME_PRESETS = [
   "hearth",
+  "midnight",
   "sapphire",
   "dragon-gold",
   "ember",
@@ -343,8 +344,9 @@ export interface ThemeChoice {
 
 /**
  * How service panels look: each service's own colors and artwork with Hearth's controls
- * ("service"), Hearth's own ember artwork on every panel ("hearth"), or the plain dark panel
- * ("minimal", the default). Decoration only: the panels work the same in every look.
+ * ("service", the default for new installs since 12-06), that with Hearth's lava frames
+ * added ("hearth"), or the plain dark panel ("minimal"). Decoration only: the panels work the
+ * same in every look.
  */
 export const PANEL_LOOKS = ["minimal", "service", "hearth"] as const;
 export type PanelLook = (typeof PANEL_LOOKS)[number];

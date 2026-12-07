@@ -42,6 +42,7 @@ import { useSavedWorkspaces } from "../../data/workspaces";
 import { useOpenWorkspace } from "../workspace/dock";
 import { cx, BrandMark } from "../ui";
 import { MONITORING_PATHS } from "./MonitoringTabs";
+import { openAppearance } from "../settings/AppearanceDrawer";
 
 /**
  * The command center's permanent left navigation. Systems opens into the
@@ -489,7 +490,22 @@ export function Sidebar() {
           <SubLink to="/integrations">Integrations</SubLink>
         </Item>
         <div className="mt-auto pt-3">
-          <Item to="/settings" icon={Settings2} label="Settings" rail={rail} />
+          <Item
+            to="/settings"
+            icon={Settings2}
+            label="Settings"
+            rail={rail}
+            open={open.layout}
+            onToggle={() => toggle("layout")}
+          >
+            <button
+              type="button"
+              onClick={openAppearance}
+              className="flex min-h-9 w-full items-center rounded-md px-3 text-left text-[0.84rem] text-ink hover:text-gold"
+            >
+              Themes and layout
+            </button>
+          </Item>
         </div>
       </nav>
 

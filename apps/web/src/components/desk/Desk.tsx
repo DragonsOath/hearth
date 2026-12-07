@@ -76,6 +76,10 @@ import {
 } from "./layout";
 import { PanelLifecycleProvider } from "../panels/lifecycle";
 import { TOUR_PANELS, useTouring } from "../../data/show";
+import { CaveChat } from "../cave/CaveChat";
+import { AttachedAi } from "../cave/AttachedAi";
+import { LabLookDesk, useLabLook, useSideBySide } from "./labLooks";
+import { FoldButton, FoldSpine, useFolded } from "./fold";
 
 /**
  * The desktop command center: Ember docked on the left, any number of
@@ -98,11 +102,12 @@ function readDock(): Dock {
   try {
     const d = JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}") as Partial<Dock>;
     return {
-      width: typeof d.width === "number" ? d.width : 380,
+      // 0: not sized yet, so the chat takes its default share of the Lair (see autoDock).
+      width: typeof d.width === "number" ? d.width : 0,
       mode: d.mode === "min" || d.mode === "wide" ? d.mode : "docked",
     };
   } catch {
-    return { width: 380, mode: "docked" };
+    return { width: 0, mode: "docked" };
   }
 }
 function saveDock(d: Dock) {
@@ -238,12 +243,22 @@ export function Desk({ ws }: { ws: Workspace }) {
   const areaRef = useRef<HTMLDivElement>(null);
   const width = useWidth(areaRef);
   const convo = useCaveConversation(cave.conversationId);
+  const look = useLabLook();
+  const sideBySide = useSideBySide();
+  const [folded, toggleFold] = useFolded();
+  // 12-06, the owner: with no app open, Ember is shown like the full Ember page (a centered
+  // conversation, not a stretched panel), still in the Lair under its systems row (11-22), so
+  // picking a system splits it again. Every layout but the Bezel, which has its own home.
+  const emptyLair = panels.length === 0 && look !== "instrument";
 
   const setDock = (d: Dock) => {
     setDockState(d);
     saveDock(d);
   };
   const maxDock = Math.max(DOCK_MIN, Math.round(width * 0.55));
+  // 12-06, the owner: until you size it, the chat takes about 27% of the Lair (600 on a
+  // 2560-wide screen), leaving three panels of a good width beside it.
+  const autoDock = Math.min(640, Math.max(360, Math.round(width * 0.27)));
   const dockWidth =
     dock.mode === "min"
       ? RAIL
@@ -253,16 +268,24 @@ export function Desk({ ws }: { ws: Workspace }) {
             maxDock,
             // A tablet held upright (11-15): the chat narrows so one panel still fits beside it.
             Math.max(280, width - PANEL_MIN_WIDTH - 16),
-            Math.max(DOCK_MIN, dragDock ?? dock.width),
+            // 12-06, the owner: with two or more open, the chat narrows so two fit.
+            panels.length >= 2 ? Math.max(300, width - 2 * PANEL_MIN_WIDTH - 32) : Infinity,
+            Math.max(DOCK_MIN, dragDock ?? (dock.width || autoDock)),
           );
   // While Ember shows you something: at most three panels beside the chat (data/show.ts).
   const touring = useTouring();
-  const slots =
+  const fitted =
     dock.mode === "wide"
       ? 0
       : touring
         ? Math.min(TOUR_PANELS, slotsFor(width, dockWidth))
-        : slotsFor(width, dockWidth);
+        : // a folded panel is a slim spine, so the room it frees lets the next panel in.
+          slotsFor(
+            width + panels.filter((p) => folded.has(keyOf(p))).length * (PANEL_MIN_WIDTH - 76),
+            dockWidth,
+          );
+  // 12-06, the owner: Classic shows at most 2 or 3 side by side, as chosen in Layout.
+  const slots = Math.min(fitted, sideBySide);
   // The panels slide (11-16, the owner): a window of `slots` along the row; a panel opened while
   // the row is full joins the queue at the end instead of squeezing the others, and the arrows
   // (or its name below) bring it in. Ember's chat never moves.
@@ -420,6 +443,138 @@ export function Desk({ ws }: { ws: Workspace }) {
   // along the top. Turning a system on goes back to Ember beside its panel.
   const empty = panels.length === 0;
 
+  // One panel's contents, whichever look lays it out (the looks share every panel as is).
+  const renderBody = (
+    p: Panel,
+    o: { controls?: React.ReactNode; covered?: boolean; compact?: boolean },
+  ) => (
+    <PanelScope panel={p}>
+      <PanelLifecycleProvider
+        value={{ panel: keyOf(p), visibility: o.covered ? "covered" : "visible" }}
+      >
+        <PanelChromeProvider
+          value={{
+            idPrefix: `${p.kind}-${p.id}-`,
+            controls: o.controls,
+            compact: Boolean(o.compact),
+            focused: keyOf(p) === focus,
+            onFocus: () => touch(keyOf(p)),
+          }}
+        >
+          {p.kind === "tool" && p.id === "browser" ? (
+            <BrowserPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "curator" ? (
+            <CuratorPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "movie-nights" ? (
+            <MovieNightsPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "crucible" ? (
+            <CruciblePanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "home-rows" ? (
+            <HomeRowsPanel
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : p.kind === "tool" && p.id === "downloads" ? (
+            <DownloadHealthPanel
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : p.kind === "tool" && p.id === "todo" ? (
+            <TodoToolPanel
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : p.kind === "tool" ? (
+            <StorageCenterPanel
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : p.kind === "workspace" ? (
+            <WorkspacePanel
+              id={p.id}
+              onClose={() => close(keyOf(p))}
+              onMinimize={() => close(keyOf(p))}
+            />
+          ) : p.kind === "project" ? (
+            <ProjectWorkspace
+              id={p.id}
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          ) : (
+            <ServiceWorkspace
+              ws={ws}
+              id={p.id}
+              tab={p.tab ?? null}
+              onTab={(t) => update(keyOf(p), { tab: t })}
+              onClose={() => close(keyOf(p))}
+            />
+          )}
+        </PanelChromeProvider>
+      </PanelLifecycleProvider>
+    </PanelScope>
+  );
+
+  if (emptyLair)
+    return (
+      <div
+        ref={areaRef}
+        className="flex h-[calc(100dvh-7.5rem)] min-h-[32rem] w-full flex-col md:h-full md:min-h-[24rem]"
+        data-testid="desk"
+        data-empty="true"
+      >
+        <LairSystems ws={ws} open={[]} />
+        <section
+          className="mx-auto mt-4 flex min-h-0 w-full max-w-[1080px] flex-1 flex-col"
+          aria-label={aiName}
+          data-testid="ember-full"
+        >
+          <AttachedAi className="mb-3" />
+          <header className="mb-4">
+            <p className="eyebrow mb-1">{aiName}</p>
+            <h1 className="line-clamp-1 font-display text-[2rem] leading-tight text-ink">
+              {convo.data?.title ?? "New conversation"}
+            </h1>
+          </header>
+          <CaveChat
+            key={cave.conversationId ?? "new"}
+            className="min-h-0 flex-1"
+            conversationId={cave.conversationId}
+            onConversation={(next) => cave.select(next)}
+          />
+        </section>
+      </div>
+    );
+
+  if (look !== "classic")
+    return (
+      <LabLookDesk
+        look={look}
+        ws={ws}
+        panels={panels}
+        focus={focus}
+        order={order}
+        aiName={aiName}
+        working={convo.data?.status === "working"}
+        renderBody={renderBody}
+        onFocus={touch}
+        onClose={close}
+        chat={
+          <CavePanel
+            className="min-h-0 flex-1"
+            focus={chip}
+            onClearFocus={() => (selected ? cave.selectItem(undefined) : setClearedFor(focus))}
+          />
+        }
+        systems={<LairSystems ws={ws} open={panels.map(keyOf)} />}
+      />
+    );
+
   return (
     <div
       ref={areaRef}
@@ -522,7 +677,7 @@ export function Desk({ ws }: { ws: Workspace }) {
           value={dockWidth}
           min={DOCK_MIN}
           max={maxDock}
-          onDrag={(dx) => setDragDock(dock.width + dx)}
+          onDrag={(dx) => setDragDock((dock.width || autoDock) + dx)}
           onDone={() => {
             if (dragDock !== null) setDock({ ...dock, width: dockWidth });
             setDragDock(null);
@@ -619,8 +774,8 @@ export function Desk({ ws }: { ws: Workspace }) {
               >
                 <button
                   type="button"
-                  onClick={() => setStart(start - 1)}
-                  disabled={before === 0}
+                  // 12-06, the owner: the arrows go round; at the start, back goes to the end.
+                  onClick={() => setStart(before === 0 ? row.length - room : start - 1)}
                   aria-label={`Slide the panels back (${before} before)`}
                   title="Slide the panels back"
                   className="relative flex h-8 w-8 items-center justify-center rounded-full border border-line text-muted hover:border-gold/50 hover:text-gold disabled:opacity-35"
@@ -633,13 +788,13 @@ export function Desk({ ws }: { ws: Workspace }) {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setStart(start + 1)}
-                  disabled={after === 0}
+                  // At the end, on goes back round to the first panels.
+                  onClick={() => setStart(after === 0 ? 0 : start + 1)}
                   aria-label={`Slide the panels on (${after} waiting)`}
                   title="Slide the panels on"
                   className={cx(
                     "relative flex h-8 w-8 items-center justify-center rounded-full border text-muted hover:text-gold disabled:opacity-35",
-                    after > 0 ? "border-gold/60 text-gold" : "border-line",
+                    after > 0 ? "border-gold/60 text-gold" : "border-line text-muted",
                   )}
                   data-testid="panel-slide-on"
                 >
@@ -663,8 +818,14 @@ export function Desk({ ws }: { ws: Workspace }) {
               const share = (weights[key] ?? 1) / totalWeight;
               const isExpanded = expanded === key;
               const covered = Boolean(expanded) && !isExpanded;
+              const isFolded = folded.has(key) && visible.length > 1 && !expanded;
               const controls = (
                 <div className="flex shrink-0 items-center">
+                  {visible.length > 1 &&
+                    !expanded &&
+                    (isFolded || visible.filter((v) => !folded.has(keyOf(v))).length > 1) && (
+                      <FoldButton folded={isFolded} onToggle={() => toggleFold(key)} />
+                    )}
                   {visible.length > 1 && (
                     <button
                       type="button"
@@ -735,10 +896,20 @@ export function Desk({ ws }: { ws: Workspace }) {
                 <div
                   key={key}
                   // Covered panels keep their place, size, and scroll; they are only hidden.
-                  className={cx("flex min-w-0", covered && "invisible")}
+                  className={cx("fold-slot relative flex min-w-0", covered && "invisible")}
                   inert={covered}
                   aria-hidden={covered || undefined}
-                  style={{ flex: `${share} 1 0`, minWidth: 320 }}
+                  data-folded={isFolded || undefined}
+                  style={{
+                    // a folded panel's share goes back to the open ones.
+                    flex: `${
+                      (weights[key] ?? 1) /
+                      (visible
+                        .filter((v) => !(folded.has(keyOf(v)) && visible.length > 1 && !expanded))
+                        .reduce((n, v) => n + (weights[keyOf(v)] ?? 1), 0) || 1)
+                    } 1 0`,
+                    minWidth: 320,
+                  }}
                 >
                   {i > 0 && expanded && <div className="w-4 shrink-0" aria-hidden />}
                   {i > 0 && !expanded && (
@@ -760,86 +931,25 @@ export function Desk({ ws }: { ws: Workspace }) {
                       onDone={() => setDragging(null)}
                     />
                   )}
-                  <div
-                    className={cx(
-                      "flex min-h-0 min-w-0 flex-1 flex-col",
-                      // Over the whole panel area; its own slot stays reserved underneath.
-                      isExpanded && "absolute inset-0 z-10",
-                    )}
-                    data-testid="desk-panel"
-                    data-panel={key}
-                    data-expanded={isExpanded || undefined}
-                  >
-                    <PanelScope panel={p}>
-                      <PanelLifecycleProvider
-                        value={{ panel: key, visibility: covered ? "covered" : "visible" }}
-                      >
-                        <PanelChromeProvider
-                          value={{
-                            idPrefix: `${p.kind}-${p.id}-`,
-                            controls,
-                            compact: visible.length > 1 && !isExpanded,
-                            focused: key === focus,
-                            onFocus: () => touch(key),
-                          }}
-                        >
-                          {p.kind === "tool" && p.id === "browser" ? (
-                            <BrowserPanel onClose={() => close(key)} />
-                          ) : p.kind === "tool" && p.id === "curator" ? (
-                            <CuratorPanel onClose={() => close(key)} />
-                          ) : p.kind === "tool" && p.id === "movie-nights" ? (
-                            <MovieNightsPanel onClose={() => close(key)} />
-                          ) : p.kind === "tool" && p.id === "crucible" ? (
-                            <CruciblePanel onClose={() => close(key)} />
-                          ) : p.kind === "tool" && p.id === "home-rows" ? (
-                            <HomeRowsPanel
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : p.kind === "tool" && p.id === "downloads" ? (
-                            <DownloadHealthPanel
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : p.kind === "tool" && p.id === "todo" ? (
-                            <TodoToolPanel
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : p.kind === "tool" ? (
-                            <StorageCenterPanel
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : p.kind === "workspace" ? (
-                            <WorkspacePanel
-                              id={p.id}
-                              onClose={() => close(key)}
-                              onMinimize={() => close(key)}
-                            />
-                          ) : p.kind === "project" ? (
-                            <ProjectWorkspace
-                              id={p.id}
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          ) : (
-                            <ServiceWorkspace
-                              ws={ws}
-                              id={p.id}
-                              tab={p.tab ?? null}
-                              onTab={(t) => update(key, { tab: t })}
-                              onClose={() => close(key)}
-                            />
-                          )}
-                        </PanelChromeProvider>
-                      </PanelLifecycleProvider>
-                    </PanelScope>
+                  <div className="relative flex min-h-0 min-w-0 flex-1">
+                    <FoldSpine p={p} ws={ws} onOpen={() => toggleFold(key)} />
+                    <div
+                      inert={isFolded}
+                      className={cx(
+                        "fold-body flex min-h-0 min-w-0 flex-1 flex-col",
+                        // Over the whole panel area; its own slot stays reserved underneath.
+                        isExpanded && "absolute inset-0 z-10",
+                      )}
+                      data-testid="desk-panel"
+                      data-panel={key}
+                      data-expanded={isExpanded || undefined}
+                    >
+                      {renderBody(p, {
+                        controls,
+                        covered,
+                        compact: visible.length > 1 && !isExpanded,
+                      })}
+                    </div>
                   </div>
                 </div>
               );

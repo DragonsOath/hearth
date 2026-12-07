@@ -66,7 +66,7 @@ export function AskPage() {
         : undefined;
 
   return (
-    <div className="flex h-[calc(100dvh-13rem)] min-h-[28rem] flex-col md:h-[calc(100dvh-9rem)]">
+    <div className="flex h-[calc(100dvh-13rem)] min-h-[28rem] flex-col md:h-full md:min-h-0">
       {back && context?.label && (
         <Link
           to={back}

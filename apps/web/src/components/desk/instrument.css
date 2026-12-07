@@ -1,0 +1,841 @@
+@import url("https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&display=swap");
+
+/* The Instrument look: Hearth's own tokens in black and champagne gold, so every page and panel
+   (unchanged) wears it. */
+html:root[data-look="instrument"] {
+  --color-bg: #070605 !important;
+  --color-panel: #100e0b !important;
+  --color-raised: #17140f !important;
+  --color-line: rgba(201, 167, 104, 0.16) !important;
+  --color-line-strong: rgba(201, 167, 104, 0.3) !important;
+  --color-ink: #ece6dc !important;
+  --color-muted: #a8a196 !important;
+  --color-faint: #7a7368 !important;
+  --color-gold: #c9a768 !important;
+  --color-gold-bright: #ecd29c !important;
+  --color-gold-deep: #8a7040 !important;
+  --color-action: #c9a768 !important;
+  --color-action-hover: #ecd29c !important;
+  --color-action-ink: #0b0a09 !important;
+  --font-display: "Cormorant Garamond", Georgia, serif !important;
+  --ins-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ins-ease-io: cubic-bezier(0.77, 0, 0.175, 1);
+}
+html:root[data-look="instrument"] body,
+html:root[data-look="instrument"] .cc-backdrop {
+  background: radial-gradient(circle at 38% 52%, #16130f 0, #0b0a09 42%, #050505 80%);
+}
+
+/* ---------- layout ---------- */
+.ins {
+  position: relative;
+  display: grid;
+  height: 100%;
+  min-height: 32rem;
+  grid-template-columns: minmax(0, 1fr) minmax(26rem, 33rem);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "dial side" "ember side";
+  gap: 1.25rem 2.25rem;
+}
+.ins.full {
+  grid-template-columns: 21rem minmax(0, 1fr);
+  grid-template-rows: 21rem minmax(0, 1fr);
+  grid-template-areas: "dial side" "ember side";
+}
+.ins-dial {
+  grid-area: dial;
+  position: relative;
+  min-height: 0;
+}
+.ins-dial-inner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 720px;
+  height: 720px;
+  transform: translate(-50%, -50%) scale(var(--ins-s, 0.8));
+  transition: transform 700ms var(--ins-ease-io);
+}
+
+/* ---------- the bezel ---------- */
+.ins-bezel,
+.ins-over {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ins-over {
+  pointer-events: none;
+  z-index: 2;
+}
+.ins-bezel .tk {
+  stroke: rgba(201, 167, 104, 0.25);
+  stroke-width: 0.8;
+}
+.ins-bezel .tk.l {
+  stroke: rgba(201, 167, 104, 0.6);
+  stroke-width: 1.4;
+}
+.ins .seg {
+  cursor: pointer;
+  outline: none;
+}
+.ins .seg path.hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 96;
+}
+.ins .seg path.arc {
+  fill: none;
+  stroke: rgba(201, 167, 104, 0.07);
+  stroke-width: 56;
+  transition: stroke 400ms ease;
+}
+.ins .seg path.edge {
+  fill: none;
+  stroke: rgba(201, 167, 104, 0.28);
+  stroke-width: 1;
+  transition: stroke 400ms ease;
+}
+.ins .seg.on path.arc {
+  stroke: rgba(201, 167, 104, 0.16);
+}
+.ins .seg.on path.edge {
+  stroke: rgba(236, 210, 156, 0.85);
+}
+.ins .seg.warn path.edge {
+  stroke: rgba(230, 170, 80, 0.55);
+}
+.ins .seg.warn.on path.edge {
+  stroke: #e6b768;
+}
+.ins .seg:focus-visible path.edge {
+  stroke: #ecd29c;
+  stroke-width: 2;
+}
+@media (hover: hover) {
+  .ins .seg:hover path.arc {
+    stroke: rgba(201, 167, 104, 0.13);
+  }
+}
+.ins .seg text {
+  font: 500 10px var(--font-sans);
+  letter-spacing: 0.3em;
+  fill: var(--color-muted);
+  transition:
+    fill 300ms ease,
+    opacity 300ms ease;
+  pointer-events: none;
+}
+.ins .seg.on text {
+  fill: #ecd29c;
+}
+.ins.full .seg text {
+  opacity: 0;
+}
+.ins .jewel circle {
+  fill: #0d0b09;
+  stroke: rgba(201, 167, 104, 0.45);
+  stroke-width: 1;
+}
+.ins .jewel.warn circle {
+  stroke: #e6b768;
+  stroke-width: 1.6;
+}
+.ins .jewel.bad circle {
+  stroke: #e07a6a;
+  stroke-width: 1.6;
+}
+.ins .jewel foreignObject {
+  pointer-events: none;
+}
+.ins-hand {
+  transform-box: view-box;
+  transform-origin: 360px 360px;
+  transition: transform 900ms var(--ins-ease-io);
+}
+.ins-hand path {
+  fill: #ecd29c;
+}
+
+/* ---------- the face ---------- */
+.ins-face {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 376px;
+  height: 376px;
+  margin: -188px 0 0 -188px;
+  border-radius: 50%;
+  background:
+    repeating-conic-gradient(from 0deg, rgba(255, 255, 255, 0.018) 0 1deg, transparent 1deg 3deg),
+    radial-gradient(circle, #1a1611, #0e0c0a 70%);
+  box-shadow:
+    inset 0 0 0 1px rgba(201, 167, 104, 0.35),
+    inset 0 0 60px rgba(0, 0, 0, 0.8),
+    0 40px 120px rgba(0, 0, 0, 0.7);
+}
+.ins-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 36px;
+  animation: ins-in 420ms var(--ins-ease) both;
+}
+@keyframes ins-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+    filter: blur(4px);
+  }
+}
+.ins-zone {
+  font-size: 9px;
+  letter-spacing: 0.4em;
+  color: var(--color-muted);
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+.ins-title {
+  font-family: var(--font-display);
+  font-size: 40px;
+  font-weight: 300;
+  line-height: 1;
+}
+.ins-sub {
+  font-size: 10px;
+  letter-spacing: 0.34em;
+  color: var(--color-gold);
+  text-transform: uppercase;
+  margin: 8px 0 16px;
+}
+.ins-apps {
+  display: grid;
+  grid-template-columns: repeat(3, 84px);
+}
+.ins-apps.many {
+  grid-template-columns: repeat(4, 70px);
+}
+.ins-apps {
+  gap: 6px;
+  justify-content: center;
+  max-height: 180px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.ins-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition:
+    background-color 200ms ease,
+    transform 160ms var(--ins-ease);
+}
+@media (hover: hover) {
+  .ins-app:hover {
+    background: rgba(201, 167, 104, 0.08);
+  }
+}
+.ins-app:active {
+  transform: scale(0.96);
+}
+.ins-app .ic {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #0d0b09;
+  box-shadow: 0 0 0 1px rgba(201, 167, 104, 0.4);
+  transition: box-shadow 260ms ease;
+}
+.ins-app.sel .ic {
+  box-shadow:
+    0 0 0 1.5px #ecd29c,
+    0 0 18px rgba(236, 210, 156, 0.35);
+}
+.ins-app .ic i {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--color-live);
+  box-shadow: 0 0 0 2px #0d0b09;
+}
+.ins-app .ic i.warn {
+  background: #e6b768;
+}
+.ins-app .ic i.bad {
+  background: #e07a6a;
+}
+.ins-app b {
+  font-weight: 400;
+  font-size: 11px;
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Ember ---------- */
+.ins-ember {
+  grid-area: ember;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 1rem 1rem 1rem 1.1rem;
+  border: 1px solid rgba(201, 167, 104, 0.24);
+  border-left: 2px solid rgba(255, 150, 60, 0.7);
+  background: linear-gradient(90deg, rgba(255, 138, 42, 0.1), rgba(18, 15, 12, 0.82) 34%);
+  box-shadow:
+    0 30px 80px -30px rgba(0, 0, 0, 0.8),
+    -30px 0 70px -40px rgba(255, 138, 42, 0.55);
+}
+.ins.full .ins-ember {
+  grid-template-columns: 1fr;
+  align-self: start;
+  gap: 0.9rem;
+}
+.ins-ember-head {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+.ins-ember-head img {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px rgba(201, 167, 104, 0.45),
+    0 0 30px rgba(255, 138, 42, 0.5);
+  transition: box-shadow 600ms ease;
+}
+.ins-ember-head img.working {
+  box-shadow:
+    0 0 0 1px rgba(255, 180, 100, 0.8),
+    0 0 50px rgba(255, 150, 60, 0.95);
+}
+.ins-ember-head b {
+  display: block;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 26px;
+  color: #ecd29c;
+  line-height: 1;
+}
+.ins-ember-head small {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--color-muted);
+  text-transform: uppercase;
+}
+.ins-ember-head small i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-live);
+  margin-right: 7px;
+  vertical-align: 1px;
+}
+.ins-ask {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid rgba(201, 167, 104, 0.35);
+  background: rgba(0, 0, 0, 0.35);
+  padding: 4px 4px 4px 14px;
+  transition: border-color 200ms ease;
+}
+.ins-ask:focus-within {
+  border-color: var(--color-gold);
+}
+.ins-ask input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: var(--color-ink);
+  font: 400 14px var(--font-sans);
+}
+.ins-ask input::placeholder {
+  color: var(--color-faint);
+}
+.ins-ask button {
+  width: 36px;
+  height: 36px;
+  background: var(--color-gold);
+  color: #0b0a09;
+  cursor: pointer;
+  transition:
+    background-color 200ms ease,
+    transform 140ms var(--ins-ease);
+}
+.ins-ask button:hover {
+  background: #ecd29c;
+}
+.ins-ask button:active {
+  transform: scale(0.95);
+}
+.ins-convo {
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--color-gold);
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 0.5rem 0.25rem;
+}
+.ins-convo:hover {
+  color: #ecd29c;
+}
+.ins.full .ins-convo {
+  justify-self: start;
+}
+
+/* ---------- the panel (Hearth's own) ---------- */
+.ins-side {
+  grid-area: side;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--color-line);
+  padding-left: 2rem;
+}
+.ins.full .ins-side {
+  border-left: 0;
+  padding-left: 0;
+}
+.ins-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: ins-in 360ms var(--ins-ease) both;
+}
+.ins-panel > * {
+  flex: 1;
+  min-height: 0;
+}
+.ins-expand {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 1px solid rgba(201, 167, 104, 0.4);
+  color: var(--color-gold);
+  cursor: pointer;
+  transition:
+    border-color 200ms ease,
+    color 200ms ease,
+    transform 140ms var(--ins-ease);
+}
+.ins-expand:hover {
+  border-color: var(--color-gold);
+  color: #ecd29c;
+}
+.ins-expand:active {
+  transform: scale(0.95);
+}
+.ins-apptabs {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--color-line);
+  margin-bottom: 1rem;
+}
+.ins-apptabs h1 {
+  font-family: var(--font-display);
+  font-weight: 300;
+  font-size: 30px;
+  padding: 0 1rem 0.75rem 0;
+}
+.ins-apptabs button {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.7rem 0.8rem 0.8rem;
+  color: var(--color-muted);
+  font-size: 13px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+  transition:
+    color 200ms ease,
+    border-color 300ms var(--ins-ease);
+}
+.ins-apptabs button[aria-selected="true"] {
+  color: var(--color-ink);
+  border-bottom-color: var(--color-gold);
+}
+.ins-apptabs i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-live);
+}
+.ins-apptabs i.warn {
+  background: #e6b768;
+}
+.ins-apptabs i.bad {
+  background: #e07a6a;
+}
+.ins-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 24px;
+  color: var(--color-muted);
+}
+
+/* ---------- the whole conversation ---------- */
+.ins-drawer {
+  position: fixed;
+  top: 4rem;
+  right: 0;
+  bottom: 0;
+  width: min(34rem, 100vw);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 10, 8, 0.97);
+  border-left: 1px solid var(--color-line-strong);
+  box-shadow: -40px 0 120px rgba(0, 0, 0, 0.7);
+  padding: 0.75rem 1rem 1rem;
+  animation: ins-drawer 480ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+@keyframes ins-drawer {
+  from {
+    transform: translateX(100%);
+  }
+}
+.ins-drawer-close {
+  align-self: flex-end;
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  padding: 0.4rem 0.2rem 0.6rem;
+  cursor: pointer;
+}
+.ins-drawer-close:hover {
+  color: #ecd29c;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ins-dial-inner,
+  .ins-hand,
+  .ins-center,
+  .ins-panel,
+  .ins-drawer {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ---------- the top band (Instrument look) ---------- */
+.ins-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  flex-shrink: 0;
+  margin-right: 0.75rem;
+}
+.ins-mark {
+  font-size: 11px;
+  letter-spacing: 0.5em;
+  color: var(--color-gold);
+  margin-right: 0.9rem;
+  white-space: nowrap;
+}
+.ins-navlink {
+  position: relative;
+  padding: 0.6rem 0.55rem;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 200ms ease;
+}
+.ins-navlink:hover {
+  color: var(--color-ink);
+}
+.ins-navlink.active {
+  color: #ecd29c;
+}
+.ins-navlink.active::after {
+  content: "";
+  position: absolute;
+  left: 0.7rem;
+  right: 0.7rem;
+  bottom: 0.2rem;
+  height: 1px;
+  background: var(--color-gold);
+}
+.ins-more {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  z-index: 50;
+  width: 15rem;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 0.4rem;
+  background: #141210;
+  border: 1px solid rgba(201, 167, 104, 0.4);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.75);
+}
+.ins-moreitem {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.6rem 0.75rem;
+  font-size: 13.5px;
+  color: var(--color-muted);
+}
+.ins-moreitem:hover,
+.ins-moreitem.active {
+  color: var(--color-ink);
+  background: rgba(201, 167, 104, 0.1);
+}
+html:root[data-look="instrument"] header.sticky {
+  background: linear-gradient(rgba(8, 7, 6, 0.92), rgba(8, 7, 6, 0.7));
+}
+
+/* ---------- the inner bezel: Ember's panels and Settings ---------- */
+.ins .inner .iring {
+  fill: none;
+  stroke: rgba(255, 150, 60, 0.05);
+  stroke-width: 34;
+}
+.ins .inner .iedge {
+  fill: none;
+  stroke: rgba(201, 167, 104, 0.22);
+  stroke-width: 1;
+}
+.ins .inner .iname {
+  font: 500 8.5px var(--font-sans);
+  letter-spacing: 0.4em;
+  fill: rgba(255, 170, 90, 0.75);
+}
+.ins .ijewel {
+  cursor: pointer;
+  outline: none;
+}
+.ins .ijewel circle {
+  fill: #0d0b09;
+  stroke: rgba(255, 160, 80, 0.4);
+  stroke-width: 1;
+  transition:
+    stroke 260ms ease,
+    filter 260ms ease;
+}
+.ins .ijewel.gear circle {
+  stroke: rgba(201, 167, 104, 0.5);
+}
+@media (hover: hover) {
+  .ins .ijewel:hover circle {
+    stroke: rgba(255, 190, 120, 0.8);
+  }
+}
+.ins .ijewel.on circle,
+.ins .ijewel:focus-visible circle {
+  stroke: #ecd29c;
+  stroke-width: 1.6;
+  filter: drop-shadow(0 0 8px rgba(255, 160, 80, 0.55));
+}
+.ins .ijewel foreignObject {
+  pointer-events: none;
+}
+.ins.full .inner .iname {
+  opacity: 0;
+}
+
+/* ---------- Settings, in the panel's place ---------- */
+.ins-settings {
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-panel);
+}
+.ins-settings-bar {
+  flex: none;
+  position: absolute;
+  top: 0.9rem;
+  right: 1rem;
+  z-index: 2;
+  display: flex;
+  gap: 0.5rem;
+}
+.ins-settings {
+  position: relative;
+}
+.ins-settings-bar h2 {
+  font-family: var(--font-display);
+  font-size: 1.6rem;
+  font-weight: 400;
+  line-height: 1;
+}
+.ins-settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem 1.25rem 2rem;
+  scrollbar-width: thin;
+}
+
+/* ---------- Bezel (12-06): open panels as tabs above the side panel ---------- */
+html:root[data-look="instrument"] .ins {
+  grid-template-columns: minmax(0, 1fr) clamp(32rem, 40vw, 58rem);
+}
+html:root[data-look="instrument"] .ins.full {
+  grid-template-columns: 21rem minmax(0, 1fr);
+}
+.ins-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ins-side > .ins-panel,
+.ins-side > .ins-empty {
+  flex: 1;
+  min-height: 0;
+}
+.ins-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.6rem;
+  min-width: 0;
+}
+.ins-tabrow {
+  display: flex;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ins-tabstep {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-line-strong);
+  color: var(--color-muted);
+}
+.ins-tabstep:hover:not(:disabled) {
+  color: var(--color-gold);
+  border-color: var(--color-gold);
+}
+.ins-tabstep:disabled {
+  opacity: 0.35;
+}
+.ins-tab {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-panel) 80%, transparent);
+  color: var(--color-muted);
+  font-size: 0.8rem;
+}
+.ins-tab > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.7rem 0.3rem 0.35rem;
+  min-height: 2rem;
+}
+.ins-tab .lg {
+  display: grid;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  overflow: hidden;
+  border-radius: 999px;
+}
+.ins-tab .lg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ins-tab .nm {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ins-tab .x {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-right: 0.3rem;
+  border-radius: 999px;
+  color: var(--color-faint);
+}
+.ins-tab .x:hover {
+  color: var(--color-ink);
+  background: var(--color-raised);
+}
+.ins-tab:hover {
+  color: var(--color-ink);
+}
+.ins-tab.on {
+  border-color: var(--color-gold);
+  color: var(--color-ink);
+  background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+}
+.ins-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.9rem;
+}
+/* Open panels are ringed on the bezel and the dial face. */
+.ins .jewel.open circle,
+.ins .ijewel.open circle {
+  stroke: var(--color-gold) !important;
+  stroke-width: 2.5px !important;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--color-gold) 60%, transparent));
+}
+.ins-app.open .ic {
+  box-shadow:
+    0 0 0 2px var(--color-gold),
+    0 0 14px color-mix(in srgb, var(--color-gold) 45%, transparent);
+}
+
+/* Bezel jewels are their apps: they light on hover and open on click. */
+.ins .jewel {
+  cursor: pointer;
+}
+.ins .jewel circle {
+  transition: stroke 160ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ins .jewel:hover circle {
+    stroke: var(--color-gold);
+    stroke-width: 2;
+  }
+}

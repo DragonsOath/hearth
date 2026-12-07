@@ -353,6 +353,20 @@ export function InstrumentDesk({
   // Ember in the side panel (its tab), instead of an app.
   const [emberTab, setEmberTab] = useState(panels.length === 0);
   const openKeys = useMemo(() => new Set(panels.map(keyOf)), [panels]);
+  // Anything that opens Ember's conversation (sending a message here, the search box, Ember's
+  // own buttons) shows the Ember tab instead of a second chat over the page (12-06, the owner).
+  const [lastExpanded, setLastExpanded] = useState(cave.expanded);
+  if (lastExpanded !== cave.expanded) {
+    setLastExpanded(cave.expanded);
+    if (cave.expanded) {
+      setSettings(false);
+      setEmberTab(true);
+    }
+  }
+  const { expanded: caveExpanded, setExpanded: setCaveExpanded } = cave;
+  useEffect(() => {
+    if (caveExpanded) setCaveExpanded(false);
+  }, [caveExpanded, setCaveExpanded]);
   /** Opens a panel beside the others (each gets a tab), or brings an open one forward. */
   const open = (p: Panel) => {
     setSettings(false);
@@ -465,6 +479,7 @@ export function InstrumentDesk({
             e.preventDefault();
             const text = ask.trim();
             if (!text) return showTab("ember");
+            showTab("ember");
             cave.ask(text, { typed: true });
             setAsk("");
           }}
@@ -636,18 +651,6 @@ export function InstrumentDesk({
         )}
       </section>
 
-      {cave.expanded && activeTab !== "ember" && (
-        <div className="ins-drawer" role="dialog" aria-label={`${aiName}, the conversation`}>
-          <button
-            type="button"
-            className="ins-drawer-close"
-            onClick={() => cave.setExpanded(false)}
-          >
-            Close · Esc
-          </button>
-          {chat}
-        </div>
-      )}
     </div>
   );
 }

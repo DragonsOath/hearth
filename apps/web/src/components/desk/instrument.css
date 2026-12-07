@@ -621,15 +621,6 @@ html:root[data-look="instrument"] header.sticky {
   background: linear-gradient(rgba(8, 7, 6, 0.92), rgba(8, 7, 6, 0.7));
 }
 
-/* The lab's own switcher stays out of the way of Ember's band. */
-html:root[data-look="instrument"] [aria-label="UI lab: layout"] {
-  opacity: 0.3;
-  transition: opacity 200ms ease;
-}
-html:root[data-look="instrument"] [aria-label="UI lab: layout"]:hover {
-  opacity: 1;
-}
-
 /* ---------- the inner bezel: Ember's panels and Settings ---------- */
 .ins .inner .iring {
   fill: none;

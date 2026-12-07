@@ -510,7 +510,7 @@
 .panel-brand {
   display: none;
 }
-/* Hearth branding (lab, 12-06, the owner) is Service branding with Hearth's lava frames added. */
+/* Hearth branding (12-06, the owner) is Service branding with Hearth's lava frames added. */
 :root[data-panels="service"] .panel-brand[data-layer="service"],
 :root[data-panels="hearth"] .panel-brand[data-layer="service"] {
   display: block;
@@ -522,7 +522,6 @@
     0 0 0 2px color-mix(in srgb, var(--brand-primary) 70%, transparent),
     0 0 22px color-mix(in srgb, var(--brand-primary) 45%, transparent);
 }
-
 
 /*
  * A painted frame (a service with its own artwork): Hearth's lava glow around the whole panel,

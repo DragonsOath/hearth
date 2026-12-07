@@ -106,7 +106,7 @@ function ColorField({
 }
 
 /**
- * How service panels look (lab, 12-06, the owner): Minimal or Service branding, and with Service
+ * How service panels look (12-06, the owner): Minimal or Service branding, and with Service
  * branding, Hearth branding on or off (Hearth's lava frames around the panels and Ember's chat).
  * Stored as before: "hearth" is Service branding with Hearth branding on.
  */
@@ -379,7 +379,9 @@ export function ThemePicker({ bare = false }: { bare?: boolean }) {
             className="h-5 w-9 shrink-0 accent-[var(--color-gold)]"
             checked={panels === "hearth"}
             disabled={panels === "minimal"}
-            onChange={(e) => choose({ ...current, panels: e.target.checked ? "hearth" : "service" })}
+            onChange={(e) =>
+              choose({ ...current, panels: e.target.checked ? "hearth" : "service" })
+            }
             data-testid="hearth-branding"
           />
         </label>

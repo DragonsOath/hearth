@@ -6,7 +6,7 @@ import type { Panel } from "./layout";
 import { PanelIcon, panelName } from "./labLooks";
 import "./fold.css";
 
-/** UI lab only: panels fold down to a spine and spring back, with a felt click. */
+/** panels fold down to a spine and spring back, with a felt click. */
 
 const KEY = "lab-folded";
 

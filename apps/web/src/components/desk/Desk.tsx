@@ -246,7 +246,7 @@ export function Desk({ ws }: { ws: Workspace }) {
   const look = useLabLook();
   const sideBySide = useSideBySide();
   const [folded, toggleFold] = useFolded();
-  // Lab (12-06, the owner): with no app open, Ember is shown like the full Ember page (a centered
+  // 12-06, the owner: with no app open, Ember is shown like the full Ember page (a centered
   // conversation, not a stretched panel), still in the Lair under its systems row (11-22), so
   // picking a system splits it again. Every layout but the Bezel, which has its own home.
   const emptyLair = panels.length === 0 && look !== "instrument";
@@ -256,7 +256,7 @@ export function Desk({ ws }: { ws: Workspace }) {
     saveDock(d);
   };
   const maxDock = Math.max(DOCK_MIN, Math.round(width * 0.55));
-  // Lab (12-06, the owner): until you size it, the chat takes about 27% of the Lair (600 on a
+  // 12-06, the owner: until you size it, the chat takes about 27% of the Lair (600 on a
   // 2560-wide screen), leaving three panels of a good width beside it.
   const autoDock = Math.min(640, Math.max(360, Math.round(width * 0.27)));
   const dockWidth =
@@ -268,7 +268,7 @@ export function Desk({ ws }: { ws: Workspace }) {
             maxDock,
             // A tablet held upright (11-15): the chat narrows so one panel still fits beside it.
             Math.max(280, width - PANEL_MIN_WIDTH - 16),
-            // Lab (12-06, the owner): with two or more open, the chat narrows so two fit.
+            // 12-06, the owner: with two or more open, the chat narrows so two fit.
             panels.length >= 2 ? Math.max(300, width - 2 * PANEL_MIN_WIDTH - 32) : Infinity,
             Math.max(DOCK_MIN, dragDock ?? (dock.width || autoDock)),
           );
@@ -279,12 +279,12 @@ export function Desk({ ws }: { ws: Workspace }) {
       ? 0
       : touring
         ? Math.min(TOUR_PANELS, slotsFor(width, dockWidth))
-        : // Lab: a folded panel is a slim spine, so the room it frees lets the next panel in.
+        : // a folded panel is a slim spine, so the room it frees lets the next panel in.
           slotsFor(
             width + panels.filter((p) => folded.has(keyOf(p))).length * (PANEL_MIN_WIDTH - 76),
             dockWidth,
           );
-  // Lab (12-06, the owner): Classic shows at most 2 or 3 side by side, as chosen in Layout.
+  // 12-06, the owner: Classic shows at most 2 or 3 side by side, as chosen in Layout.
   const slots = Math.min(fitted, sideBySide);
   // The panels slide (11-16, the owner): a window of `slots` along the row; a panel opened while
   // the row is full joins the queue at the end instead of squeezing the others, and the arrows
@@ -443,7 +443,7 @@ export function Desk({ ws }: { ws: Workspace }) {
   // along the top. Turning a system on goes back to Ember beside its panel.
   const empty = panels.length === 0;
 
-  // One panel's contents, whichever look lays it out (UI lab: the looks share every panel as is).
+  // One panel's contents, whichever look lays it out (the looks share every panel as is).
   const renderBody = (
     p: Panel,
     o: { controls?: React.ReactNode; covered?: boolean; compact?: boolean },
@@ -774,7 +774,7 @@ export function Desk({ ws }: { ws: Workspace }) {
               >
                 <button
                   type="button"
-                  // Lab (12-06, the owner): the arrows go round; at the start, back goes to the end.
+                  // 12-06, the owner: the arrows go round; at the start, back goes to the end.
                   onClick={() => setStart(before === 0 ? row.length - room : start - 1)}
                   aria-label={`Slide the panels back (${before} before)`}
                   title="Slide the panels back"
@@ -901,7 +901,7 @@ export function Desk({ ws }: { ws: Workspace }) {
                   aria-hidden={covered || undefined}
                   data-folded={isFolded || undefined}
                   style={{
-                    // Lab: a folded panel's share goes back to the open ones.
+                    // a folded panel's share goes back to the open ones.
                     flex: `${
                       (weights[key] ?? 1) /
                       (visible

@@ -229,7 +229,7 @@ function Shell() {
   const askPage = pathname === "/ask" || pathname.startsWith("/ask/");
   const split =
     commandCenter && (params.has("project") || params.has("service") || params.has("panels"));
-  // UI lab: the Instrument look puts the sidebar's places in the top band instead.
+  // The Bezel look puts the sidebar's places in the top band instead.
   const instrument = useLabLook() === "instrument";
 
   return (

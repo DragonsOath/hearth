@@ -13,7 +13,7 @@ test("an empty Lair is Ember across the whole space; picking a system splits it"
   await expect(desk).toHaveAttribute("data-empty", "true", { timeout: 15_000 });
   const strip = page.getByTestId("lair-systems");
   await expect(strip).toBeVisible();
-  // Ember like its full page (12-06 lab, the owner): a centered conversation below the systems,
+  // Ember like its full page (12-06, the owner): a centered conversation below the systems,
   // with the AI switch, not a stretched panel.
   const full = page.getByTestId("ember-full");
   await expect(full).toBeVisible();

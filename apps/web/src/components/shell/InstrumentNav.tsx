@@ -7,7 +7,7 @@ import { OwnerAvatar } from "./OwnerAvatar";
 import { openAppearance } from "../settings/AppearanceDrawer";
 
 /**
- * The Instrument look's navigation (UI lab): the sidebar's places as one line across the top,
+ * The Instrument look's navigation: the sidebar's places as one line across the top,
  * the rest behind More. Every page the sidebar reaches is here.
  */
 const PRIMARY = [

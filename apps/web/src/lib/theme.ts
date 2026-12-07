@@ -23,7 +23,7 @@ const SERIF = '"Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Geo
 const SANS = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
 
 export const PRESETS: Record<Exclude<ThemePreset, "custom">, Preset> = {
-  // The brand (UI lab, 12-06, the owner's pick: the Inferno colors without the moving fire):
+  // The brand (UI 12-06, the owner's pick: the Inferno colors without the moving fire):
   // smoked-glass panels over a still firelight glow (index.css). The default for anyone who
   // hasn't chosen a theme; a theme someone chose is never replaced by it.
   hearth: {
@@ -277,7 +277,7 @@ export function applyTheme(choice: ThemeChoice) {
   }
   root.style.setProperty("--font-display", headings === "classic" ? SERIF : SANS);
   root.dataset.theme = choice.preset;
-  // How service panels look (panels/brands.tsx). Lab (12-06, the owner): new installs start
+  // How service panels look (panels/brands.tsx). 12-06, the owner: new installs start
   // with Service branding (Hearth branding off) unless the owner chose another.
   root.dataset.panels = choice.panels ?? "service";
   document

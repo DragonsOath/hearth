@@ -4,7 +4,7 @@ import { ThemePicker } from "./ThemePicker";
 import { LayoutPicker } from "./LayoutPicker";
 
 /**
- * Appearance (UI lab): Themes and Layout in a panel that slides over the page you are on, so the
+ * Appearance: Themes and Layout in a panel that slides over the page you are on, so the
  * Lair behind it changes as you pick. Opened from the side menu's Settings or Instrument's More.
  */
 const EVENT = "appearance-open";

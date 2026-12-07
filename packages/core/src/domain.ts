@@ -344,7 +344,7 @@ export interface ThemeChoice {
 
 /**
  * How service panels look: each service's own colors and artwork with Hearth's controls
- * ("service", the default for new installs since the 12-06 lab), that with Hearth's lava frames
+ * ("service", the default for new installs since 12-06), that with Hearth's lava frames
  * added ("hearth"), or the plain dark panel ("minimal"). Decoration only: the panels work the
  * same in every look.
  */

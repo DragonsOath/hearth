@@ -19,7 +19,7 @@ import { SettingsPage } from "../../pages/Settings";
 import "./instrument.css";
 
 /**
- * The Instrument (UI lab): the Lair as a watch dial. Each bezel segment is a group of systems;
+ * The Instrument: the Lair as a watch dial. Each bezel segment is a group of systems;
  * picking one shows its systems on the dial's face, and picking a system shows its own Hearth
  * panel on the right, the same panel every other look shows (every tab and action as is).
  * Expand gives that panel the screen and moves the dial to the corner. The inner bezel holds

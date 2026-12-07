@@ -9,7 +9,7 @@ import { keyOf, type Panel } from "./layout";
 import { InstrumentDesk } from "./instrument";
 
 /**
- * UI lab only (never shipped): other ways to lay out Ember's chat and the app panels, switched
+ * other ways to lay out Ember's chat and the app panels, switched
  * live. Every panel is Hearth's own, unchanged; only where it sits and how you move between them
  * differs. Kept in this browser.
  */

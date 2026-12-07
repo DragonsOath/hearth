@@ -55,7 +55,7 @@ test("service panel looks: each service in its own colors, Hearth's, or plain; k
     isMobile ? `/?service=${id}` : `/?panels=${encodeURIComponent(`service:${id}`)}`;
   const panel = page.locator('[data-brand="prowlarr"]');
 
-  // The default is Service branding (12-06 lab, the owner); Minimal is a choice: nothing decorated.
+  // The default is Service branding (12-06, the owner); Minimal is a choice: nothing decorated.
   // A theme with no panel look chosen, whatever an earlier run left.
   const reset = await page.request.patch("/api/settings", {
     data: { theme: { preset: "hearth" } },
@@ -134,7 +134,7 @@ test("service panel looks: each service in its own colors, Hearth's, or plain; k
     await page.screenshot({ path: shots(`${id}-service`, project) });
   }
 
-  // Ember's own panel: no lava frame with Service branding alone (12-06 lab, the owner: the
+  // Ember's own panel: no lava frame with Service branding alone (12-06, the owner: the
   // frames are the Hearth branding switch on top of Service branding).
   if (!isMobile) {
     await page.goto(open("sonarr"));
@@ -186,7 +186,7 @@ test("service panel looks: each service in its own colors, Hearth's, or plain; k
   await page.screenshot({ path: shots("prowlarr-service-error", project) });
   await page.unroute("**/api/services/prowlarr/dashboard*");
 
-  // Hearth branding (12-06 lab, the owner): Service branding with Hearth's lava frames added.
+  // Hearth branding (12-06, the owner): Service branding with Hearth's lava frames added.
   // Each service keeps its own artwork; Ember's panel wears its lava frame.
   await setLook(page, "hearth");
   await page.goto(open("prowlarr"));

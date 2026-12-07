@@ -3,7 +3,7 @@ import { LOOKS, setLook, setSideBySide, useLabLook, useSideBySide } from "../des
 import { Section, cx } from "../ui";
 
 /**
- * Settings > Layout (UI lab): where Ember's chat and the app panels sit. Every panel and action
+ * Settings > Layout: where Ember's chat and the app panels sit. Every panel and action
  * is the same in each; only the arrangement changes. Kept in this browser.
  */
 export function LayoutPicker() {

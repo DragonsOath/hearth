@@ -1,4 +1,4 @@
-/* UI lab only: fold and unfold. The slot glides on a drawer curve; the content steps aside
+/* fold and unfold. The slot glides on a drawer curve; the content steps aside
    quickly before it narrows and steps back in after it widens. */
 :root {
   --fold-ease: cubic-bezier(0.32, 0.72, 0, 1);

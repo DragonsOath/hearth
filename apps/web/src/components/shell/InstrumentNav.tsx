@@ -4,6 +4,8 @@ import { ChevronDown } from "lucide-react";
 import { cx } from "../ui";
 import { moreNav } from "../nav";
 import { OwnerAvatar } from "./OwnerAvatar";
+import { LayoutChoices } from "../desk/labLooks";
+import { openAppearance } from "../settings/AppearanceDrawer";
 
 /**
  * The Instrument look's navigation (UI lab): the sidebar's places as one line across the top,
@@ -20,6 +22,7 @@ const MORE = moreNav.filter((n) => !PRIMARY_TO.has(n.to));
 
 export function InstrumentNav() {
   const [open, setOpen] = useState(false);
+  const [layouts, setLayouts] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const { pathname } = useLocation();
   const [at, setAt] = useState(pathname);
@@ -62,6 +65,28 @@ export function InstrumentNav() {
         </button>
         {open && (
           <div className="ins-more" role="menu">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                openAppearance();
+              }}
+              className="ins-moreitem w-full"
+            >
+              Themes and layout
+            </button>
+            <button
+              type="button"
+              aria-expanded={layouts}
+              onClick={() => setLayouts((v) => !v)}
+              className="ins-moreitem w-full"
+            >
+              Layout
+              <ChevronDown
+                className={cx("ml-auto h-3.5 w-3.5 transition-transform", layouts && "rotate-180")}
+              />
+            </button>
+            {layouts && <LayoutChoices className="pl-4" />}
             {MORE.map((n) => (
               <NavLink key={n.to} to={n.to} role="menuitem" className="ins-moreitem">
                 <n.icon strokeWidth={1.4} className="h-4 w-4" />

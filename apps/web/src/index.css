@@ -702,3 +702,10 @@ html:has([data-testid="carousel"]) {
 html[data-theme="hearth"][data-look="windows"] [data-testid="desk-panel"] {
   background-color: #0e0907;
 }
+
+/* The Appearance panel is narrow: its choices sit two to a row there. */
+.appearance-drawer [data-testid="theme-picker"],
+.appearance-drawer [data-testid="layout-picker"],
+.appearance-drawer [data-testid="panel-look"] [role="radiogroup"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}

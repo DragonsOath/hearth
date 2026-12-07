@@ -25,9 +25,9 @@ import { UpdateNotice } from "./shell/UpdateNotice";
 import { OpenInApp } from "./shell/OpenInApp";
 import { PremiumSetup } from "./shell/PremiumSetup";
 import { BuildFinished } from "./plan/BuildFinished";
-import { LookSwitcher, useLabLook } from "./desk/labLooks";
+import { useLabLook } from "./desk/labLooks";
+import { AppearanceDrawer } from "./settings/AppearanceDrawer";
 import { InstrumentNav } from "./shell/InstrumentNav";
-import { SkinLayer } from "./desk/skins";
 import { useViewingPcName } from "../lib/viewingPc";
 import { useLayoutKeeper } from "../lib/layoutKeeper";
 import { SCREEN_ID, ScreenCapture } from "./shell/ScreenCapture";
@@ -279,6 +279,7 @@ function Shell() {
       {cave.expanded && !split && pathname !== "/ask" && !pathname.startsWith("/ask/") && (
         <CaveOverlay />
       )}
+      <AppearanceDrawer />
     </div>
   );
 }
@@ -318,8 +319,6 @@ export function AppShell() {
       <UpdateNotice />
       <OpenInApp />
       <BuildFinished />
-      <LookSwitcher />
-      <SkinLayer />
       <PremiumSetup />
     </CaveProvider>
   );

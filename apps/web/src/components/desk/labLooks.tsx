@@ -49,35 +49,34 @@ export function useLabLook(): Look {
   return look;
 }
 
-const LOOKS: { id: Look; name: string }[] = [
-  { id: "instrument", name: "Instrument" },
-  { id: "sheets", name: "Sheets" },
-  { id: "dock", name: "Dock" },
-  { id: "windows", name: "Windows" },
-  { id: "classic", name: "Classic" },
+export const LOOKS: { id: Look; name: string; blurb: string }[] = [
+  { id: "classic", name: "Classic", blurb: "Ember's chat on the left, your open apps side by side." },
+  { id: "instrument", name: "Instrument", blurb: "A watch dial: systems on the bezel, Ember below." },
+  { id: "sheets", name: "Sheets", blurb: "Open apps stack like sheets; the one you're on comes forward." },
+  { id: "dock", name: "Dock", blurb: "One app at a time, the rest in a dock." },
+  { id: "windows", name: "Windows", blurb: "Open apps are windows you move, resize, and arrange." },
 ];
 
-/** The lab's switcher, bottom left, always on top. */
-export function LookSwitcher() {
+/** The layout choices as a short list: the side menu's fold-out and Instrument's More menu. */
+export function LayoutChoices({ className }: { className?: string }) {
   const look = useLabLook();
+  // Opened at the bottom of a scrolling menu: bring the choices into view.
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   return (
-    <div
-      className="fixed bottom-4 left-4 z-[95] flex items-center gap-1 rounded-full border border-white/10 bg-black/60 p-1 shadow-2xl backdrop-blur-xl"
-      role="group"
-      aria-label="UI lab: layout"
-    >
-      <span className="px-2 text-[0.66rem] font-semibold tracking-[0.16em] text-gold uppercase">
-        Lab
-      </span>
+    <div ref={ref} role="radiogroup" aria-label="Layout" className={className}>
       {LOOKS.map((l) => (
         <button
           key={l.id}
           type="button"
-          aria-pressed={look === l.id}
+          role="radio"
+          aria-checked={look === l.id}
           onClick={() => setLook(l.id)}
           className={cx(
-            "min-h-8 rounded-full px-3 text-[0.78rem] transition-colors",
-            look === l.id ? "bg-gold text-bg" : "text-muted hover:text-ink",
+            "flex min-h-9 w-full items-center rounded-md px-3 text-left text-[0.84rem] transition-colors",
+            look === l.id ? "text-gold" : "text-muted hover:text-ink",
           )}
         >
           {l.name}

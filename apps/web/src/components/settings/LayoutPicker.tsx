@@ -1,29 +1,11 @@
 import { Check } from "lucide-react";
-import { setLook, useLabLook, type Look } from "../desk/labLooks";
+import { LOOKS, setLook, useLabLook } from "../desk/labLooks";
 import { Section, cx } from "../ui";
 
 /**
  * Settings > Layout (UI lab): where Ember's chat and the app panels sit. Every panel and action
  * is the same in each; only the arrangement changes. Kept in this browser.
  */
-const LAYOUTS: { id: Look; label: string; blurb: string }[] = [
-  {
-    id: "classic",
-    label: "Classic",
-    blurb: "Ember's chat on the left, your open apps side by side.",
-  },
-  {
-    id: "sheets",
-    label: "Sheets",
-    blurb: "Open apps stack like sheets of paper; the one you're on comes forward.",
-  },
-  {
-    id: "windows",
-    label: "Windows",
-    blurb: "Open apps are windows you move, resize, and arrange.",
-  },
-];
-
 export function LayoutPicker() {
   const look = useLabLook();
   return (
@@ -35,10 +17,10 @@ export function LayoutPicker() {
       <div
         role="radiogroup"
         aria-label="Layout"
-        className="grid gap-3 sm:grid-cols-3"
+        className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5"
         data-testid="layout-picker"
       >
-        {LAYOUTS.map((o) => {
+        {LOOKS.map((o) => {
           const on = look === o.id;
           return (
             <button
@@ -53,7 +35,7 @@ export function LayoutPicker() {
               )}
             >
               <span className="flex items-center justify-between gap-2 text-[0.92rem] text-ink">
-                {o.label}
+                {o.name}
                 {on && <Check className="h-4 w-4 text-gold" aria-hidden />}
               </span>
               <span className="text-[0.78rem] leading-snug text-faint">{o.blurb}</span>

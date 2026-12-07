@@ -119,8 +119,8 @@ function Dial({
       Array.from({ length: 120 }, (_, i) => {
         const a = i * 3;
         const long = i % 10 === 0;
-        const [x1, y1] = pt(a, R + 32);
-        const [x2, y2] = pt(a, R + (long ? 46 : 38));
+        const [x1, y1] = pt(a, R + 36);
+        const [x2, y2] = pt(a, R + (long ? 50 : 42));
         return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} className={long ? "tk l" : "tk"} />;
       }),
     [],
@@ -153,8 +153,9 @@ function Dial({
           const [lx1, ly1] = pt(flip ? a0 : a1, LR);
           const label = `M${lx0} ${ly0} A${LR} ${LR} 0 0 ${flip ? 0 : 1} ${lx1} ${ly1}`;
           const labelId = `ins-l-${i}`;
-          const shown = gr.items.slice(0, Math.max(1, Math.floor((a1 - a0 - 4) / 7.4)));
-          const step = Math.min(7.4, (a1 - a0 - 4) / Math.max(1, shown.length));
+          // Larger jewels (12-06, the owner): about 9.6 degrees apart on the ring.
+          const shown = gr.items.slice(0, Math.max(1, Math.floor((a1 - a0 - 4) / 9.6)));
+          const step = Math.min(9.6, (a1 - a0 - 4) / Math.max(1, shown.length));
           const start = (a0 + a1) / 2 - (step * (shown.length - 1)) / 2;
           const warn = gr.items.some((it) => it.tone);
           return (
@@ -175,18 +176,24 @@ function Dial({
               <title>{gr.name}</title>
               <path className="hit" d={arc(R)} />
               <path className="arc" d={arc(R)} />
-              <path className="edge" d={arc(R - 20)} />
-              <path className="edge" d={arc(R + 20)} />
+              <path className="edge" d={arc(R - 28)} />
+              <path className="edge" d={arc(R + 28)} />
               {shown.map((it, k) => {
                 const [jx, jy] = pt(start + k * step, R);
                 return (
                   <g
                     key={keyOf(it.panel)}
                     className={cx("jewel", it.tone, openKeys.has(keyOf(it.panel)) && "open")}
+                    // Each jewel is its app: its name on hover, and a click opens it.
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onItem(it);
+                    }}
                   >
-                    <circle cx={jx} cy={jy} r={16.5} />
-                    <foreignObject x={jx - 10.5} y={jy - 10.5} width={21} height={21}>
-                      <Logo item={it} className="h-[21px] w-[21px]" />
+                    <title>{it.name}</title>
+                    <circle cx={jx} cy={jy} r={23} />
+                    <foreignObject x={jx - 15} y={jy - 15} width={30} height={30}>
+                      <Logo item={it} className="h-[30px] w-[30px]" />
                     </foreignObject>
                   </g>
                 );
@@ -343,7 +350,7 @@ export function InstrumentDesk({
   useEffect(() => {
     const el = dialRef.current;
     if (!el) return;
-    const fit = () => setScale(Math.min(el.clientWidth, el.clientHeight, 760) / 760);
+    const fit = () => setScale(Math.min(el.clientWidth, el.clientHeight, 1040) / 760);
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);

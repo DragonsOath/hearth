@@ -90,7 +90,7 @@ html:root[data-look="instrument"] .cc-backdrop {
 .ins .seg path.arc {
   fill: none;
   stroke: rgba(201, 167, 104, 0.07);
-  stroke-width: 40;
+  stroke-width: 56;
   transition: stroke 400ms ease;
 }
 .ins .seg path.edge {
@@ -833,4 +833,18 @@ html:root[data-look="instrument"] .ins.full {
   box-shadow:
     0 0 0 2px var(--color-gold),
     0 0 14px color-mix(in srgb, var(--color-gold) 45%, transparent);
+}
+
+/* Bezel jewels are their apps: they light on hover and open on click. */
+.ins .jewel {
+  cursor: pointer;
+}
+.ins .jewel circle {
+  transition: stroke 160ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ins .jewel:hover circle {
+    stroke: var(--color-gold);
+    stroke-width: 2;
+  }
 }

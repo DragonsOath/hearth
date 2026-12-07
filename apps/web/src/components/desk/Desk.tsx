@@ -119,16 +119,22 @@ function saveDock(d: Dock) {
 }
 
 /** The element's width, kept current as the window or the sidebar changes. */
-function useWidth(ref: React.RefObject<HTMLElement | null>): number {
+/**
+ * The width of the element the returned ref is put on, kept up to date. The ref is a callback, so
+ * measuring starts again whenever that element is replaced or comes back (12-06, the owner:
+ * switching to another layout and back to Classic showed one panel until it was nudged, because
+ * the old measure watched an element that was no longer on screen).
+ */
+function useWidth(): [number, (el: HTMLElement | null) => void] {
+  const [el, setEl] = useState<HTMLElement | null>(null);
   const [width, setWidth] = useState(1200);
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const ro = new ResizeObserver(([entry]) => setWidth(Math.round(entry!.contentRect.width)));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ref]);
-  return width;
+  }, [el]);
+  return [width, setEl];
 }
 
 /** Drag to resize: reports the horizontal distance moved since the press. */
@@ -240,8 +246,7 @@ export function Desk({ ws }: { ws: Workspace }) {
     null,
   );
   const [clearedFor, setClearedFor] = useState<string | undefined>();
-  const areaRef = useRef<HTMLDivElement>(null);
-  const width = useWidth(areaRef);
+  const [width, areaRef] = useWidth();
   const convo = useCaveConversation(cave.conversationId);
   const look = useLabLook();
   const sideBySide = useSideBySide();

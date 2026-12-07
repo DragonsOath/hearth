@@ -171,7 +171,7 @@ function useChatWidth() {
 
 /* ---------- Sheets that stack ---------- */
 
-function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus, onClose }: Props) {
+function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus }: Props) {
   const front = panels.find((p) => keyOf(p) === focus) ?? panels.at(-1);
   const behind = panels.filter((p) => p !== front);
   const TAB = 46;

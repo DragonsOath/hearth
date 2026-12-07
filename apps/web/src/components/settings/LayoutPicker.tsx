@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { LOOKS, setLook, useLabLook } from "../desk/labLooks";
+import { LOOKS, setLook, setSideBySide, useLabLook, useSideBySide } from "../desk/labLooks";
 import { Section, cx } from "../ui";
 
 /**
@@ -8,6 +8,7 @@ import { Section, cx } from "../ui";
  */
 export function LayoutPicker() {
   const look = useLabLook();
+  const sideBySide = useSideBySide();
   return (
     <Section title="Layout" id="layout">
       <p className="mb-4 max-w-2xl text-[0.86rem] leading-relaxed text-muted">
@@ -43,6 +44,33 @@ export function LayoutPicker() {
           );
         })}
       </div>
+      {look === "classic" && (
+        <div className="mt-4 flex flex-wrap items-center gap-3" data-testid="classic-panels">
+          <span className="text-[0.86rem] text-muted">Classic: panels side by side</span>
+          <div
+            role="radiogroup"
+            aria-label="Panels side by side"
+            className="flex rounded-lg border border-line-strong p-0.5"
+          >
+            {([3, 2] as const).map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="radio"
+                aria-checked={sideBySide === n}
+                onClick={() => setSideBySide(n)}
+                className={cx(
+                  "min-h-10 rounded-md px-4 text-[0.84rem]",
+                  sideBySide === n ? "bg-gold/15 text-ink" : "text-muted hover:text-ink",
+                )}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+          <span className="text-[0.78rem] text-faint">More than that wait behind the arrows.</span>
+        </div>
+      )}
     </Section>
   );
 }

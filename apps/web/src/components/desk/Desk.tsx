@@ -76,7 +76,7 @@ import {
 } from "./layout";
 import { PanelLifecycleProvider } from "../panels/lifecycle";
 import { TOUR_PANELS, useTouring } from "../../data/show";
-import { LabLookDesk, useLabLook } from "./labLooks";
+import { LabLookDesk, useLabLook, useSideBySide } from "./labLooks";
 import { FoldButton, FoldSpine, useFolded } from "./fold";
 
 /**
@@ -242,6 +242,7 @@ export function Desk({ ws }: { ws: Workspace }) {
   const width = useWidth(areaRef);
   const convo = useCaveConversation(cave.conversationId);
   const look = useLabLook();
+  const sideBySide = useSideBySide();
   const [folded, toggleFold] = useFolded();
   // Lab (12-06, the owner): with no app open the chat is the only thing in the Lair, so it opens
   // as the full Ember page instead of a stretched panel, in every layout but the Instrument.
@@ -276,7 +277,7 @@ export function Desk({ ws }: { ws: Workspace }) {
           );
   // While Ember shows you something: at most three panels beside the chat (data/show.ts).
   const touring = useTouring();
-  const slots =
+  const fitted =
     dock.mode === "wide"
       ? 0
       : touring
@@ -286,6 +287,8 @@ export function Desk({ ws }: { ws: Workspace }) {
             width + panels.filter((p) => folded.has(keyOf(p))).length * (PANEL_MIN_WIDTH - 76),
             dockWidth,
           );
+  // Lab (12-06, the owner): Classic shows at most 2 or 3 side by side, as chosen in Layout.
+  const slots = Math.min(fitted, sideBySide);
   // The panels slide (11-16, the owner): a window of `slots` along the row; a panel opened while
   // the row is full joins the queue at the end instead of squeezing the others, and the arrows
   // (or its name below) bring it in. Ember's chat never moves.

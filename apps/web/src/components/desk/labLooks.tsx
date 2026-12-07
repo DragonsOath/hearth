@@ -50,6 +50,35 @@ export function useLabLook(): Look {
   return look;
 }
 
+/** Classic: how many panels sit side by side at most (2 or 3, default 3); more wait behind the
+ * arrows. Kept in this browser. */
+const SIDE_KEY = "lab-classic-panels";
+const SIDE_EVENT = "lab-classic-panels-change";
+function readSideBySide(): 2 | 3 {
+  try {
+    return localStorage.getItem(SIDE_KEY) === "2" ? 2 : 3;
+  } catch {
+    return 3;
+  }
+}
+export function setSideBySide(n: 2 | 3) {
+  try {
+    localStorage.setItem(SIDE_KEY, String(n));
+  } catch {
+    /* ignore */
+  }
+  window.dispatchEvent(new Event(SIDE_EVENT));
+}
+export function useSideBySide(): 2 | 3 {
+  const [n, set] = useState<2 | 3>(readSideBySide);
+  useEffect(() => {
+    const on = () => set(readSideBySide());
+    window.addEventListener(SIDE_EVENT, on);
+    return () => window.removeEventListener(SIDE_EVENT, on);
+  }, []);
+  return n;
+}
+
 export const LOOKS: { id: Look; name: string; blurb: string }[] = [
   {
     id: "classic",

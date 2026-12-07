@@ -47,11 +47,7 @@ export function InstrumentNav() {
       <Link to="/" className="ins-mark">
         HEARTH
       </Link>
-      {PRIMARY.map((p) => (
-        <NavLink key={p.to} to={p.to} className="ins-navlink">
-          {p.label}
-        </NavLink>
-      ))}
+      {/* More, with its dropdown, comes first (12-06, the owner). */}
       <div className="relative" ref={ref}>
         <button
           type="button"
@@ -86,6 +82,11 @@ export function InstrumentNav() {
           </div>
         )}
       </div>
+      {PRIMARY.map((p) => (
+        <NavLink key={p.to} to={p.to} className="ins-navlink">
+          {p.label}
+        </NavLink>
+      ))}
     </nav>
   );
 }

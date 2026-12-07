@@ -709,3 +709,128 @@ html:root[data-look="instrument"] [aria-label="UI lab: layout"]:hover {
   padding: 0.5rem 1.25rem 2rem;
   scrollbar-width: thin;
 }
+
+/* ---------- Bezel (12-06): open panels as tabs above the side panel ---------- */
+html:root[data-look="instrument"] .ins {
+  grid-template-columns: minmax(0, 1fr) clamp(32rem, 40vw, 58rem);
+}
+html:root[data-look="instrument"] .ins.full {
+  grid-template-columns: 21rem minmax(0, 1fr);
+}
+.ins-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ins-side > .ins-panel,
+.ins-side > .ins-empty {
+  flex: 1;
+  min-height: 0;
+}
+.ins-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.6rem;
+  min-width: 0;
+}
+.ins-tabrow {
+  display: flex;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ins-tabstep {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-line-strong);
+  color: var(--color-muted);
+}
+.ins-tabstep:hover:not(:disabled) {
+  color: var(--color-gold);
+  border-color: var(--color-gold);
+}
+.ins-tabstep:disabled {
+  opacity: 0.35;
+}
+.ins-tab {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-panel) 80%, transparent);
+  color: var(--color-muted);
+  font-size: 0.8rem;
+}
+.ins-tab > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.7rem 0.3rem 0.35rem;
+  min-height: 2rem;
+}
+.ins-tab .lg {
+  display: grid;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  overflow: hidden;
+  border-radius: 999px;
+}
+.ins-tab .lg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ins-tab .nm {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ins-tab .x {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  margin-right: 0.3rem;
+  border-radius: 999px;
+  color: var(--color-faint);
+}
+.ins-tab .x:hover {
+  color: var(--color-ink);
+  background: var(--color-raised);
+}
+.ins-tab:hover {
+  color: var(--color-ink);
+}
+.ins-tab.on {
+  border-color: var(--color-gold);
+  color: var(--color-ink);
+  background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+}
+.ins-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0.9rem;
+}
+/* Open panels are ringed on the bezel and the dial face. */
+.ins .jewel.open circle,
+.ins .ijewel.open circle {
+  stroke: var(--color-gold) !important;
+  stroke-width: 2.5px !important;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--color-gold) 60%, transparent));
+}
+.ins-app.open .ic {
+  box-shadow:
+    0 0 0 2px var(--color-gold),
+    0 0 14px color-mix(in srgb, var(--color-gold) 45%, transparent);
+}

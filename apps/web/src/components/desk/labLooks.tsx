@@ -88,8 +88,8 @@ export const LOOKS: { id: Look; name: string; blurb: string }[] = [
   },
   {
     id: "instrument",
-    name: "Instrument",
-    blurb: "A watch dial: systems on the bezel, Ember below.",
+    name: "Bezel",
+    blurb: "A watch dial: systems on the bezel, open apps as tabs beside it.",
   },
   {
     id: "sheets",

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Maximize2, Minimize2, Settings2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Settings2, X } from "lucide-react";
 import type { Service, ServiceCategory, Workspace } from "@dragon-control/core";
 import { cx, Monogram } from "../ui";
 import { useCave } from "../shell/cave-context";
@@ -97,6 +97,7 @@ function Dial({
   group,
   selected,
   inner,
+  openKeys,
   onGroup,
   onItem,
   onInner,
@@ -104,6 +105,8 @@ function Dial({
   groups: Group[];
   group: number;
   selected?: string;
+  /** Every panel open in the side panel's tabs: ringed on the bezel. */
+  openKeys: Set<string>;
   /** The chosen inner-bezel entry (a tool panel's key, or "settings"). */
   inner?: string;
   onGroup: (i: number) => void;
@@ -177,7 +180,10 @@ function Dial({
               {shown.map((it, k) => {
                 const [jx, jy] = pt(start + k * step, R);
                 return (
-                  <g key={keyOf(it.panel)} className={cx("jewel", it.tone)}>
+                  <g
+                    key={keyOf(it.panel)}
+                    className={cx("jewel", it.tone, openKeys.has(keyOf(it.panel)) && "open")}
+                  >
                     <circle cx={jx} cy={jy} r={16.5} />
                     <foreignObject x={jx - 10.5} y={jy - 10.5} width={21} height={21}>
                       <Logo item={it} className="h-[21px] w-[21px]" />
@@ -207,7 +213,12 @@ function Dial({
             return (
               <g
                 key={e.key}
-                className={cx("ijewel", on && "on", e.key === SETTINGS && "gear")}
+                className={cx(
+                  "ijewel",
+                  on && "on",
+                  e.key === SETTINGS && "gear",
+                  e.item && openKeys.has(keyOf(e.item.panel)) && "open",
+                )}
                 role="tab"
                 aria-selected={on}
                 aria-label={e.name}
@@ -257,7 +268,11 @@ function Dial({
               <button
                 key={keyOf(it.panel)}
                 type="button"
-                className={cx("ins-app", selected === keyOf(it.panel) && "sel")}
+                className={cx(
+                  "ins-app",
+                  selected === keyOf(it.panel) && "sel",
+                  openKeys.has(keyOf(it.panel)) && "open",
+                )}
                 onClick={() => onItem(it)}
                 title={it.name}
               >
@@ -335,9 +350,43 @@ export function InstrumentDesk({
     return () => ro.disconnect();
   }, []);
 
+  // Ember in the side panel (its tab), instead of an app.
+  const [emberTab, setEmberTab] = useState(panels.length === 0);
+  const openKeys = useMemo(() => new Set(panels.map(keyOf)), [panels]);
+  /** Opens a panel beside the others (each gets a tab), or brings an open one forward. */
   const open = (p: Panel) => {
     setSettings(false);
-    navigate({ search: deskSearch(params, [p], keyOf(p)) });
+    setEmberTab(false);
+    const key = keyOf(p);
+    const next = panels.some((x) => keyOf(x) === key) ? panels : [...panels, p];
+    navigate({ search: deskSearch(params, next, key) });
+  };
+  const closePanel = (key: string) => {
+    const i = panels.findIndex((x) => keyOf(x) === key);
+    const rest = panels.filter((x) => keyOf(x) !== key);
+    const showing = !settings && !emberTab && key === currentKey;
+    const nextFocus = showing ? (rest[Math.min(i, rest.length - 1)] ?? undefined) : current;
+    if (!nextFocus) setEmberTab(true);
+    navigate({ search: deskSearch(params, rest, nextFocus ? keyOf(nextFocus) : undefined) });
+  };
+  // The tabs above the side panel: Ember, every open panel, and Settings while it is open.
+  const tabs = ["ember", ...panels.map(keyOf), ...(settings ? [SETTINGS] : [])];
+  const activeTab = settings ? SETTINGS : emberTab || !current ? "ember" : currentKey!;
+  const showTab = (key: string) => {
+    if (key === "ember") {
+      setSettings(false);
+      setEmberTab(true);
+    } else if (key === SETTINGS) {
+      setSettings(true);
+    } else {
+      const p = panels.find((x) => keyOf(x) === key);
+      if (p) open(p);
+    }
+  };
+  /** The arrows go round the tabs, like a phone's panels. */
+  const step = (d: number) => {
+    const i = tabs.indexOf(activeTab);
+    showTab(tabs[(i + d + tabs.length) % tabs.length]!);
   };
   const pickInner = (key: string) => {
     if (key === SETTINGS) return setSettings(true);
@@ -345,6 +394,22 @@ export function InstrumentDesk({
     if (e?.item) open(e.item.panel);
   };
   const innerKey = settings ? SETTINGS : current?.kind === "tool" ? currentKey : undefined;
+  const nameOf = (key: string) => {
+    if (key === "ember") return aiName;
+    if (key === SETTINGS) return "Settings";
+    for (const gr of groups) {
+      const it = gr.items.find((x) => keyOf(x.panel) === key);
+      if (it) return it.name;
+    }
+    return INNER.find((x) => x.key === key)?.name ?? key;
+  };
+  const itemOf = (key: string): Item | undefined => {
+    for (const gr of groups) {
+      const it = gr.items.find((x) => keyOf(x.panel) === key);
+      if (it) return it;
+    }
+    return INNER.find((x) => x.key === key)?.item;
+  };
   const pickGroup = (i: number) => {
     setGroup(i);
     const g = groups[i];
@@ -374,8 +439,9 @@ export function InstrumentDesk({
         <Dial
           groups={groups}
           group={Math.min(group, groups.length - 1)}
-          selected={settings ? undefined : currentKey}
-          inner={innerKey}
+          selected={settings || emberTab ? undefined : currentKey}
+          inner={emberTab ? undefined : innerKey}
+          openKeys={openKeys}
           onGroup={pickGroup}
           onItem={(it) => open(it.panel)}
           onInner={pickInner}
@@ -398,7 +464,7 @@ export function InstrumentDesk({
           onSubmit={(e) => {
             e.preventDefault();
             const text = ask.trim();
-            if (!text) return cave.setExpanded(true);
+            if (!text) return showTab("ember");
             cave.ask(text, { typed: true });
             setAsk("");
           }}
@@ -413,12 +479,68 @@ export function InstrumentDesk({
             ↑
           </button>
         </form>
-        <button type="button" className="ins-convo" onClick={() => cave.setExpanded(true)}>
+        <button type="button" className="ins-convo" onClick={() => showTab("ember")}>
           Open the conversation
         </button>
       </section>
 
       <section className="ins-side">
+        <div className="ins-tabs" role="tablist" aria-label="Open panels">
+          <button
+            type="button"
+            className="ins-tabstep"
+            onClick={() => step(-1)}
+            aria-label="Previous panel"
+            disabled={tabs.length < 2}
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <div className="ins-tabrow">
+            {tabs.map((key) => {
+              const it = itemOf(key);
+              return (
+                <div
+                  key={key}
+                  className={cx("ins-tab", key === activeTab && "on")}
+                  role="tab"
+                  aria-selected={key === activeTab}
+                >
+                  <button type="button" onClick={() => showTab(key)} title={nameOf(key)}>
+                    <span className="lg">
+                      {key === "ember" ? (
+                        <img src="/avatars/ember.webp" alt="" />
+                      ) : key === SETTINGS ? (
+                        <Settings2 className="h-[15px] w-[15px]" strokeWidth={1.5} />
+                      ) : it ? (
+                        <Logo item={it} className="h-[16px] w-[16px] rounded-full" />
+                      ) : null}
+                    </span>
+                    <span className="nm">{nameOf(key)}</span>
+                  </button>
+                  {key !== "ember" && (
+                    <button
+                      type="button"
+                      className="x"
+                      onClick={() => (key === SETTINGS ? setSettings(false) : closePanel(key))}
+                      aria-label={`Close ${nameOf(key)}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="ins-tabstep"
+            onClick={() => step(1)}
+            aria-label="Next panel"
+            disabled={tabs.length < 2}
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
         {full && innerKey && (
           <div className="ins-apptabs" role="tablist">
             <h1>Ember</h1>
@@ -460,7 +582,11 @@ export function InstrumentDesk({
             ))}
           </div>
         )}
-        {settings ? (
+        {activeTab === "ember" && !settings ? (
+          <div className="ins-panel ins-chat" key="ember">
+            {chat}
+          </div>
+        ) : settings ? (
           <div className="ins-panel ins-settings" key="settings">
             <div className="ins-settings-bar">
               <button
@@ -510,7 +636,7 @@ export function InstrumentDesk({
         )}
       </section>
 
-      {cave.expanded && (
+      {cave.expanded && activeTab !== "ember" && (
         <div className="ins-drawer" role="dialog" aria-label={`${aiName}, the conversation`}>
           <button
             type="button"

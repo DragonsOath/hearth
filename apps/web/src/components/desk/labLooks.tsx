@@ -50,7 +50,11 @@ export function useLabLook(): Look {
 }
 
 export const LOOKS: { id: Look; name: string; blurb: string }[] = [
-  { id: "classic", name: "Classic", blurb: "Ember's chat on the left, your open apps side by side." },
+  {
+    id: "classic",
+    name: "Classic",
+    blurb: "Hearth's regular Lair: Ember's chat with several app panels side by side on one screen.",
+  },
   { id: "instrument", name: "Instrument", blurb: "A watch dial: systems on the bezel, Ember below." },
   { id: "sheets", name: "Sheets", blurb: "Open apps stack like sheets; the one you're on comes forward." },
   { id: "dock", name: "Dock", blurb: "One app at a time, the rest in a dock." },

@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router";
 import { OwnerAvatarField } from "../components/shell/OwnerAvatar";
 import { ChatPicturesSwitch } from "../components/shell/MessagePicture";
 import { ThemePicker } from "../components/settings/ThemePicker";
+import { LayoutPicker } from "../components/settings/LayoutPicker";
 import { NameField } from "../components/settings/NameField";
 import { PlayersSettings } from "../components/settings/PlayersSettings";
 import { WebUiVia } from "../components/settings/WebUiVia";
@@ -763,6 +764,7 @@ export function SettingsPage() {
               </Section>
 
               <ThemePicker />
+              <LayoutPicker />
             </>
           )}
           {tab === "cave" && (

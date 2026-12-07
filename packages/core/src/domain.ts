@@ -322,6 +322,7 @@ export const DEMO_SCENARIOS: readonly DemoScenario[] = ["calm", "attention", "fr
 /** The look of Hearth: a built-in theme, or your own two colors. */
 export const THEME_PRESETS = [
   "hearth",
+  "midnight",
   "sapphire",
   "dragon-gold",
   "ember",

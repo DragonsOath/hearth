@@ -23,10 +23,37 @@ const SERIF = '"Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Geo
 const SANS = '"Inter Variable", ui-sans-serif, system-ui, sans-serif';
 
 export const PRESETS: Record<Exclude<ThemePreset, "custom">, Preset> = {
-  // The brand: ember and flame on midnight, warm white text (docs/brand). The default for anyone
-  // who hasn't chosen a theme; a theme someone chose is never replaced by it.
+  // The brand (UI lab, 12-06, the owner's pick: the Inferno colors without the moving fire):
+  // smoked-glass panels over a still firelight glow (index.css). The default for anyone who
+  // hasn't chosen a theme; a theme someone chose is never replaced by it.
   hearth: {
     name: "Hearth",
+    blurb: "Smoked glass over firelight, ember orange, warm white text.",
+    primary: "#ff7a1a",
+    secondary: "#070403",
+    headings: "modern",
+    tokens: {
+      bg: "rgb(7 4 3 / 0.35)",
+      panel: "rgb(14 9 7 / 0.62)",
+      raised: "rgb(32 20 14 / 0.7)",
+      line: "rgb(255 140 60 / 0.16)",
+      "line-strong": "rgb(255 150 70 / 0.32)",
+      ink: "#fff1e2",
+      muted: "#d2b39a",
+      faint: "#a88a73",
+      gold: "#ff7a1a",
+      "gold-bright": "#ffad5c",
+      "gold-deep": "#c4480a",
+      action: "#ff6a14",
+      "action-hover": "#ff8a3d",
+      "action-ink": "#1a0600",
+      title: "#fff1e2",
+      accent: "#ff9d3a",
+    },
+  },
+  // The earlier brand palette, kept as its own choice.
+  midnight: {
+    name: "Midnight",
     blurb: "Midnight and charcoal, lit by ember orange, with warm white text.",
     primary: "#ff8a00",
     secondary: "#1a1a1a",
@@ -252,7 +279,9 @@ export function applyTheme(choice: ThemeChoice) {
   root.dataset.theme = choice.preset;
   // How service panels look (panels/brands.tsx); the plain look unless the owner chose another.
   root.dataset.panels = choice.panels ?? "minimal";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", tokens.bg!);
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", choice.preset === "hearth" ? "#070403" : tokens.bg!);
   try {
     localStorage.setItem(CACHE, JSON.stringify(choice));
   } catch {

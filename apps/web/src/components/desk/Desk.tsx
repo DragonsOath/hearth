@@ -100,11 +100,12 @@ function readDock(): Dock {
   try {
     const d = JSON.parse(localStorage.getItem(DOCK_KEY) ?? "{}") as Partial<Dock>;
     return {
-      width: typeof d.width === "number" ? d.width : 380,
+      // 0: not sized yet, so the chat takes its default share of the Lair (see autoDock).
+      width: typeof d.width === "number" ? d.width : 0,
       mode: d.mode === "min" || d.mode === "wide" ? d.mode : "docked",
     };
   } catch {
-    return { width: 380, mode: "docked" };
+    return { width: 0, mode: "docked" };
   }
 }
 function saveDock(d: Dock) {
@@ -257,6 +258,9 @@ export function Desk({ ws }: { ws: Workspace }) {
     saveDock(d);
   };
   const maxDock = Math.max(DOCK_MIN, Math.round(width * 0.55));
+  // Lab (12-06, the owner): until you size it, the chat takes about 27% of the Lair (600 on a
+  // 2560-wide screen), leaving three panels of a good width beside it.
+  const autoDock = Math.min(640, Math.max(360, Math.round(width * 0.27)));
   const dockWidth =
     dock.mode === "min"
       ? RAIL
@@ -268,7 +272,7 @@ export function Desk({ ws }: { ws: Workspace }) {
             Math.max(280, width - PANEL_MIN_WIDTH - 16),
             // Lab (12-06, the owner): with two or more open, the chat narrows so two fit.
             panels.length >= 2 ? Math.max(300, width - 2 * PANEL_MIN_WIDTH - 32) : Infinity,
-            Math.max(DOCK_MIN, dragDock ?? dock.width),
+            Math.max(DOCK_MIN, dragDock ?? (dock.width || autoDock)),
           );
   // While Ember shows you something: at most three panels beside the chat (data/show.ts).
   const touring = useTouring();
@@ -642,7 +646,7 @@ export function Desk({ ws }: { ws: Workspace }) {
           value={dockWidth}
           min={DOCK_MIN}
           max={maxDock}
-          onDrag={(dx) => setDragDock(dock.width + dx)}
+          onDrag={(dx) => setDragDock((dock.width || autoDock) + dx)}
           onDone={() => {
             if (dragDock !== null) setDock({ ...dock, width: dockWidth });
             setDragDock(null);

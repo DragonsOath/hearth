@@ -739,8 +739,8 @@ export function Desk({ ws }: { ws: Workspace }) {
               >
                 <button
                   type="button"
-                  onClick={() => setStart(start - 1)}
-                  disabled={before === 0}
+                  // Lab (12-06, the owner): the arrows go round; at the start, back goes to the end.
+                  onClick={() => setStart(before === 0 ? row.length - room : start - 1)}
                   aria-label={`Slide the panels back (${before} before)`}
                   title="Slide the panels back"
                   className="relative flex h-8 w-8 items-center justify-center rounded-full border border-line text-muted hover:border-gold/50 hover:text-gold disabled:opacity-35"
@@ -753,13 +753,13 @@ export function Desk({ ws }: { ws: Workspace }) {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setStart(start + 1)}
-                  disabled={after === 0}
+                  // At the end, on goes back round to the first panels.
+                  onClick={() => setStart(after === 0 ? 0 : start + 1)}
                   aria-label={`Slide the panels on (${after} waiting)`}
                   title="Slide the panels on"
                   className={cx(
                     "relative flex h-8 w-8 items-center justify-center rounded-full border text-muted hover:text-gold disabled:opacity-35",
-                    after > 0 ? "border-gold/60 text-gold" : "border-line",
+                    after > 0 ? "border-gold/60 text-gold" : "border-line text-muted",
                   )}
                   data-testid="panel-slide-on"
                 >

@@ -277,8 +277,9 @@ export function applyTheme(choice: ThemeChoice) {
   }
   root.style.setProperty("--font-display", headings === "classic" ? SERIF : SANS);
   root.dataset.theme = choice.preset;
-  // How service panels look (panels/brands.tsx); the plain look unless the owner chose another.
-  root.dataset.panels = choice.panels ?? "minimal";
+  // How service panels look (panels/brands.tsx). Lab (12-06, the owner): new installs start
+  // with Service branding (Hearth branding off) unless the owner chose another.
+  root.dataset.panels = choice.panels ?? "service";
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute("content", choice.preset === "hearth" ? "#070403" : tokens.bg!);

@@ -26,7 +26,7 @@ function readLook(): Look {
   } catch {
     /* private window: the default */
   }
-  return "instrument";
+  return "classic";
 }
 
 export function setLook(l: Look) {

@@ -76,6 +76,8 @@ import {
 } from "./layout";
 import { PanelLifecycleProvider } from "../panels/lifecycle";
 import { TOUR_PANELS, useTouring } from "../../data/show";
+import { CaveChat } from "../cave/CaveChat";
+import { AttachedAi } from "../cave/AttachedAi";
 import { LabLookDesk, useLabLook, useSideBySide } from "./labLooks";
 import { FoldButton, FoldSpine, useFolded } from "./fold";
 
@@ -244,15 +246,10 @@ export function Desk({ ws }: { ws: Workspace }) {
   const look = useLabLook();
   const sideBySide = useSideBySide();
   const [folded, toggleFold] = useFolded();
-  // Lab (12-06, the owner): with no app open the chat is the only thing in the Lair, so it opens
-  // as the full Ember page instead of a stretched panel, in every layout but the Instrument.
+  // Lab (12-06, the owner): with no app open, Ember is shown like the full Ember page (a centered
+  // conversation, not a stretched panel), still in the Lair under its systems row (11-22), so
+  // picking a system splits it again. Every layout but the Bezel, which has its own home.
   const emptyLair = panels.length === 0 && look !== "instrument";
-  useEffect(() => {
-    if (!emptyLair) return;
-    const id = cave.conversationId;
-    void navigate(id ? `/ask/${id}` : "/ask", { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the Lair empties
-  }, [emptyLair]);
 
   const setDock = (d: Dock) => {
     setDockState(d);
@@ -522,6 +519,37 @@ export function Desk({ ws }: { ws: Workspace }) {
       </PanelLifecycleProvider>
     </PanelScope>
   );
+
+  if (emptyLair)
+    return (
+      <div
+        ref={areaRef}
+        className="flex h-[calc(100dvh-7.5rem)] min-h-[32rem] w-full flex-col md:h-full md:min-h-[24rem]"
+        data-testid="desk"
+        data-empty="true"
+      >
+        <LairSystems ws={ws} open={[]} />
+        <section
+          className="mx-auto mt-4 flex min-h-0 w-full max-w-[1080px] flex-1 flex-col"
+          aria-label={aiName}
+          data-testid="ember-full"
+        >
+          <AttachedAi className="mb-3" />
+          <header className="mb-4">
+            <p className="eyebrow mb-1">{aiName}</p>
+            <h1 className="line-clamp-1 font-display text-[2rem] leading-tight text-ink">
+              {convo.data?.title ?? "New conversation"}
+            </h1>
+          </header>
+          <CaveChat
+            key={cave.conversationId ?? "new"}
+            className="min-h-0 flex-1"
+            conversationId={cave.conversationId}
+            onConversation={(next) => cave.select(next)}
+          />
+        </section>
+      </div>
+    );
 
   if (look !== "classic")
     return (

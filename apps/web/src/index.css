@@ -702,3 +702,15 @@ html[data-theme="hearth"][data-look="windows"] [data-testid="desk-panel"] {
 .appearance-drawer [data-testid="panel-look"] [role="radiogroup"] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+
+/* The Hearth theme's background is see-through (smoked glass), so anything drawn in the
+   background color on top of a color (a selected tab's text on orange) uses its solid shade. */
+html[data-theme="hearth"] .text-bg {
+  color: #070403;
+}
+html[data-theme="hearth"] .fill-bg {
+  fill: #070403;
+}
+html[data-theme="hearth"] .stroke-bg {
+  stroke: #070403;
+}

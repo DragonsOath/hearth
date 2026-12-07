@@ -189,7 +189,7 @@ export function ThemePicker({ bare = false }: { bare?: boolean }) {
   const headings = tokensFor(current).headings;
   // The panels' look is its own choice: picking another theme keeps it.
   const keep = current.panels ? { panels: current.panels } : {};
-  const panels: PanelLook = current.panels ?? "minimal";
+  const panels: PanelLook = current.panels ?? "service";
 
   const presets = Object.entries(PRESETS) as [
     Exclude<ThemePreset, "custom">,

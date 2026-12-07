@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, Settings2, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  Palette,
+  Settings2,
+  X,
+} from "lucide-react";
+import { openAppearance } from "../settings/AppearanceDrawer";
 import type { Service, ServiceCategory, Workspace } from "@dragon-control/core";
 import { cx, Monogram } from "../ui";
 import { useCave } from "../shell/cave-context";
@@ -63,11 +72,14 @@ function groupsOf(ws: Workspace): Group[] {
 
 /** The inner bezel: Ember's panels, then Settings (which is the Settings page, in the panel). */
 const SETTINGS = "settings";
+/** Themes and layout: opens the Appearance panel over the Bezel (12-06, the owner). */
+const APPEARANCE = "appearance";
 const EMBER_ITEMS: Item[] = (Object.keys(TOOL_PANELS) as (keyof typeof TOOL_PANELS)[]).map(
   (id) => ({ panel: { kind: "tool" as const, id }, name: TOOL_PANELS[id] }),
 );
 const INNER: { key: string; name: string; item?: Item }[] = [
   ...EMBER_ITEMS.map((it) => ({ key: keyOf(it.panel), name: it.name, item: it })),
+  { key: APPEARANCE, name: "Themes and layout" },
   { key: SETTINGS, name: "Settings" },
 ];
 
@@ -223,7 +235,7 @@ function Dial({
                 className={cx(
                   "ijewel",
                   on && "on",
-                  e.key === SETTINGS && "gear",
+                  (e.key === SETTINGS || e.key === APPEARANCE) && "gear",
                   e.item && openKeys.has(keyOf(e.item.panel)) && "open",
                 )}
                 role="tab"
@@ -243,6 +255,8 @@ function Dial({
                 <foreignObject x={jx - 13} y={jy - 13} width={26} height={26}>
                   {e.item ? (
                     <Logo item={e.item} className="h-[26px] w-[26px] rounded-full" />
+                  ) : e.key === APPEARANCE ? (
+                    <Palette className="h-[26px] w-[26px] p-0.5 text-gold" strokeWidth={1.4} />
                   ) : (
                     <Settings2 className="h-[26px] w-[26px] p-0.5 text-gold" strokeWidth={1.4} />
                   )}
@@ -360,6 +374,16 @@ export function InstrumentDesk({
   // Ember in the side panel (its tab), instead of an app.
   const [emberTab, setEmberTab] = useState(panels.length === 0);
   const openKeys = useMemo(() => new Set(panels.map(keyOf)), [panels]);
+  // When something else brings a panel forward (Ember's "Open beside this", Show & Tell, search),
+  // its tab is shown, so you see what was opened.
+  const [lastFocus, setLastFocus] = useState(focus);
+  if (lastFocus !== focus) {
+    setLastFocus(focus);
+    if (focus) {
+      setEmberTab(false);
+      setSettings(false);
+    }
+  }
   // Anything that opens Ember's conversation (sending a message here, the search box, Ember's
   // own buttons) shows the Ember tab instead of a second chat over the page (12-06, the owner).
   const [lastExpanded, setLastExpanded] = useState(cave.expanded);
@@ -410,6 +434,7 @@ export function InstrumentDesk({
     showTab(tabs[(i + d + tabs.length) % tabs.length]!);
   };
   const pickInner = (key: string) => {
+    if (key === APPEARANCE) return openAppearance();
     if (key === SETTINGS) return setSettings(true);
     const e = INNER.find((x) => x.key === key);
     if (e?.item) open(e.item.panel);
@@ -657,7 +682,6 @@ export function InstrumentDesk({
           </div>
         )}
       </section>
-
     </div>
   );
 }

@@ -138,22 +138,15 @@ function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus, onClose
                 type="button"
                 onClick={() => onFocus(keyOf(p))}
                 title={`Bring ${panelName(p, ws)} to the front`}
-                className={cx(
-                  "absolute top-3 bottom-3 rounded-3xl text-left transition-transform duration-200 hover:-translate-x-1",
-                  glass,
-                )}
-                style={{
-                  left: i * TAB,
-                  right: 0,
-                  zIndex: i + 1,
-                  opacity: 0.55 + (0.45 * (i + 1)) / (behind.length + 1),
-                }}
+                // Each sheet is outlined and casts a shadow on the one behind, so the stack reads.
+                className="absolute top-3 bottom-3 rounded-3xl border border-[rgb(255_150_70/0.45)] bg-[#150e0a] text-left shadow-[-10px_0_22px_-8px_rgba(0,0,0,0.85)] transition-[transform,border-color] duration-200 hover:-translate-x-1 hover:border-gold"
+                style={{ left: i * TAB, right: 0, zIndex: i + 1 }}
               >
                 <span className="absolute top-4 left-2.5 flex flex-col items-center gap-2">
                   <span className="h-7 w-7 overflow-hidden rounded-lg">
                     <PanelIcon p={p} ws={ws} />
                   </span>
-                  <span className="text-[0.74rem] font-medium text-muted [writing-mode:vertical-rl]">
+                  <span className="text-[0.74rem] font-medium text-ink [writing-mode:vertical-rl]">
                     {panelName(p, ws)}
                   </span>
                 </span>
@@ -165,8 +158,9 @@ function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus, onClose
                 <div
                   key={keyOf(p)}
                   className={cx(
-                    "absolute top-0 right-0 bottom-0 flex min-w-0 flex-col overflow-hidden rounded-3xl border-gold/30 p-1",
+                    "absolute top-0 right-0 bottom-0 flex min-w-0 flex-col overflow-hidden rounded-3xl p-1 shadow-[-12px_0_26px_-8px_rgba(0,0,0,0.9)]",
                     glass,
+                    "border-[rgb(255_150_70/0.55)]",
                     !isFront && "invisible",
                   )}
                   style={{ left: behind.length * TAB, zIndex: 50 }}
@@ -324,7 +318,8 @@ function Windows({ ws, panels, focus, order, chat, systems, renderBody, onFocus,
     const i = order.indexOf(key);
     return i < 0 ? 10 : 100 - i;
   };
-  const drag = (key: string, i: number, mode: "move" | "size") => (e: React.PointerEvent) => {
+  /** "move", or the edges being dragged: n, s, e, w and the corners (ne, se, sw, nw). */
+  const drag = (key: string, i: number, mode: string) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     onFocus(key);
     const start = { x: e.clientX, y: e.clientY, b: boxOf(key, i) };
@@ -336,14 +331,30 @@ function Windows({ ws, panels, focus, order, chat, systems, renderBody, onFocus,
         const b = start.b;
         const maxW = bounds ? bounds.width : 2000;
         const maxH = bounds ? bounds.height : 2000;
-        const next =
-          mode === "move"
-            ? {
-                ...b,
-                x: Math.min(Math.max(-b.w + 120, b.x + dx), maxW - 120),
-                y: Math.min(Math.max(0, b.y + dy), maxH - 48),
-              }
-            : { ...b, w: Math.max(380, b.w + dx), h: Math.max(300, b.h + dy) };
+        const MIN_W = 320;
+        const MIN_H = 220;
+        let next: Box;
+        if (mode === "move") {
+          next = {
+            ...b,
+            x: Math.min(Math.max(-b.w + 120, b.x + dx), maxW - 120),
+            y: Math.min(Math.max(0, b.y + dy), maxH - 48),
+          };
+        } else {
+          next = { ...b };
+          if (mode.includes("e")) next.w = Math.max(MIN_W, b.w + dx);
+          if (mode.includes("s")) next.h = Math.max(MIN_H, b.h + dy);
+          if (mode.includes("w")) {
+            const w = Math.max(MIN_W, b.w - dx);
+            next.x = b.x + (b.w - w);
+            next.w = w;
+          }
+          if (mode.includes("n")) {
+            const h = Math.max(MIN_H, b.h - dy);
+            next.y = Math.max(0, b.y + (b.h - h));
+            next.h = h;
+          }
+        }
         return { ...all, [key]: next };
       });
     };
@@ -447,11 +458,33 @@ function Windows({ ws, panels, focus, order, chat, systems, renderBody, onFocus,
                 <div className="min-h-0 flex-1 overflow-hidden">
                   {renderBody(p, { compact: b.w < 640 })}
                 </div>
-                <span
-                  className="absolute right-0 bottom-0 h-5 w-5 cursor-se-resize"
-                  onPointerDown={drag(key, i, "size")}
+                {/* Grab any edge or corner to size the window; the grip marks the corner. */}
+                {(
+                  [
+                    ["n", "top-0 inset-x-3 h-1.5 cursor-n-resize"],
+                    ["s", "bottom-0 inset-x-3 h-1.5 cursor-s-resize"],
+                    ["e", "right-0 inset-y-3 w-1.5 cursor-e-resize"],
+                    ["w", "left-0 inset-y-3 w-1.5 cursor-w-resize"],
+                    ["nw", "top-0 left-0 h-3 w-3 cursor-nw-resize"],
+                    ["ne", "top-0 right-0 h-3 w-3 cursor-ne-resize"],
+                    ["sw", "bottom-0 left-0 h-3 w-3 cursor-sw-resize"],
+                    ["se", "right-0 bottom-0 h-5 w-5 cursor-se-resize"],
+                  ] as const
+                ).map(([edge, cls]) => (
+                  <span
+                    key={edge}
+                    className={cx("absolute z-20 touch-none", cls)}
+                    onPointerDown={drag(key, i, edge)}
+                    aria-hidden
+                  />
+                ))}
+                <svg
+                  viewBox="0 0 10 10"
+                  className="pointer-events-none absolute right-1 bottom-1 z-10 h-3 w-3 text-faint"
                   aria-hidden
-                />
+                >
+                  <path d="M9 1 1 9M9 5 5 9" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
               </div>
             );
           })}

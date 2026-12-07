@@ -242,6 +242,15 @@ export function Desk({ ws }: { ws: Workspace }) {
   const convo = useCaveConversation(cave.conversationId);
   const look = useLabLook();
   const [folded, toggleFold] = useFolded();
+  // Lab (12-06, the owner): with no app open the chat is the only thing in the Lair, so it opens
+  // as the full Ember page instead of a stretched panel, in every layout but the Instrument.
+  const emptyLair = panels.length === 0 && look !== "instrument";
+  useEffect(() => {
+    if (!emptyLair) return;
+    const id = cave.conversationId;
+    void navigate(id ? `/ask/${id}` : "/ask", { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the Lair empties
+  }, [emptyLair]);
 
   const setDock = (d: Dock) => {
     setDockState(d);

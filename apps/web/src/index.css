@@ -510,27 +510,24 @@
 .panel-brand {
   display: none;
 }
+/* Hearth branding (lab, 12-06, the owner) is Service branding with Hearth's lava frames added. */
 :root[data-panels="service"] .panel-brand[data-layer="service"],
-:root[data-panels="hearth"] .panel-brand[data-layer="hearth"] {
+:root[data-panels="hearth"] .panel-brand[data-layer="service"] {
   display: block;
 }
 /* The service's own color rings its icon; Hearth's ember stays in the controls. */
-:root[data-panels="service"] [data-brand] .panel-icon {
+:root[data-panels="service"] [data-brand] .panel-icon,
+:root[data-panels="hearth"] [data-brand] .panel-icon {
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--brand-primary) 70%, transparent),
     0 0 22px color-mix(in srgb, var(--brand-primary) 45%, transparent);
 }
-:root[data-panels="hearth"] [data-brand] .panel-icon {
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--color-gold) 55%, transparent),
-    0 0 20px color-mix(in srgb, var(--color-gold) 35%, transparent);
-}
+
 
 /*
  * A painted frame (a service with its own artwork): Hearth's lava glow around the whole panel,
  * strong on the outside, with the service's own color glowing just inside.
  */
-:root[data-panels="service"] [data-painted],
 :root[data-panels="hearth"] [data-painted] {
   border-color: #ff7a1a;
   box-shadow:
@@ -544,11 +541,9 @@
 .ember-frame {
   display: none;
 }
-:root[data-panels="service"] .ember-frame,
 :root[data-panels="hearth"] .ember-frame {
   display: block;
 }
-:root[data-panels="service"] [data-ember-frame],
 :root[data-panels="hearth"] [data-ember-frame] {
   border-color: #ff8a1e;
   box-shadow:
@@ -557,16 +552,14 @@
     0 0 50px 10px rgb(255 72 0 / 0.3);
 }
 /* With branding on, Ember's picture in its panel is larger, like the artwork's own mascot. */
-:root[data-panels="service"] [data-ember-frame] .ember-avatar,
 :root[data-panels="hearth"] [data-ember-frame] .ember-avatar {
   width: 3.5rem;
   height: 3.5rem;
   filter: drop-shadow(0 0 10px rgb(255 122 26 / 0.55));
 }
-/* Hearth branding: Hearth's orange inside the frame too, whatever the service. */
-:root[data-panels="hearth"] [data-painted] {
-  --brand-primary: #ff8a1e;
-  --brand-secondary: #73380a;
+/* Service branding alone: the service's own color edges its panel, without Hearth's lava. */
+:root[data-panels="service"] [data-painted] {
+  border-color: color-mix(in srgb, var(--brand-primary) 60%, transparent);
 }
 /* The seam between a branded panel's header and its content: the line under the tabs glows. */
 :root[data-panels="service"] [data-painted] > div > nav,

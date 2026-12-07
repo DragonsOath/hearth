@@ -54,10 +54,19 @@ export const LOOKS: { id: Look; name: string; blurb: string }[] = [
   {
     id: "classic",
     name: "Classic",
-    blurb: "Hearth's regular Lair: Ember's chat with several app panels side by side on one screen.",
+    blurb:
+      "Hearth's regular Lair: Ember's chat with several app panels side by side on one screen.",
   },
-  { id: "instrument", name: "Instrument", blurb: "A watch dial: systems on the bezel, Ember below." },
-  { id: "sheets", name: "Sheets", blurb: "Open apps stack like sheets; the one you're on comes forward." },
+  {
+    id: "instrument",
+    name: "Instrument",
+    blurb: "A watch dial: systems on the bezel, Ember below.",
+  },
+  {
+    id: "sheets",
+    name: "Sheets",
+    blurb: "Open apps stack like sheets; the one you're on comes forward.",
+  },
   { id: "dock", name: "Dock", blurb: "One app at a time, the rest in a dock." },
   { id: "windows", name: "Windows", blurb: "Open apps are windows you move, resize, and arrange." },
 ];
@@ -107,12 +116,66 @@ export function LabLookDesk(props: Props) {
   return <Windows {...props} />;
 }
 
+/* ---------- Ember's chat width (Sheets, Dock, Windows), dragged like Classic's ---------- */
+
+const CHAT_KEY = "lab-chat-width";
+function readChatWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(CHAT_KEY));
+    if (v >= 300 && v <= 1400) return v;
+  } catch {
+    /* default */
+  }
+  return 460;
+}
+
+/** The chat column's width, and the handle beside it that drags it wider or narrower. */
+function useChatWidth() {
+  const [width, setWidth] = useState(readChatWidth);
+  const handle = (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Drag to size Ember's chat"
+      title="Drag to size Ember's chat"
+      className="group relative -mx-2.5 w-5 shrink-0 cursor-col-resize touch-none"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const startX = e.clientX;
+        const start = width;
+        const row = (e.currentTarget.parentElement?.getBoundingClientRect().width ?? 1600) - 360;
+        let last = start;
+        const move = (ev: PointerEvent) => {
+          last = Math.round(Math.min(Math.max(300, start + ev.clientX - startX), row));
+          setWidth(last);
+        };
+        const up = () => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          try {
+            localStorage.setItem(CHAT_KEY, String(last));
+          } catch {
+            /* only the remembered width is lost */
+          }
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+      }}
+    >
+      <span className="absolute inset-y-6 left-1/2 w-[3px] -translate-x-1/2 rounded-full bg-line-strong transition-colors group-hover:bg-gold" />
+    </div>
+  );
+  return { width, handle };
+}
+
 /* ---------- Sheets that stack ---------- */
 
 function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus, onClose }: Props) {
   const front = panels.find((p) => keyOf(p) === focus) ?? panels.at(-1);
   const behind = panels.filter((p) => p !== front);
   const TAB = 46;
+  const chatW = useChatWidth();
   return (
     <div
       className="flex h-[calc(100dvh-7.5rem)] min-h-[32rem] w-full flex-col md:h-full"
@@ -124,12 +187,14 @@ function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus, onClose
           className={cx(
             "flex min-h-0 flex-col rounded-3xl p-4",
             glass,
-            front ? "w-[min(34rem,36%)] shrink-0" : "flex-1",
+            front ? "shrink-0" : "flex-1",
           )}
+          style={front ? { width: chatW.width } : undefined}
           data-testid="desk-dock"
         >
           {chat}
         </section>
+        {front && chatW.handle}
         {front && (
           <div className="relative min-w-0 flex-1">
             {behind.map((p, i) => (
@@ -193,9 +258,20 @@ function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus, onClose
 
 /* ---------- Dock and focus ---------- */
 
-function DockFocus({ ws, panels, focus, aiName, chat, systems, renderBody, onFocus, onClose }: Props) {
+function DockFocus({
+  ws,
+  panels,
+  focus,
+  aiName,
+  chat,
+  systems,
+  renderBody,
+  onFocus,
+  onClose,
+}: Props) {
   const front = panels.find((p) => keyOf(p) === focus) ?? panels.at(-1);
   const { conversationId } = useCave();
+  const chatW = useChatWidth();
   return (
     <div
       className="flex h-[calc(100dvh-7.5rem)] min-h-[32rem] w-full flex-col md:h-full"
@@ -205,11 +281,13 @@ function DockFocus({ ws, panels, focus, aiName, chat, systems, renderBody, onFoc
       <div className="flex min-h-0 flex-1 gap-5">
         {/* Ember's chat stays, so you can always type. */}
         <section
-          className={cx("flex w-[min(30rem,34%)] shrink-0 flex-col rounded-3xl p-4", glass)}
+          className={cx("flex shrink-0 flex-col rounded-3xl p-4", glass)}
+          style={{ width: chatW.width }}
           data-testid="desk-dock"
         >
           {chat}
         </section>
+        {chatW.handle}
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1">
             {!front && (
@@ -239,10 +317,7 @@ function DockFocus({ ws, panels, focus, aiName, chat, systems, renderBody, onFoc
           {/* The dock: your open apps, and Ember full screen. */}
           <nav
             aria-label="Open apps"
-            className={cx(
-              "mx-auto mt-3 flex items-end gap-3 rounded-[1.75rem] px-4 py-2.5",
-              glass,
-            )}
+            className={cx("mx-auto mt-3 flex items-end gap-3 rounded-[1.75rem] px-4 py-2.5", glass)}
           >
             <Link
               to={conversationId ? `/ask/${conversationId}` : "/ask"}
@@ -297,6 +372,7 @@ function DockFocus({ ws, panels, focus, aiName, chat, systems, renderBody, onFoc
 type Box = { x: number; y: number; w: number; h: number };
 
 function Windows({ ws, panels, focus, order, chat, systems, renderBody, onFocus, onClose }: Props) {
+  const chatW = useChatWidth();
   const area = useRef<HTMLDivElement>(null);
   const [boxes, setBoxes] = useState<Record<string, Box>>(() => {
     try {
@@ -385,11 +461,13 @@ function Windows({ ws, panels, focus, order, chat, systems, renderBody, onFocus,
       <div className="mb-3">{systems}</div>
       <div className="flex min-h-0 flex-1 gap-4">
         <section
-          className={cx("flex w-[23rem] shrink-0 flex-col rounded-3xl p-4", glass)}
+          className={cx("flex shrink-0 flex-col rounded-3xl p-4", glass)}
+          style={{ width: chatW.width }}
           data-testid="desk-dock"
         >
           {chat}
         </section>
+        {chatW.handle}
         <div
           ref={area}
           className="relative min-w-0 flex-1 overflow-hidden rounded-3xl bg-[radial-gradient(ellipse_70%_60%_at_70%_20%,rgba(255,110,20,0.14),transparent_70%)]"

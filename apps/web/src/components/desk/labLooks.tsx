@@ -233,19 +233,8 @@ function Sheets({ ws, panels, focus, chat, systems, renderBody, onFocus, onClose
                   data-testid="desk-panel"
                   data-panel={keyOf(p)}
                 >
-                  {renderBody(p, {
-                    covered: !isFront,
-                    controls: (
-                      <button
-                        type="button"
-                        onClick={() => onClose(keyOf(p))}
-                        aria-label="Close panel"
-                        className="flex h-9 w-9 items-center justify-center rounded-lg text-faint hover:text-gold"
-                      >
-                        <X strokeWidth={1.5} className="h-4 w-4" />
-                      </button>
-                    ),
-                  })}
+                  {/* The panel's own close button is the only one (no second one here). */}
+                  {renderBody(p, { covered: !isFront })}
                 </div>
               );
             })}

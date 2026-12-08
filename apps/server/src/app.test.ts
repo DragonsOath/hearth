@@ -1772,6 +1772,13 @@ process.stdin.on("data", (d) => {
     const msgs = (await read()).messages;
     expect(msgs.find((m) => m.text === "live: restart nothing, just look")?.role).toBe("agent");
     expect(msgs.filter((m) => m.text === "restart nothing, just look")).toHaveLength(1);
+    // 12-07: that message is the turn the session's tools work for, so Show & Tell can walk the
+    // screen for it (it said "nothing is on screen" in a Remote Control session before).
+    const rcCtx = [...agents.contexts.values()].find(
+      (c) => c.conversationId === main.id && c.progress,
+    );
+    expect(rcCtx?.progress?.turn.conversationId).toBe(main.id);
+    expect(rcCtx?.progress?.turn.messageId).toBeGreaterThan(0);
 
     await call("POST", "/api/agent/conversations", { text: "/rc", conversationId: main.id });
     const off = Date.now() + 10_000;

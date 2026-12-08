@@ -152,6 +152,8 @@ interface Poster {
   id: string;
   title: string;
   year?: number;
+  /** Movie or show, so a tap finds the right title in Seerr (12-07). */
+  kind?: "movie" | "tv";
 }
 type RawItem = {
   Id: string;
@@ -167,6 +169,11 @@ const poster = (x: RawItem): Poster => ({
   id: x.Type === "Episode" && x.SeriesId ? x.SeriesId : x.Id,
   title: x.Type === "Episode" && x.SeriesName ? x.SeriesName : (x.Name ?? ""),
   ...(x.Type !== "Episode" && x.ProductionYear ? { year: x.ProductionYear } : {}),
+  ...(x.Type === "Movie"
+    ? { kind: "movie" as const }
+    : x.Type === "Episode" || x.Type === "Series" || x.Type === "Season"
+      ? { kind: "tv" as const }
+      : {}),
 });
 
 /** What each row would show this person right now: a few posters per row. */

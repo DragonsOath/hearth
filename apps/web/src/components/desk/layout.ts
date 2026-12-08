@@ -23,7 +23,7 @@ export const TOOL_PANELS = {
   curator: "Curator",
   "movie-nights": "Movie nights",
   crucible: "The Crucible",
-  premieres: "Premieres",
+  premieres: "Studio",
 } as const;
 
 export interface Panel {

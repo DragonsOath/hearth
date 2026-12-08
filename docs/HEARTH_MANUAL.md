@@ -2741,9 +2741,10 @@ kind is turned on later, and anything added more than two days earlier is not ne
 
 <!-- feature: premieres -->
 
-### Premieres
+### Studio
 
-Your own videos presented like films. Its own panel in the Lair (**Premieres**). **Add a folder**
+Your own videos presented like films: each one gets a premiere. Its own panel in the Lair
+(**Studio**). **Add a folder**
 with your videos (weddings, games, recitals, trips: anything you filmed or had made); Hearth
 finds the video files a few folders deep and only ever reads them.
 

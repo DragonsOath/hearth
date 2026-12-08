@@ -1108,10 +1108,10 @@ export function LairSystems({
           },
         ]
       : []),
-    // Premieres (12-07): your own videos, so no app is needed for it.
+    // The Studio (12-07): your own videos, so no app is needed for it.
     {
       key: "tool:premieres",
-      name: "Premieres",
+      name: "Studio",
       image: undefined as string | undefined,
       pcId: undefined as string | undefined,
     },

@@ -5,7 +5,7 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-// Premieres (12-07, the owner): your own videos presented like films. Add a folder of videos,
+// The Studio (12-07, the owner): your own videos presented like films. Add a folder of videos,
 // open one, give it a title and tagline, pick a still for the poster, and name someone from a
 // still so they join the cast and are offered in every video after.
 
@@ -18,7 +18,7 @@ const hasFfmpeg = (() => {
   }
 })();
 
-test("Premieres: add a folder, open a video, and give it a poster, a story and a cast", async ({
+test("Studio: add a folder, open a video, and give it a poster, a story and a cast", async ({
   page,
 }, testInfo) => {
   test.setTimeout(120_000);

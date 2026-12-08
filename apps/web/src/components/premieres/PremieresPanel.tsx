@@ -36,7 +36,8 @@ import { Face, FacePicker } from "./FacePicker";
 import { Poster } from "./Poster";
 
 /**
- * Premieres (working name, 12-07): your own videos presented like films. Add the folders your
+ * The Studio (12-07; named by the owner): your own videos presented like films, each given a
+ * premiere. Add the folders your
  * videos are in, pick one, and give it a premiere: a poster from one of its stills, the details,
  * and the people in it (named once from a face, then offered in every video). Not an editor: the
  * video is only read. Every kind of video works the same way; a profile (family, wedding, sports,
@@ -57,11 +58,11 @@ export function PremieresPanel({ onClose }: { onClose: () => void }) {
   ];
   return (
     <WorkspaceFrame
-      label="Premieres"
+      label="Studio"
       testId="premieres-panel"
       icon={<ToolImage id="premieres" />}
-      title="Premieres"
-      subtitle="Your own videos, presented like films: a poster, the story, and the people in it."
+      title="Studio"
+      subtitle="Give your own videos a premiere: a poster, the story, and the people in it."
       tabs={tabs}
       tab={tab}
       onTab={(t) => {
@@ -69,7 +70,7 @@ export function PremieresPanel({ onClose }: { onClose: () => void }) {
         setOpen(undefined);
       }}
       onClose={onClose}
-      capture={{ panel: "Premieres", tab }}
+      capture={{ panel: "Studio", tab }}
       help={["premieres"]}
     >
       {tab === "people" ? (

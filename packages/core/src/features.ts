@@ -4896,7 +4896,7 @@ export const FEATURES: Feature[] = [
   },
   {
     id: "premieres",
-    name: "Premieres",
+    name: "Studio",
     summary:
       "Give your own videos (weddings, games, recitals, trips) a film's presentation: a poster from one of its stills, its story, and the people in it as its cast.",
     aliases: [
@@ -4907,10 +4907,11 @@ export const FEATURES: Feature[] = [
       "wedding video",
       "cast bubbles",
       "premiere",
+      "studio",
     ],
     where: {
       route: "/",
-      path: "The Lair: Premieres",
+      path: "The Lair: Studio",
     },
     open: { panel: "premieres" },
     labels: ["Add a folder", "What kind of video", "Name someone from a still", "All videos"],
@@ -4920,7 +4921,7 @@ export const FEATURES: Feature[] = [
     evidence: [
       {
         file: E2E("premieres.spec.ts"),
-        test: "Premieres: add a folder, open a video, and give it a poster, a story and a cast",
+        test: "Studio: add a folder, open a video, and give it a poster, a story and a cast",
       },
     ],
   },

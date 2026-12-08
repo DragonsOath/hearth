@@ -660,7 +660,14 @@ export function InstrumentDesk({
             </div>
           </div>
         ) : current ? (
-          <div className="ins-panel" key={currentKey}>
+          // Named like every layout's panels, so Show & Tell finds it on screen (12-07: in Bezel
+          // the tour opened a panel and then reported it was not showing).
+          <div
+            className="ins-panel"
+            key={currentKey}
+            data-testid="desk-panel"
+            data-panel={currentKey}
+          >
             {renderBody(current, {
               compact: !full,
               controls: (

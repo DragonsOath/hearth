@@ -1,0 +1,173 @@
+/**
+ * Premieres (12-07, the owner): personal videos presented like a film on a streaming service, a
+ * poster built from a real frame, a description, the people in it as its cast, credits and extras.
+ * Not an editor: the video file is never changed. One tool for every kind of video maker, with
+ * presentation profiles instead of a version per industry (weddings are one profile of many).
+ */
+
+/** How a video is presented: what its people and its maker are called, and the poster's mood. */
+export type PremiereProfile = "family" | "wedding" | "sports" | "business" | "creator" | "event";
+
+export interface PremiereProfileInfo {
+  id: PremiereProfile;
+  name: string;
+  /** What the people in it are called on its page ("Cast", "Team"). */
+  cast: string;
+  /** Example roles offered for a person, in that profile's words. */
+  roles: string[];
+  /** The maker's credit ("Directed by", "Head coach"). */
+  maker: string;
+}
+
+export const PREMIERE_PROFILES: PremiereProfileInfo[] = [
+  {
+    id: "family",
+    name: "Family",
+    cast: "Cast",
+    roles: ["Starring", "Featuring", "Special guest"],
+    maker: "Filmed by",
+  },
+  {
+    id: "wedding",
+    name: "Wedding",
+    cast: "Wedding party",
+    roles: [
+      "Bride",
+      "Groom",
+      "Maid of honor",
+      "Best man",
+      "Bridesmaid",
+      "Groomsman",
+      "Flower girl",
+      "Ring bearer",
+    ],
+    maker: "Filmed by",
+  },
+  {
+    id: "sports",
+    name: "Sports",
+    cast: "Team",
+    roles: ["Player", "Captain", "Assistant coach", "Team parent"],
+    maker: "Head coach",
+  },
+  {
+    id: "event",
+    name: "Event",
+    cast: "Featuring",
+    roles: ["Host", "Speaker", "Performer", "Guest of honor"],
+    maker: "Filmed by",
+  },
+  {
+    id: "business",
+    name: "Business",
+    cast: "Featuring",
+    roles: ["Presenter", "Client", "Team member", "Interviewee"],
+    maker: "Produced by",
+  },
+  {
+    id: "creator",
+    name: "Creator",
+    cast: "Hosts and guests",
+    roles: ["Host", "Co-host", "Guest"],
+    maker: "Created by",
+  },
+];
+
+export const premiereProfile = (id: PremiereProfile | undefined): PremiereProfileInfo =>
+  PREMIERE_PROFILES.find((p) => p.id === id) ?? PREMIERE_PROFILES[0]!;
+
+/** A folder of personal videos the owner added, as Storage & Files names it. */
+export interface PremiereFolder {
+  id: string;
+  rootId: string;
+  /** Inside the root, "/"-separated ("" = the root itself). */
+  path: string;
+  name: string;
+}
+
+/** Someone named once (a face cropped from a frame) and offered in every video after. */
+export interface PremierePerson {
+  id: string;
+  name: string;
+  /** Whether a photo was cropped for them. */
+  photo: boolean;
+}
+
+export interface PremiereCredit {
+  personId: string;
+  role: string;
+}
+
+/** What the owner set for one video. */
+export interface PremiereDetails {
+  title: string;
+  /** YYYY-MM-DD. */
+  date?: string;
+  tagline?: string;
+  description?: string;
+  profile: PremiereProfile;
+  /** The frame the poster is built from (its index in the frames). */
+  posterFrame?: number;
+  /** Who is in it, in order of billing. */
+  cast: PremiereCredit[];
+  /** The maker's credit (a person, or a name typed in). */
+  maker?: string;
+  /** Updated by Hearth when anything is saved. */
+  updatedAt?: string;
+}
+
+/** A video found in one of the folders. */
+export interface PremiereVideo {
+  id: string;
+  folderId: string;
+  /** Inside its folder, "/"-separated. */
+  file: string;
+  name: string;
+  sizeBytes: number;
+  details?: PremiereDetails;
+}
+
+export interface PremieresView {
+  folders: PremiereFolder[];
+  videos: PremiereVideo[];
+  people: PremierePerson[];
+  /** Whether ffmpeg is installed: frames, faces and posters need it. */
+  ffmpeg: boolean;
+}
+
+export interface PremiereFrames {
+  durationSec: number;
+  frames: { n: number; atSec: number }[];
+}
+
+export const PREMIERE_VIDEO_EXTENSIONS = [
+  ".mp4",
+  ".mkv",
+  ".mov",
+  ".m4v",
+  ".avi",
+  ".webm",
+  ".mts",
+  ".m2ts",
+  ".wmv",
+];
+
+/** A file name as a title: "2024-06-01 Sam & Alex wedding.mp4" reads "Sam & Alex wedding". */
+export function titleFromFile(name: string): string {
+  const base = name.replace(/\.[^.]+$/, "");
+  const t = base
+    .replace(/^\d{4}[-_.]\d{2}[-_.]\d{2}[\s_-]*/, "")
+    .replace(/[._]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t || base;
+}
+
+/** The date in a file name ("2024-06-01 ..." or "... 20240601"), as YYYY-MM-DD. */
+export function dateFromFile(name: string): string | undefined {
+  const m = /(\d{4})[-_.]?(\d{2})[-_.]?(\d{2})/.exec(name);
+  if (!m) return undefined;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (y < 1950 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return undefined;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}

@@ -1,0 +1,103 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  PremiereDetails,
+  PremiereFolder,
+  PremiereFrames,
+  PremierePerson,
+  PremiereVideo,
+  PremieresView,
+} from "@dragon-control/core";
+import type { FileRootInfo } from "../components/storage/FileManager";
+import { api } from "./api";
+
+/** Premieres (12-07): your video folders, the videos in them, and the people you've named. */
+export function usePremieres() {
+  return useQuery({
+    queryKey: ["premieres"],
+    queryFn: () => api<PremieresView>("GET", "/api/premieres"),
+  });
+}
+
+export function useFileRoots() {
+  return useQuery({
+    queryKey: ["file-roots"],
+    queryFn: () => api<FileRootInfo[]>("GET", "/api/files/roots"),
+    staleTime: 60_000,
+  });
+}
+
+export function usePremiereVideo(id: string) {
+  return useQuery({
+    queryKey: ["premieres", "video", id],
+    queryFn: () =>
+      api<PremiereVideo & { details: PremiereDetails }>(
+        "GET",
+        `/api/premieres/videos/${encodeURIComponent(id)}`,
+      ),
+  });
+}
+
+/** The stills (pulled the first time, which takes a moment). */
+export function usePremiereFrames(id: string) {
+  return useQuery({
+    queryKey: ["premieres", "frames", id],
+    queryFn: () =>
+      api<PremiereFrames>("GET", `/api/premieres/videos/${encodeURIComponent(id)}/frames`),
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+export const frameSrc = (id: string, n: number) =>
+  `/api/premieres/videos/${encodeURIComponent(id)}/frames/${n}`;
+export const personSrc = (p: Pick<PremierePerson, "id" | "photo">) =>
+  p.photo ? `/api/premieres/people/${encodeURIComponent(p.id)}/photo` : undefined;
+
+export function usePremiereActions() {
+  const qc = useQueryClient();
+  const done = () => void qc.invalidateQueries({ queryKey: ["premieres"] });
+  const addFolder = useMutation({
+    mutationFn: (b: { rootId: string; path: string; name: string }) =>
+      api<PremiereFolder>("POST", "/api/premieres/folders", b),
+    onSuccess: done,
+  });
+  const removeFolder = useMutation({
+    mutationFn: (id: string) =>
+      api<void>("DELETE", `/api/premieres/folders/${encodeURIComponent(id)}`),
+    onSuccess: done,
+  });
+  const saveDetails = useMutation({
+    mutationFn: (b: { id: string; details: PremiereDetails }) => {
+      const { updatedAt: _u, ...details } = b.details;
+      return api<PremiereDetails>("PUT", `/api/premieres/videos/${encodeURIComponent(b.id)}`, details);
+    },
+    onSuccess: (details, b) => {
+      qc.setQueryData<PremiereVideo & { details: PremiereDetails }>(
+        ["premieres", "video", b.id],
+        (v) => (v ? { ...v, details } : v),
+      );
+      qc.setQueryData<PremieresView>(["premieres"], (v) =>
+        v ? { ...v, videos: v.videos.map((x) => (x.id === b.id ? { ...x, details } : x)) } : v,
+      );
+    },
+  });
+  type From = { videoId: string; frame: number; box: { x: number; y: number; w: number; h: number } };
+  const addPerson = useMutation({
+    mutationFn: (b: { name: string; from?: From }) =>
+      api<PremierePerson>("POST", "/api/premieres/people", b),
+    onSuccess: done,
+  });
+  const updatePerson = useMutation({
+    mutationFn: (b: { id: string; name?: string; from?: From }) => {
+      const { id, ...rest } = b;
+      return api<PremierePerson>("PATCH", `/api/premieres/people/${encodeURIComponent(id)}`, rest);
+    },
+    onSuccess: done,
+  });
+  const removePerson = useMutation({
+    mutationFn: (id: string) =>
+      api<void>("DELETE", `/api/premieres/people/${encodeURIComponent(id)}`),
+    onSuccess: done,
+  });
+  return { addFolder, removeFolder, saveDetails, addPerson, updatePerson, removePerson };
+}

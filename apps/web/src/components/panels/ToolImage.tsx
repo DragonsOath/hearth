@@ -1,4 +1,4 @@
-import { HeartPulse } from "lucide-react";
+import { Clapperboard, HeartPulse } from "lucide-react";
 
 /**
  * The pictures of Hearth's own panels (the owner's Ember mascot artwork, 2026-11-02): Ember at the
@@ -25,9 +25,13 @@ export const TOOL_IMAGES = {
   // Ember the quality inspector with her goggles, magnifying glass and checklist, for the
   // Crucible (the owner's artwork, 2026-11-17).
   crucible: "/brand/ember-crucible.webp",
+  // Premieres (12-07): no artwork yet, so a clapperboard until Ember gets her own.
+  premieres: "",
 } as const;
 
-const FALLBACK_ICONS: Partial<Record<keyof typeof TOOL_IMAGES, typeof HeartPulse>> = {};
+const FALLBACK_ICONS: Partial<Record<keyof typeof TOOL_IMAGES, typeof HeartPulse>> = {
+  premieres: Clapperboard,
+};
 
 export function ToolImage({
   id,

@@ -34,6 +34,7 @@ import { ProjectWorkspace } from "./ProjectWorkspace";
 import { ServiceWorkspace } from "./ServiceWorkspace";
 import { TodoToolPanel } from "../todo/TodoToolPanel";
 import { HomeRowsPanel } from "../homeRows/HomeRowsPanel";
+import { PremieresPanel } from "../premieres/PremieresPanel";
 import { CuratorPanel } from "../curator/CuratorPanel";
 import { MovieNightsPanel } from "../notify/MovieNightsPanel";
 import { CruciblePanel } from "../crucible/CruciblePanel";
@@ -204,6 +205,8 @@ export function SplitView({ ws }: { ws: Workspace }) {
         <MovieNightsPanel onClose={() => closePanel(p)} />
       ) : p.kind === "tool" && p.id === "crucible" ? (
         <CruciblePanel onClose={() => closePanel(p)} />
+      ) : p.kind === "tool" && p.id === "premieres" ? (
+        <PremieresPanel onClose={() => closePanel(p)} />
       ) : p.kind === "tool" && p.id === "home-rows" ? (
         <HomeRowsPanel
           tab={p.tab ?? null}

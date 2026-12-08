@@ -1,0 +1,495 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import {
+  PREMIERE_VIDEO_EXTENSIONS,
+  dateFromFile,
+  titleFromFile,
+  type PremiereDetails,
+  type PremiereFolder,
+  type PremiereFrames,
+  type PremierePerson,
+  type PremiereVideo,
+  type PremieresView,
+} from "@dragon-control/core";
+import { ForbiddenAuthError } from "../auth/service";
+import type { Database } from "../db/client";
+import { NotFoundError } from "../store/errors";
+import { inside, type FileManager } from "../storage/files";
+import { getSetting, setSetting } from "../store/settings";
+
+/**
+ * Premieres (12-07, the owner): personal videos presented like films. The owner adds folders of
+ * their own videos, picks one, and builds its premiere: frames to choose a poster from, the
+ * details, and the people in it, named once from a face cropped out of a frame and offered in
+ * every video after. Videos are only read (ffmpeg pulls stills); nothing in the folders changes.
+ * Stills and faces are kept in Hearth's data folder, under premieres/.
+ */
+
+export interface PremieresStore {
+  folders: PremiereFolder[];
+  people: PremierePerson[];
+  videos: Record<string, PremiereDetails>;
+}
+
+const EMPTY: PremieresStore = { folders: [], people: [], videos: {} };
+/** Stills pulled from each video, spread evenly from start to end. */
+export const FRAME_COUNT = 16;
+/** How deep a folder is searched for videos. */
+const DEPTH = 4;
+const MAX_VIDEOS = 2000;
+
+type Run = (bin: string, args: string[], timeoutMs: number) => Promise<string>;
+const run: Run = (bin, args, timeoutMs) =>
+  new Promise((resolve, reject) =>
+    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) =>
+      err ? reject(err) : resolve(String(stdout)),
+    ),
+  );
+
+export interface PremieresDeps {
+  db: Database;
+  files: Pick<FileManager, "absolute">;
+  /** Where stills and faces are kept. */
+  dataDir: string;
+  /** Tests: a stand-in for running ffmpeg and ffprobe. */
+  run?: Run;
+}
+
+export const videoId = (folderId: string, file: string) =>
+  createHash("sha1").update(`${folderId}\n${file}`).digest("hex").slice(0, 16);
+
+export class Premieres {
+  private readonly run: Run;
+  private ffmpegKnown: boolean | undefined;
+  /** One frame job per video at a time. */
+  private readonly framing = new Map<string, Promise<PremiereFrames>>();
+
+  constructor(private readonly deps: PremieresDeps) {
+    this.run = deps.run ?? run;
+  }
+
+  private dir(...parts: string[]) {
+    return path.join(this.deps.dataDir, "premieres", ...parts);
+  }
+
+  async store(): Promise<PremieresStore> {
+    const s = await getSetting(this.deps.db, "premieres");
+    return { ...EMPTY, ...(s ?? {}) };
+  }
+
+  private async save(next: PremieresStore) {
+    await setSetting(this.deps.db, "premieres", next);
+  }
+
+  async ffmpeg(): Promise<boolean> {
+    if (this.ffmpegKnown !== undefined) return this.ffmpegKnown;
+    try {
+      await this.run("ffmpeg", ["-version"], 10_000);
+      await this.run("ffprobe", ["-version"], 10_000);
+      this.ffmpegKnown = true;
+    } catch {
+      this.ffmpegKnown = false;
+    }
+    return this.ffmpegKnown;
+  }
+
+  /** Every video in the folders, with what was set for it. */
+  async view(): Promise<PremieresView> {
+    const s = await this.store();
+    const videos: PremiereVideo[] = [];
+    for (const f of s.folders) {
+      let base: string;
+      try {
+        base = await this.deps.files.absolute(f.rootId, f.path);
+      } catch {
+        continue;
+      }
+      for (const v of await scan(base, DEPTH, MAX_VIDEOS - videos.length)) {
+        const id = videoId(f.id, v.file);
+        const details = s.videos[id];
+        videos.push({
+          id,
+          folderId: f.id,
+          file: v.file,
+          name: v.name,
+          sizeBytes: v.sizeBytes,
+          ...(details ? { details } : {}),
+        });
+      }
+    }
+    return { folders: s.folders, videos, people: s.people, ffmpeg: await this.ffmpeg() };
+  }
+
+  async addFolder(rootId: string, folderPath: string, name: string): Promise<PremiereFolder> {
+    const abs = await this.deps.files.absolute(rootId, folderPath);
+    const st = await stat(abs).catch(() => undefined);
+    if (!st?.isDirectory()) throw new NotFoundError("That folder isn't there any more.");
+    const s = await this.store();
+    const same = s.folders.find((f) => f.rootId === rootId && f.path === folderPath);
+    if (same) return same;
+    const folder: PremiereFolder = { id: randomUUID().slice(0, 8), rootId, path: folderPath, name };
+    await this.save({ ...s, folders: [...s.folders, folder] });
+    return folder;
+  }
+
+  /** Forgets a folder (its videos stay where they are; what was set for them is kept). */
+  async removeFolder(id: string) {
+    const s = await this.store();
+    await this.save({ ...s, folders: s.folders.filter((f) => f.id !== id) });
+  }
+
+  /** The video's file on this machine, only inside a folder the owner added. */
+  private async fileOf(id: string): Promise<{ abs: string; video: PremiereVideo }> {
+    const s = await this.store();
+    const view = await this.view();
+    const video = view.videos.find((v) => v.id === id);
+    const folder = video && s.folders.find((f) => f.id === video.folderId);
+    if (!video || !folder) throw new NotFoundError("That video isn't in your folders any more.");
+    const base = await this.deps.files.absolute(folder.rootId, folder.path);
+    const abs = path.join(base, ...video.file.split("/"));
+    if (!inside(abs, base)) throw new NotFoundError("That video isn't in your folders any more.");
+    return { abs, video };
+  }
+
+  async video(id: string): Promise<PremiereVideo & { details: PremiereDetails }> {
+    const { video } = await this.fileOf(id);
+    return { ...video, details: video.details ?? defaults(video.name) };
+  }
+
+  async saveDetails(id: string, details: PremiereDetails): Promise<PremiereDetails> {
+    await this.fileOf(id);
+    const s = await this.store();
+    const known = new Set(s.people.map((p) => p.id));
+    const clean: PremiereDetails = {
+      ...details,
+      cast: details.cast.filter((c) => known.has(c.personId)),
+      updatedAt: new Date().toISOString(),
+    };
+    await this.save({ ...s, videos: { ...s.videos, [id]: clean } });
+    return clean;
+  }
+
+  /** Stills spread across the video, pulled once and kept. */
+  async frames(id: string): Promise<PremiereFrames> {
+    const busy = this.framing.get(id);
+    if (busy) return busy;
+    const job = this.pullFrames(id).finally(() => this.framing.delete(id));
+    this.framing.set(id, job);
+    return job;
+  }
+
+  private async pullFrames(id: string): Promise<PremiereFrames> {
+    const dir = this.dir("frames", id);
+    const index = path.join(dir, "frames.json");
+    const kept = await readFile(index, "utf8").catch(() => undefined);
+    if (kept) return JSON.parse(kept) as PremiereFrames;
+    if (!(await this.ffmpeg()))
+      throw new FfmpegMissing("Pulling stills from a video needs ffmpeg on this computer.");
+    const { abs } = await this.fileOf(id);
+    const durationSec = await this.duration(abs);
+    await mkdir(dir, { recursive: true });
+    const frames: PremiereFrames["frames"] = [];
+    for (let n = 0; n < FRAME_COUNT; n++) {
+      // Not the very first or last instant (black frames, fades).
+      const atSec = Math.round(durationSec * ((n + 0.5) / FRAME_COUNT) * 10) / 10;
+      const out = path.join(dir, `${n}.jpg`);
+      await this.run(
+        "ffmpeg",
+        [
+          "-y",
+          "-ss",
+          String(atSec),
+          "-i",
+          abs,
+          "-frames:v",
+          "1",
+          "-vf",
+          "scale=1280:-2",
+          "-q:v",
+          "3",
+          out,
+        ],
+        60_000,
+      ).catch(() => undefined);
+      if (existsSync(out)) frames.push({ n, atSec });
+    }
+    if (!frames.length) throw new Error("ffmpeg couldn't read a still from this video.");
+    const result: PremiereFrames = { durationSec, frames };
+    await writeFile(index, JSON.stringify(result));
+    return result;
+  }
+
+  private async duration(abs: string): Promise<number> {
+    const out = await this.run(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", abs],
+      30_000,
+    );
+    const d = Number(out.trim());
+    if (!Number.isFinite(d) || d <= 0)
+      throw new Error("ffprobe couldn't read this video's length.");
+    return d;
+  }
+
+  framePath(id: string, n: number): string {
+    return this.dir("frames", id, `${n}.jpg`);
+  }
+
+  /** Someone named from a face cropped out of a still (box in fractions of the still). */
+  async addPerson(
+    name: string,
+    from?: { videoId: string; frame: number; box: { x: number; y: number; w: number; h: number } },
+  ): Promise<PremierePerson> {
+    const s = await this.store();
+    const person: PremierePerson = { id: randomUUID().slice(0, 8), name, photo: false };
+    if (from) {
+      if (!(await this.ffmpeg()))
+        throw new FfmpegMissing("Cropping a face needs ffmpeg on this computer.");
+      const still = this.framePath(from.videoId, from.frame);
+      if (!existsSync(still)) throw new NotFoundError("That still isn't there any more.");
+      await this.crop(still, from.box, person.id);
+      person.photo = true;
+    }
+    await this.save({ ...s, people: [...s.people, person] });
+    return person;
+  }
+
+  async updatePerson(
+    id: string,
+    patch: {
+      name?: string;
+      from?: {
+        videoId: string;
+        frame: number;
+        box: { x: number; y: number; w: number; h: number };
+      };
+    },
+  ): Promise<PremierePerson> {
+    const s = await this.store();
+    const p = s.people.find((x) => x.id === id);
+    if (!p) throw new NotFoundError("That person isn't in your people any more.");
+    const next = { ...p, ...(patch.name ? { name: patch.name } : {}) };
+    if (patch.from) {
+      const still = this.framePath(patch.from.videoId, patch.from.frame);
+      if (!existsSync(still)) throw new NotFoundError("That still isn't there any more.");
+      await this.crop(still, patch.from.box, id);
+      next.photo = true;
+    }
+    await this.save({ ...s, people: s.people.map((x) => (x.id === id ? next : x)) });
+    return next;
+  }
+
+  /** Removes someone from the people and from every video's cast; their photo is deleted. */
+  async removePerson(id: string) {
+    const s = await this.store();
+    const videos = Object.fromEntries(
+      Object.entries(s.videos).map(([k, d]) => [
+        k,
+        { ...d, cast: d.cast.filter((c) => c.personId !== id) },
+      ]),
+    );
+    await this.save({ ...s, people: s.people.filter((p) => p.id !== id), videos });
+    await rm(this.personPath(id), { force: true });
+  }
+
+  personPath(id: string): string {
+    return this.dir("people", `${id}.jpg`);
+  }
+
+  private async crop(
+    still: string,
+    box: { x: number; y: number; w: number; h: number },
+    id: string,
+  ) {
+    await mkdir(this.dir("people"), { recursive: true });
+    const f = (v: number) => Math.min(1, Math.max(0, v)).toFixed(4);
+    const vf = `crop=iw*${f(box.w)}:ih*${f(box.h)}:iw*${f(box.x)}:ih*${f(box.y)},scale=320:-2`;
+    await this.run(
+      "ffmpeg",
+      ["-y", "-i", still, "-vf", vf, "-q:v", "3", this.personPath(id)],
+      30_000,
+    );
+  }
+}
+
+export class FfmpegMissing extends Error {}
+
+export function defaults(fileName: string): PremiereDetails {
+  const date = dateFromFile(fileName);
+  return { title: titleFromFile(fileName), ...(date ? { date } : {}), profile: "family", cast: [] };
+}
+
+/** Video files under a folder, a few levels deep, hidden folders skipped. */
+export async function scan(
+  base: string,
+  depth: number,
+  limit: number,
+): Promise<{ file: string; name: string; sizeBytes: number }[]> {
+  const out: { file: string; name: string; sizeBytes: number }[] = [];
+  const walk = async (rel: string[], left: number) => {
+    if (out.length >= limit) return;
+    const entries = await readdir(path.join(base, ...rel), { withFileTypes: true }).catch(() => []);
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      if (out.length >= limit) return;
+      if (e.name.startsWith(".")) continue;
+      if (e.isDirectory()) {
+        if (left > 0) await walk([...rel, e.name], left - 1);
+      } else if (PREMIERE_VIDEO_EXTENSIONS.includes(path.extname(e.name).toLowerCase())) {
+        const st = await stat(path.join(base, ...rel, e.name)).catch(() => undefined);
+        out.push({ file: [...rel, e.name].join("/"), name: e.name, sizeBytes: st?.size ?? 0 });
+      }
+    }
+  };
+  await walk([], depth);
+  return out;
+}
+
+const Box = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  w: z.number().gt(0).max(1),
+  h: z.number().gt(0).max(1),
+});
+const From = z.object({
+  videoId: z.string().regex(/^[0-9a-f]{16}$/),
+  frame: z
+    .number()
+    .int()
+    .min(0)
+    .max(FRAME_COUNT - 1),
+  box: Box,
+});
+const Details = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    tagline: z.string().max(200).optional(),
+    description: z.string().max(4000).optional(),
+    profile: z.enum(["family", "wedding", "sports", "business", "creator", "event"]),
+    posterFrame: z
+      .number()
+      .int()
+      .min(0)
+      .max(FRAME_COUNT - 1)
+      .optional(),
+    cast: z.array(z.object({ personId: z.string().max(40), role: z.string().max(80) })).max(60),
+    maker: z.string().max(120).optional(),
+  })
+  .strict();
+
+export function registerPremiereRoutes(app: FastifyInstance, premieres: Premieres) {
+  const owner = (request: { session?: unknown }) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+  };
+  const image = async (file: string, reply: import("fastify").FastifyReply) => {
+    const bytes = await readFile(file).catch(() => undefined);
+    if (!bytes) throw new NotFoundError("That picture isn't there.");
+    return reply.type("image/jpeg").header("cache-control", "private, max-age=300").send(bytes);
+  };
+  const failing = (e: unknown, reply: import("fastify").FastifyReply) => {
+    if (e instanceof FfmpegMissing) return reply.code(409).send({ message: e.message });
+    throw e;
+  };
+
+  app.get("/api/premieres", async (request) => {
+    owner(request);
+    return premieres.view();
+  });
+  app.post("/api/premieres/folders", async (request) => {
+    owner(request);
+    const b = z
+      .object({
+        rootId: z.string().min(1).max(200),
+        path: z.string().max(2000),
+        name: z.string().min(1).max(200),
+      })
+      .strict()
+      .parse(request.body);
+    return premieres.addFolder(b.rootId, b.path, b.name);
+  });
+  app.delete<{ Params: { id: string } }>("/api/premieres/folders/:id", async (request, reply) => {
+    owner(request);
+    await premieres.removeFolder(request.params.id);
+    return reply.code(204).send();
+  });
+  app.get<{ Params: { id: string } }>("/api/premieres/videos/:id", async (request) => {
+    owner(request);
+    return premieres.video(request.params.id);
+  });
+  app.put<{ Params: { id: string } }>("/api/premieres/videos/:id", async (request) => {
+    owner(request);
+    return premieres.saveDetails(request.params.id, Details.parse(request.body));
+  });
+  app.get<{ Params: { id: string } }>(
+    "/api/premieres/videos/:id/frames",
+    async (request, reply) => {
+      owner(request);
+      try {
+        return await premieres.frames(request.params.id);
+      } catch (e) {
+        return failing(e, reply);
+      }
+    },
+  );
+  app.get<{ Params: { id: string; n: string } }>(
+    "/api/premieres/videos/:id/frames/:n",
+    async (request, reply) => {
+      owner(request);
+      const n = Number(request.params.n);
+      if (
+        !/^[0-9a-f]{16}$/.test(request.params.id) ||
+        !Number.isInteger(n) ||
+        n < 0 ||
+        n >= FRAME_COUNT
+      )
+        throw new NotFoundError("No such still.");
+      return image(premieres.framePath(request.params.id, n), reply);
+    },
+  );
+  app.post("/api/premieres/people", async (request, reply) => {
+    owner(request);
+    const b = z
+      .object({ name: z.string().trim().min(1).max(80), from: From.optional() })
+      .strict()
+      .parse(request.body);
+    try {
+      return await premieres.addPerson(b.name, b.from);
+    } catch (e) {
+      return failing(e, reply);
+    }
+  });
+  app.patch<{ Params: { id: string } }>("/api/premieres/people/:id", async (request, reply) => {
+    owner(request);
+    const b = z
+      .object({ name: z.string().trim().min(1).max(80).optional(), from: From.optional() })
+      .strict()
+      .parse(request.body);
+    try {
+      return await premieres.updatePerson(request.params.id, {
+        ...(b.name ? { name: b.name } : {}),
+        ...(b.from ? { from: b.from } : {}),
+      });
+    } catch (e) {
+      return failing(e, reply);
+    }
+  });
+  app.delete<{ Params: { id: string } }>("/api/premieres/people/:id", async (request, reply) => {
+    owner(request);
+    await premieres.removePerson(request.params.id);
+    return reply.code(204).send();
+  });
+  app.get<{ Params: { id: string } }>("/api/premieres/people/:id/photo", async (request, reply) => {
+    owner(request);
+    if (!/^[0-9a-f-]{1,40}$/.test(request.params.id)) throw new NotFoundError("No such person.");
+    return image(premieres.personPath(request.params.id), reply);
+  });
+}

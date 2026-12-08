@@ -18,7 +18,7 @@ import {
   type Player,
 } from "@dragon-control/core";
 import { timingSafeEqual } from "node:crypto";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
 import { HearthSelf } from "./agent/hearth-self";
@@ -217,6 +217,7 @@ import { donationTokenAnalyzer } from "./findings/analyzers/donations";
 import { registerFindingRoutes } from "./findings/routes";
 import { Workspaces } from "./workspaces/service";
 import { Attachments, registerAttachmentRoutes } from "./cave/attachments";
+import { Premieres, registerPremiereRoutes } from "./premieres/premieres";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
 import { WorkspacePlans } from "./workspaces/plans";
 import { registerWorkspaceRoutes } from "./workspaces/routes";
@@ -7593,6 +7594,15 @@ export async function buildApp({
     handle,
     [config.keyDir, config.dataDir].filter((x): x is string => Boolean(x)),
     volumeNames,
+  );
+  // Premieres (12-07): personal videos presented like films; reads the folders the owner adds.
+  registerPremiereRoutes(
+    app,
+    new Premieres({
+      db,
+      files: fileManager,
+      dataDir: config.dataDir ?? path.join(tmpdir(), "hearth-premieres"),
+    }),
   );
   // Your names for drives ("Film" for /mnt/f): display only, the mounts are never changed.
   app.put<{ Body: { mount?: string; name?: string | null } }>(

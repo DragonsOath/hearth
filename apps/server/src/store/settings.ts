@@ -152,6 +152,8 @@ export interface SettingValues {
   premium_package: import("../premium/package").PackageMemory;
   /** The Crucible's saved rows, per Radarr or Sonarr service id (crucible-apply.ts). */
   crucible: Record<string, import("@dragon-control/core").CrucibleSetup>;
+  /** Premieres: the video folders, the people named once, and what was set for each video. */
+  premieres: import("../premieres/premieres").PremieresStore;
   /** The highest movie id the Crucible's keeper has handled, per Radarr (crucible-keeper.ts). */
   crucible_seen: Record<string, number>;
   /** The day each app's titles last followed the rules as they aged (YYYY-MM-DD). */

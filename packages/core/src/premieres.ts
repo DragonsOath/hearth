@@ -151,6 +151,31 @@ export interface PremiereVideo {
   published?: { at: string; server: string };
 }
 
+/**
+ * A trailer (12-08, the owner: "I don't know how to make a proper trailer with home videos"):
+ * Hearth picks the video's liveliest moments, cuts them short with fades, ends on the poster, and
+ * can lay Ember's voice over it, reading a few lines she wrote only from the details. Made once
+ * and kept; the video itself is never changed.
+ */
+export const TRAILER_LENGTHS = [30, 60] as const;
+export type TrailerLength = (typeof TRAILER_LENGTHS)[number];
+
+export interface PremiereTrailer {
+  state: "none" | "making" | "ready" | "failed";
+  /** While making: what it's doing, in words. */
+  step?: string;
+  /** 0 to 100 while making. */
+  progress?: number;
+  error?: string;
+  lengthSec?: number;
+  /** Whether Ember's voice is on it. */
+  voice?: boolean;
+  /** The lines she reads, as used. */
+  lines?: string[];
+  madeAt?: string;
+  sizeBytes?: number;
+}
+
 export interface PremieresView {
   folders: PremiereFolder[];
   videos: PremiereVideo[];

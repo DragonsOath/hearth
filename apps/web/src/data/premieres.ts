@@ -6,6 +6,8 @@ import type {
   PremierePerson,
   PremiereVideo,
   PremieresView,
+  PremiereTrailer,
+  TrailerLength,
 } from "@dragon-control/core";
 import type { FileRootInfo } from "../components/storage/FileManager";
 import { api } from "./api";
@@ -59,6 +61,19 @@ export function usePremiereScan(id: string, enabled: boolean) {
     retry: false,
   });
 }
+
+/** A video's trailer: asked again every couple of seconds while it's being made. */
+export function usePremiereTrailer(id: string) {
+  return useQuery({
+    queryKey: ["premieres", "trailer", id],
+    queryFn: () =>
+      api<PremiereTrailer>("GET", `/api/premieres/videos/${encodeURIComponent(id)}/trailer`),
+    refetchInterval: (q) => (q.state.data?.state === "making" ? 1500 : false),
+  });
+}
+
+export const trailerSrc = (id: string, t: Pick<PremiereTrailer, "madeAt">, download = false) =>
+  `/api/premieres/videos/${encodeURIComponent(id)}/trailer.mp4?v=${encodeURIComponent(t.madeAt ?? "")}${download ? "&download" : ""}`;
 
 export const frameSrc = (id: string, n: number) =>
   `/api/premieres/videos/${encodeURIComponent(id)}/frames/${n}`;
@@ -137,18 +152,48 @@ export function usePremiereActions() {
       );
     },
   });
-  /** Sends the premiere (details, cast, the poster drawn here) to Jellyfin. */
+  /** Sends the premiere (details, cast, the poster drawn here, the trailer if asked) to Jellyfin. */
   const publish = useMutation({
-    mutationFn: (b: { id: string; poster: string }) =>
+    mutationFn: (b: { id: string; poster: string; trailer?: boolean }) =>
       api<{ server: string; sent: string[]; missed: string[] }>(
         "POST",
         `/api/premieres/videos/${encodeURIComponent(b.id)}/publish`,
-        { poster: b.poster },
+        { poster: b.poster, ...(b.trailer ? { trailer: true } : {}) },
       ),
     onSuccess: done,
   });
+  /** The lines Ember reads over the trailer. */
+  const trailerScript = useMutation({
+    mutationFn: (b: { id: string; details: PremiereDetails; lengthSec: TrailerLength }) => {
+      const { updatedAt: _u, ...details } = b.details;
+      return api<{ lines: string[] }>(
+        "POST",
+        `/api/premieres/videos/${encodeURIComponent(b.id)}/trailer/script`,
+        { details, lengthSec: b.lengthSec },
+      );
+    },
+  });
+  /** Starts making the trailer; its progress is read with usePremiereTrailer. */
+  const makeTrailer = useMutation({
+    mutationFn: (b: {
+      id: string;
+      poster: string;
+      lengthSec: TrailerLength;
+      voice: boolean;
+      lines: string[];
+    }) =>
+      api<PremiereTrailer>("POST", `/api/premieres/videos/${encodeURIComponent(b.id)}/trailer`, {
+        poster: b.poster,
+        lengthSec: b.lengthSec,
+        voice: b.voice,
+        lines: b.lines,
+      }),
+    onSuccess: (t, b) => qc.setQueryData(["premieres", "trailer", b.id], t),
+  });
   return {
     publish,
+    trailerScript,
+    makeTrailer,
     addFolder,
     removeFolder,
     saveDetails,

@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { Send } from "lucide-react";
 import type { PremiereVideo } from "@dragon-control/core";
-import { usePremiereActions } from "../../data/premieres";
+import { usePremiereActions, usePremiereTrailer } from "../../data/premieres";
 import { Button } from "../ui";
 
 const when = (iso: string) =>
@@ -31,6 +32,9 @@ export function Publish({
 }) {
   const act = usePremiereActions();
   const r = act.publish.data;
+  const trailer = usePremiereTrailer(videoId).data;
+  const [withTrailer, setWithTrailer] = useState(true);
+  const hasTrailer = trailer?.state === "ready";
   return (
     <div className="mt-3 space-y-2" data-testid="premiere-publish">
       <Button
@@ -39,7 +43,11 @@ export function Publish({
         onClick={() =>
           poster &&
           void beforeSend().then(() =>
-            act.publish.mutate({ id: videoId, poster: poster.split(",")[1]! }),
+            act.publish.mutate({
+              id: videoId,
+              poster: poster.split(",")[1]!,
+              trailer: hasTrailer && withTrailer,
+            }),
           )
         }
       >
@@ -48,6 +56,21 @@ export function Publish({
       </Button>
       {!poster && (
         <p className="text-center text-[0.76rem] text-faint">Pick a still for the poster first.</p>
+      )}
+      {hasTrailer && (
+        <label className="flex cursor-pointer items-start gap-2 text-[0.78rem] text-muted">
+          <input
+            type="checkbox"
+            checked={withTrailer}
+            onChange={(e) => setWithTrailer(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-gold)]"
+            data-testid="premiere-publish-trailer"
+          />
+          <span>
+            Include the trailer. It&apos;s saved next to the video as its trailer file, the way
+            Jellyfin finds one.
+          </span>
+        </label>
       )}
       {act.publish.error && (
         <p className="text-[0.8rem] text-amber" role="alert">

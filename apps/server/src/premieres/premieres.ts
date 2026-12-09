@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
   POSTER_STYLE_IDS,
   PREMIERE_VIDEO_EXTENSIONS,
+  TRAILER_LENGTHS,
   dateFromFile,
   premiereProfile,
   titleFromFile,
@@ -18,6 +19,8 @@ import {
   type PremierePerson,
   type PremiereVideo,
   type PremieresView,
+  type PremiereTrailer,
+  type TrailerLength,
 } from "@dragon-control/core";
 import { ForbiddenAuthError } from "../auth/service";
 import type { Database } from "../db/client";
@@ -29,8 +32,10 @@ import { getSetting, setSetting } from "../store/settings";
  * Premieres (12-07, the owner): personal videos presented like films. The owner adds folders of
  * their own videos, picks one, and builds its premiere: frames to choose a poster from, the
  * details, and the people in it, named once from a face cropped out of a frame and offered in
- * every video after. Videos are only read (ffmpeg pulls stills); nothing in the folders changes.
- * Stills and faces are kept in Hearth's data folder, under premieres/.
+ * every video after. Videos are only read (ffmpeg pulls stills); the videos themselves never change.
+ * Stills, faces and trailers are kept in Hearth's data folder, under premieres/. The one exception
+ * is a trailer sent to Jellyfin when the owner ticks it: saved next to the video, as Jellyfin
+ * expects a film's trailer.
  */
 
 export interface PremieresStore {
@@ -120,6 +125,8 @@ export interface PremieresDeps {
   run?: Run;
   /** Ember, for drafting a story; absent when no AI is connected. */
   ask?: (system: string, prompt: string) => Promise<string>;
+  /** Ember's voice: text to a WAV file, for a trailer's voiceover; absent when no voice is set up. */
+  speak?: (text: string) => Promise<Buffer>;
   /** The media servers Hearth watches, for publishing a premiere (Jellyfin and Emby). */
   media?: {
     servers: () => Promise<{ serviceId: string; server: string; name: string }[]>;
@@ -168,6 +175,104 @@ const STORY_SYSTEM = `You write the short description shown on a personal video'
 - No hashtags, no emoji, no quotation marks around the whole thing, no em dashes.
 - Reply with exactly two different versions, separated by a line holding only ---, and nothing else.`;
 
+/* ---------- trailers (12-08) ---------- */
+
+/** Where the picture changes (a cut, a new scene), from ffmpeg's showinfo after a scene filter. */
+export function sceneTimes(log: string): number[] {
+  const out: number[] = [];
+  for (const m of log.matchAll(/pts_time:\s*([\d.]+)/g)) {
+    const t = Number(m[1]);
+    if (Number.isFinite(t)) out.push(t);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/** How many moments a trailer of this length cuts together, and how long each is. */
+export function trailerShape(lengthSec: TrailerLength, durationSec: number) {
+  const clipSec = lengthSec === 30 ? 2.8 : 3.2;
+  const want = lengthSec === 30 ? 8 : 15;
+  // A short video can't give many different moments: at most one per few seconds of it.
+  const fits = Math.floor((durationSec * 0.8) / (clipSec * 1.6));
+  return { clipSec, count: Math.max(1, Math.min(want, fits)) };
+}
+
+/**
+ * The moments: the video split into as many stretches as clips (skipping the very start and
+ * end), and in each the cut nearest its middle, starting just after the cut so a clip opens on a
+ * fresh picture; a stretch with no cut uses its middle. In order, never overlapping.
+ */
+export function pickMoments(
+  durationSec: number,
+  cuts: number[],
+  count: number,
+  clipSec: number,
+): number[] {
+  const from = durationSec * 0.04,
+    to = durationSec * 0.94 - clipSec;
+  if (to <= from) return [Math.max(0, (durationSec - clipSec) / 2)];
+  const span = (to - from) / count;
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const lo = from + i * span,
+      hi = lo + span,
+      mid = (lo + hi) / 2;
+    const inside = cuts.filter((c) => c + 0.3 >= lo && c + 0.3 <= hi);
+    const best = inside.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
+    let at = best !== undefined ? best + 0.3 : mid;
+    const prev = out[out.length - 1];
+    if (prev !== undefined && at < prev + clipSec) at = prev + clipSec;
+    if (at > durationSec - clipSec) break;
+    out.push(Math.round(at * 100) / 100);
+  }
+  return out;
+}
+
+/**
+ * When each voiceover line starts: spread through the trailer, never on top of each other, the
+ * last one over the poster at the end.
+ */
+export function voiceStarts(totalSec: number, endCardSec: number, lineSecs: number[]): number[] {
+  const n = lineSecs.length;
+  if (!n) return [];
+  const body = totalSec - endCardSec;
+  const out: number[] = [];
+  let free = 0.6;
+  for (let i = 0; i < n; i++) {
+    const last = i === n - 1 && n > 1;
+    const planned = last ? body + 0.4 : 0.6 + (i * Math.max(0, body - 1)) / Math.max(1, n - 1 || 1);
+    const at = Math.max(planned, free);
+    out.push(Math.round(at * 100) / 100);
+    free = at + lineSecs[i]! + 0.35;
+  }
+  return out;
+}
+
+/** Seconds of audio in a WAV file, from its header. */
+export function wavSeconds(wav: Buffer): number {
+  if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF") return 0;
+  const rate = wav.readUInt32LE(24),
+    block = wav.readUInt16LE(32);
+  let at = 12;
+  while (at + 8 <= wav.length) {
+    const id = wav.toString("ascii", at, at + 4),
+      size = wav.readUInt32LE(at + 4);
+    if (id === "data")
+      return rate && block ? Math.min(size, wav.length - at - 8) / (rate * block) : 0;
+    at += 8 + size + (size % 2);
+  }
+  return 0;
+}
+
+const TRAILER_SYSTEM = `You write the voiceover for a short trailer of a personal video (a family video, a wedding, a game, an event), read aloud by a warm narrator over its best moments. You are given only the facts the owner entered. Rules:
+- Use only those facts. Never invent places, events, results, feelings, ages or anything that happens. If a fact isn't given, leave it out.
+- Trailer style: short lines, present tense, a little drama, easy to say aloud. Each line at most 12 words.
+- The last line names the title, the way a trailer ends ("Andy Anderson. A short skate film.").
+- No hashtags, emoji, quotation marks, stage directions or em dashes.
+- Reply with only the lines, one per line, nothing else.`;
+
+const END_CARD_SEC = 4.5;
+const TRAILER_SIZE = "1920:1080";
+
 export const videoId = (folderId: string, file: string) =>
   createHash("sha1").update(`${folderId}\n${file}`).digest("hex").slice(0, 16);
 
@@ -178,6 +283,8 @@ export class Premieres {
   private readonly framing = new Map<string, Promise<PremiereFrames>>();
   private readonly scanning = new Map<string, Promise<PremiereFrames>>();
   private readonly fetching = new Map<string, Promise<string>>();
+  /** Trailers being made now, with where they are. */
+  private readonly making = new Map<string, PremiereTrailer>();
 
   constructor(private readonly deps: PremieresDeps) {
     this.run = deps.run ?? run;
@@ -496,13 +603,400 @@ export class Premieres {
       .slice(0, 2);
   }
 
+  /** A video's trailer: being made, ready (and how), failed, or none yet. */
+  async trailer(id: string): Promise<PremiereTrailer> {
+    const busy = this.making.get(id);
+    if (busy) return busy;
+    const kept = await readFile(this.dir("trailers", `${id}.json`), "utf8").catch(() => undefined);
+    if (!kept) return { state: "none" };
+    const t = JSON.parse(kept) as PremiereTrailer;
+    if (t.state === "ready" && !existsSync(this.trailerPath(id))) return { state: "none" };
+    // Made in a run that stopped part way (Hearth restarted): it isn't being made any more.
+    if (t.state === "making")
+      return { state: "failed", error: "Making it was interrupted. Make it again." };
+    return t;
+  }
+
+  trailerPath(id: string): string {
+    return this.dir("trailers", `${id}.mp4`);
+  }
+
+  /** The lines Ember reads over the trailer, written only from what the owner entered. */
+  async trailerScript(id: string, details: PremiereDetails, lengthSec: TrailerLength) {
+    if (!this.deps.ask)
+      throw new NotConnected(
+        "Ember needs an AI connected to write this. Connect one on the AI Agent page, or write the lines yourself.",
+      );
+    const { video } = await this.fileOf(id);
+    const s = await this.store();
+    const profile = premiereProfile(details.profile);
+    const people = details.cast
+      .map((c) => {
+        const p = s.people.find((x) => x.id === c.personId);
+        return p ? `${p.name}${c.role ? ` (${c.role})` : ""}` : undefined;
+      })
+      .filter(Boolean);
+    const facts = [
+      `Title: ${details.title}`,
+      `Kind of video: ${profile.name}`,
+      details.tagline ? `Tagline: ${details.tagline}` : "",
+      details.description ? `Its story: ${details.description}` : "",
+      details.date ? `Date: ${details.date}` : "",
+      people.length ? `${profile.cast}: ${people.join(", ")}` : "",
+      details.maker ? `${profile.maker}: ${details.maker}` : "",
+      `File name: ${video.name}`,
+    ].filter(Boolean);
+    const lines = lengthSec === 30 ? "three or four" : "five or six";
+    const reply = await this.deps.ask(
+      TRAILER_SYSTEM,
+      `Write ${lines} lines for a ${lengthSec}-second trailer.\n\nThe facts:\n${facts.join("\n")}`,
+    );
+    return reply
+      .split(/\r?\n/)
+      .map((l) =>
+        l
+          .replace(/—/g, ", ")
+          .replace(/^[\s\-*•\d.)]+/, "")
+          .replace(/^["“]|["”]$/g, "")
+          .trim(),
+      )
+      .filter((l) => l.length > 1)
+      .slice(0, 8);
+  }
+
+  /**
+   * Starts making the trailer (it takes a minute or two) and returns at once; trailer() says how
+   * it's going. One at a time per video. The poster (a JPEG, as drawn in Studio) is the end card.
+   */
+  async makeTrailer(
+    id: string,
+    poster: Buffer,
+    opts: { lengthSec: TrailerLength; voice: boolean; lines: string[] },
+  ): Promise<PremiereTrailer> {
+    if (this.making.has(id)) return this.making.get(id)!;
+    if (!(await this.ffmpeg()))
+      throw new FfmpegMissing("Making a trailer needs ffmpeg on this computer.");
+    if (poster.length < 4 || poster[0] !== 0xff || poster[1] !== 0xd8)
+      throw new BadPicture("The poster didn't come through. Try again.");
+    if (opts.voice && !this.deps.speak)
+      throw new NotConnected(
+        "Ember's voice isn't set up on this Hearth yet. Set it up under Voice, or make the trailer without it.",
+      );
+    const lines = opts.voice
+      ? opts.lines
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(0, 8)
+      : [];
+    if (opts.voice && !lines.length)
+      throw new BadPicture("Write the lines for Ember to read first, or turn her voice off.");
+    const { abs } = await this.fileOf(id);
+    const status: PremiereTrailer = {
+      state: "making",
+      step: "Finding the best moments",
+      progress: 2,
+      lengthSec: opts.lengthSec,
+      voice: opts.voice,
+      ...(lines.length ? { lines } : {}),
+    };
+    this.making.set(id, status);
+    await mkdir(this.dir("trailers"), { recursive: true });
+    await writeFile(this.dir("trailers", `${id}.json`), JSON.stringify(status));
+    void this.buildTrailer(id, abs, poster, opts.lengthSec, lines, status)
+      .then(async (done) => {
+        await writeFile(this.dir("trailers", `${id}.json`), JSON.stringify(done));
+      })
+      .catch(async (e: unknown) => {
+        const failed: PremiereTrailer = {
+          state: "failed",
+          error:
+            e instanceof Error && e.message.length < 300
+              ? e.message
+              : "ffmpeg couldn't make the trailer from this video.",
+        };
+        await writeFile(this.dir("trailers", `${id}.json`), JSON.stringify(failed)).catch(
+          () => undefined,
+        );
+      })
+      .finally(() => this.making.delete(id));
+    return status;
+  }
+
+  /** Ember's voice for one line, waiting (up to 15 minutes) while her voice first downloads. */
+  private async speakWhenReady(text: string, waiting: (words: string) => void): Promise<Buffer> {
+    const until = Date.now() + 15 * 60_000;
+    for (;;) {
+      try {
+        return await this.deps.speak!(text);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (!/getting ready/i.test(msg) || Date.now() > until) throw e;
+        const pct = /\((\d+)%\)/.exec(msg)?.[1];
+        waiting(`Getting Ember's voice ready${pct ? `, ${pct}%` : ""} (only the first time)`);
+        await new Promise((r) => setTimeout(r, 4000));
+      }
+    }
+  }
+
+  private async buildTrailer(
+    id: string,
+    abs: string,
+    poster: Buffer,
+    lengthSec: TrailerLength,
+    lines: string[],
+    status: PremiereTrailer,
+  ): Promise<PremiereTrailer> {
+    const work = this.dir("trailers", `${id}-work`);
+    await rm(work, { recursive: true, force: true });
+    await mkdir(work, { recursive: true });
+    const step = (words: string, progress: number) => {
+      status.step = words;
+      status.progress = progress;
+    };
+    try {
+      // 0. Ember's lines first: if her voice can't speak, say so before any cutting. The built-in
+      // voice downloads itself the first time it's used; that's waited for, not a failure.
+      const voices: { file: string; sec: number }[] = [];
+      for (const [i, line] of lines.entries()) {
+        step(`Recording Ember's voiceover, line ${i + 1} of ${lines.length}`, 2);
+        const wav = await this.speakWhenReady(line, (words) => step(words, 2));
+        const file = path.join(work, `line${i}.wav`);
+        await writeFile(file, wav);
+        voices.push({ file, sec: wavSeconds(wav) || 2.5 });
+      }
+      step("Finding the best moments", 5);
+      const durationSec = await this.duration(abs);
+      const crop = await this.bars(abs, durationSec);
+      const audio =
+        (
+          await this.run(
+            "ffprobe",
+            [
+              "-v",
+              "error",
+              "-select_streams",
+              "a",
+              "-show_entries",
+              "stream=index",
+              "-of",
+              "csv=p=0",
+              abs,
+            ],
+            30_000,
+          ).catch(() => "")
+        ).trim().length > 0;
+      // 1. Where the picture changes: one quick pass over a small copy of the picture.
+      const log = await this.run(
+        "ffmpeg",
+        [
+          "-hide_banner",
+          "-i",
+          abs,
+          "-an",
+          "-vf",
+          "scale=320:-2,select='gt(scene,0.28)',showinfo",
+          "-f",
+          "null",
+          "-",
+        ],
+        30 * 60_000,
+        { stderr: true },
+      ).catch(() => "");
+      const { clipSec, count } = trailerShape(lengthSec, durationSec);
+      const starts = pickMoments(durationSec, sceneTimes(log), count, clipSec);
+      // 2. Each moment as its own short clip, fading in and out, the same size and sound.
+      const fit = `scale=${TRAILER_SIZE}:force_original_aspect_ratio=decrease,pad=${TRAILER_SIZE}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30`;
+      const parts: string[] = [];
+      for (const [i, at] of starts.entries()) {
+        step(
+          `Cutting moment ${i + 1} of ${starts.length}`,
+          8 + Math.round((i / starts.length) * 62),
+        );
+        const out = path.join(work, `clip${i}.mp4`);
+        const fade = `fade=in:st=0:d=0.25,fade=out:st=${(clipSec - 0.3).toFixed(2)}:d=0.3`;
+        const afade = `afade=in:st=0:d=0.2,afade=out:st=${(clipSec - 0.3).toFixed(2)}:d=0.3`;
+        await this.run(
+          "ffmpeg",
+          [
+            "-y",
+            "-ss",
+            String(at),
+            "-t",
+            String(clipSec),
+            "-i",
+            abs,
+            "-f",
+            "lavfi",
+            "-t",
+            String(clipSec),
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-filter_complex",
+            `[0:v]${crop ? `${crop},` : ""}${fit},${fade}[v];${audio ? `[0:a]aresample=48000,aformat=channel_layouts=stereo,${afade}[a]` : "[1:a]anull[a]"}`,
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-t",
+            String(clipSec),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "21",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-ar",
+            "48000",
+            out,
+          ],
+          5 * 60_000,
+        );
+        parts.push(out);
+      }
+      if (!parts.length) throw new Error("ffmpeg couldn't cut any moments from this video.");
+      // 3. The poster to end on, over a blurred copy of itself.
+      step("Adding the poster at the end", 74);
+      const posterFile = path.join(work, "poster.jpg");
+      await writeFile(posterFile, poster);
+      const card = path.join(work, "card.mp4");
+      await this.run(
+        "ffmpeg",
+        [
+          "-y",
+          "-loop",
+          "1",
+          "-t",
+          String(END_CARD_SEC),
+          "-i",
+          posterFile,
+          "-f",
+          "lavfi",
+          "-t",
+          String(END_CARD_SEC),
+          "-i",
+          "anullsrc=r=48000:cl=stereo",
+          "-filter_complex",
+          `[0:v]split[a][b];[a]scale=${TRAILER_SIZE}:force_original_aspect_ratio=increase,crop=${TRAILER_SIZE},boxblur=24:2,eq=brightness=-0.18[bg];[b]scale=-2:1000[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,fade=in:st=0:d=0.6,fade=out:st=${END_CARD_SEC - 0.7}:d=0.7[v]`,
+          "-map",
+          "[v]",
+          "-map",
+          "1:a",
+          "-t",
+          String(END_CARD_SEC),
+          "-c:v",
+          "libx264",
+          "-preset",
+          "veryfast",
+          "-crf",
+          "20",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "160k",
+          "-ar",
+          "48000",
+          card,
+        ],
+        2 * 60_000,
+      );
+      parts.push(card);
+      // 4. Joined into one.
+      step("Joining it together", 80);
+      const list = path.join(work, "list.txt");
+      await writeFile(
+        list,
+        parts.map((f) => `file '${f.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n"),
+      );
+      const joined = path.join(work, "joined.mp4");
+      await this.run(
+        "ffmpeg",
+        ["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", joined],
+        2 * 60_000,
+      );
+      const totalSec = starts.length * clipSec + END_CARD_SEC;
+      let final = joined;
+      // 5. Ember's voice over it, the video's own sound turned down beneath her.
+      if (voices.length) {
+        const at = voiceStarts(
+          totalSec,
+          END_CARD_SEC,
+          voices.map((v) => v.sec),
+        );
+        step("Mixing her voice in", 93);
+        const mixed = path.join(work, "mixed.mp4");
+        const inputs = voices.flatMap((v) => ["-i", v.file]);
+        const delays = voices
+          .map(
+            (_, i) =>
+              `[${i + 1}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${Math.round(at[i]! * 1000)}|${Math.round(at[i]! * 1000)}[v${i}]`,
+          )
+          .join(";");
+        await this.run(
+          "ffmpeg",
+          [
+            "-y",
+            "-i",
+            joined,
+            ...inputs,
+            "-filter_complex",
+            `[0:a]volume=0.32[bed];${delays};[bed]${voices.map((_, i) => `[v${i}]`).join("")}amix=inputs=${voices.length + 1}:duration=first:normalize=0,alimiter=limit=0.95[a]`,
+            "-map",
+            "0:v",
+            "-map",
+            "[a]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            mixed,
+          ],
+          3 * 60_000,
+        );
+        final = mixed;
+      }
+      step("Finishing", 97);
+      const done = path.join(work, "done.mp4");
+      await this.run(
+        "ffmpeg",
+        ["-y", "-i", final, "-c", "copy", "-movflags", "+faststart", done],
+        60_000,
+      );
+      await rename(done, this.trailerPath(id));
+      const size = (await stat(this.trailerPath(id))).size;
+      return {
+        state: "ready",
+        lengthSec,
+        voice: lines.length > 0,
+        ...(lines.length ? { lines } : {}),
+        madeAt: new Date().toISOString(),
+        sizeBytes: size,
+      };
+    } finally {
+      await rm(work, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
   /**
    * Publishes the premiere to Jellyfin (12-08): finds this video in the library by its file name,
    * then sets its title, story, tagline, date, kind and cast (locked, so a library scan doesn't
    * put the file name back), and sends the poster, a backdrop and each person's photo. Only that
    * one item's details change; the video file is never touched.
    */
-  async publish(id: string, poster: Buffer): Promise<PublishResult> {
+  async publish(
+    id: string,
+    poster: Buffer,
+    opts: { trailer?: boolean } = {},
+  ): Promise<PublishResult> {
     const media = this.deps.media;
     if (!media) throw new NotConnected("Publishing isn't available here.");
     const servers = (await media.servers()).filter(
@@ -514,11 +1008,12 @@ export class Premieres {
       );
     if (poster.length < 4 || poster[0] !== 0xff || poster[1] !== 0xd8)
       throw new BadPicture("The poster didn't come through. Try again.");
-    const { video } = await this.fileOf(id);
+    const { video, abs } = await this.fileOf(id);
     const s = await this.store();
     const details = s.videos[id] ?? defaults(video.name);
     const profile = premiereProfile(details.profile);
     const fileName = path.posix.basename(video.file);
+    const withTrailer = opts.trailer === true && (await this.trailer(id)).state === "ready";
     const stem = fileName.replace(/\.[^.]+$/, "");
     const words = stem
       .normalize("NFKC")
@@ -607,6 +1102,33 @@ export class Premieres {
             .catch(() => missed.push(`${p.name}'s photo`));
         }
         if (photos) sent.push(photos === 1 ? "1 cast photo" : `${photos} cast photos`);
+        // The trailer (12-08): saved next to the video as "<name>-trailer.mp4", the way Jellyfin
+        // finds a film's own trailer, then that one item is looked at again. Only when asked; it's
+        // the one file Studio ever puts in a video folder, and it's checked, not assumed.
+        if (withTrailer) {
+          const dest = path.join(path.dirname(abs), `${stem}-trailer.mp4`);
+          try {
+            await copyFile(this.trailerPath(id), dest);
+            await call(
+              "POST",
+              `/Items/${item.Id}/Refresh?Recursive=false&MetadataRefreshMode=Default&ImageRefreshMode=None&ReplaceAllMetadata=false`,
+            );
+            let seen = 0;
+            for (let i = 0; i < 6 && !seen; i++) {
+              await new Promise((r) => setTimeout(r, i ? 2000 : 1000));
+              seen = (
+                await call<unknown[]>("GET", `/Users/${admin.Id}/Items/${item.Id}/LocalTrailers`)
+              ).length;
+            }
+            if (seen) sent.push("the trailer");
+            else
+              missed.push(
+                `the trailer (it's saved next to the video as ${path.basename(dest)}, but this library doesn't show it yet: a library scan may pick it up, and home video libraries may not show trailers at all)`,
+              );
+          } catch {
+            missed.push("the trailer");
+          }
+        }
         const result: PublishResult = { server: target.name, sent, missed };
         const latest = await this.store();
         await this.save({
@@ -852,14 +1374,93 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
     async (request, reply) => {
       owner(request);
       const b = z
-        .object({ poster: z.string().min(8).max(8_000_000) })
+        .object({ poster: z.string().min(8).max(8_000_000), trailer: z.boolean().optional() })
         .strict()
         .parse(request.body);
       try {
-        return await premieres.publish(request.params.id, Buffer.from(b.poster, "base64"));
+        return await premieres.publish(request.params.id, Buffer.from(b.poster, "base64"), {
+          trailer: b.trailer === true,
+        });
       } catch (e) {
         return failing(e, reply);
       }
+    },
+  );
+
+  // Trailers (12-08): the lines Ember reads, making one, how it's going, and the file itself.
+  const Length = z.union([z.literal(TRAILER_LENGTHS[0]), z.literal(TRAILER_LENGTHS[1])]);
+  app.post<{ Params: { id: string } }>(
+    "/api/premieres/videos/:id/trailer/script",
+    async (request, reply) => {
+      owner(request);
+      const b = z.object({ details: Details, lengthSec: Length }).strict().parse(request.body);
+      try {
+        return {
+          lines: await premieres.trailerScript(request.params.id, b.details, b.lengthSec),
+        };
+      } catch (e) {
+        return failing(e, reply);
+      }
+    },
+  );
+  app.get<{ Params: { id: string } }>("/api/premieres/videos/:id/trailer", async (request) => {
+    owner(request);
+    return premieres.trailer(request.params.id);
+  });
+  app.post<{ Params: { id: string } }>(
+    "/api/premieres/videos/:id/trailer",
+    { bodyLimit: 8 * 1024 * 1024 },
+    async (request, reply) => {
+      owner(request);
+      const b = z
+        .object({
+          poster: z.string().min(8).max(8_000_000),
+          lengthSec: Length,
+          voice: z.boolean(),
+          lines: z.array(z.string().max(300)).max(8),
+        })
+        .strict()
+        .parse(request.body);
+      try {
+        return await premieres.makeTrailer(request.params.id, Buffer.from(b.poster, "base64"), {
+          lengthSec: b.lengthSec,
+          voice: b.voice,
+          lines: b.lines,
+        });
+      } catch (e) {
+        return failing(e, reply);
+      }
+    },
+  );
+  // The trailer to play or save, with ranges so the player can skip around.
+  app.get<{ Params: { id: string }; Querystring: { download?: string } }>(
+    "/api/premieres/videos/:id/trailer.mp4",
+    async (request, reply) => {
+      owner(request);
+      if ((await premieres.trailer(request.params.id)).state !== "ready")
+        throw new NotFoundError("There's no trailer for this video yet.");
+      const bytes = await readFile(premieres.trailerPath(request.params.id)).catch(() => undefined);
+      if (!bytes) throw new NotFoundError("There's no trailer for this video yet.");
+      reply
+        .type("video/mp4")
+        .header("accept-ranges", "bytes")
+        .header("cache-control", "private, no-cache");
+      if (request.query.download !== undefined)
+        reply.header("content-disposition", 'attachment; filename="trailer.mp4"');
+      const m = /^bytes=(\d*)-(\d*)$/.exec(String(request.headers.range ?? ""));
+      if (m && (m[1] || m[2])) {
+        const size = bytes.length;
+        let start = m[1] ? Number(m[1]) : size - Number(m[2]);
+        let end = m[1] && m[2] ? Number(m[2]) : size - 1;
+        start = Math.max(0, start);
+        end = Math.min(size - 1, end);
+        if (start > end) return reply.code(416).header("content-range", `bytes */${size}`).send();
+        return reply
+          .code(206)
+          .header("content-range", `bytes ${start}-${end}/${size}`)
+          .send(bytes.subarray(start, end + 1));
+      }
+      return reply.send(bytes);
     },
   );
 

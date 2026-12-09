@@ -39,6 +39,7 @@ import { WhoIsIn } from "./WhoIsIn";
 import { StoryDrafts } from "./StoryDrafts";
 import { CastBubbles } from "./CastBubbles";
 import { Publish } from "./Publish";
+import { Trailer } from "./Trailer";
 
 /**
  * The Studio (12-07; named by the owner): your own videos presented like films, each given a
@@ -660,6 +661,17 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
                 </ul>
               </div>
             )}
+          </section>
+
+          <section aria-labelledby="pm-trailer" className="space-y-3">
+            <h3 id="pm-trailer" className="font-display text-[1.25rem] text-ink">
+              The trailer
+            </h3>
+            <p className="text-[0.84rem] text-muted">
+              Hearth picks the liveliest moments, cuts them together and ends on your poster. Ember
+              can read a few lines over it in her voice.
+            </p>
+            <Trailer videoId={id} details={draft} poster={designs.art[style]} />
           </section>
         </div>
       </div>

@@ -7604,6 +7604,8 @@ export async function buildApp({
       dataDir: config.dataDir ?? path.join(tmpdir(), "hearth-premieres"),
       // Ember drafts a video's story (no tools: only the details Studio sends are known to her).
       ask: (system, prompt) => agents.suggest(system, prompt),
+      // A trailer's voiceover in Ember's own voice (the active voice profile).
+      speak: (text) => voice.speak(text),
       // Publishing to Jellyfin or Emby: the key stays in the vault, used through the broker.
       media: {
         servers: () => apps.mediaServers(),

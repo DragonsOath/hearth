@@ -160,6 +160,31 @@ export interface PremiereVideo {
 export const TRAILER_LENGTHS = [30, 60] as const;
 export type TrailerLength = (typeof TRAILER_LENGTHS)[number];
 
+/**
+ * Who reads a trailer's voiceover: the built-in voice's narrators, each a little slower than
+ * talking speed, the way a trailer is read (12-09: Ember's chat voice sounded like an assistant,
+ * not a narrator, so there is a choice).
+ */
+export const TRAILER_NARRATORS = [
+  { id: "deep", name: "Deep", hint: "A big, low trailer voice", voice: "am_fenrir", speed: 0.88 },
+  { id: "warm", name: "Warm", hint: "Friendly and easy", voice: "am_michael", speed: 0.88 },
+  { id: "low", name: "Low", hint: "Quiet and close", voice: "am_onyx", speed: 0.88 },
+  { id: "classic", name: "Classic", hint: "A British film voice", voice: "bm_george", speed: 0.9 },
+  {
+    id: "storyteller",
+    name: "Storyteller",
+    hint: "British, gentle",
+    voice: "bm_fable",
+    speed: 0.9,
+  },
+  { id: "ember", name: "Ember", hint: "Ember herself", voice: "af_heart", speed: 0.92 },
+] as const;
+export type TrailerNarrator = (typeof TRAILER_NARRATORS)[number]["id"];
+export const DEFAULT_NARRATOR: TrailerNarrator = "deep";
+export const narratorOf = (id: string | undefined) =>
+  TRAILER_NARRATORS.find((n) => n.id === id) ??
+  TRAILER_NARRATORS.find((n) => n.id === DEFAULT_NARRATOR)!;
+
 export interface PremiereTrailer {
   state: "none" | "making" | "ready" | "failed";
   /** While making: what it's doing, in words. */
@@ -168,8 +193,10 @@ export interface PremiereTrailer {
   progress?: number;
   error?: string;
   lengthSec?: number;
-  /** Whether Ember's voice is on it. */
+  /** Whether a voiceover is on it. */
   voice?: boolean;
+  /** Who read it (TRAILER_NARRATORS). */
+  narrator?: string;
   /** The lines she reads, as used. */
   lines?: string[];
   madeAt?: string;

@@ -8,6 +8,7 @@ import type {
   PremieresView,
   PremiereTrailer,
   TrailerLength,
+  TrailerNarrator,
 } from "@dragon-control/core";
 import type { FileRootInfo } from "../components/storage/FileManager";
 import { api } from "./api";
@@ -181,12 +182,14 @@ export function usePremiereActions() {
       lengthSec: TrailerLength;
       voice: boolean;
       lines: string[];
+      narrator?: TrailerNarrator;
     }) =>
       api<PremiereTrailer>("POST", `/api/premieres/videos/${encodeURIComponent(b.id)}/trailer`, {
         poster: b.poster,
         lengthSec: b.lengthSec,
         voice: b.voice,
         lines: b.lines,
+        ...(b.voice && b.narrator ? { narrator: b.narrator } : {}),
       }),
     onSuccess: (t, b) => qc.setQueryData(["premieres", "trailer", b.id], t),
   });

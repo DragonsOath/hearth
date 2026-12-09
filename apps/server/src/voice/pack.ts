@@ -18,7 +18,8 @@ export interface VoicePackApi {
   state(): BuiltinVoiceState;
   /** Starts downloading the pack if it is not there yet (does nothing while it downloads). */
   install(): void;
-  synthesize(text: string, voice: string): Promise<Pcm>;
+  /** speed: 1 is normal; a trailer narrator reads a little slower. */
+  synthesize(text: string, voice: string, speed?: number): Promise<Pcm>;
   transcribe(pcm: Pcm): Promise<string>;
   close(): void;
 }
@@ -252,9 +253,9 @@ export class VoicePack implements VoicePackApi {
     );
   }
 
-  async synthesize(text: string, voice: string): Promise<Pcm> {
+  async synthesize(text: string, voice: string, speed?: number): Promise<Pcm> {
     this.ready();
-    const r = await this.ask({ op: "speak", text, voice });
+    const r = await this.ask({ op: "speak", text, voice, ...(speed ? { speed } : {}) });
     return {
       audio: Buffer.from(r.audio as Uint8Array),
       rate: r.rate as number,

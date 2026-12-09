@@ -9,7 +9,9 @@ import {
   POSTER_STYLE_IDS,
   PREMIERE_VIDEO_EXTENSIONS,
   TRAILER_LENGTHS,
+  TRAILER_NARRATORS,
   dateFromFile,
+  narratorOf,
   premiereProfile,
   titleFromFile,
   type PremiereCredit,
@@ -21,6 +23,7 @@ import {
   type PremieresView,
   type PremiereTrailer,
   type TrailerLength,
+  type TrailerNarrator,
 } from "@dragon-control/core";
 import { ForbiddenAuthError } from "../auth/service";
 import type { Database } from "../db/client";
@@ -125,8 +128,8 @@ export interface PremieresDeps {
   run?: Run;
   /** Ember, for drafting a story; absent when no AI is connected. */
   ask?: (system: string, prompt: string) => Promise<string>;
-  /** Ember's voice: text to a WAV file, for a trailer's voiceover; absent when no voice is set up. */
-  speak?: (text: string) => Promise<Buffer>;
+  /** A narrator's voice (the built-in voice's, at a speed): text to a WAV file, for a trailer's voiceover; absent when there is no voice here. */
+  speak?: (text: string, voice: string, speed: number) => Promise<Buffer>;
   /** The media servers Hearth watches, for publishing a premiere (Jellyfin and Emby). */
   media?: {
     servers: () => Promise<{ serviceId: string; server: string; name: string }[]>;
@@ -227,24 +230,43 @@ export function pickMoments(
   return out;
 }
 
+/** The shortest the poster at the end stays up. */
+const END_CARD_SEC = 4.5;
+
 /**
- * When each voiceover line starts: spread through the trailer, never on top of each other, the
- * last one over the poster at the end.
+ * When each voiceover line starts, and how long the poster at the end stays up. Lines start on a
+ * cut (a fresh picture), spread through the trailer, never on top of each other; the last one
+ * (the title) is read over the poster, and the poster stays until it has finished and a beat
+ * more, so no line is ever cut off (12-09: the last line was, on a fixed 4.5 s poster).
  */
-export function voiceStarts(totalSec: number, endCardSec: number, lineSecs: number[]): number[] {
+export function planVoice(
+  bodySec: number,
+  clipSec: number,
+  lineSecs: number[],
+): { starts: number[]; endCardSec: number } {
   const n = lineSecs.length;
-  if (!n) return [];
-  const body = totalSec - endCardSec;
-  const out: number[] = [];
-  let free = 0.6;
-  for (let i = 0; i < n; i++) {
-    const last = i === n - 1 && n > 1;
-    const planned = last ? body + 0.4 : 0.6 + (i * Math.max(0, body - 1)) / Math.max(1, n - 1 || 1);
-    const at = Math.max(planned, free);
-    out.push(Math.round(at * 100) / 100);
-    free = at + lineSecs[i]! + 0.35;
+  if (!n) return { starts: [], endCardSec: END_CARD_SEC };
+  const starts: number[] = [];
+  const gap = 0.45;
+  let free = 0.3;
+  const body = n > 1 ? lineSecs.slice(0, -1) : [];
+  const cut = (k: number) => k * clipSec + 0.3;
+  for (let i = 0; i < body.length; i++) {
+    // Spread evenly, then onto the nearest cut; if that's taken, the next free cut (or straight
+    // after the line before, when the next cut is too far off).
+    const wanted = 0.3 + (i * Math.max(0, bodySec - 1.5)) / Math.max(1, body.length);
+    let at = cut(Math.round((wanted - 0.3) / clipSec));
+    if (at < free) {
+      const next = cut(Math.ceil((free - 0.3) / clipSec));
+      at = next - free <= 1.2 ? next : free;
+    }
+    starts.push(Math.round(at * 100) / 100);
+    free = at + body[i]! + gap;
   }
-  return out;
+  const last = Math.max(bodySec + 0.6, free);
+  starts.push(Math.round(last * 100) / 100);
+  const endCardSec = Math.max(END_CARD_SEC, last + lineSecs[n - 1]! + 1.4 - bodySec);
+  return { starts, endCardSec: Math.round(endCardSec * 100) / 100 };
 }
 
 /** Seconds of audio in a WAV file, from its header. */
@@ -263,15 +285,28 @@ export function wavSeconds(wav: Buffer): number {
   return 0;
 }
 
-const TRAILER_SYSTEM = `You write the voiceover for a short trailer of a personal video (a family video, a wedding, a game, an event), read aloud by a warm narrator over its best moments. You are given only the facts the owner entered. Rules:
-- Use only those facts. Never invent places, events, results, feelings, ages or anything that happens. If a fact isn't given, leave it out.
-- Trailer style: short lines, present tense, a little drama, easy to say aloud. Each line at most 12 words.
-- The last line names the title, the way a trailer ends ("Andy Anderson. A short skate film.").
-- No hashtags, emoji, quotation marks, stage directions or em dashes.
+const TRAILER_SYSTEM = `You write the voiceover for a short trailer of a personal video (a family video, a wedding, a game, an event). A narrator with a film-trailer voice reads it over the video's best moments, one line at a time with the picture in between. You are given only the facts the owner entered.
+
+How a good trailer voiceover sounds:
+- It builds. The first line sets the scene, the middle lines raise the stakes or the feeling, the last line lands the title.
+- Each line is one whole, natural spoken sentence of 6 to 14 words, with commas where a narrator would breathe. Never a lone fragment like "One board." or "Five minutes."; fold those into a sentence ("Five minutes, one board, and nowhere to hide.").
+- Present tense, vivid, confident. Specific beats generic: use the names, the place, the date, the occasion when they are given.
+- The last line is the title said like a trailer ends: the title, then a few words on what it is ("Andy Anderson... a short skate film."). Use three dots before the description so the narrator pauses.
+
+Rules:
+- Use only the facts given. Never invent places, events, results, ages or anything that happens. A little drama in the wording is fine; made-up facts are not.
+- No hashtags, emoji, quotation marks, stage directions, all-caps or em dashes.
 - Reply with only the lines, one per line, nothing else.`;
 
-const END_CARD_SEC = 4.5;
 const TRAILER_SIZE = "1920:1080";
+/**
+ * The narrator's sound, per line: rumble cut, a little warmth low down, evened out (compressed
+ * first, so its sharp peaks don't stop it being lifted) and brought to one clear level.
+ */
+const NARRATOR_VOICE =
+  "highpass=f=70,bass=g=3:f=140,acompressor=threshold=-26dB:ratio=4:attack=3:release=120:makeup=4,alimiter=limit=0.7,loudnorm=I=-14:TP=-1.5:LRA=5";
+/** Over the whole voiceover: a touch of room, so it sits in the picture instead of on top of it. */
+const NARRATOR_CHAIN = "aecho=0.9:0.95:45|90:0.12|0.06";
 
 export const videoId = (folderId: string, file: string) =>
   createHash("sha1").update(`${folderId}\n${file}`).digest("hex").slice(0, 16);
@@ -646,7 +681,7 @@ export class Premieres {
       details.maker ? `${profile.maker}: ${details.maker}` : "",
       `File name: ${video.name}`,
     ].filter(Boolean);
-    const lines = lengthSec === 30 ? "three or four" : "five or six";
+    const lines = lengthSec === 30 ? "three" : "five";
     const reply = await this.deps.ask(
       TRAILER_SYSTEM,
       `Write ${lines} lines for a ${lengthSec}-second trailer.\n\nThe facts:\n${facts.join("\n")}`,
@@ -671,7 +706,7 @@ export class Premieres {
   async makeTrailer(
     id: string,
     poster: Buffer,
-    opts: { lengthSec: TrailerLength; voice: boolean; lines: string[] },
+    opts: { lengthSec: TrailerLength; voice: boolean; lines: string[]; narrator?: string },
   ): Promise<PremiereTrailer> {
     if (this.making.has(id)) return this.making.get(id)!;
     if (!(await this.ffmpeg()))
@@ -680,7 +715,7 @@ export class Premieres {
       throw new BadPicture("The poster didn't come through. Try again.");
     if (opts.voice && !this.deps.speak)
       throw new NotConnected(
-        "Ember's voice isn't set up on this Hearth yet. Set it up under Voice, or make the trailer without it.",
+        "The voice isn't available on this Hearth, so make the trailer without a voiceover.",
       );
     const lines = opts.voice
       ? opts.lines
@@ -697,6 +732,7 @@ export class Premieres {
       progress: 2,
       lengthSec: opts.lengthSec,
       voice: opts.voice,
+      ...(opts.voice ? { narrator: narratorOf(opts.narrator).id } : {}),
       ...(lines.length ? { lines } : {}),
     };
     this.making.set(id, status);
@@ -723,16 +759,20 @@ export class Premieres {
   }
 
   /** Ember's voice for one line, waiting (up to 15 minutes) while her voice first downloads. */
-  private async speakWhenReady(text: string, waiting: (words: string) => void): Promise<Buffer> {
+  private async speakWhenReady(
+    text: string,
+    narrator: { voice: string; speed: number },
+    waiting: (words: string) => void,
+  ): Promise<Buffer> {
     const until = Date.now() + 15 * 60_000;
     for (;;) {
       try {
-        return await this.deps.speak!(text);
+        return await this.deps.speak!(text, narrator.voice, narrator.speed);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (!/getting ready/i.test(msg) || Date.now() > until) throw e;
         const pct = /\((\d+)%\)/.exec(msg)?.[1];
-        waiting(`Getting Ember's voice ready${pct ? `, ${pct}%` : ""} (only the first time)`);
+        waiting(`Getting the voice ready${pct ? `, ${pct}%` : ""} (only the first time)`);
         await new Promise((r) => setTimeout(r, 4000));
       }
     }
@@ -757,12 +797,35 @@ export class Premieres {
       // 0. Ember's lines first: if her voice can't speak, say so before any cutting. The built-in
       // voice downloads itself the first time it's used; that's waited for, not a failure.
       const voices: { file: string; sec: number }[] = [];
+      const narrator = narratorOf(status.narrator);
       for (const [i, line] of lines.entries()) {
-        step(`Recording Ember's voiceover, line ${i + 1} of ${lines.length}`, 2);
-        const wav = await this.speakWhenReady(line, (words) => step(words, 2));
+        step(`Recording the voiceover, line ${i + 1} of ${lines.length}`, 2);
+        const wav = await this.speakWhenReady(line, narrator, (words) => step(words, 2));
+        const raw = path.join(work, `line${i}-raw.wav`);
+        await writeFile(raw, wav);
+        // Silence trimmed from both ends (it was read as dead air between lines), a soft tail so
+        // a line never ends on a click, and every line at the same clear level (12-09: the first
+        // mix had her about 10 dB under the video's own sound).
         const file = path.join(work, `line${i}.wav`);
-        await writeFile(file, wav);
-        voices.push({ file, sec: wavSeconds(wav) || 2.5 });
+        await this.run(
+          "ffmpeg",
+          [
+            "-y",
+            "-i",
+            raw,
+            "-af",
+            `silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,afade=in:st=0:d=0.08,areverse,apad=pad_dur=0.25,${NARRATOR_VOICE}`,
+            "-ar",
+            "48000",
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            file,
+          ],
+          60_000,
+        ).catch(() => writeFile(file, wav));
+        voices.push({ file, sec: wavSeconds(await readFile(file)) || wavSeconds(wav) || 2.5 });
       }
       step("Finding the best moments", 5);
       const durationSec = await this.duration(abs);
@@ -860,6 +923,13 @@ export class Premieres {
         parts.push(out);
       }
       if (!parts.length) throw new Error("ffmpeg couldn't cut any moments from this video.");
+      // The voiceover's timing decides how long the poster stays up.
+      const plan = planVoice(
+        starts.length * clipSec,
+        clipSec,
+        voices.map((v) => v.sec),
+      );
+      const cardSec = plan.endCardSec;
       // 3. The poster to end on, over a blurred copy of itself.
       step("Adding the poster at the end", 74);
       const posterFile = path.join(work, "poster.jpg");
@@ -872,23 +942,23 @@ export class Premieres {
           "-loop",
           "1",
           "-t",
-          String(END_CARD_SEC),
+          String(cardSec),
           "-i",
           posterFile,
           "-f",
           "lavfi",
           "-t",
-          String(END_CARD_SEC),
+          String(cardSec),
           "-i",
           "anullsrc=r=48000:cl=stereo",
           "-filter_complex",
-          `[0:v]split[a][b];[a]scale=${TRAILER_SIZE}:force_original_aspect_ratio=increase,crop=${TRAILER_SIZE},boxblur=24:2,eq=brightness=-0.18[bg];[b]scale=-2:1000[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,fade=in:st=0:d=0.6,fade=out:st=${END_CARD_SEC - 0.7}:d=0.7[v]`,
+          `[0:v]split[a][b];[a]scale=${TRAILER_SIZE}:force_original_aspect_ratio=increase,crop=${TRAILER_SIZE},boxblur=24:2,eq=brightness=-0.18[bg];[b]scale=-2:1000[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30,fade=in:st=0:d=0.6,fade=out:st=${(cardSec - 0.7).toFixed(2)}:d=0.7[v]`,
           "-map",
           "[v]",
           "-map",
           "1:a",
           "-t",
-          String(END_CARD_SEC),
+          String(cardSec),
           "-c:v",
           "libx264",
           "-preset",
@@ -921,16 +991,15 @@ export class Premieres {
         ["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", joined],
         2 * 60_000,
       );
-      const totalSec = starts.length * clipSec + END_CARD_SEC;
       let final = joined;
-      // 5. Ember's voice over it, the video's own sound turned down beneath her.
+      // 5. The voiceover over it (padded with silence to the end: the ducking stops when either
+      // sound does, and it took the trailer's last seconds and the last line's tail with it).
+      // loudnorm works at 192 kHz; back to 48 kHz after each, or the ducking ends early too. The video's own sound is evened out a little under her level,
+      // stays up between lines and only dips while the narrator speaks (12-09: it was turned
+      // down for the whole trailer, so it sounded muted).
       if (voices.length) {
-        const at = voiceStarts(
-          totalSec,
-          END_CARD_SEC,
-          voices.map((v) => v.sec),
-        );
-        step("Mixing her voice in", 93);
+        const at = plan.starts;
+        step("Mixing the voiceover in", 93);
         const mixed = path.join(work, "mixed.mp4");
         const inputs = voices.flatMap((v) => ["-i", v.file]);
         const delays = voices
@@ -947,7 +1016,7 @@ export class Premieres {
             joined,
             ...inputs,
             "-filter_complex",
-            `[0:a]volume=0.32[bed];${delays};[bed]${voices.map((_, i) => `[v${i}]`).join("")}amix=inputs=${voices.length + 1}:duration=first:normalize=0,alimiter=limit=0.95[a]`,
+            `${delays};${voices.map((_, i) => `[v${i}]`).join("")}amix=inputs=${voices.length}:normalize=0,${NARRATOR_CHAIN},apad,asplit[voice][key];[0:a]aresample=48000,loudnorm=I=-21:TP=-3:LRA=11,aresample=48000[raw];[raw][key]sidechaincompress=threshold=0.05:ratio=2:attack=40:release=600[bed];[bed][voice]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]`,
             "-map",
             "0:v",
             "-map",
@@ -958,6 +1027,7 @@ export class Premieres {
             "aac",
             "-b:a",
             "192k",
+            "-shortest",
             mixed,
           ],
           3 * 60_000,
@@ -977,7 +1047,7 @@ export class Premieres {
         state: "ready",
         lengthSec,
         voice: lines.length > 0,
-        ...(lines.length ? { lines } : {}),
+        ...(lines.length ? { lines, narrator: narratorOf(status.narrator).id } : {}),
         madeAt: new Date().toISOString(),
         sizeBytes: size,
       };
@@ -1418,6 +1488,9 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
           lengthSec: Length,
           voice: z.boolean(),
           lines: z.array(z.string().max(300)).max(8),
+          narrator: z
+            .enum(TRAILER_NARRATORS.map((n) => n.id) as [TrailerNarrator, ...TrailerNarrator[]])
+            .optional(),
         })
         .strict()
         .parse(request.body);
@@ -1426,6 +1499,7 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
           lengthSec: b.lengthSec,
           voice: b.voice,
           lines: b.lines,
+          ...(b.narrator ? { narrator: b.narrator } : {}),
         });
       } catch (e) {
         return failing(e, reply);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickMoments, sceneTimes, trailerShape, voiceStarts, wavSeconds } from "./premieres";
+import { pickMoments, sceneTimes, trailerShape, planVoice, wavSeconds } from "./premieres";
 
 // Trailers (12-08): the liveliest moments, in order, never overlapping; Ember's lines spread out.
 
@@ -31,12 +31,30 @@ describe("a trailer's moments", () => {
   });
 });
 
-describe("Ember's voiceover", () => {
-  it("lines don't overlap, and the last is over the poster at the end", () => {
-    const at = voiceStarts(27, 4.5, [2.5, 3, 2.2, 2]);
-    for (let i = 1; i < at.length; i++) expect(at[i]!).toBeGreaterThan(at[i - 1]! + 2);
-    expect(at[3]!).toBeGreaterThanOrEqual(27 - 4.5);
-    expect(voiceStarts(27, 4.5, [])).toEqual([]);
+describe("the voiceover", () => {
+  it("lines don't overlap, start on a cut, and the last is over the poster at the end", () => {
+    const secs = [2.5, 3, 2.2, 2];
+    const { starts, endCardSec } = planVoice(22.4, 2.8, secs);
+    for (let i = 1; i < starts.length; i++)
+      expect(starts[i]!).toBeGreaterThanOrEqual(starts[i - 1]! + secs[i - 1]!);
+    for (const at of starts.slice(0, -1)) {
+      const cuts = (at - 0.3) / 2.8;
+      expect(Math.abs(cuts - Math.round(cuts))).toBeLessThan(0.01);
+    }
+    expect(starts[3]!).toBeGreaterThanOrEqual(22.4);
+    expect(endCardSec).toBe(4.5);
+    expect(planVoice(22.4, 2.8, [])).toEqual({ starts: [], endCardSec: 4.5 });
+  });
+
+  it("keeps the poster up until a long last line has finished (it used to be cut off)", () => {
+    const { starts, endCardSec } = planVoice(22.4, 2.8, [3, 3, 5.6]);
+    expect(22.4 + endCardSec).toBeGreaterThanOrEqual(starts[2]! + 5.6 + 1);
+  });
+
+  it("lines that run long push the poster later instead of being cut", () => {
+    const secs = [6, 6, 6, 6, 3];
+    const { starts, endCardSec } = planVoice(22.4, 2.8, secs);
+    expect(22.4 + endCardSec).toBeGreaterThanOrEqual(starts[4]! + 3 + 1);
   });
 
   it("knows a WAV's length from its header", () => {

@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { Clapperboard, Download, Mic, RotateCcw, Sparkles } from "lucide-react";
-import { TRAILER_LENGTHS, type PremiereDetails, type TrailerLength } from "@dragon-control/core";
+import {
+  DEFAULT_NARRATOR,
+  TRAILER_LENGTHS,
+  TRAILER_NARRATORS,
+  narratorOf,
+  type PremiereDetails,
+  type TrailerLength,
+  type TrailerNarrator,
+} from "@dragon-control/core";
 import { trailerSrc, usePremiereActions, usePremiereTrailer } from "../../data/premieres";
 import { Button, cx } from "../ui";
 
@@ -8,8 +16,8 @@ const LENGTH_WORDS: Record<TrailerLength, string> = { 30: "30 seconds", 60: "1 m
 
 /**
  * The trailer (12-08, the owner: "I don't know how to make a proper trailer with home videos"):
- * pick a length, optionally have Ember read a few lines she wrote from the details (in her own
- * voice), and Hearth cuts the video's liveliest moments together and ends on the poster. Plays
+ * pick a length, optionally have a narrator read a few lines Ember wrote from the details (12-09:
+ * a choice of trailer voices, since her chat voice sounded like an assistant), and Hearth cuts the video's liveliest moments together and ends on the poster. Plays
  * here, saves as a file, and goes to Jellyfin with the rest when ticked there.
  */
 export function Trailer({
@@ -26,6 +34,7 @@ export function Trailer({
   const t = usePremiereTrailer(videoId);
   const [lengthSec, setLength] = useState<TrailerLength>(30);
   const [voice, setVoice] = useState(true);
+  const [narrator, setNarrator] = useState<TrailerNarrator>(DEFAULT_NARRATOR);
   const [lines, setLines] = useState("");
   const status = t.data;
   const making = status?.state === "making" || act.makeTrailer.isPending;
@@ -46,6 +55,7 @@ export function Trailer({
       lengthSec,
       voice,
       lines: voice ? list : [],
+      narrator,
     });
 
   return (
@@ -64,7 +74,9 @@ export function Trailer({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[0.8rem] text-muted">
             <span>
               {LENGTH_WORDS[(status.lengthSec ?? 30) as TrailerLength]}
-              {status.voice ? ", with Ember's voice" : ", the video's own sound"}
+              {status.voice
+                ? `, read by ${narratorOf(status.narrator).name}`
+                : ", the video's own sound"}
             </span>
             <a
               href={trailerSrc(videoId, status, true)}
@@ -124,8 +136,37 @@ export function Trailer({
               className="h-4 w-4 accent-[var(--color-gold)]"
               data-testid="premiere-trailer-voice"
             />
-            <Mic className="h-4 w-4 text-gold" aria-hidden /> Ember reads a voiceover
+            <Mic className="h-4 w-4 text-gold" aria-hidden /> A narrator reads a voiceover
           </label>
+
+          {voice && (
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="radiogroup"
+              aria-label="Narrator"
+              data-testid="premiere-trailer-narrator"
+            >
+              {TRAILER_NARRATORS.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={narrator === n.id}
+                  title={n.hint}
+                  onClick={() => setNarrator(n.id)}
+                  className={cx(
+                    "min-h-9 rounded-full border px-3 text-[0.82rem]",
+                    narrator === n.id
+                      ? "border-gold bg-gold/15 font-semibold text-ink"
+                      : "border-line text-muted hover:text-ink",
+                  )}
+                >
+                  {n.name}
+                </button>
+              ))}
+              <span className="text-[0.76rem] text-faint">{narratorOf(narrator).hint}</span>
+            </div>
+          )}
 
           {voice && (
             <div className="space-y-2">
@@ -145,7 +186,7 @@ export function Trailer({
                       : "Have Ember write the lines"}
                 </button>
                 <span className="text-[0.76rem] text-faint">
-                  Only from your details. Change anything; one line per line.
+                  Ember writes them only from your details. Change anything; one line per line.
                 </span>
               </div>
               {act.trailerScript.error && (
@@ -156,8 +197,10 @@ export function Trailer({
               <textarea
                 value={lines}
                 onChange={(e) => setLines(e.target.value)}
-                aria-label="What Ember says, one line per line"
-                placeholder={"This summer.\nOne board.\nAndy Anderson. A short skate film."}
+                aria-label="What the narrator says, one line per line"
+                placeholder={
+                  "This summer, one family hits the open road.\nThree states, two flat tires, and nobody wants to go home.\nThe Road Trip... a family film."
+                }
                 className="min-h-28 w-full rounded-lg border border-line bg-raised px-3 py-2 text-[0.9rem] leading-relaxed text-ink"
                 data-testid="premiere-trailer-lines"
               />

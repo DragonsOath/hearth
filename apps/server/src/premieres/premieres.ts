@@ -6,6 +6,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
+  POSTER_STYLE_IDS,
   PREMIERE_VIDEO_EXTENSIONS,
   dateFromFile,
   titleFromFile,
@@ -43,13 +44,46 @@ export const FRAME_COUNT = 16;
 const DEPTH = 4;
 const MAX_VIDEOS = 2000;
 
-type Run = (bin: string, args: string[], timeoutMs: number) => Promise<string>;
-const run: Run = (bin, args, timeoutMs) =>
+/** Runs a tool and returns what it printed (stdout, or stderr when asked: ffmpeg's filters log there). */
+type Run = (
+  bin: string,
+  args: string[],
+  timeoutMs: number,
+  opts?: { stderr?: boolean },
+) => Promise<string>;
+const run: Run = (bin, args, timeoutMs, opts) =>
   new Promise((resolve, reject) =>
-    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) =>
-      err ? reject(err) : resolve(String(stdout)),
+    execFile(
+      bin,
+      args,
+      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout, stderr) =>
+        err ? reject(err) : resolve(String(opts?.stderr ? stderr : stdout)),
     ),
   );
+
+/** The person-cutout model the poster designs use, downloaded once on first use and kept. */
+const CUTOUT_MODEL = {
+  file: "person-cutout.tflite",
+  url: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite",
+  bytes: 16_371_837,
+};
+
+/**
+ * The picture area inside black bars (a film cropped to a wide screen), from ffmpeg's cropdetect,
+ * so stills and posters show the picture, not the bars. Undefined when there are no bars.
+ */
+export function barsCrop(log: string): string | undefined {
+  const counts = new Map<string, number>();
+  for (const m of log.matchAll(/crop=(\d+):(\d+):(\d+):(\d+)/g))
+    counts.set(m[0], (counts.get(m[0]) ?? 0) + 1);
+  const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!best) return undefined;
+  const [, w, h, x, y] = /crop=(\d+):(\d+):(\d+):(\d+)/.exec(best)!.map(Number);
+  // Only clear bars (8 pixels or more each side); never a slice of a dark picture.
+  if ((x! < 8 && y! < 8) || w! < 64 || h! < 64) return undefined;
+  return best;
+}
 
 export interface PremieresDeps {
   db: Database;
@@ -193,6 +227,7 @@ export class Premieres {
     const { abs } = await this.fileOf(id);
     const durationSec = await this.duration(abs);
     await mkdir(dir, { recursive: true });
+    const crop = await this.bars(abs, durationSec);
     const frames: PremiereFrames["frames"] = [];
     for (let n = 0; n < FRAME_COUNT; n++) {
       // Not the very first or last instant (black frames, fades).
@@ -209,7 +244,7 @@ export class Premieres {
           "-frames:v",
           "1",
           "-vf",
-          "scale=1280:-2",
+          crop ? `${crop},scale=1280:-2` : "scale=1280:-2",
           "-q:v",
           "3",
           out,
@@ -222,6 +257,50 @@ export class Premieres {
     const result: PremiereFrames = { durationSec, frames };
     await writeFile(index, JSON.stringify(result));
     return result;
+  }
+
+  /** Black bars around the picture, looked for in a stretch from the middle of the video. */
+  private async bars(abs: string, durationSec: number): Promise<string | undefined> {
+    const from = Math.max(0, durationSec * 0.3),
+      span = Math.min(20, Math.max(2, durationSec * 0.4));
+    const log = await this.run(
+      "ffmpeg",
+      [
+        "-hide_banner",
+        "-ss",
+        String(from),
+        "-t",
+        String(span),
+        "-i",
+        abs,
+        "-vf",
+        "cropdetect=24:2:0",
+        "-f",
+        "null",
+        "-",
+      ],
+      60_000,
+      { stderr: true },
+    ).catch(() => "");
+    return barsCrop(log);
+  }
+
+  /** The cutout model's file, fetched once into Hearth's data folder. */
+  async cutoutModel(): Promise<string> {
+    const file = this.dir("models", CUTOUT_MODEL.file);
+    const have = await stat(file).catch(() => undefined);
+    if (have?.size === CUTOUT_MODEL.bytes) return file;
+    const res = await fetch(CUTOUT_MODEL.url);
+    if (!res.ok)
+      throw new Error(
+        "Hearth couldn't download the cutout model. Check the internet connection and try again.",
+      );
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length !== CUTOUT_MODEL.bytes)
+      throw new Error("The cutout model didn't download completely. Try again.");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+    return file;
   }
 
   private async duration(abs: string): Promise<number> {
@@ -381,6 +460,7 @@ const Details = z
       .min(0)
       .max(FRAME_COUNT - 1)
       .optional(),
+    posterStyle: z.enum(POSTER_STYLE_IDS).optional(),
     cast: z.array(z.object({ personId: z.string().max(40), role: z.string().max(80) })).max(60),
     maker: z.string().max(120).optional(),
   })
@@ -403,6 +483,14 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
   app.get("/api/premieres", async (request) => {
     owner(request);
     return premieres.view();
+  });
+  app.get("/api/premieres/cutout-model", async (request, reply) => {
+    owner(request);
+    const bytes = await readFile(await premieres.cutoutModel());
+    return reply
+      .type("application/octet-stream")
+      .header("cache-control", "private, max-age=86400")
+      .send(bytes);
   });
   app.post("/api/premieres/folders", async (request) => {
     owner(request);

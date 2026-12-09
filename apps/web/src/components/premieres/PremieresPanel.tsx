@@ -34,6 +34,7 @@ import { FolderPicker } from "../storage/CollectionCatalog";
 import { Button, Skeleton, cx } from "../ui";
 import { Face, FacePicker } from "./FacePicker";
 import { Poster } from "./Poster";
+import { PosterDesigns, usePosterArt } from "./PosterDesigns";
 
 /**
  * The Studio (12-07; named by the owner): your own videos presented like films, each given a
@@ -282,6 +283,12 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
     }, 600);
     return () => window.clearTimeout(timer.current);
   }, [draft, id, q.data, save]);
+  const designs = usePosterArt(
+    id,
+    draft ?? { title: "", profile: "family", cast: [] },
+    all.data?.people ?? [],
+    frames.data,
+  );
 
   if (q.isLoading || !draft) return <Skeleton className="h-96" />;
   if (q.error || !q.data)
@@ -298,6 +305,7 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
   };
   const inCast = new Set(draft.cast.map((c) => c.personId));
   const posterSrc = draft.posterFrame !== undefined ? frameSrc(id, draft.posterFrame) : undefined;
+  const style = draft.posterStyle ?? "legend";
   const moveCast = (i: number, d: -1 | 1) => {
     const next = [...draft.cast];
     const [c] = next.splice(i, 1);
@@ -321,12 +329,21 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
       </div>
       <div className="grid gap-6 @2xl:grid-cols-[minmax(13rem,18rem)_minmax(0,1fr)]">
         <div className="@2xl:sticky @2xl:top-2 @2xl:self-start">
-          <Poster
-            details={draft}
-            people={people}
-            src={posterSrc}
-            className="mx-auto max-w-[18rem]"
-          />
+          {designs.art[style] ? (
+            <img
+              src={designs.art[style]}
+              alt={`Poster: ${draft.title}`}
+              className="mx-auto aspect-[2/3] w-full max-w-[18rem] rounded-xl shadow-[0_18px_40px_-18px_rgba(0,0,0,0.85)]"
+              data-testid="premiere-poster-art"
+            />
+          ) : (
+            <Poster
+              details={draft}
+              people={people}
+              src={posterSrc}
+              className="mx-auto max-w-[18rem]"
+            />
+          )}
           {!posterSrc && (
             <p className="mt-2 text-center text-[0.78rem] text-faint">
               Pick a still below for the poster.
@@ -481,6 +498,23 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
               </ul>
             )}
           </section>
+
+          {posterSrc && (
+            <section aria-labelledby="pm-designs" className="space-y-3">
+              <h3 id="pm-designs" className="font-display text-[1.25rem] text-ink">
+                The poster&apos;s design
+              </h3>
+              <p className="text-[0.84rem] text-muted">
+                Each one is built from the still you picked, with your title, tagline and names.
+              </p>
+              <PosterDesigns
+                art={designs.art}
+                busy={designs.busy}
+                picked={style}
+                onPick={(s) => set({ posterStyle: s })}
+              />
+            </section>
+          )}
 
           <section aria-labelledby="pm-cast" className="space-y-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">

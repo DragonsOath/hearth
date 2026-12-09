@@ -76,6 +76,19 @@ export const PREMIERE_PROFILES: PremiereProfileInfo[] = [
 export const premiereProfile = (id: PremiereProfile | undefined): PremiereProfileInfo =>
   PREMIERE_PROFILES.find((p) => p.id === id) ?? PREMIERE_PROFILES[0]!;
 
+/**
+ * Poster designs, each built from the same still (12-08, the owner: "a real poster, not just the
+ * picture": title art, tagline, a credits block and a designed background, several to choose from).
+ */
+export const POSTER_STYLE_IDS = ["legend", "split", "indie", "zine"] as const;
+export type PosterStyle = (typeof POSTER_STYLE_IDS)[number];
+export const POSTER_STYLES: { id: PosterStyle; name: string; hint: string }[] = [
+  { id: "legend", name: "Headliner", hint: "Big title, the star lit from behind" },
+  { id: "split", name: "Split", hint: "Bold color, a second still below" },
+  { id: "indie", name: "Festival", hint: "One quiet frame, an elegant title" },
+  { id: "zine", name: "Print", hint: "Halftone on paper, a hand-drawn title" },
+];
+
 /** A folder of personal videos the owner added, as Storage & Files names it. */
 export interface PremiereFolder {
   id: string;
@@ -108,6 +121,8 @@ export interface PremiereDetails {
   profile: PremiereProfile;
   /** The frame the poster is built from (its index in the frames). */
   posterFrame?: number;
+  /** The poster design picked for it. */
+  posterStyle?: PosterStyle;
   /** Who is in it, in order of billing. */
   cast: PremiereCredit[];
   /** The maker's credit (a person, or a name typed in). */
@@ -154,7 +169,9 @@ export const PREMIERE_VIDEO_EXTENSIONS = [
 
 /** A file name as a title: "2024-06-01 Sam & Alex wedding.mp4" reads "Sam & Alex wedding". */
 export function titleFromFile(name: string): string {
-  const base = name.replace(/\.[^.]+$/, "");
+  // NFKC folds look-alike characters a file system needs (a full-width "：" for ":") back to
+  // the ordinary ones, so "Andy Anderson： a Short Skate Film" reads "Andy Anderson: a Short ...".
+  const base = name.replace(/\.[^.]+$/, "").normalize("NFKC");
   const t = base
     .replace(/^\d{4}[-_.]\d{2}[-_.]\d{2}[\s_-]*/, "")
     .replace(/[._]+/g, " ")

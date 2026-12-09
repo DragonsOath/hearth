@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { dateFromFile, titleFromFile } from "@dragon-control/core";
 import { SERVER_ROOT } from "../config";
 import { openDatabase, runMigrations } from "../db/client";
-import { Premieres, scan, videoId } from "./premieres";
+import { Premieres, barsCrop, scan, videoId } from "./premieres";
 
 const hasFfmpeg = (() => {
   try {
@@ -41,6 +41,21 @@ describe("Premieres (12-07)", () => {
     expect(dateFromFile("2024-06-01 Sam & Alex wedding.mp4")).toBe("2024-06-01");
     expect(dateFromFile("VID_20231105_1830.mp4")).toBe("2023-11-05");
     expect(dateFromFile("holiday.mp4")).toBeUndefined();
+    // A full-width colon (what a downloader puts in place of ":") reads as an ordinary one.
+    expect(titleFromFile("Andy Anderson： a Short Skate Film.webm")).toBe(
+      "Andy Anderson: a Short Skate Film",
+    );
+  });
+
+  it("finds the black bars around a film's picture, and only clear ones", () => {
+    const log = [
+      "[Parsed_cropdetect_0] x1:0 x2:1919 y1:132 y2:947 w:1920 h:816 x:0 y:132 crop=1920:816:0:132",
+      "[Parsed_cropdetect_0] crop=1920:816:0:132",
+      "[Parsed_cropdetect_0] crop=1920:800:0:140",
+    ].join("\n");
+    expect(barsCrop(log)).toBe("crop=1920:816:0:132");
+    expect(barsCrop("crop=1920:1080:0:0\ncrop=1920:1076:0:2")).toBeUndefined();
+    expect(barsCrop("")).toBeUndefined();
   });
 
   it("finds videos in the folders, skipping hidden folders and other files", async () => {

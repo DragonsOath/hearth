@@ -104,6 +104,11 @@ export interface PremierePerson {
   name: string;
   /** Whether a photo was cropped for them. */
   photo: boolean;
+  /**
+   * Their face print (128 numbers, made on this device from their face), so Hearth recognizes
+   * them in the next video. Never leaves Hearth.
+   */
+  face?: number[];
 }
 
 export interface PremiereCredit {

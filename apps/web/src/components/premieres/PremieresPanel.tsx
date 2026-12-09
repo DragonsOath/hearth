@@ -35,6 +35,7 @@ import { Button, Skeleton, cx } from "../ui";
 import { Face, FacePicker } from "./FacePicker";
 import { Poster } from "./Poster";
 import { PosterDesigns, usePosterArt } from "./PosterDesigns";
+import { WhoIsIn } from "./WhoIsIn";
 
 /**
  * The Studio (12-07; named by the owner): your own videos presented like films, each given a
@@ -532,6 +533,21 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
                 </button>
               )}
             </div>
+            <WhoIsIn
+              videoId={id}
+              title={draft.title}
+              profile={profile}
+              people={people}
+              cast={draft.cast}
+              onCast={(credit) => {
+                setSaved(false);
+                setDraft((d) =>
+                  d && !d.cast.some((c) => c.personId === credit.personId)
+                    ? { ...d, cast: [...d.cast, credit] }
+                    : d,
+                );
+              }}
+            />
             {draft.cast.length === 0 ? (
               <p className="text-[0.86rem] text-muted">
                 Nobody yet. Name the people in it from a still, or add someone you&apos;ve named

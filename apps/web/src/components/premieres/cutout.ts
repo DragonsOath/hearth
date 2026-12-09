@@ -23,7 +23,7 @@ const load = () =>
   (segmenter ??= ImageSegmenter.createFromOptions(
     { wasmLoaderPath, wasmBinaryPath },
     {
-      baseOptions: { modelAssetPath: "/api/premieres/cutout-model" },
+      baseOptions: { modelAssetPath: "/api/premieres/models/cutout" },
       runningMode: "IMAGE",
       outputConfidenceMasks: true,
       outputCategoryMask: false,

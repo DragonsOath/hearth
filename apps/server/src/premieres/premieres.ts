@@ -62,12 +62,34 @@ const run: Run = (bin, args, timeoutMs, opts) =>
     ),
   );
 
-/** The person-cutout model the poster designs use, downloaded once on first use and kept. */
-const CUTOUT_MODEL = {
-  file: "person-cutout.tflite",
-  url: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite",
-  bytes: 16_371_837,
-};
+/**
+ * Models that run in the browser on this device, downloaded once on first use (pinned versions,
+ * checked by size) and kept in Hearth's data folder. All under permissive licenses.
+ */
+export const MODELS = {
+  // Lifts the person out of a still for the poster designs (MediaPipe, Apache 2.0).
+  cutout: {
+    file: "person-cutout.tflite",
+    url: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite",
+    bytes: 16_371_837,
+  },
+  // Finds faces in a still (MediaPipe BlazeFace, Apache 2.0).
+  faces: {
+    file: "face-finder.tflite",
+    url: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+    bytes: 229_746,
+  },
+  // Tells faces apart, so the same person is grouped and recognized later (OpenCV SFace, Apache 2.0).
+  faceprint: {
+    file: "face-print.onnx",
+    url: "https://github.com/opencv/opencv_zoo/raw/ba91a3b91d00d76e86540d4013f944bd6b514e39/models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
+    bytes: 38_696_353,
+  },
+} as const;
+export type ModelName = keyof typeof MODELS;
+
+/** Stills pulled for finding people: one every few seconds, at most this many. */
+const SCAN_MAX = 240;
 
 /**
  * The picture area inside black bars (a film cropped to a wide screen), from ffmpeg's cropdetect,
@@ -102,6 +124,8 @@ export class Premieres {
   private ffmpegKnown: boolean | undefined;
   /** One frame job per video at a time. */
   private readonly framing = new Map<string, Promise<PremiereFrames>>();
+  private readonly scanning = new Map<string, Promise<PremiereFrames>>();
+  private readonly fetching = new Map<string, Promise<string>>();
 
   constructor(private readonly deps: PremieresDeps) {
     this.run = deps.run ?? run;
@@ -285,22 +309,85 @@ export class Premieres {
     return barsCrop(log);
   }
 
-  /** The cutout model's file, fetched once into Hearth's data folder. */
-  async cutoutModel(): Promise<string> {
-    const file = this.dir("models", CUTOUT_MODEL.file);
+  /** A model's file, fetched once into Hearth's data folder. */
+  async model(name: ModelName): Promise<string> {
+    const m = MODELS[name];
+    const file = this.dir("models", m.file);
     const have = await stat(file).catch(() => undefined);
-    if (have?.size === CUTOUT_MODEL.bytes) return file;
-    const res = await fetch(CUTOUT_MODEL.url);
-    if (!res.ok)
-      throw new Error(
-        "Hearth couldn't download the cutout model. Check the internet connection and try again.",
-      );
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length !== CUTOUT_MODEL.bytes)
-      throw new Error("The cutout model didn't download completely. Try again.");
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, bytes);
-    return file;
+    if (have?.size === m.bytes) return file;
+    const busy = this.fetching.get(name);
+    if (busy) return busy;
+    const job = (async () => {
+      // Two more tries after a short wait: one slow download server shouldn't stop the owner.
+      let res: Response | undefined;
+      for (let attempt = 0; attempt < 3 && !res?.ok; attempt++) {
+        if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt));
+        res = await fetch(m.url).catch(() => undefined);
+      }
+      if (!res?.ok)
+        throw new Error(
+          "Hearth couldn't download what it needs for this. Check the internet connection and try again.",
+        );
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length !== m.bytes) throw new Error("The download didn't finish. Try again.");
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, bytes);
+      return file;
+    })().finally(() => this.fetching.delete(name));
+    this.fetching.set(name, job);
+    return job;
+  }
+
+  /**
+   * Stills for finding the people in a video: one every couple of seconds (further apart for a
+   * long video), pulled once and kept. Smaller than the poster stills; only faces are looked for.
+   */
+  async scanFrames(id: string): Promise<PremiereFrames> {
+    const busy = this.scanning.get(id);
+    if (busy) return busy;
+    const job = this.pullScan(id).finally(() => this.scanning.delete(id));
+    this.scanning.set(id, job);
+    return job;
+  }
+
+  private async pullScan(id: string): Promise<PremiereFrames> {
+    const dir = this.dir("scan", id);
+    const index = path.join(dir, "frames.json");
+    const kept = await readFile(index, "utf8").catch(() => undefined);
+    if (kept) return JSON.parse(kept) as PremiereFrames;
+    if (!(await this.ffmpeg()))
+      throw new FfmpegMissing("Finding people in a video needs ffmpeg on this computer.");
+    const { abs } = await this.fileOf(id);
+    const durationSec = await this.duration(abs);
+    const every = Math.max(2, durationSec / SCAN_MAX);
+    await mkdir(dir, { recursive: true });
+    const crop = await this.bars(abs, durationSec);
+    // One pass through the video is far quicker than a seek per still.
+    await this.run(
+      "ffmpeg",
+      [
+        "-y",
+        "-i",
+        abs,
+        "-vf",
+        `fps=1/${every.toFixed(3)},${crop ? `${crop},` : ""}scale=960:-2`,
+        "-q:v",
+        "4",
+        path.join(dir, "%d.jpg"),
+      ],
+      15 * 60_000,
+    );
+    const frames: PremiereFrames["frames"] = [];
+    for (let n = 1; existsSync(path.join(dir, `${n}.jpg`)); n++)
+      frames.push({ n, atSec: Math.round((n - 1) * every * 10) / 10 });
+    if (!frames.length) throw new Error("ffmpeg couldn't read stills from this video.");
+    const result: PremiereFrames = { durationSec, frames };
+    await writeFile(index, JSON.stringify(result));
+    return result;
+  }
+
+  scanPath(id: string, n: number): string {
+    return this.dir("scan", id, `${n}.jpg`);
   }
 
   private async duration(abs: string): Promise<number> {
@@ -319,19 +406,28 @@ export class Premieres {
     return this.dir("frames", id, `${n}.jpg`);
   }
 
+  /** The still a face is cropped from: a poster still, or one pulled for finding people. */
+  private stillOf(from: FaceFrom): string {
+    const still = from.scan
+      ? this.scanPath(from.videoId, from.frame)
+      : this.framePath(from.videoId, from.frame);
+    if (!existsSync(still)) throw new NotFoundError("That still isn't there any more.");
+    return still;
+  }
+
   /** Someone named from a face cropped out of a still (box in fractions of the still). */
-  async addPerson(
-    name: string,
-    from?: { videoId: string; frame: number; box: { x: number; y: number; w: number; h: number } },
-  ): Promise<PremierePerson> {
+  async addPerson(name: string, from?: FaceFrom, face?: number[]): Promise<PremierePerson> {
     const s = await this.store();
-    const person: PremierePerson = { id: randomUUID().slice(0, 8), name, photo: false };
+    const person: PremierePerson = {
+      id: randomUUID().slice(0, 8),
+      name,
+      photo: false,
+      ...(face ? { face } : {}),
+    };
     if (from) {
       if (!(await this.ffmpeg()))
         throw new FfmpegMissing("Cropping a face needs ffmpeg on this computer.");
-      const still = this.framePath(from.videoId, from.frame);
-      if (!existsSync(still)) throw new NotFoundError("That still isn't there any more.");
-      await this.crop(still, from.box, person.id);
+      await this.crop(this.stillOf(from), from.box, person.id);
       person.photo = true;
     }
     await this.save({ ...s, people: [...s.people, person] });
@@ -340,23 +436,18 @@ export class Premieres {
 
   async updatePerson(
     id: string,
-    patch: {
-      name?: string;
-      from?: {
-        videoId: string;
-        frame: number;
-        box: { x: number; y: number; w: number; h: number };
-      };
-    },
+    patch: { name?: string; from?: FaceFrom; face?: number[] },
   ): Promise<PremierePerson> {
     const s = await this.store();
     const p = s.people.find((x) => x.id === id);
     if (!p) throw new NotFoundError("That person isn't in your people any more.");
-    const next = { ...p, ...(patch.name ? { name: patch.name } : {}) };
+    const next = {
+      ...p,
+      ...(patch.name ? { name: patch.name } : {}),
+      ...(patch.face ? { face: patch.face } : {}),
+    };
     if (patch.from) {
-      const still = this.framePath(patch.from.videoId, patch.from.frame);
-      if (!existsSync(still)) throw new NotFoundError("That still isn't there any more.");
-      await this.crop(still, patch.from.box, id);
+      await this.crop(this.stillOf(patch.from), patch.from.box, id);
       next.photo = true;
     }
     await this.save({ ...s, people: s.people.map((x) => (x.id === id ? next : x)) });
@@ -398,6 +489,14 @@ export class Premieres {
 
 export class FfmpegMissing extends Error {}
 
+/** Where a face was cropped from; scan = one of the stills pulled for finding people. */
+interface FaceFrom {
+  videoId: string;
+  frame: number;
+  box: { x: number; y: number; w: number; h: number };
+  scan?: boolean;
+}
+
 export function defaults(fileName: string): PremiereDetails {
   const date = dateFromFile(fileName);
   return { title: titleFromFile(fileName), ...(date ? { date } : {}), profile: "family", cast: [] };
@@ -435,15 +534,16 @@ const Box = z.object({
   w: z.number().gt(0).max(1),
   h: z.number().gt(0).max(1),
 });
-const From = z.object({
-  videoId: z.string().regex(/^[0-9a-f]{16}$/),
-  frame: z
-    .number()
-    .int()
-    .min(0)
-    .max(FRAME_COUNT - 1),
-  box: Box,
-});
+const From = z
+  .object({
+    videoId: z.string().regex(/^[0-9a-f]{16}$/),
+    frame: z.number().int().min(0).max(100_000),
+    box: Box,
+    /** One of the stills pulled for finding people, not a poster still. */
+    scan: z.boolean().optional(),
+  })
+  .refine((f) => f.scan || f.frame < FRAME_COUNT, "No such still.");
+const Face = z.array(z.number().finite()).length(128);
 const Details = z
   .object({
     title: z.string().trim().min(1).max(200),
@@ -484,14 +584,34 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
     owner(request);
     return premieres.view();
   });
-  app.get("/api/premieres/cutout-model", async (request, reply) => {
+  app.get<{ Params: { name: string } }>("/api/premieres/models/:name", async (request, reply) => {
     owner(request);
-    const bytes = await readFile(await premieres.cutoutModel());
+    const name = z
+      .enum(Object.keys(MODELS) as [ModelName, ...ModelName[]])
+      .parse(request.params.name);
+    const bytes = await readFile(await premieres.model(name));
     return reply
       .type("application/octet-stream")
       .header("cache-control", "private, max-age=86400")
       .send(bytes);
   });
+  app.get<{ Params: { id: string } }>("/api/premieres/videos/:id/scan", async (request, reply) => {
+    owner(request);
+    try {
+      return await premieres.scanFrames(request.params.id);
+    } catch (e) {
+      return failing(e, reply);
+    }
+  });
+  app.get<{ Params: { id: string; n: string } }>(
+    "/api/premieres/videos/:id/scan/:n",
+    async (request, reply) => {
+      owner(request);
+      if (!/^[0-9a-f]{16}$/.test(request.params.id)) throw new NotFoundError("No such still.");
+      const n = z.coerce.number().int().min(1).max(100_000).parse(request.params.n);
+      return image(premieres.scanPath(request.params.id, n), reply);
+    },
+  );
   app.post("/api/premieres/folders", async (request) => {
     owner(request);
     const b = z
@@ -546,11 +666,15 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
   app.post("/api/premieres/people", async (request, reply) => {
     owner(request);
     const b = z
-      .object({ name: z.string().trim().min(1).max(80), from: From.optional() })
+      .object({
+        name: z.string().trim().min(1).max(80),
+        from: From.optional(),
+        face: Face.optional(),
+      })
       .strict()
       .parse(request.body);
     try {
-      return await premieres.addPerson(b.name, b.from);
+      return await premieres.addPerson(b.name, b.from, b.face);
     } catch (e) {
       return failing(e, reply);
     }
@@ -558,13 +682,18 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
   app.patch<{ Params: { id: string } }>("/api/premieres/people/:id", async (request, reply) => {
     owner(request);
     const b = z
-      .object({ name: z.string().trim().min(1).max(80).optional(), from: From.optional() })
+      .object({
+        name: z.string().trim().min(1).max(80).optional(),
+        from: From.optional(),
+        face: Face.optional(),
+      })
       .strict()
       .parse(request.body);
     try {
       return await premieres.updatePerson(request.params.id, {
         ...(b.name ? { name: b.name } : {}),
         ...(b.from ? { from: b.from } : {}),
+        ...(b.face ? { face: b.face } : {}),
       });
     } catch (e) {
       return failing(e, reply);

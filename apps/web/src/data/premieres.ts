@@ -48,6 +48,18 @@ export function usePremiereFrames(id: string) {
   });
 }
 
+/** The stills for finding people in it (pulled the first time it's asked for). */
+export function usePremiereScan(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["premieres", "scan", id],
+    queryFn: () =>
+      api<PremiereFrames>("GET", `/api/premieres/videos/${encodeURIComponent(id)}/scan`),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 export const frameSrc = (id: string, n: number) =>
   `/api/premieres/videos/${encodeURIComponent(id)}/frames/${n}`;
 export const personSrc = (p: Pick<PremierePerson, "id" | "photo">) =>
@@ -81,14 +93,19 @@ export function usePremiereActions() {
       );
     },
   });
-  type From = { videoId: string; frame: number; box: { x: number; y: number; w: number; h: number } };
+  type From = {
+    videoId: string;
+    frame: number;
+    box: { x: number; y: number; w: number; h: number };
+    scan?: boolean;
+  };
   const addPerson = useMutation({
-    mutationFn: (b: { name: string; from?: From }) =>
+    mutationFn: (b: { name: string; from?: From; face?: number[] }) =>
       api<PremierePerson>("POST", "/api/premieres/people", b),
     onSuccess: done,
   });
   const updatePerson = useMutation({
-    mutationFn: (b: { id: string; name?: string; from?: From }) => {
+    mutationFn: (b: { id: string; name?: string; from?: From; face?: number[] }) => {
       const { id, ...rest } = b;
       return api<PremierePerson>("PATCH", `/api/premieres/people/${encodeURIComponent(id)}`, rest);
     },

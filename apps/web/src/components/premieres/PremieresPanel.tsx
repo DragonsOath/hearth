@@ -36,6 +36,8 @@ import { Face, FacePicker } from "./FacePicker";
 import { Poster } from "./Poster";
 import { PosterDesigns, usePosterArt } from "./PosterDesigns";
 import { WhoIsIn } from "./WhoIsIn";
+import { StoryDrafts } from "./StoryDrafts";
+import { CastBubbles } from "./CastBubbles";
 
 /**
  * The Studio (12-07; named by the owner): your own videos presented like films, each given a
@@ -422,6 +424,11 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
                 onChange={(e) => set({ description: e.target.value || undefined })}
               />
             </label>
+            <StoryDrafts
+              videoId={id}
+              details={draft}
+              onUse={(text) => set({ description: text })}
+            />
             <label className={label}>
               {profile.maker}
               <input
@@ -547,6 +554,13 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
                     : d,
                 );
               }}
+            />
+            <CastBubbles
+              cast={draft.cast}
+              people={people}
+              profile={profile}
+              maker={draft.maker}
+              onFromVideo={() => setNaming(true)}
             />
             {draft.cast.length === 0 ? (
               <p className="text-[0.86rem] text-muted">

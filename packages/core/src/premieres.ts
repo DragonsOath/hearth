@@ -104,6 +104,8 @@ export interface PremierePerson {
   name: string;
   /** Whether a photo was cropped for them. */
   photo: boolean;
+  /** When their photo last changed (so a new one shows at once). */
+  photoAt?: string;
   /**
    * Their face print (128 numbers, made on this device from their face), so Hearth recognizes
    * them in the next video. Never leaves Hearth.

@@ -9,6 +9,7 @@ import {
   POSTER_STYLE_IDS,
   PREMIERE_VIDEO_EXTENSIONS,
   dateFromFile,
+  premiereProfile,
   titleFromFile,
   type PremiereDetails,
   type PremiereFolder,
@@ -114,7 +115,26 @@ export interface PremieresDeps {
   dataDir: string;
   /** Tests: a stand-in for running ffmpeg and ffprobe. */
   run?: Run;
+  /** Ember, for drafting a story; absent when no AI is connected. */
+  ask?: (system: string, prompt: string) => Promise<string>;
 }
+
+/** How Ember writes a video's story. */
+export const STORY_VOICES = ["short", "trailer", "personal"] as const;
+export type StoryVoice = (typeof STORY_VOICES)[number];
+const VOICE_WORDS: Record<StoryVoice, string> = {
+  short: "Short and plain: two or three sentences that say what it is and who is in it.",
+  trailer:
+    "Like a movie trailer's voice: punchy, a little dramatic, present tense, two to four short sentences.",
+  personal:
+    "Warm and personal, the way a family member would describe it to someone who wasn't there: two to four sentences.",
+};
+
+const STORY_SYSTEM = `You write the short description shown on a personal video's page in a media library (Plex, Jellyfin, Emby), the way a streaming service describes a film. You are given only the facts the owner entered. Rules:
+- Use only those facts. Never invent places, dates, events, results, relationships, ages or anything that happens in the video. If a fact isn't given, leave it out; a short honest description is better than a rich made-up one.
+- Name the people given, with their role when it reads naturally.
+- No hashtags, no emoji, no quotation marks around the whole thing, no em dashes.
+- Reply with exactly two different versions, separated by a line holding only ---, and nothing else.`;
 
 export const videoId = (folderId: string, file: string) =>
   createHash("sha1").update(`${folderId}\n${file}`).digest("hex").slice(0, 16);
@@ -406,6 +426,58 @@ export class Premieres {
     return this.dir("frames", id, `${n}.jpg`);
   }
 
+  /** Two drafts of the video's story from Ember, written only from what the owner entered. */
+  async story(id: string, voice: StoryVoice, details: PremiereDetails): Promise<string[]> {
+    if (!this.deps.ask)
+      throw new NotConnected(
+        "Ember needs an AI connected to write this. Connect one on the AI Agent page, or write the story yourself.",
+      );
+    const { video, abs } = await this.fileOf(id);
+    const s = await this.store();
+    const durationSec = await this.duration(abs).catch(() => undefined);
+    const people = details.cast
+      .map((c) => {
+        const p = s.people.find((x) => x.id === c.personId);
+        return p ? `${p.name}${c.role ? ` (${c.role})` : ""}` : undefined;
+      })
+      .filter(Boolean);
+    const profile = premiereProfile(details.profile);
+    const facts = [
+      `Title: ${details.title}`,
+      `Kind of video: ${profile.name}`,
+      details.tagline ? `Tagline: ${details.tagline}` : "",
+      details.date ? `Date: ${details.date}` : "",
+      people.length ? `${profile.cast}: ${people.join(", ")}` : "",
+      details.maker ? `${profile.maker}: ${details.maker}` : "",
+      durationSec ? `Length: ${Math.round(durationSec / 60) || 1} minutes` : "",
+      `File name: ${video.name}`,
+    ].filter(Boolean);
+    const reply = await this.deps.ask(
+      STORY_SYSTEM,
+      `Voice: ${VOICE_WORDS[voice]}\n\nThe facts:\n${facts.join("\n")}`,
+    );
+    return reply
+      .split(/^\s*---\s*$/m)
+      .map((t) => t.replace(/—/g, ", ").trim())
+      .filter((t) => t.length > 0)
+      .slice(0, 2);
+  }
+
+  /** A photo for someone, from a picture the owner chose (already cropped and sized in the browser). */
+  async setPhoto(id: string, jpeg: Buffer): Promise<PremierePerson> {
+    const s = await this.store();
+    const p = s.people.find((x) => x.id === id);
+    if (!p) throw new NotFoundError("That person isn't in your people any more.");
+    // A JPEG, and a sensible size: what the browser sends after cropping it.
+    if (jpeg.length < 4 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8)
+      throw new BadPicture("That picture couldn't be read. Try a JPEG, PNG or WebP photo.");
+    await mkdir(this.dir("people"), { recursive: true });
+    await writeFile(this.personPath(id), jpeg);
+    const next = { ...p, photo: true, photoAt: new Date().toISOString() };
+    await this.save({ ...s, people: s.people.map((x) => (x.id === id ? next : x)) });
+    return next;
+  }
+
   /** The still a face is cropped from: a poster still, or one pulled for finding people. */
   private stillOf(from: FaceFrom): string {
     const still = from.scan
@@ -429,6 +501,7 @@ export class Premieres {
         throw new FfmpegMissing("Cropping a face needs ffmpeg on this computer.");
       await this.crop(this.stillOf(from), from.box, person.id);
       person.photo = true;
+      person.photoAt = new Date().toISOString();
     }
     await this.save({ ...s, people: [...s.people, person] });
     return person;
@@ -449,6 +522,7 @@ export class Premieres {
     if (patch.from) {
       await this.crop(this.stillOf(patch.from), patch.from.box, id);
       next.photo = true;
+      next.photoAt = new Date().toISOString();
     }
     await this.save({ ...s, people: s.people.map((x) => (x.id === id ? next : x)) });
     return next;
@@ -488,6 +562,8 @@ export class Premieres {
 }
 
 export class FfmpegMissing extends Error {}
+export class NotConnected extends Error {}
+export class BadPicture extends Error {}
 
 /** Where a face was cropped from; scan = one of the stills pulled for finding people. */
 interface FaceFrom {
@@ -576,9 +652,42 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
     return reply.type("image/jpeg").header("cache-control", "private, max-age=300").send(bytes);
   };
   const failing = (e: unknown, reply: import("fastify").FastifyReply) => {
-    if (e instanceof FfmpegMissing) return reply.code(409).send({ message: e.message });
+    if (e instanceof FfmpegMissing || e instanceof NotConnected)
+      return reply.code(409).send({ message: e.message });
+    if (e instanceof BadPicture) return reply.code(400).send({ message: e.message });
     throw e;
   };
+  app.post<{ Params: { id: string } }>(
+    "/api/premieres/videos/:id/story",
+    async (request, reply) => {
+      owner(request);
+      const b = z
+        .object({ voice: z.enum(STORY_VOICES), details: Details })
+        .strict()
+        .parse(request.body);
+      try {
+        return { drafts: await premieres.story(request.params.id, b.voice, b.details) };
+      } catch (e) {
+        return failing(e, reply);
+      }
+    },
+  );
+  app.put<{ Params: { id: string } }>(
+    "/api/premieres/people/:id/photo",
+    { bodyLimit: 4 * 1024 * 1024 },
+    async (request, reply) => {
+      owner(request);
+      const b = z
+        .object({ jpeg: z.string().min(8).max(4_000_000) })
+        .strict()
+        .parse(request.body);
+      try {
+        return await premieres.setPhoto(request.params.id, Buffer.from(b.jpeg, "base64"));
+      } catch (e) {
+        return failing(e, reply);
+      }
+    },
+  );
 
   app.get("/api/premieres", async (request) => {
     owner(request);

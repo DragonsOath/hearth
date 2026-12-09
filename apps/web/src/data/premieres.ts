@@ -62,8 +62,10 @@ export function usePremiereScan(id: string, enabled: boolean) {
 
 export const frameSrc = (id: string, n: number) =>
   `/api/premieres/videos/${encodeURIComponent(id)}/frames/${n}`;
-export const personSrc = (p: Pick<PremierePerson, "id" | "photo">) =>
-  p.photo ? `/api/premieres/people/${encodeURIComponent(p.id)}/photo` : undefined;
+export const personSrc = (p: Pick<PremierePerson, "id" | "photo" | "photoAt">) =>
+  p.photo
+    ? `/api/premieres/people/${encodeURIComponent(p.id)}/photo${p.photoAt ? `?v=${encodeURIComponent(p.photoAt)}` : ""}`
+    : undefined;
 
 export function usePremiereActions() {
   const qc = useQueryClient();
@@ -116,5 +118,33 @@ export function usePremiereActions() {
       api<void>("DELETE", `/api/premieres/people/${encodeURIComponent(id)}`),
     onSuccess: done,
   });
-  return { addFolder, removeFolder, saveDetails, addPerson, updatePerson, removePerson };
+  /** A photo from this device: cropped square and sized in the browser, sent as a JPEG. */
+  const setPhoto = useMutation({
+    mutationFn: (b: { id: string; jpeg: string }) =>
+      api<PremierePerson>("PUT", `/api/premieres/people/${encodeURIComponent(b.id)}/photo`, {
+        jpeg: b.jpeg,
+      }),
+    onSuccess: done,
+  });
+  /** Two drafts of the story from Ember. */
+  const story = useMutation({
+    mutationFn: (b: { id: string; voice: "short" | "trailer" | "personal"; details: PremiereDetails }) => {
+      const { updatedAt: _u, ...details } = b.details;
+      return api<{ drafts: string[] }>(
+        "POST",
+        `/api/premieres/videos/${encodeURIComponent(b.id)}/story`,
+        { voice: b.voice, details },
+      );
+    },
+  });
+  return {
+    addFolder,
+    removeFolder,
+    saveDetails,
+    addPerson,
+    updatePerson,
+    removePerson,
+    setPhoto,
+    story,
+  };
 }

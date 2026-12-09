@@ -7602,6 +7602,8 @@ export async function buildApp({
       db,
       files: fileManager,
       dataDir: config.dataDir ?? path.join(tmpdir(), "hearth-premieres"),
+      // Ember drafts a video's story (no tools: only the details Studio sends are known to her).
+      ask: (system, prompt) => agents.suggest(system, prompt),
     }),
   );
   // Your names for drives ("Film" for /mnt/f): display only, the mounts are never changed.

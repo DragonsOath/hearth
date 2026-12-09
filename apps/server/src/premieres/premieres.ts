@@ -10,6 +10,8 @@ import {
   PREMIERE_VIDEO_EXTENSIONS,
   TRAILER_LENGTHS,
   TRAILER_NARRATORS,
+  ELEVEN_NARRATOR,
+  elevenVoiceOf,
   dateFromFile,
   narratorOf,
   premiereProfile,
@@ -130,6 +132,8 @@ export interface PremieresDeps {
   ask?: (system: string, prompt: string) => Promise<string>;
   /** A narrator's voice (the built-in voice's, at a speed): text to a WAV file, for a trailer's voiceover; absent when there is no voice here. */
   speak?: (text: string, voice: string, speed: number) => Promise<Buffer>;
+  /** ElevenLabs, when the owner connected it: one line in one of its voices, as MP3 bytes. */
+  eleven?: { speak: (text: string, voiceId: string, speed: number) => Promise<Buffer> };
   /** The media servers Hearth watches, for publishing a premiere (Jellyfin and Emby). */
   media?: {
     servers: () => Promise<{ serviceId: string; server: string; name: string }[]>;
@@ -706,14 +710,23 @@ export class Premieres {
   async makeTrailer(
     id: string,
     poster: Buffer,
-    opts: { lengthSec: TrailerLength; voice: boolean; lines: string[]; narrator?: string },
+    opts: {
+      lengthSec: TrailerLength;
+      voice: boolean;
+      lines: string[];
+      narrator?: string;
+      narratorName?: string;
+    },
   ): Promise<PremiereTrailer> {
     if (this.making.has(id)) return this.making.get(id)!;
     if (!(await this.ffmpeg()))
       throw new FfmpegMissing("Making a trailer needs ffmpeg on this computer.");
     if (poster.length < 4 || poster[0] !== 0xff || poster[1] !== 0xd8)
       throw new BadPicture("The poster didn't come through. Try again.");
-    if (opts.voice && !this.deps.speak)
+    const eleven = opts.voice ? elevenVoiceOf(opts.narrator) : undefined;
+    if (eleven && !this.deps.eleven)
+      throw new NotConnected("Connect ElevenLabs first, or pick a built-in narrator.");
+    if (opts.voice && !eleven && !this.deps.speak)
       throw new NotConnected(
         "The voice isn't available on this Hearth, so make the trailer without a voiceover.",
       );
@@ -732,7 +745,14 @@ export class Premieres {
       progress: 2,
       lengthSec: opts.lengthSec,
       voice: opts.voice,
-      ...(opts.voice ? { narrator: narratorOf(opts.narrator).id } : {}),
+      ...(opts.voice
+        ? eleven
+          ? {
+              narrator: `el:${eleven}`,
+              narratorName: (opts.narratorName ?? "ElevenLabs").trim().slice(0, 60) || "ElevenLabs",
+            }
+          : { narrator: narratorOf(opts.narrator).id }
+        : {}),
       ...(lines.length ? { lines } : {}),
     };
     this.making.set(id, status);
@@ -798,10 +818,17 @@ export class Premieres {
       // voice downloads itself the first time it's used; that's waited for, not a failure.
       const voices: { file: string; sec: number }[] = [];
       const narrator = narratorOf(status.narrator);
+      const eleven = elevenVoiceOf(status.narrator);
       for (const [i, line] of lines.entries()) {
-        step(`Recording the voiceover, line ${i + 1} of ${lines.length}`, 2);
-        const wav = await this.speakWhenReady(line, narrator, (words) => step(words, 2));
-        const raw = path.join(work, `line${i}-raw.wav`);
+        step(
+          `Recording the voiceover${eleven ? " with ElevenLabs" : ""}, line ${i + 1} of ${lines.length}`,
+          2,
+        );
+        // ElevenLabs sends MP3; the built-in voice a WAV. Either is made the same below.
+        const wav = eleven
+          ? await this.deps.eleven!.speak(line, eleven, 0.95)
+          : await this.speakWhenReady(line, narrator, (words) => step(words, 2));
+        const raw = path.join(work, `line${i}-raw.${eleven ? "mp3" : "wav"}`);
         await writeFile(raw, wav);
         // Silence trimmed from both ends (it was read as dead air between lines), a soft tail so
         // a line never ends on a click, and every line at the same clear level (12-09: the first
@@ -824,7 +851,11 @@ export class Premieres {
             file,
           ],
           60_000,
-        ).catch(() => writeFile(file, wav));
+        ).catch(async (e: unknown) => {
+          // A WAV can be used as it came; an MP3 can't be measured or mixed without ffmpeg.
+          if (eleven) throw e;
+          await writeFile(file, wav);
+        });
         voices.push({ file, sec: wavSeconds(await readFile(file)) || wavSeconds(wav) || 2.5 });
       }
       step("Finding the best moments", 5);
@@ -1047,7 +1078,13 @@ export class Premieres {
         state: "ready",
         lengthSec,
         voice: lines.length > 0,
-        ...(lines.length ? { lines, narrator: narratorOf(status.narrator).id } : {}),
+        ...(lines.length
+          ? {
+              lines,
+              narrator: status.narrator ?? narratorOf(undefined).id,
+              ...(status.narratorName ? { narratorName: status.narratorName } : {}),
+            }
+          : {}),
         madeAt: new Date().toISOString(),
         sizeBytes: size,
       };
@@ -1489,8 +1526,12 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
           voice: z.boolean(),
           lines: z.array(z.string().max(300)).max(8),
           narrator: z
-            .enum(TRAILER_NARRATORS.map((n) => n.id) as [TrailerNarrator, ...TrailerNarrator[]])
+            .union([
+              z.enum(TRAILER_NARRATORS.map((n) => n.id) as [TrailerNarrator, ...TrailerNarrator[]]),
+              z.string().regex(ELEVEN_NARRATOR),
+            ])
             .optional(),
+          narratorName: z.string().max(60).optional(),
         })
         .strict()
         .parse(request.body);
@@ -1500,6 +1541,7 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
           voice: b.voice,
           lines: b.lines,
           ...(b.narrator ? { narrator: b.narrator } : {}),
+          ...(b.narratorName ? { narratorName: b.narratorName } : {}),
         });
       } catch (e) {
         return failing(e, reply);

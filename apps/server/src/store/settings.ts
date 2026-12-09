@@ -154,6 +154,8 @@ export interface SettingValues {
   crucible: Record<string, import("@dragon-control/core").CrucibleSetup>;
   /** Premieres: the video folders, the people named once, and what was set for each video. */
   premieres: import("../premieres/premieres").PremieresStore;
+  /** ElevenLabs, for trailer narrators: where its key is in the vault (never the key). */
+  elevenlabs: { secretId: string; connectedAt: string };
   /** The highest movie id the Crucible's keeper has handled, per Radarr (crucible-keeper.ts). */
   crucible_seen: Record<string, number>;
   /** The day each app's titles last followed the rules as they aged (YYYY-MM-DD). */

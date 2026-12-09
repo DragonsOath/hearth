@@ -181,6 +181,31 @@ export const TRAILER_NARRATORS = [
 ] as const;
 export type TrailerNarrator = (typeof TRAILER_NARRATORS)[number]["id"];
 export const DEFAULT_NARRATOR: TrailerNarrator = "deep";
+/** An ElevenLabs voice as a narrator: "el:" and its voice ID. */
+export const ELEVEN_NARRATOR = /^el:([A-Za-z0-9]{8,40})$/;
+export const elevenVoiceOf = (narrator: string | undefined) =>
+  narrator ? ELEVEN_NARRATOR.exec(narrator)?.[1] : undefined;
+
+/** ElevenLabs as a trailer narrator (optional; the owner's own account and key). */
+export interface ElevenLabsStatus {
+  connected: boolean;
+  /** Their plan, as ElevenLabs names it ("free", "starter"...). */
+  plan?: string;
+  charactersLeft?: number;
+  characterLimit?: number;
+  resetsAt?: string;
+  /** Connected, but checking it failed (the key was revoked, no internet). */
+  error?: string;
+}
+export interface ElevenLabsVoice {
+  id: string;
+  name: string;
+  hint?: string;
+  previewUrl?: string;
+  /** One the owner made or added, rather than one of ElevenLabs' own. */
+  mine: boolean;
+}
+
 export const narratorOf = (id: string | undefined) =>
   TRAILER_NARRATORS.find((n) => n.id === id) ??
   TRAILER_NARRATORS.find((n) => n.id === DEFAULT_NARRATOR)!;
@@ -195,8 +220,10 @@ export interface PremiereTrailer {
   lengthSec?: number;
   /** Whether a voiceover is on it. */
   voice?: boolean;
-  /** Who read it (TRAILER_NARRATORS). */
+  /** Who read it: a TRAILER_NARRATORS id, or "el:" and an ElevenLabs voice ID. */
   narrator?: string;
+  /** The narrator's name as shown (an ElevenLabs voice's name). */
+  narratorName?: string;
   /** The lines she reads, as used. */
   lines?: string[];
   madeAt?: string;

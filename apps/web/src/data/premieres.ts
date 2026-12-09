@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  ElevenLabsStatus,
+  ElevenLabsVoice,
   PremiereDetails,
   PremiereFolder,
   PremiereFrames,
@@ -182,7 +184,8 @@ export function usePremiereActions() {
       lengthSec: TrailerLength;
       voice: boolean;
       lines: string[];
-      narrator?: TrailerNarrator;
+      narrator?: TrailerNarrator | `el:${string}`;
+      narratorName?: string;
     }) =>
       api<PremiereTrailer>("POST", `/api/premieres/videos/${encodeURIComponent(b.id)}/trailer`, {
         poster: b.poster,
@@ -190,6 +193,7 @@ export function usePremiereActions() {
         voice: b.voice,
         lines: b.lines,
         ...(b.voice && b.narrator ? { narrator: b.narrator } : {}),
+        ...(b.voice && b.narratorName ? { narratorName: b.narratorName } : {}),
       }),
     onSuccess: (t, b) => qc.setQueryData(["premieres", "trailer", b.id], t),
   });
@@ -205,5 +209,45 @@ export function usePremiereActions() {
     removePerson,
     setPhoto,
     story,
+  };
+}
+
+/** ElevenLabs as a trailer narrator: whether it's connected and how many characters are left. */
+export function useElevenLabs() {
+  return useQuery({
+    queryKey: ["premieres", "elevenlabs"],
+    queryFn: () => api<ElevenLabsStatus>("GET", "/api/premieres/elevenlabs"),
+    staleTime: 60_000,
+  });
+}
+
+/** The ElevenLabs voices this account can use (only asked for once it's connected). */
+export function useElevenVoices(enabled: boolean) {
+  return useQuery({
+    queryKey: ["premieres", "elevenlabs", "voices"],
+    queryFn: () =>
+      api<{ voices: ElevenLabsVoice[] }>("GET", "/api/premieres/elevenlabs/voices").then(
+        (r) => r.voices,
+      ),
+    enabled,
+    staleTime: 10 * 60_000,
+  });
+}
+
+export function useElevenLabsActions() {
+  const qc = useQueryClient();
+  const done = (s: ElevenLabsStatus) => {
+    qc.setQueryData(["premieres", "elevenlabs"], s);
+    void qc.invalidateQueries({ queryKey: ["premieres", "elevenlabs", "voices"] });
+  };
+  return {
+    connect: useMutation({
+      mutationFn: (key: string) => api<ElevenLabsStatus>("PUT", "/api/premieres/elevenlabs", { key }),
+      onSuccess: done,
+    }),
+    disconnect: useMutation({
+      mutationFn: () => api<ElevenLabsStatus>("DELETE", "/api/premieres/elevenlabs"),
+      onSuccess: done,
+    }),
   };
 }

@@ -217,6 +217,7 @@ import { donationTokenAnalyzer } from "./findings/analyzers/donations";
 import { registerFindingRoutes } from "./findings/routes";
 import { Workspaces } from "./workspaces/service";
 import { Attachments, registerAttachmentRoutes } from "./cave/attachments";
+import { ElevenLabs, registerElevenLabsRoutes } from "./premieres/elevenlabs";
 import { Premieres, registerPremiereRoutes } from "./premieres/premieres";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
 import { WorkspacePlans } from "./workspaces/plans";
@@ -7595,6 +7596,9 @@ export async function buildApp({
     [config.keyDir, config.dataDir].filter((x): x is string => Boolean(x)),
     volumeNames,
   );
+  // ElevenLabs as an optional trailer narrator: the owner's key, kept in the vault.
+  const elevenLabs = new ElevenLabs({ db, vault });
+  registerElevenLabsRoutes(app, elevenLabs);
   // Premieres (12-07): personal videos presented like films; reads the folders the owner adds.
   registerPremiereRoutes(
     app,
@@ -7606,6 +7610,7 @@ export async function buildApp({
       ask: (system, prompt) => agents.suggest(system, prompt),
       // A trailer's voiceover, read by one of the built-in voice's narrators.
       speak: (text, name, speed) => voice.narrate(text, name, speed),
+      eleven: { speak: (text, id, speed) => elevenLabs.speak(text, id, speed) },
       // Publishing to Jellyfin or Emby: the key stays in the vault, used through the broker.
       media: {
         servers: () => apps.mediaServers(),

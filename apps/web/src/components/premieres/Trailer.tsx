@@ -11,6 +11,7 @@ import {
 } from "@dragon-control/core";
 import { trailerSrc, usePremiereActions, usePremiereTrailer } from "../../data/premieres";
 import { Button, cx } from "../ui";
+import { ElevenLabsNarrator } from "./ElevenLabsNarrator";
 
 const LENGTH_WORDS: Record<TrailerLength, string> = { 30: "30 seconds", 60: "1 minute" };
 
@@ -35,6 +36,8 @@ export function Trailer({
   const [lengthSec, setLength] = useState<TrailerLength>(30);
   const [voice, setVoice] = useState(true);
   const [narrator, setNarrator] = useState<TrailerNarrator>(DEFAULT_NARRATOR);
+  /** An ElevenLabs voice, when one is picked: it reads instead of the built-in narrator. */
+  const [eleven, setEleven] = useState<{ id: string; name: string }>();
   const [lines, setLines] = useState("");
   const status = t.data;
   const making = status?.state === "making" || act.makeTrailer.isPending;
@@ -55,7 +58,9 @@ export function Trailer({
       lengthSec,
       voice,
       lines: voice ? list : [],
-      narrator,
+      ...(eleven
+        ? { narrator: `el:${eleven.id}` as const, narratorName: eleven.name }
+        : { narrator }),
     });
 
   return (
@@ -75,7 +80,7 @@ export function Trailer({
             <span>
               {LENGTH_WORDS[(status.lengthSec ?? 30) as TrailerLength]}
               {status.voice
-                ? `, read by ${narratorOf(status.narrator).name}`
+                ? `, read by ${status.narratorName ?? narratorOf(status.narrator).name}`
                 : ", the video's own sound"}
             </span>
             <a
@@ -151,12 +156,15 @@ export function Trailer({
                   key={n.id}
                   type="button"
                   role="radio"
-                  aria-checked={narrator === n.id}
+                  aria-checked={!eleven && narrator === n.id}
                   title={n.hint}
-                  onClick={() => setNarrator(n.id)}
+                  onClick={() => {
+                    setNarrator(n.id);
+                    setEleven(undefined);
+                  }}
                   className={cx(
                     "min-h-9 rounded-full border px-3 text-[0.82rem]",
-                    narrator === n.id
+                    !eleven && narrator === n.id
                       ? "border-gold bg-gold/15 font-semibold text-ink"
                       : "border-line text-muted hover:text-ink",
                   )}
@@ -164,9 +172,13 @@ export function Trailer({
                   {n.name}
                 </button>
               ))}
-              <span className="text-[0.76rem] text-faint">{narratorOf(narrator).hint}</span>
+              <span className="text-[0.76rem] text-faint">
+                {eleven ? `ElevenLabs: ${eleven.name}` : narratorOf(narrator).hint}
+              </span>
             </div>
           )}
+
+          {voice && <ElevenLabsNarrator selected={eleven?.id} onPick={setEleven} />}
 
           {voice && (
             <div className="space-y-2">

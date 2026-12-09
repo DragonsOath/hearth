@@ -7604,6 +7604,11 @@ export async function buildApp({
       dataDir: config.dataDir ?? path.join(tmpdir(), "hearth-premieres"),
       // Ember drafts a video's story (no tools: only the details Studio sends are known to her).
       ask: (system, prompt) => agents.suggest(system, prompt),
+      // Publishing to Jellyfin or Emby: the key stays in the vault, used through the broker.
+      media: {
+        servers: () => apps.mediaServers(),
+        change: (serviceId, purpose, work) => apps.jellyfinChange(serviceId, purpose, work),
+      },
     }),
   );
   // Your names for drives ("Film" for /mnt/f): display only, the mounts are never changed.

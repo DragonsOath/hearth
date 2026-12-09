@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { dateFromFile, titleFromFile } from "@dragon-control/core";
 import { SERVER_ROOT } from "../config";
 import { openDatabase, runMigrations } from "../db/client";
-import { Premieres, barsCrop, scan, videoId } from "./premieres";
+import { Premieres, barsCrop, scan, videoId, type PremieresDeps } from "./premieres";
 
 const hasFfmpeg = (() => {
   try {
@@ -17,7 +17,7 @@ const hasFfmpeg = (() => {
   }
 })();
 
-async function setup() {
+async function setup(extra: Partial<PremieresDeps> = {}) {
   const handle = openDatabase(":memory:");
   await runMigrations(handle, path.join(SERVER_ROOT, "drizzle"));
   const root = mkdtempSync(path.join(tmpdir(), "hearth-premieres-"));
@@ -30,6 +30,7 @@ async function setup() {
         path.join(videos, ...(rel ?? "").split("/").filter(Boolean)),
     },
     dataDir: path.join(root, "data"),
+    ...extra,
   });
   return { premieres, videos };
 }
@@ -135,4 +136,95 @@ describe("Premieres (12-07)", () => {
     },
     60_000,
   );
+
+  it("publishes one video's details, cast and poster to Jellyfin, matched by its file name", async () => {
+    const calls: { method: string; path: string; body?: unknown }[] = [];
+    const uploads: string[] = [];
+    const item = {
+      Id: "jf1",
+      Name: "skate",
+      Path: "/mnt/e/Personal Videos/skate film.mp4",
+      Extra: "kept",
+    };
+    const { premieres, videos } = await setup({
+      media: {
+        servers: async () => [{ serviceId: "svc", server: "jellyfin", name: "Jellyfin" }],
+        change: async (_id, _purpose, work) =>
+          work(
+            async <R>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown) => {
+              calls.push({ method, path, body });
+              if (path.startsWith("/Items?"))
+                return { Items: [{ ...item, Path: "/other/skate.mp4" }, item] } as R;
+              if (path === "/Users") return [{ Id: "u1", Policy: { IsAdministrator: true } }] as R;
+              if (path.startsWith("/Users/u1/Items/"))
+                return { ...item, People: [{ Name: "Andy Anderson", Id: "p9" }] } as R;
+              return undefined as R;
+            },
+            async (path) => {
+              uploads.push(path);
+            },
+          ),
+      },
+    });
+    writeFileSync(path.join(videos, "skate film.mp4"), "x");
+    const folder = await premieres.addFolder("root", "", "Personal Videos");
+    const id = videoId(folder.id, "skate film.mp4");
+    const andy = await premieres.addPerson("Andy Anderson");
+    await premieres.saveDetails(id, {
+      title: "Andy Anderson",
+      tagline: "A short skate film",
+      description: "Five minutes. One board.",
+      date: "2024-06-01",
+      profile: "sports",
+      cast: [{ personId: andy.id, role: "Pro skater" }],
+      maker: "Sam",
+    });
+    const r = await premieres.publish(id, Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+    const update = calls.find((c) => c.method === "POST" && c.path === "/Items/jf1");
+    expect(update?.body).toMatchObject({
+      Extra: "kept", // everything else on the item is sent back as it was
+      Name: "Andy Anderson",
+      Overview: "Five minutes. One board.",
+      Taglines: ["A short skate film"],
+      PremiereDate: "2024-06-01T00:00:00.000Z",
+      ProductionYear: 2024,
+      Genres: ["Sports"],
+      LockData: true,
+      People: [
+        { Name: "Andy Anderson", Role: "Pro skater", Type: "Actor" },
+        { Name: "Sam", Role: "Head coach", Type: "Director" },
+      ],
+    });
+    // Only that item changes: no other POST, no DELETE.
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual(["/Items/jf1"]);
+    expect(uploads).toEqual(["/Items/jf1/Images/Primary"]); // no stills pulled, no photos: just the poster
+    expect(r).toMatchObject({ server: "Jellyfin", missed: [] });
+    expect((await premieres.view()).videos[0]?.published?.server).toBe("Jellyfin");
+  });
+
+  it("says plainly when there's no Jellyfin, or the video isn't in it yet", async () => {
+    const none = await setup({
+      media: { servers: async () => [], change: async () => undefined as never },
+    });
+    writeFileSync(path.join(none.videos, "a.mp4"), "x");
+    const f = await none.premieres.addFolder("root", "", "V");
+    await expect(
+      none.premieres.publish(videoId(f.id, "a.mp4"), Buffer.from([0xff, 0xd8, 0xff, 0xe0])),
+    ).rejects.toThrow(/isn't connected to a Jellyfin/);
+    const missing = await setup({
+      media: {
+        servers: async () => [{ serviceId: "s", server: "jellyfin", name: "Jellyfin" }],
+        change: async (_i, _p, work) =>
+          work(
+            async <R>() => ({ Items: [] }) as R,
+            async () => undefined,
+          ),
+      },
+    });
+    writeFileSync(path.join(missing.videos, "a.mp4"), "x");
+    const g = await missing.premieres.addFolder("root", "", "V");
+    await expect(
+      missing.premieres.publish(videoId(g.id, "a.mp4"), Buffer.from([0xff, 0xd8, 0xff, 0xe0])),
+    ).rejects.toThrow(/doesn't have "a.mp4" yet/);
+  });
 });

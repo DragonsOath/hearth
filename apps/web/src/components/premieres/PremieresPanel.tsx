@@ -38,6 +38,7 @@ import { PosterDesigns, usePosterArt } from "./PosterDesigns";
 import { WhoIsIn } from "./WhoIsIn";
 import { StoryDrafts } from "./StoryDrafts";
 import { CastBubbles } from "./CastBubbles";
+import { Publish } from "./Publish";
 
 /**
  * The Studio (12-07; named by the owner): your own videos presented like films, each given a
@@ -351,6 +352,14 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
             <p className="mt-2 text-center text-[0.78rem] text-faint">
               Pick a still below for the poster.
             </p>
+          )}
+          {posterSrc && (
+            <Publish
+              videoId={id}
+              poster={designs.art[style]}
+              published={all.data?.videos.find((v) => v.id === id)?.published}
+              beforeSend={() => act.saveDetails.mutateAsync({ id, details: draft })}
+            />
           )}
         </div>
 

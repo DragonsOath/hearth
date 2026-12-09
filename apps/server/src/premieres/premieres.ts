@@ -11,6 +11,7 @@ import {
   dateFromFile,
   premiereProfile,
   titleFromFile,
+  type PremiereCredit,
   type PremiereDetails,
   type PremiereFolder,
   type PremiereFrames,
@@ -20,7 +21,7 @@ import {
 } from "@dragon-control/core";
 import { ForbiddenAuthError } from "../auth/service";
 import type { Database } from "../db/client";
-import { NotFoundError } from "../store/errors";
+import { ConflictError, NotFoundError } from "../store/errors";
 import { inside, type FileManager } from "../storage/files";
 import { getSetting, setSetting } from "../store/settings";
 
@@ -36,6 +37,8 @@ export interface PremieresStore {
   folders: PremiereFolder[];
   people: PremierePerson[];
   videos: Record<string, PremiereDetails>;
+  /** When each video was last published, and where. */
+  published?: Record<string, { at: string; server: string }>;
 }
 
 const EMPTY: PremieresStore = { folders: [], people: [], videos: {} };
@@ -117,6 +120,35 @@ export interface PremieresDeps {
   run?: Run;
   /** Ember, for drafting a story; absent when no AI is connected. */
   ask?: (system: string, prompt: string) => Promise<string>;
+  /** The media servers Hearth watches, for publishing a premiere (Jellyfin and Emby). */
+  media?: {
+    servers: () => Promise<{ serviceId: string; server: string; name: string }[]>;
+    change: <T>(
+      serviceId: string,
+      purpose: string,
+      work: (
+        call: <R>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown) => Promise<R>,
+        upload: (path: string, jpeg: Buffer) => Promise<void>,
+      ) => Promise<T>,
+    ) => Promise<T>;
+  };
+}
+
+/** A Jellyfin item, the parts publishing reads and changes (the rest is sent back as it was). */
+interface JfItem {
+  Id: string;
+  Name?: string;
+  Path?: string;
+  People?: { Name: string; Id?: string; Role?: string; Type?: string }[];
+  [k: string]: unknown;
+}
+
+export interface PublishResult {
+  server: string;
+  /** What was sent, in plain words. */
+  sent: string[];
+  /** Anything that didn't go (a picture refused), so nothing is claimed that didn't happen. */
+  missed: string[];
 }
 
 /** How Ember writes a video's story. */
@@ -197,6 +229,7 @@ export class Premieres {
           name: v.name,
           sizeBytes: v.sizeBytes,
           ...(details ? { details } : {}),
+          ...(s.published?.[id] ? { published: s.published[id] } : {}),
         });
       }
     }
@@ -463,6 +496,131 @@ export class Premieres {
       .slice(0, 2);
   }
 
+  /**
+   * Publishes the premiere to Jellyfin (12-08): finds this video in the library by its file name,
+   * then sets its title, story, tagline, date, kind and cast (locked, so a library scan doesn't
+   * put the file name back), and sends the poster, a backdrop and each person's photo. Only that
+   * one item's details change; the video file is never touched.
+   */
+  async publish(id: string, poster: Buffer): Promise<PublishResult> {
+    const media = this.deps.media;
+    if (!media) throw new NotConnected("Publishing isn't available here.");
+    const servers = (await media.servers()).filter(
+      (s) => s.server === "jellyfin" || s.server === "emby",
+    );
+    if (!servers.length)
+      throw new NotConnected(
+        "Hearth isn't connected to a Jellyfin yet. Add it in Hearth (with its API key) and try again.",
+      );
+    if (poster.length < 4 || poster[0] !== 0xff || poster[1] !== 0xd8)
+      throw new BadPicture("The poster didn't come through. Try again.");
+    const { video } = await this.fileOf(id);
+    const s = await this.store();
+    const details = s.videos[id] ?? defaults(video.name);
+    const profile = premiereProfile(details.profile);
+    const fileName = path.posix.basename(video.file);
+    const stem = fileName.replace(/\.[^.]+$/, "");
+    const words = stem
+      .normalize("NFKC")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim()
+      .split(/\s+/);
+    const target = servers[0]!;
+    return media.change(
+      target.serviceId,
+      `set "${details.title}"'s details in ${target.name}`,
+      async (call, upload) => {
+        // The item: searched by the file name's first words, matched on the exact file name.
+        const found = await call<{ Items?: JfItem[] }>(
+          "GET",
+          `/Items?Recursive=true&IncludeItemTypes=Video,Movie&Fields=Path&Limit=50&searchTerm=${encodeURIComponent(words.slice(0, 3).join(" "))}`,
+        );
+        const item = (found.Items ?? []).find(
+          (i) => i.Path && i.Path.replaceAll("\\", "/").split("/").pop() === fileName,
+        );
+        if (!item)
+          throw new ConflictError(
+            `${target.name} doesn't have "${fileName}" yet. Let it scan the library (or press Scan in its library), then try again.`,
+          );
+        const users = await call<{ Id: string; Policy?: { IsAdministrator?: boolean } }[]>(
+          "GET",
+          "/Users",
+        );
+        const admin = users.find((u) => u.Policy?.IsAdministrator) ?? users[0];
+        if (!admin) throw new ConflictError(`${target.name} has no user to read the item as.`);
+        const full = await call<JfItem>("GET", `/Users/${admin.Id}/Items/${item.Id}`);
+        const cast = details.cast
+          .map((c) => ({ c, p: s.people.find((x) => x.id === c.personId) }))
+          .filter((x): x is { c: PremiereCredit; p: PremierePerson } => Boolean(x.p));
+        const people = [
+          ...cast.map(({ c, p }) => ({
+            Name: p.name,
+            Role: c.role || profile.cast,
+            Type: "Actor",
+          })),
+          ...(details.maker
+            ? [{ Name: details.maker, Role: profile.maker, Type: "Director" }]
+            : []),
+        ];
+        const sent: string[] = [];
+        const missed: string[] = [];
+        await call("POST", `/Items/${item.Id}`, {
+          ...full,
+          Name: details.title,
+          ...(details.description !== undefined ? { Overview: details.description } : {}),
+          Taglines: details.tagline ? [details.tagline] : [],
+          ...(details.date
+            ? {
+                PremiereDate: `${details.date}T00:00:00.000Z`,
+                ProductionYear: Number(details.date.slice(0, 4)),
+              }
+            : {}),
+          Genres: [profile.name],
+          People: people,
+          LockData: true,
+        });
+        sent.push("title, story, tagline, date and kind");
+        if (people.length)
+          sent.push(`${people.length === 1 ? "1 person" : `${people.length} people`} in the cast`);
+        await upload(`/Items/${item.Id}/Images/Primary`, poster)
+          .then(() => sent.push("the poster"))
+          .catch(() => missed.push("the poster"));
+        if (details.posterFrame !== undefined) {
+          const still = await readFile(this.framePath(id, details.posterFrame)).catch(
+            () => undefined,
+          );
+          if (still)
+            await upload(`/Items/${item.Id}/Images/Backdrop`, still)
+              .then(() => sent.push("a backdrop from the video"))
+              .catch(() => missed.push("the backdrop"));
+        }
+        // Each person's photo, on the person Jellyfin made for them.
+        const after = await call<JfItem>("GET", `/Users/${admin.Id}/Items/${item.Id}`);
+        let photos = 0;
+        for (const { p } of cast) {
+          if (!p.photo) continue;
+          const person = after.People?.find((x) => x.Name === p.name && x.Id);
+          const jpeg = await readFile(this.personPath(p.id)).catch(() => undefined);
+          if (!person?.Id || !jpeg) continue;
+          await upload(`/Items/${person.Id}/Images/Primary`, jpeg)
+            .then(() => photos++)
+            .catch(() => missed.push(`${p.name}'s photo`));
+        }
+        if (photos) sent.push(photos === 1 ? "1 cast photo" : `${photos} cast photos`);
+        const result: PublishResult = { server: target.name, sent, missed };
+        const latest = await this.store();
+        await this.save({
+          ...latest,
+          published: {
+            ...(latest.published ?? {}),
+            [id]: { at: new Date().toISOString(), server: target.name },
+          },
+        });
+        return result;
+      },
+    );
+  }
+
   /** A photo for someone, from a picture the owner chose (already cropped and sized in the browser). */
   async setPhoto(id: string, jpeg: Buffer): Promise<PremierePerson> {
     const s = await this.store();
@@ -683,6 +841,22 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
         .parse(request.body);
       try {
         return await premieres.setPhoto(request.params.id, Buffer.from(b.jpeg, "base64"));
+      } catch (e) {
+        return failing(e, reply);
+      }
+    },
+  );
+  app.post<{ Params: { id: string } }>(
+    "/api/premieres/videos/:id/publish",
+    { bodyLimit: 8 * 1024 * 1024 },
+    async (request, reply) => {
+      owner(request);
+      const b = z
+        .object({ poster: z.string().min(8).max(8_000_000) })
+        .strict()
+        .parse(request.body);
+      try {
+        return await premieres.publish(request.params.id, Buffer.from(b.poster, "base64"));
       } catch (e) {
         return failing(e, reply);
       }

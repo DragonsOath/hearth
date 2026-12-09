@@ -147,6 +147,8 @@ export interface PremiereVideo {
   name: string;
   sizeBytes: number;
   details?: PremiereDetails;
+  /** When it was last sent to a media server, and which. */
+  published?: { at: string; server: string };
 }
 
 export interface PremieresView {

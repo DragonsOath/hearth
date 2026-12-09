@@ -137,7 +137,18 @@ export function usePremiereActions() {
       );
     },
   });
+  /** Sends the premiere (details, cast, the poster drawn here) to Jellyfin. */
+  const publish = useMutation({
+    mutationFn: (b: { id: string; poster: string }) =>
+      api<{ server: string; sent: string[]; missed: string[] }>(
+        "POST",
+        `/api/premieres/videos/${encodeURIComponent(b.id)}/publish`,
+        { poster: b.poster },
+      ),
+    onSuccess: done,
+  });
   return {
+    publish,
     addFolder,
     removeFolder,
     saveDetails,

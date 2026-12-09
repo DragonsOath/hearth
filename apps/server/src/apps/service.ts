@@ -2678,6 +2678,61 @@ export class AppWatcher {
   }
 
   /**
+   * Studio's publishing (12-08): changes to one item's details and pictures in Jellyfin or Emby,
+   * the key through the broker ("change"). `work` gets a JSON call and a picture upload. Sample
+   * data uses the stand-in.
+   */
+  async jellyfinChange<T>(
+    serviceId: string,
+    purpose: string,
+    work: (
+      call: <R>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown) => Promise<R>,
+      upload: (path: string, jpeg: Buffer) => Promise<void>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const target = (await this.targets([serviceId]))[0];
+    if (!target || !jellyfinLike(target.app))
+      throw new NotFoundError("Not a watched Jellyfin or Emby.");
+    const { service } = target;
+    const run = (f: Fetch, base: string, key: string) =>
+      work(
+        async <R>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown) => {
+          const r = await jellyfinCall<R>(f, base, key, method, path, body);
+          if (!r.ok)
+            throw new ConflictError(
+              `${service.name} answered ${r.status} for ${path.split("?")[0]}.`,
+            );
+          return r.data;
+        },
+        async (path, jpeg) => {
+          // Jellyfin takes a picture as base64 text in the body, with the picture's own type.
+          const r = await f(joinUrl(base, path), {
+            method: "POST",
+            headers: {
+              Authorization: `MediaBrowser Client="Hearth", Device="Hearth", DeviceId="hearth", Version="1", Token="${key}"`,
+              "Content-Type": "image/jpeg",
+            },
+            body: jpeg.toString("base64"),
+            signal: AbortSignal.timeout(30_000),
+          });
+          if (!r.ok)
+            throw new ConflictError(`${service.name} didn't take the picture (${r.status}).`);
+        },
+      );
+    if (service.checkTarget?.startsWith("demo:")) {
+      const sample = (demoJellyfin ??= fakeJellyfin());
+      return run(sample.fetch, "http://demo.invalid:8096", "e2e-demo");
+    }
+    if (!service.localUrl)
+      throw new ConflictError(`Hearth does not know ${service.name}'s address.`);
+    const base = service.localUrl;
+    return this.broker.use(
+      { serviceId: service.id, purpose, access: "change", destination: base },
+      ({ value }) => run(this.fetchImpl ?? (fetch as unknown as Fetch), base, value),
+    );
+  }
+
+  /**
    * One view of the native Tautulli panel's History, People, Libraries, Graphs and System tabs
    * (tautulli-panel.ts), read with its key through the broker; sample data reads the stand-in.
    */

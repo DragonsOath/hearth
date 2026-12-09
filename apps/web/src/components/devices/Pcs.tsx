@@ -20,6 +20,7 @@ import { LinkPc } from "../../pages/auth/LinkPc";
 import { AddonSlot, PremiumCard } from "../AddonSlot";
 import { PcBadge } from "./PcBadge";
 import { ProjectsFolder } from "./ProjectsFolder";
+import { copyText } from "../../lib/clipboard";
 
 /** The PCs in your Hearth: your Hearth itself first, then every PC that joined it. */
 export function PcsSection() {
@@ -226,7 +227,7 @@ export function CommandBox({ text }: { text: string }) {
       <button
         type="button"
         onClick={() =>
-          void navigator.clipboard?.writeText(text).then(() => {
+          void copyText(text).then(() => {
             setCopied(true);
             window.setTimeout(() => setCopied(false), 2000);
           })

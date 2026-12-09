@@ -43,7 +43,7 @@ const MODE_LABEL: Record<CaveAnswerMeta["mode"], string> = {
 /** Copies text, with a fallback where the clipboard API is not allowed. */
 async function copyText(value: string) {
   try {
-    await navigator.clipboard.writeText(value);
+    await copyText(value);
   } catch {
     const t = document.createElement("textarea");
     t.value = value;
@@ -446,7 +446,7 @@ export function CopyAnswer({ text, label = "Copy this answer" }: { text: string;
   const plain = text.replace(/\s*\[(?:E|C)\d+\]/g, "").trim();
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(plain);
+      await copyText(plain);
     } catch {
       // Older or locked-down browsers: copy through a hidden text box.
       const box = document.createElement("textarea");

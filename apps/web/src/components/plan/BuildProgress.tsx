@@ -21,6 +21,7 @@ import { openApp } from "./BuildNext";
 import { FormError } from "../../pages/auth/AuthFrame";
 import { CopyPassword } from "./CopyPassword";
 import { ApproveDialog, useApproveJob } from "../jobs/ApproveHere";
+import { copyText } from "../../lib/clipboard";
 
 /**
  * Build my plan, step by step (docs/design/BUILDER.md): every step in order with where it stands,
@@ -75,7 +76,7 @@ function CopyCommand({ command, label }: { command: string; label: string }) {
       <Button
         tone="quiet"
         className="mt-1"
-        onClick={() => void navigator.clipboard?.writeText(command).then(() => setCopied(true))}
+        onClick={() => void copyText(command).then(() => setCopied(true))}
       >
         {copied ? "Copied" : label}
       </Button>

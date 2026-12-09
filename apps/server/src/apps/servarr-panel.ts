@@ -1,5 +1,5 @@
 import { SUPPORTED_MAJORS } from "@dragon-control/core";
-import { maskSecrets } from "./app-api";
+import { isKeyUrl, maskSecrets } from "./app-api";
 
 /**
  * What Radarr's and Sonarr's native panels share (native panels Phase 3: "shared components
@@ -201,7 +201,7 @@ function formatShape(f: Json) {
 export function fieldShape(f: Json) {
   const secret = typeof f.privacy === "string" && f.privacy !== "normal";
   const isPassword = f.type === "password";
-  const hidden = secret || isPassword;
+  const hidden = secret || isPassword || isKeyUrl(f.name, f.value);
   return {
     name: str(f.name) ?? "",
     label: str(f.label) ?? str(f.name) ?? "",

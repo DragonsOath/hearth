@@ -1,4 +1,5 @@
 import * as t from "../db/schema";
+import { isKeyUrl } from "./app-api";
 import { randomBytes } from "node:crypto";
 import type { ActionKind, StepChange, StepParams } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
@@ -329,8 +330,18 @@ function parseJson(raw: unknown, what: string): Json {
 }
 
 /** A connection field is secret when the app marks it private or it is a password. */
+/** An app's 400 that holds only warnings (each failure marked isWarning), no real errors. */
+export function onlyWarnings(data: unknown): boolean {
+  const list = Array.isArray(data) ? (data as Json[]) : [];
+  return list.length > 0 && list.every((f) => f.isWarning === true);
+}
+
 function isSecretField(f: Json) {
-  return (typeof f.privacy === "string" && f.privacy !== "normal") || f.type === "password";
+  return (
+    (typeof f.privacy === "string" && f.privacy !== "normal") ||
+    f.type === "password" ||
+    isKeyUrl(f.name, f.value)
+  );
 }
 
 /**
@@ -1440,13 +1451,24 @@ export class ArrResourceOperations {
         stale: true,
         result: `${String(p.name)} changed in ${service.name} since this plan was made. Nothing was changed; plan it again.`,
       };
-    const put = await this.lib.arr<Json>(
-      service,
-      "PUT",
-      `${this.objectPath(spec, id, current)}${spec.putQuery ?? ""}`,
-      `${opts.undo ? "put back" : "change"} ${String(p.name)} (approved plan)`,
-      { body: applyChanges(current, changes) },
-    );
+    const putPath = `${this.objectPath(spec, id, current)}${spec.putQuery ?? ""}`;
+    const purpose = `${opts.undo ? "put back" : "change"} ${String(p.name)} (approved plan)`;
+    const body = applyChanges(current, changes);
+    let put = await this.lib.arr<Json>(service, "PUT", putPath, purpose, { body });
+    // A connection the app only warns about (12-08: the owner's Discord switch came back 400): the
+    // app's own page offers "Save anyway" for warnings, and the approved plan is that answer.
+    // Real errors (a missing or wrong setting) are never saved over.
+    let warned = "";
+    if (put.status === 400 && spec.locked === CONNECTION_LOCK && onlyWarnings(put.data)) {
+      warned = this.why(put.data);
+      put = await this.lib.arr<Json>(
+        service,
+        "PUT",
+        `${putPath}${putPath.includes("?") ? "&" : "?"}forceSave=true`,
+        `${purpose}, saved past ${service.name}'s warning`,
+        { body },
+      );
+    }
     if (!put.ok)
       return {
         ok: false,
@@ -1458,7 +1480,7 @@ export class ArrResourceOperations {
     result = opts.undo
       ? `${String(p.name)} is back as it was in ${service.name}.`
       : verified
-        ? `Changed ${step.change.settings.map((s) => s.name.replace(`${String(p.name)}: `, "")).join(", ")} on ${String(p.name)} in ${service.name}, verified by reading it back.`
+        ? `Changed ${step.change.settings.map((s) => s.name.replace(`${String(p.name)}: `, "")).join(", ")} on ${String(p.name)} in ${service.name}, verified by reading it back.${warned ? ` ${service.name} warned${warned}, as its own page does; it was saved anyway, as approved.` : ""}`
         : `${service.name} accepted the change, but ${String(p.name)} does not read back as approved.`;
     detail = { resource, id, keys: Object.keys(changes) };
     return this.finish(step, service, what, verified, verified, result, detail);

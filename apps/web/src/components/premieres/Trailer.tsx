@@ -19,7 +19,7 @@ const LENGTH_WORDS: Record<TrailerLength, string> = { 30: "30 seconds", 60: "1 m
  * The trailer (12-08, the owner: "I don't know how to make a proper trailer with home videos"):
  * pick a length, optionally have a narrator read a few lines Ember wrote from the details (12-09:
  * a choice of trailer voices, since her chat voice sounded like an assistant), and Hearth cuts the video's liveliest moments together and ends on the poster. Plays
- * here, saves as a file, and goes to Jellyfin with the rest when ticked there.
+ * here, saves as a file, and goes to Plex or Jellyfin with the rest when ticked there.
  */
 export function Trailer({
   videoId,

@@ -7615,6 +7615,7 @@ export async function buildApp({
       media: {
         servers: () => apps.mediaServers(),
         change: (serviceId, purpose, work) => apps.jellyfinChange(serviceId, purpose, work),
+        plexChange: (serviceId, purpose, work) => apps.plexChange(serviceId, purpose, work),
       },
     }),
   );

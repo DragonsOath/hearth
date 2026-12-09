@@ -134,9 +134,18 @@ export interface PremieresDeps {
   speak?: (text: string, voice: string, speed: number) => Promise<Buffer>;
   /** ElevenLabs, when the owner connected it: one line in one of its voices, as MP3 bytes. */
   eleven?: { speak: (text: string, voiceId: string, speed: number) => Promise<Buffer> };
-  /** The media servers Hearth watches, for publishing a premiere (Jellyfin and Emby). */
+  /** The media servers Hearth watches, for publishing a premiere (Plex, Jellyfin and Emby). */
   media?: {
     servers: () => Promise<{ serviceId: string; server: string; name: string }[]>;
+    /** Changes to one item in Plex (12-09): a JSON call and a picture upload, the token brokered. */
+    plexChange?: <T>(
+      serviceId: string,
+      purpose: string,
+      work: (
+        call: <R>(method: "GET" | "PUT" | "POST", path: string) => Promise<R>,
+        upload: (path: string, jpeg: Buffer) => Promise<void>,
+      ) => Promise<T>,
+    ) => Promise<T>;
     change: <T>(
       serviceId: string,
       purpose: string,
@@ -155,6 +164,23 @@ interface JfItem {
   Path?: string;
   People?: { Name: string; Id?: string; Role?: string; Type?: string }[];
   [k: string]: unknown;
+}
+
+/** A Plex item, the parts publishing reads (as Plex answers with Accept: application/json). */
+interface PlexMeta {
+  ratingKey: string;
+  type?: string;
+  Media?: { Part?: { file?: string }[] }[];
+  Role?: { tag: string }[];
+  Director?: { tag: string }[];
+  Genre?: { tag: string }[];
+}
+
+/** Where a premiere can go: the Plex, Jellyfin and Emby servers Hearth watches. */
+export interface PublishTarget {
+  serviceId: string;
+  name: string;
+  server: "plex" | "jellyfin";
 }
 
 export interface PublishResult {
@@ -1099,20 +1125,35 @@ export class Premieres {
    * put the file name back), and sends the poster, a backdrop and each person's photo. Only that
    * one item's details change; the video file is never touched.
    */
+  /** The servers a premiere can be sent to (Plex only when this Hearth can change it). */
+  async targets(): Promise<PublishTarget[]> {
+    const media = this.deps.media;
+    if (!media) return [];
+    return (await media.servers()).flatMap((s): PublishTarget[] =>
+      s.server === "plex" && media.plexChange
+        ? [{ serviceId: s.serviceId, name: s.name, server: "plex" }]
+        : s.server === "jellyfin" || s.server === "emby"
+          ? [{ serviceId: s.serviceId, name: s.name, server: "jellyfin" }]
+          : [],
+    );
+  }
+
   async publish(
     id: string,
     poster: Buffer,
-    opts: { trailer?: boolean } = {},
+    opts: { trailer?: boolean; serviceId?: string } = {},
   ): Promise<PublishResult> {
     const media = this.deps.media;
     if (!media) throw new NotConnected("Publishing isn't available here.");
-    const servers = (await media.servers()).filter(
-      (s) => s.server === "jellyfin" || s.server === "emby",
-    );
+    const servers = await this.targets();
     if (!servers.length)
       throw new NotConnected(
-        "Hearth isn't connected to a Jellyfin yet. Add it in Hearth (with its API key) and try again.",
+        "Hearth isn't connected to Plex or Jellyfin yet. Add one in Hearth and try again.",
       );
+    const chosen = opts.serviceId
+      ? servers.find((x) => x.serviceId === opts.serviceId)
+      : servers[0];
+    if (!chosen) throw new NotFoundError("That server isn't one Hearth watches any more.");
     if (poster.length < 4 || poster[0] !== 0xff || poster[1] !== 0xd8)
       throw new BadPicture("The poster didn't come through. Try again.");
     const { video, abs } = await this.fileOf(id);
@@ -1127,7 +1168,30 @@ export class Premieres {
       .replace(/[^\p{L}\p{N}]+/gu, " ")
       .trim()
       .split(/\s+/);
-    const target = servers[0]!;
+    const target = chosen;
+    if (target.server === "plex" && media.plexChange) {
+      const result = await media.plexChange(
+        target.serviceId,
+        `set "${details.title}"'s details in ${target.name}`,
+        (call, upload) =>
+          this.toPlex(call, upload, {
+            id,
+            name: target.name,
+            details,
+            profile,
+            people: details.cast
+              .map((c) => s.people.find((x) => x.id === c.personId)?.name)
+              .filter((n): n is string => Boolean(n)),
+            fileName,
+            trailerDest: withTrailer
+              ? path.join(path.dirname(abs), `${stem}-trailer.mp4`)
+              : undefined,
+            poster,
+          }),
+      );
+      await this.markPublished(id, target.name);
+      return result;
+    }
     return media.change(
       target.serviceId,
       `set "${details.title}"'s details in ${target.name}`,
@@ -1237,17 +1301,161 @@ export class Premieres {
           }
         }
         const result: PublishResult = { server: target.name, sent, missed };
-        const latest = await this.store();
-        await this.save({
-          ...latest,
-          published: {
-            ...(latest.published ?? {}),
-            [id]: { at: new Date().toISOString(), server: target.name },
-          },
-        });
+        await this.markPublished(id, target.name);
         return result;
       },
     );
+  }
+
+  private async markPublished(id: string, server: string): Promise<void> {
+    const latest = await this.store();
+    await this.save({
+      ...latest,
+      published: {
+        ...(latest.published ?? {}),
+        [id]: { at: new Date().toISOString(), server },
+      },
+    });
+  }
+
+  /**
+   * Publishing to Plex (12-09), with the calls python-plexapi makes: finds the video in a film
+   * library by its file name, sets its title, story, tagline, date and kind and the cast's names
+   * (locked, so Plex's own matching doesn't put the file name back), then uploads the poster and
+   * a backdrop. Plex doesn't take a cast member's role or photo this way, and says so.
+   */
+  private async toPlex(
+    call: <R>(method: "GET" | "PUT" | "POST", path: string) => Promise<R>,
+    upload: (path: string, jpeg: Buffer) => Promise<void>,
+    o: {
+      id: string;
+      name: string;
+      details: PremiereDetails;
+      profile: ReturnType<typeof premiereProfile>;
+      people: string[];
+      fileName: string;
+      trailerDest?: string;
+      poster: Buffer;
+    },
+  ): Promise<PublishResult> {
+    const { details } = o;
+    const base = (f: string) => f.replaceAll("\\", "/").split("/").pop();
+    const libs = await call<{ MediaContainer?: { Directory?: { key: string; type: string }[] } }>(
+      "GET",
+      "/library/sections",
+    );
+    let item: PlexMeta | undefined;
+    let section: string | undefined;
+    const PAGE = 500;
+    find: for (const lib of (libs.MediaContainer?.Directory ?? []).filter(
+      (d) => d.type === "movie",
+    )) {
+      for (let start = 0; start < 50_000; start += PAGE) {
+        const page = await call<{ MediaContainer?: { Metadata?: PlexMeta[] } }>(
+          "GET",
+          `/library/sections/${encodeURIComponent(lib.key)}/all?type=1&X-Plex-Container-Start=${start}&X-Plex-Container-Size=${PAGE}`,
+        );
+        const list = page.MediaContainer?.Metadata ?? [];
+        item = list.find((m) =>
+          m.Media?.some((md) => md.Part?.some((pt) => pt.file && base(pt.file) === o.fileName)),
+        );
+        if (item) {
+          section = lib.key;
+          break find;
+        }
+        if (list.length < PAGE) break;
+      }
+    }
+    if (!item || !section)
+      throw new ConflictError(
+        `${o.name} doesn't have "${o.fileName}" in a movie or other videos library yet. Let it scan the library, then try again.`,
+      );
+    const key = item.ratingKey;
+    const now =
+      (
+        await call<{ MediaContainer?: { Metadata?: PlexMeta[] } }>(
+          "GET",
+          `/library/metadata/${encodeURIComponent(key)}`,
+        )
+      ).MediaContainer?.Metadata?.[0] ?? item;
+    const edit = (q: URLSearchParams) =>
+      call("PUT", `/library/sections/${encodeURIComponent(section!)}/all?${q.toString()}`);
+    const people = [...new Set(o.people)];
+    const want = {
+      genre: [o.profile.name],
+      actor: people,
+      director: details.maker ? [details.maker] : [],
+    };
+    const had = { genre: now.Genre, actor: now.Role, director: now.Director };
+    // Old tags that shouldn't stay come off first, then the fields and the new tags go on.
+    const drop = new URLSearchParams({ type: "1", id: key });
+    for (const tag of ["genre", "actor", "director"] as const) {
+      const gone = (had[tag] ?? []).map((t) => t.tag).filter((t) => !want[tag].includes(t));
+      if (gone.length) drop.set(`${tag}[].tag.tag-`, gone.map(encodeURIComponent).join(","));
+    }
+    if ([...drop.keys()].length > 2) await edit(drop);
+    const q = new URLSearchParams({ type: "1", id: key });
+    const field = (name: string, value: string) => {
+      q.set(`${name}.value`, value);
+      q.set(`${name}.locked`, "1");
+    };
+    field("title", details.title);
+    if (details.description !== undefined) field("summary", details.description);
+    field("tagline", details.tagline ?? "");
+    if (details.date) {
+      field("originallyAvailableAt", details.date);
+      field("year", details.date.slice(0, 4));
+    }
+    for (const tag of ["genre", "actor", "director"] as const) {
+      want[tag].forEach((v, i) => q.set(`${tag}[${i}].tag.tag`, v));
+      q.set(`${tag}.locked`, "1");
+    }
+    await edit(q);
+    const sent = ["title, story, tagline, date and kind"];
+    const missed: string[] = [];
+    const crew = people.length + want.director.length;
+    if (crew)
+      sent.push(
+        `${crew === 1 ? "1 name" : `${crew} names`} in the cast (Plex shows names only: roles and photos stay in Studio)`,
+      );
+    await upload(`/library/metadata/${encodeURIComponent(key)}/posters`, o.poster)
+      .then(() => sent.push("the poster"))
+      .catch(() => missed.push("the poster"));
+    if (details.posterFrame !== undefined) {
+      const still = await readFile(this.framePath(o.id, details.posterFrame)).catch(
+        () => undefined,
+      );
+      if (still)
+        await upload(`/library/metadata/${encodeURIComponent(key)}/arts`, still)
+          .then(() => sent.push("a backdrop from the video"))
+          .catch(() => missed.push("the backdrop"));
+    }
+    // The trailer: saved next to the video as "<name>-trailer.mp4", Plex's name for a local
+    // trailer, then the one item is refreshed and its extras checked, not assumed.
+    if (o.trailerDest) {
+      try {
+        await copyFile(this.trailerPath(o.id), o.trailerDest);
+        await call("PUT", `/library/metadata/${encodeURIComponent(key)}/refresh`);
+        let seen = 0;
+        for (let i = 0; i < 6 && !seen; i++) {
+          await new Promise((r) => setTimeout(r, i ? 2000 : 1000));
+          seen = (
+            await call<{ MediaContainer?: { Metadata?: unknown[] } }>(
+              "GET",
+              `/library/metadata/${encodeURIComponent(key)}/extras`,
+            )
+          ).MediaContainer?.Metadata?.length ?? 0;
+        }
+        if (seen) sent.push("the trailer");
+        else
+          missed.push(
+            `the trailer (it's saved next to the video as ${path.basename(o.trailerDest)}, but ${o.name} doesn't show it yet: a library scan may pick it up, and Plex shows local trailers only when the library's "Use local assets" setting is on)`,
+          );
+      } catch {
+        missed.push("the trailer");
+      }
+    }
+    return { server: o.name, sent, missed };
   }
 
   /** A photo for someone, from a picture the owner chose (already cropped and sized in the browser). */
@@ -1475,18 +1683,27 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
       }
     },
   );
+  app.get("/api/premieres/targets", async (request) => {
+    owner(request);
+    return { targets: await premieres.targets() };
+  });
   app.post<{ Params: { id: string } }>(
     "/api/premieres/videos/:id/publish",
     { bodyLimit: 8 * 1024 * 1024 },
     async (request, reply) => {
       owner(request);
       const b = z
-        .object({ poster: z.string().min(8).max(8_000_000), trailer: z.boolean().optional() })
+        .object({
+          poster: z.string().min(8).max(8_000_000),
+          trailer: z.boolean().optional(),
+          serviceId: z.string().min(1).max(100).optional(),
+        })
         .strict()
         .parse(request.body);
       try {
         return await premieres.publish(request.params.id, Buffer.from(b.poster, "base64"), {
           trailer: b.trailer === true,
+          ...(b.serviceId ? { serviceId: b.serviceId } : {}),
         });
       } catch (e) {
         return failing(e, reply);

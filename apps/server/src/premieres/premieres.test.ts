@@ -202,6 +202,109 @@ describe("Premieres (12-07)", () => {
     expect((await premieres.view()).videos[0]?.published?.server).toBe("Jellyfin");
   });
 
+  it("publishes to Plex with Plex's own edit calls, picked from the servers Hearth watches", async () => {
+    const calls: { method: string; path: string }[] = [];
+    const uploads: string[] = [];
+    const { premieres, videos } = await setup({
+      media: {
+        servers: async () => [
+          { serviceId: "jf", server: "jellyfin", name: "Jellyfin" },
+          { serviceId: "px", server: "plex", name: "Plex" },
+        ],
+        change: async () => {
+          throw new Error("not Jellyfin");
+        },
+        plexChange: async (_id, _purpose, work) =>
+          work(
+            async <R>(method: "GET" | "PUT" | "POST", path: string) => {
+              calls.push({ method, path });
+              // As Plex answers with Accept: application/json.
+              if (path === "/library/sections")
+                return {
+                  MediaContainer: {
+                    Directory: [
+                      { key: "2", type: "show" },
+                      { key: "7", type: "movie" },
+                    ],
+                  },
+                } as R;
+              if (path.startsWith("/library/sections/7/all?type=1&X-Plex-Container-Start=0"))
+                return {
+                  MediaContainer: {
+                    Metadata: [
+                      { ratingKey: "40", Media: [{ Part: [{ file: "/data/other.mp4" }] }] },
+                      {
+                        ratingKey: "41",
+                        type: "movie",
+                        Media: [{ Part: [{ file: "/data/home/skate film.mp4" }] }],
+                      },
+                    ],
+                  },
+                } as R;
+              if (path === "/library/metadata/41")
+                return {
+                  MediaContainer: {
+                    Metadata: [
+                      {
+                        ratingKey: "41",
+                        Genre: [{ tag: "Home Video" }],
+                        Role: [{ tag: "Andy Anderson" }, { tag: "Old Name" }],
+                      },
+                    ],
+                  },
+                } as R;
+              return {} as R;
+            },
+            async (path) => {
+              uploads.push(path);
+            },
+          ),
+      },
+    });
+    expect((await premieres.targets()).map((t) => t.server)).toEqual(["jellyfin", "plex"]);
+    writeFileSync(path.join(videos, "skate film.mp4"), "x");
+    const folder = await premieres.addFolder("root", "", "Personal Videos");
+    const id = videoId(folder.id, "skate film.mp4");
+    const andy = await premieres.addPerson("Andy Anderson");
+    await premieres.saveDetails(id, {
+      title: "Andy Anderson",
+      tagline: "A short skate film",
+      description: "Five minutes. One board.",
+      date: "2024-06-01",
+      profile: "sports",
+      cast: [{ personId: andy.id, role: "Pro skater" }],
+      maker: "Sam",
+    });
+    const r = await premieres.publish(id, Buffer.from([0xff, 0xd8, 0xff, 0xe0]), {
+      serviceId: "px",
+    });
+    const edits = calls.filter((c) => c.method !== "GET").map((c) => new URL(c.path, "http://p"));
+    // Only that one item: the old tags come off, then the fields and tags go on, all locked.
+    expect(edits.map((u) => u.pathname)).toEqual(["/library/sections/7/all", "/library/sections/7/all"]);
+    const [drop, set] = edits.map((u) => u.searchParams);
+    expect(drop!.get("id")).toBe("41");
+    expect(drop!.get("genre[].tag.tag-")).toBe("Home%20Video");
+    expect(drop!.get("actor[].tag.tag-")).toBe("Old%20Name");
+    expect(Object.fromEntries(set!)).toMatchObject({
+      type: "1",
+      id: "41",
+      "title.value": "Andy Anderson",
+      "title.locked": "1",
+      "summary.value": "Five minutes. One board.",
+      "tagline.value": "A short skate film",
+      "originallyAvailableAt.value": "2024-06-01",
+      "year.value": "2024",
+      "genre[0].tag.tag": "Sports",
+      "actor[0].tag.tag": "Andy Anderson",
+      "director[0].tag.tag": "Sam",
+      "actor.locked": "1",
+    });
+    expect(uploads).toEqual(["/library/metadata/41/posters"]);
+    expect(r).toMatchObject({ server: "Plex", missed: [] });
+    expect(r.sent.join(" ")).toMatch(/names only/);
+    expect((await premieres.view()).videos[0]?.published?.server).toBe("Plex");
+  });
+
   it("says plainly when there's no Jellyfin, or the video isn't in it yet", async () => {
     const none = await setup({
       media: { servers: async () => [], change: async () => undefined as never },
@@ -210,7 +313,7 @@ describe("Premieres (12-07)", () => {
     const f = await none.premieres.addFolder("root", "", "V");
     await expect(
       none.premieres.publish(videoId(f.id, "a.mp4"), Buffer.from([0xff, 0xd8, 0xff, 0xe0])),
-    ).rejects.toThrow(/isn't connected to a Jellyfin/);
+    ).rejects.toThrow(/isn't connected to Plex or Jellyfin/);
     const missing = await setup({
       media: {
         servers: async () => [{ serviceId: "s", server: "jellyfin", name: "Jellyfin" }],

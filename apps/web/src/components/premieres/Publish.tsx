@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Send } from "lucide-react";
 import type { PremiereVideo } from "@dragon-control/core";
-import { usePremiereActions, usePremiereTrailer } from "../../data/premieres";
-import { Button } from "../ui";
+import { usePremiereActions, usePremiereTargets, usePremiereTrailer } from "../../data/premieres";
+import { Button, cx } from "../ui";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, {
@@ -13,9 +13,10 @@ const when = (iso: string) =>
   });
 
 /**
- * Send to Jellyfin (12-08): the title, story, tagline, date, kind and cast go onto this video in
- * the library, with the poster as drawn here, a backdrop and each person's photo. Says exactly
- * what went and what didn't. The video file itself is never changed.
+ * Send to Plex or Jellyfin (12-08, Plex 12-09): the title, story, tagline, date, kind and cast go
+ * onto this video in the library, with the poster as drawn here and a backdrop (Jellyfin also
+ * takes each person's role and photo). With more than one server, pick which. Says exactly what
+ * went and what didn't. The video file itself is never changed.
  */
 export function Publish({
   videoId,
@@ -35,8 +36,37 @@ export function Publish({
   const trailer = usePremiereTrailer(videoId).data;
   const [withTrailer, setWithTrailer] = useState(true);
   const hasTrailer = trailer?.state === "ready";
+  const targets = usePremiereTargets().data?.targets ?? [];
+  const [picked, setPicked] = useState<string>();
+  const target = targets.find((t) => t.serviceId === picked) ?? targets[0];
   return (
     <div className="mt-3 space-y-2" data-testid="premiere-publish">
+      {targets.length > 1 && (
+        <div
+          className="flex flex-wrap items-center justify-center gap-1.5"
+          role="radiogroup"
+          aria-label="Send to"
+          data-testid="premiere-publish-target"
+        >
+          {targets.map((t) => (
+            <button
+              key={t.serviceId}
+              type="button"
+              role="radio"
+              aria-checked={target?.serviceId === t.serviceId}
+              onClick={() => setPicked(t.serviceId)}
+              className={cx(
+                "min-h-9 rounded-full border px-3 text-[0.82rem]",
+                target?.serviceId === t.serviceId
+                  ? "border-gold bg-gold/15 font-semibold text-ink"
+                  : "border-line text-muted hover:text-ink",
+              )}
+            >
+              {t.name}
+            </button>
+          ))}
+        </div>
+      )}
       <Button
         className="w-full"
         disabled={!poster || act.publish.isPending}
@@ -47,12 +77,17 @@ export function Publish({
               id: videoId,
               poster: poster.split(",")[1]!,
               trailer: hasTrailer && withTrailer,
+              ...(target ? { serviceId: target.serviceId } : {}),
             }),
           )
         }
       >
         <Send className="h-4 w-4" aria-hidden />
-        {act.publish.isPending ? "Sending…" : published ? "Send again" : "Send to Jellyfin"}
+        {act.publish.isPending
+          ? "Sending…"
+          : published && published.server === target?.name
+            ? `Send to ${target.name} again`
+            : `Send to ${target?.name ?? "Plex or Jellyfin"}`}
       </Button>
       {!poster && (
         <p className="text-center text-[0.76rem] text-faint">Pick a still for the poster first.</p>
@@ -68,7 +103,7 @@ export function Publish({
           />
           <span>
             Include the trailer. It&apos;s saved next to the video as its trailer file, the way
-            Jellyfin finds one.
+            Plex and Jellyfin find one.
           </span>
         </label>
       )}

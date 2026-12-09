@@ -155,13 +155,17 @@ export function usePremiereActions() {
       );
     },
   });
-  /** Sends the premiere (details, cast, the poster drawn here, the trailer if asked) to Jellyfin. */
+  /** Sends the premiere (details, cast, the poster drawn here, the trailer if asked) to Plex or Jellyfin. */
   const publish = useMutation({
-    mutationFn: (b: { id: string; poster: string; trailer?: boolean }) =>
+    mutationFn: (b: { id: string; poster: string; trailer?: boolean; serviceId?: string }) =>
       api<{ server: string; sent: string[]; missed: string[] }>(
         "POST",
         `/api/premieres/videos/${encodeURIComponent(b.id)}/publish`,
-        { poster: b.poster, ...(b.trailer ? { trailer: true } : {}) },
+        {
+          poster: b.poster,
+          ...(b.trailer ? { trailer: true } : {}),
+          ...(b.serviceId ? { serviceId: b.serviceId } : {}),
+        },
       ),
     onSuccess: done,
   });
@@ -213,6 +217,19 @@ export function usePremiereActions() {
 }
 
 /** ElevenLabs as a trailer narrator: whether it's connected and how many characters are left. */
+/** The Plex, Jellyfin and Emby servers a premiere can be sent to. */
+export function usePremiereTargets() {
+  return useQuery({
+    queryKey: ["premieres", "targets"],
+    queryFn: () =>
+      api<{ targets: { serviceId: string; name: string; server: "plex" | "jellyfin" }[] }>(
+        "GET",
+        "/api/premieres/targets",
+      ),
+    staleTime: 60_000,
+  });
+}
+
 export function useElevenLabs() {
   return useQuery({
     queryKey: ["premieres", "elevenlabs"],

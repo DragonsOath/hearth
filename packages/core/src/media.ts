@@ -469,7 +469,9 @@ export function discordDigest(
           ),
         },
         title: opts.batch
-          ? batchTitle(opts.batch, items.length)
+          ? opts.batch === "episode" && items.every((i) => i.title === items[0]?.title)
+            ? `${items[0]!.title}: ${batchTitle("episode", items.length)}`
+            : batchTitle(opts.batch, items.length)
           : `${items.length} new ${items.length === 1 ? "arrival" : "arrivals"}`,
         description: clip(lines + more, 4000),
         color: colorOf(s.accent),
@@ -498,16 +500,19 @@ export function groupForBatch(
   items: AnnounceItem[],
   batched: readonly AnnounceKind[] = BATCHED_KINDS,
 ): AnnounceMessage[] {
-  const counts = new Map<AnnounceKind, number>();
-  for (const i of items) counts.set(i.kind, (counts.get(i.kind) ?? 0) + 1);
+  // TV episodes batch per show (12-08: a season pack is one message, "Tracker: 13 new
+  // episodes", not 13); every other kind as one burst.
+  const keyOf = (i: AnnounceItem) => (i.kind === "episode" ? `episode|${i.title}` : i.kind);
+  const counts = new Map<string, number>();
+  for (const i of items) counts.set(keyOf(i), (counts.get(keyOf(i)) ?? 0) + 1);
   const out: AnnounceMessage[] = [];
-  const batches = new Map<AnnounceKind, AnnounceItem[]>();
+  const batches = new Map<string, AnnounceItem[]>();
   for (const i of items) {
-    if (batched.includes(i.kind) && (counts.get(i.kind) ?? 0) > 1) {
-      let b = batches.get(i.kind);
+    if (batched.includes(i.kind) && (counts.get(keyOf(i)) ?? 0) > 1) {
+      let b = batches.get(keyOf(i));
       if (!b) {
         b = [];
-        batches.set(i.kind, b);
+        batches.set(keyOf(i), b);
         out.push({ batch: i.kind, items: b });
       }
       b.push(i);

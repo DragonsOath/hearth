@@ -1,0 +1,1 @@
+ALTER TABLE `pcs` ADD `setup_job` integer DEFAULT false NOT NULL;

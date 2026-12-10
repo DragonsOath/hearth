@@ -533,7 +533,8 @@ export function aiConnected(ws?: Workspace): boolean {
   return Boolean(ws?.operator.agentId);
 }
 
-export function ConnectAiStep() {
+/** onSkip: the welcome's step offers "no AI on this Hearth" (a setup for someone else). */
+export function ConnectAiStep({ onSkip }: { onSkip?: () => void } = {}) {
   const ws = useWorkspace();
   const name = useAiName();
   const agents = ws.data?.agents ?? [];
@@ -548,6 +549,18 @@ export function ConnectAiStep() {
         {name} needs an AI service to think with: to understand what you ask, look into problems,
         and suggest fixes. You can do this now or later from the AI Agent page.
       </p>
+      {onSkip && !connectedId && (
+        <div
+          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-4"
+          data-testid="ai-skip-for-someone-else"
+        >
+          <p className="max-w-md text-[0.86rem] leading-relaxed text-muted">
+            <span className="text-ink">Setting Hearth up for someone else?</span> Leave the AI out.
+            Their Hearth works fully without one, and they can connect their own any time.
+          </p>
+          <Button onClick={onSkip}>Skip: no AI on this Hearth</Button>
+        </div>
+      )}
       <div className="mb-6 rounded-xl border border-line p-4" data-testid="ai-permissions">
         <p className="text-[0.86rem] leading-relaxed text-muted">
           <span className="text-ink">Connecting gives {name} a brain, not the keys.</span> The AI

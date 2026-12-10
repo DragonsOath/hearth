@@ -8,10 +8,12 @@ import { useQuery } from "@tanstack/react-query";
 import {
   pcLook,
   usePcs,
+  useHandOverPc,
   useRemovePc,
   useUninstallPc,
   useUpdatePc,
   useUploadPcIcon,
+  type JobTraces,
   type PcInfo,
 } from "../../data/pcs";
 import { ago } from "../../lib/format";
@@ -29,6 +31,7 @@ export function PcsSection() {
   const [editing, setEditing] = useState<string | null>(null);
   const [folderOf, setFolderOf] = useState<(PcInfo & { hub?: boolean }) | null>(null);
   const [removing, setRemoving] = useState<PcInfo | null>(null);
+  const [handingOver, setHandingOver] = useState<PcInfo | null>(null);
   const [uninstalling, setUninstalling] = useState<PcInfo | null>(null);
   const data = q.data;
   if (!data) return null;
@@ -157,6 +160,15 @@ export function PcsSection() {
                       : pc.os || ""}
                   {pc.version ? ` · Hearth ${pc.version}` : ""}
                 </p>
+                {pc.setupJob && (
+                  <p
+                    className="mt-1.5 rounded-full border border-gold/40 px-2 py-0.5 text-[0.72rem] text-gold"
+                    data-testid="pc-setup-job"
+                    title="Someone else's PC, joined for a setup job. Hand it over when the job is done."
+                  >
+                    Setup job
+                  </p>
+                )}
                 <div className="mt-auto flex flex-wrap justify-center gap-x-3 pt-3 text-[0.78rem]">
                   <button
                     type="button"
@@ -173,6 +185,16 @@ export function PcsSection() {
                       data-testid="pc-projects-folder"
                     >
                       Projects folder
+                    </button>
+                  )}
+                  {pc.setupJob && pc.online && (
+                    <button
+                      type="button"
+                      className="text-gold hover:text-gold-bright"
+                      onClick={() => setHandingOver(pc)}
+                      data-testid="pc-hand-over"
+                    >
+                      Hand over
                     </button>
                   )}
                   {!pc.hub && (
@@ -200,6 +222,7 @@ export function PcsSection() {
         })}
       </ul>
       {removing && <RemovePc pc={removing} onDone={() => setRemoving(null)} />}
+      {handingOver && <HandOverPc pc={handingOver} onDone={() => setHandingOver(null)} />}
       {uninstalling && (
         <UninstallPc
           pc={uninstalling}
@@ -459,6 +482,161 @@ function RemovePc({ pc, onDone }: { pc: PcInfo; onDone: () => void }) {
         </div>
       )}
       {remove.error && !confirming && <p className="text-bad">{remove.error.message}</p>}
+    </Dialog>
+  );
+}
+
+/**
+ * Hand over (Professional Installer, 12-10): a setup job is done. The PC checks it has its owner's
+ * own account, clears what this Hearth set up there and leaves; it stays exactly as built. Then
+ * the chats and memories this Hearth wrote while the job ran are listed, ticked, for deleting
+ * (memories go to the memory's trash, where they can still be restored).
+ */
+function HandOverPc({ pc, onDone }: { pc: PcInfo; onDone: () => void }) {
+  const hand = useHandOverPc();
+  const [confirming, setConfirming] = useState(false);
+  const run = () =>
+    hand.mutate(pc.id, {
+      onError: (e) => {
+        if (e instanceof ApiError && e.status === 403) setConfirming(true);
+      },
+    });
+  const done = hand.data;
+  if (done?.ok && done.traces)
+    return <JobCleanup name={pc.name} traces={done.traces} onDone={onDone} />;
+  return (
+    <Dialog title={`Hand ${pc.name} over?`} onClose={onDone}>
+      {done && !done.ok ? (
+        <>
+          <p className="text-bad" role="alert">
+            {done.message}
+          </p>
+          <div className="flex justify-end">
+            <Button onClick={onDone}>Close</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p>
+            The setup job is done. {pc.name} leaves this Hearth and keeps everything you built on
+            it: its apps, settings and keys. Its owner signs in with their own password, and can
+            connect their own AI later if they want.
+          </p>
+          <p>
+            Anything this Hearth set up there for the job is cleared. Next you choose which chats
+            and memories from the job to delete here.
+          </p>
+          {confirming ? (
+            <ConfirmIdentity
+              reason={`Confirm it's you to hand ${pc.name} over.`}
+              onConfirmed={() => {
+                setConfirming(false);
+                run();
+              }}
+            />
+          ) : (
+            <div className="flex justify-end gap-2">
+              <Button tone="quiet" onClick={onDone}>
+                Not yet
+              </Button>
+              <Button tone="primary" onClick={run} disabled={hand.isPending}>
+                {hand.isPending ? "Handing over…" : `Hand ${pc.name} over`}
+              </Button>
+            </div>
+          )}
+          {hand.error && !confirming && <p className="text-bad">{hand.error.message}</p>}
+        </>
+      )}
+    </Dialog>
+  );
+}
+
+/** After a hand-over: the job's chats and memories on this Hearth, ticked, to delete or keep. */
+function JobCleanup({
+  name,
+  traces,
+  onDone,
+}: {
+  name: string;
+  traces: JobTraces;
+  onDone: () => void;
+}) {
+  const items = [
+    ...traces.conversations.map((c) => ({ key: `c:${c.id}`, kind: "Chat", ...c })),
+    ...traces.memories.map((m) => ({ key: `m:${m.id}`, kind: "Memory", ...m })),
+  ];
+  const [picked, setPicked] = useState(() => new Set(items.map((i) => i.key)));
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const remove = async () => {
+    setBusy(true);
+    let gone = 0;
+    const failed: string[] = [];
+    for (const i of items.filter((x) => picked.has(x.key))) {
+      try {
+        if (i.kind === "Chat") await api("DELETE", `/api/agent/conversations/${i.id}`);
+        else await api("DELETE", `/api/memory/entries/${i.id}`);
+        gone += 1;
+      } catch {
+        failed.push(i.title);
+      }
+    }
+    setBusy(false);
+    setResult(`${gone} deleted.${failed.length ? ` Couldn't delete: ${failed.join(", ")}.` : ""}`);
+  };
+  return (
+    <Dialog title={`${name} is handed over`} onClose={onDone}>
+      <p data-testid="hand-over-done">
+        {name} is its owner&apos;s own Hearth again. Nothing of yours is left on it.
+      </p>
+      {items.length === 0 ? (
+        <p>This Hearth wrote no chats or memories while the job ran.</p>
+      ) : result ? (
+        <p role="status">{result}</p>
+      ) : (
+        <>
+          <p>
+            While the job ran ({new Date(traces.since).toLocaleDateString()} to{" "}
+            {new Date(traces.until).toLocaleDateString()}), this Hearth wrote these. Ticked ones are
+            deleted; untick anything that wasn&apos;t about this job.
+          </p>
+          <ul className="max-h-60 space-y-1 overflow-y-auto" data-testid="job-traces">
+            {items.map((i) => (
+              <li key={i.key}>
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={picked.has(i.key)}
+                    onChange={(e) =>
+                      setPicked((s) => {
+                        const n = new Set(s);
+                        if (e.target.checked) n.add(i.key);
+                        else n.delete(i.key);
+                        return n;
+                      })
+                    }
+                  />
+                  <span>
+                    <span className="text-faint">{i.kind}:</span>{" "}
+                    <span className="text-ink">{i.title}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="flex justify-end gap-2">
+        {items.length > 0 && !result && (
+          <Button tone="primary" onClick={() => void remove()} disabled={busy || !picked.size}>
+            {busy ? "Deleting…" : `Delete ${picked.size}`}
+          </Button>
+        )}
+        <Button tone="quiet" onClick={onDone}>
+          {items.length && !result ? "Keep them all" : "Done"}
+        </Button>
+      </div>
     </Dialog>
   );
 }

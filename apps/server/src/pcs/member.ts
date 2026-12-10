@@ -89,6 +89,11 @@ export class HubMember {
   private stopped = false;
   private readonly local = new Map<number, WebSocket>();
   online = false;
+  /**
+   * Joined for a setup job (someone else's PC, Professional Installer): AI sign-ins over the link
+   * are refused meanwhile (app.ts). Kept in memory for that check; the setting is the record.
+   */
+  setupJob = false;
 
   constructor(private readonly d: MemberDeps) {}
 
@@ -111,12 +116,20 @@ export class HubMember {
     const row = await this.joined();
     if (!row) return null;
     const ownAccount = Boolean(await getSetting(this.d.handle.db, "pc_kept_own_account"));
-    return { name: row.hubName, url: row.hubUrl, online: this.online, pcId: row.pcId, ownAccount };
+    return {
+      name: row.hubName,
+      url: row.hubUrl,
+      online: this.online,
+      pcId: row.pcId,
+      ownAccount,
+      setupJob: this.setupJob,
+    };
   }
 
   /** Starts the link if joined; joins first if the installer left a join link. */
   async start() {
     this.stopped = false;
+    this.setupJob = Boolean(await getSetting(this.d.handle.db, "pc_setup_job"));
     if (!(await this.joined()) && existsSync(this.joinFile)) {
       const link = readFileSync(this.joinFile, "utf8").trim();
       rmSync(this.joinFile, { force: true });
@@ -166,6 +179,8 @@ export class HubMember {
           os: osName(),
           version: this.d.version,
           install: this.d.install(),
+          // A setup-job code only joins a PC with its owner's own account (hub.ts).
+          ownAccount: Boolean(choose.keepAccount),
         }),
         signal: AbortSignal.timeout(20_000),
       });
@@ -179,6 +194,7 @@ export class HubMember {
       token?: string;
       hubName?: string;
       message?: string;
+      setupJob?: boolean;
     };
     if (!res.ok || !body.pcId || !body.token)
       throw new ConflictError(body.message ?? `Your Hearth said no (${res.status}).`);
@@ -198,9 +214,15 @@ export class HubMember {
     // A PC that had its own account before joining keeps it, and goes back to it if your Hearth
     // ever removes it (instead of to a fresh setup page).
     if (choose.keepAccount) await setSetting(this.d.handle.db, "pc_kept_own_account", true);
+    if (body.setupJob) {
+      await setSetting(this.d.handle.db, "pc_setup_job", true);
+      this.setupJob = true;
+    }
     await recordAudit(this.d.handle.db, {
       actor: "you",
-      action: `Joined the Hearth on ${body.hubName ?? hubUrl}`,
+      action: body.setupJob
+        ? `Joined the Hearth on ${body.hubName ?? hubUrl} for a setup job (AI sign-ins from it are refused until it hands this PC over)`
+        : `Joined the Hearth on ${body.hubName ?? hubUrl}`,
       target: "security",
     });
     this.connect();
@@ -215,6 +237,9 @@ export class HubMember {
     if (await getSetting(this.d.handle.db, "pc_kept_own_account"))
       await deleteSetting(this.d.handle.db, "pc_kept_own_account");
     else await resetOwner(this.d.handle);
+    if (await getSetting(this.d.handle.db, "pc_setup_job"))
+      await deleteSetting(this.d.handle.db, "pc_setup_job");
+    this.setupJob = false;
     // No longer linked: your Hearth's licences stop counting here.
     await this.onLicences?.([]);
     this.online = false;
@@ -239,6 +264,37 @@ export class HubMember {
       target: "security",
     });
     return { hubName: row.hubName, kept, told };
+  }
+
+  /**
+   * Hand over, asked by your Hearth (a setup job is done): only when this PC has its owner's own
+   * account, so its owner can sign in to it afterwards. Answers first, then leaves (forget keeps
+   * the account and vault, and clears what your Hearth set up here).
+   */
+  private async handOver(by: string) {
+    const row = await this.joined();
+    if (!row) return;
+    const kept = Boolean(await getSetting(this.d.handle.db, "pc_kept_own_account"));
+    if (!kept || !(await this.d.auth.claimed())) {
+      return this.send({
+        t: "handing-over",
+        ok: false,
+        message:
+          "This PC has no account of its own, so its owner couldn't sign in to it after a hand-over. Nothing was changed. Use Remove instead: the PC then goes back to its setup page.",
+      });
+    }
+    await this.sendNow({
+      t: "handing-over",
+      ok: true,
+      message:
+        "Handed over. The PC is its owner's own Hearth again, signed in with their password.",
+    });
+    await this.forget();
+    await recordAudit(this.d.handle.db, {
+      actor: "you",
+      action: `Handed over by the Hearth on ${row.hubName} (${by}): the setup job is done and this Hearth is yours alone again`,
+      target: "security",
+    });
   }
 
   /** Sends one message and waits (up to 2 seconds) until it has gone; false when offline. */
@@ -340,6 +396,8 @@ export class HubMember {
         return;
       case "removed":
         return this.forget();
+      case "handover":
+        return this.handOver(m.by);
       case "licences":
         if (Array.isArray(m.tokens)) await this.onLicences?.(m.tokens);
         return;

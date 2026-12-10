@@ -148,6 +148,7 @@ import {
   volumeUsageDaily,
   jobs as jobsTable,
   jobSteps as jobStepsTable,
+  conversations as conversationsTable,
 } from "./db/schema";
 import { eq, sql } from "drizzle-orm";
 
@@ -14671,6 +14672,168 @@ describe("Leave this Hearth, on a PC that kept its own account (12-09)", () => {
     },
     30_000,
   );
+});
+
+describe("Professional Installer: a setup job on someone else's PC (12-10)", () => {
+  const until = async (ok: () => Promise<boolean> | boolean, ms = 10_000) => {
+    const end = Date.now() + ms;
+    while (!(await ok())) {
+      if (Date.now() > end) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+
+  withPremiumPackage(
+    "joins only with the owner's own account, refuses AI sign-ins over the link, and hands over cleanly",
+    async () => {
+      const hh = await freshDb();
+      const hub = await makeApp({ handle: hh, signedIn: false, listen: true, premium: true });
+      const owner = hub.cookieOf(
+        await hub.send("POST", "/api/auth/setup", {
+          code: (await hub.auth.setupCode())!,
+          password: TEST_PASSWORD,
+        }),
+      )!;
+      const hubUrl = `http://127.0.0.1:${(hub.app.server.address() as AddressInfo).port}`;
+      const made = await hub.send("POST", "/api/pcs/codes", { forSomeoneElse: true }, owner);
+      expect(made.statusCode, made.body).toBe(200);
+      const job = made.json<{ code: string; setupJob: boolean }>();
+      expect(job.setupJob).toBe(true);
+      const link = `${hubUrl}/join?code=${job.code}`;
+
+      // A fresh PC (the first screen's "Connect to my existing Hearth") can't take a job code:
+      // it would get a password nobody knows. Refused, and the code is not used up.
+      const fresh = await makeApp({ signedIn: false, listen: true, premium: true });
+      const refused = await fresh.send("POST", "/api/pcs/join-hub", {
+        link,
+        setupCode: (await fresh.auth.setupCode())!,
+      });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json<{ message: string }>().message).toMatch(/Set up a new Hearth/);
+      expect(await fresh.auth.claimed()).toBe(false);
+
+      // The customer's PC, set up with their own password first, joins with the same code.
+      const pc = await makeApp({ signedIn: false, listen: true, premium: true });
+      const pcOwner = pc.cookieOf(
+        await pc.send("POST", "/api/auth/setup", {
+          code: (await pc.auth.setupCode())!,
+          password: TEST_PASSWORD,
+        }),
+      )!;
+      const joined = await pc.send(
+        "POST",
+        "/api/pcs/join-hub",
+        { link, name: "Customer-PC" },
+        pcOwner,
+      );
+      expect(joined.statusCode, joined.body).toBe(200);
+      const status = async () =>
+        (await pc.send("GET", "/api/auth/status")).json<{
+          joinedTo: { ownAccount?: boolean; setupJob?: boolean } | null;
+        }>().joinedTo;
+      expect(await status()).toMatchObject({ ownAccount: true, setupJob: true });
+      const list = async () =>
+        (await hub.send("GET", "/api/pcs", undefined, owner)).json<{
+          pcs: { id: string; setupJob: boolean; online: boolean }[];
+        }>().pcs;
+      await until(async () => (await list())[0]?.online === true);
+      const id = (await list())[0]!.id;
+      expect((await list())[0]!.setupJob).toBe(true);
+
+      // Over the link, AI sign-ins and Ember's Browser are refused; everything else works.
+      const viaLink = (method: string, url: string, body?: unknown) =>
+        hub.send(method, `/api/on/${id}${url}`, body, owner);
+      for (const [method, url, body] of [
+        ["POST", "/agent/claude/sign-in", {}],
+        ["POST", "/agent/providers/claude-code/connect", {}],
+        ["PUT", "/engine/ollama", { url: "http://10.0.0.9:11434", model: "qwen3" }],
+        ["POST", "/browser/owner", { action: "open", url: "https://claude.ai" }],
+      ] as const) {
+        const r = await viaLink(method, url, body);
+        expect(r.statusCode, `${method} ${url}`).toBe(403);
+        expect(r.json<{ message: string }>().message).toMatch(/setup job/);
+      }
+      expect((await viaLink("GET", "/pcs/hello")).statusCode).toBe(200);
+      // The PC's owner, signed in at the PC itself, is not held back by the job.
+      const own = await pc.send("PUT", "/api/engine/ollama", { url: "", model: "" }, pcOwner);
+      expect(own.body).not.toMatch(/setup job/);
+
+      // Hand over is only for setup jobs, and only answers for an online PC.
+      // What the installer's Hearth wrote while the job ran is offered for deleting.
+      const now = new Date().toISOString();
+      await hh.db.insert(conversationsTable).values({
+        id: "job-chat",
+        source: "app",
+        title: "Customer's Plex",
+        status: "idle",
+        createdAt: now,
+        updatedAt: now,
+      });
+      const mem = await hub.send(
+        "POST",
+        "/api/memory/entries",
+        { kind: "journal", title: "Built Plex on Customer-PC" },
+        owner,
+      );
+      expect(mem.statusCode, mem.body).toBe(201);
+      const handed = await hub.send("POST", `/api/pcs/${id}/hand-over`, {}, owner);
+      expect(handed.statusCode, handed.body).toBe(200);
+      const answer = handed.json<{
+        ok: boolean;
+        traces: { conversations: { id: string }[]; memories: { title: string }[] };
+      }>();
+      expect(answer.ok).toBe(true);
+      expect(answer.traces.conversations.map((c) => c.id)).toContain("job-chat");
+      expect(answer.traces.memories.map((m) => m.title)).toContain("Built Plex on Customer-PC");
+      expect(await list()).toEqual([]);
+      // Nothing is deleted by itself: the job's chat is still on the installer's Hearth.
+      expect((await hh.db.select().from(conversationsTable)).some((c) => c.id === "job-chat")).toBe(
+        true,
+      );
+
+      // The PC is its owner's own Hearth again: same password, no link, no job marks.
+      await until(async () => (await status()) === null);
+      expect(await pc.auth.claimed()).toBe(true);
+      expect(
+        (await pc.send("POST", "/api/auth/login", { password: TEST_PASSWORD })).statusCode,
+      ).toBe(204);
+      expect(await getSetting(pc.handle.db, "pc_setup_job")).toBeFalsy();
+      expect(await getSetting(pc.handle.db, "pc_kept_own_account")).toBeFalsy();
+    },
+    40_000,
+  );
+
+  withPremiumPackage("Hand over refuses one of your own PCs (use Remove)", async () => {
+    const hub = await makeApp({ signedIn: false, listen: true, premium: true });
+    const owner = hub.cookieOf(
+      await hub.send("POST", "/api/auth/setup", {
+        code: (await hub.auth.setupCode())!,
+        password: TEST_PASSWORD,
+      }),
+    )!;
+    const hubUrl = `http://127.0.0.1:${(hub.app.server.address() as AddressInfo).port}`;
+    const pc = await makeApp({ signedIn: false, listen: true, premium: true });
+    const pcOwner = pc.cookieOf(
+      await pc.send("POST", "/api/auth/setup", {
+        code: (await pc.auth.setupCode())!,
+        password: TEST_PASSWORD,
+      }),
+    )!;
+    const made = (await hub.send("POST", "/api/pcs/codes", {}, owner)).json<{ code: string }>();
+    await pc.send(
+      "POST",
+      "/api/pcs/join-hub",
+      { link: `${hubUrl}/join?code=${made.code}` },
+      pcOwner,
+    );
+    const all = (await hub.send("GET", "/api/pcs", undefined, owner)).json<{
+      pcs: { id: string; setupJob: boolean }[];
+    }>().pcs;
+    expect(all[0]!.setupJob).toBe(false);
+    const r = await hub.send("POST", `/api/pcs/${all[0]!.id}/hand-over`, {}, owner);
+    expect(r.statusCode).toBe(409);
+    expect(r.json<{ message: string }>().message).toMatch(/Remove/);
+  });
 });
 
 describe("copying another Hearth's layout", () => {

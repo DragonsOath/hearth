@@ -359,6 +359,13 @@ export function registerPcs(app: FastifyInstance, deps: PcsDeps): ConnectedKit {
     return reply.code(204).send();
   });
 
+  // Hand over (Professional Installer, 12-10): a setup job is done; the PC goes back to its owner.
+  // The answer lists the chats and memories written while the job ran, for you to delete.
+  app.post<{ Params: { id: string } }>("/api/pcs/:id/hand-over", async (request) => {
+    fresh(owner(request), "hand the PC over");
+    return pcs.handOver(request.params.id);
+  });
+
   // Uninstall Hearth from a PC. Typing its name is the confirmation.
   app.post<{ Params: { id: string } }>("/api/pcs/:id/uninstall", async (request) => {
     fresh(owner(request), "uninstall Hearth");

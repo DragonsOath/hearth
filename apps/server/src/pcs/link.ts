@@ -31,6 +31,8 @@ export type ToPc =
   | { t: "ws-close"; sid: number }
   | { t: "removed" }
   | { t: "uninstall"; deleteData: boolean }
+  /** Hand over (a setup job is done): the PC checks it can stand on its own, answers, then leaves. */
+  | { t: "handover"; by: string }
   /** Every Premium licence your Hearth counts (its own and its other PCs'): one purchase covers all. */
   | { t: "licences"; tokens: string[] }
   | { t: "ping" };
@@ -59,6 +61,8 @@ export type FromPc =
   | { t: "ws-data"; sid: number; d: string; bin?: boolean }
   | { t: "ws-close"; sid: number; code?: number }
   | { t: "uninstalling"; ok: boolean; message: string }
+  /** The answer to a hand-over: ok, and the PC is leaving; or why it can't be handed over. */
+  | { t: "handing-over"; ok: boolean; message: string }
   /** The PC is leaving your Hearth by itself (Leave this Hearth, on the PC). */
   | { t: "leaving" }
   | { t: "pong" };

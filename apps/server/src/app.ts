@@ -15,6 +15,7 @@ import {
   PLAYER_PLATFORMS,
   PLAYER_PRESETS,
   safePlayerLink,
+  isTorrentClient,
   type Player,
 } from "@dragon-control/core";
 import { timingSafeEqual } from "node:crypto";
@@ -276,6 +277,9 @@ import { runnerOperations } from "./jobs/operations";
 import { createAdmin, registerAdminRoutes, type Admin } from "./admin";
 import { GapError } from "./admin/scope";
 import { realRun } from "./admin/host";
+import { buildTestNoVpn } from "./build/recipes";
+import { TorrentGate } from "./protection/gate";
+import { TorrentProtection } from "./protection/service";
 import { HomelabBuilder, defaultAppsRoot, installInfo } from "./build/service";
 import { StagedChanges, browserChangeOperations } from "./browser/staged";
 import { signIn as appSignIn, signInAppOf } from "./browser/signin";
@@ -363,6 +367,8 @@ export interface AppDeps {
   blueprint?: LabBlueprint;
   /** Plans of known operations (Cave 2); built from the runner when not given. */
   jobs?: Jobs;
+  /** Torrent protection (protection/service.ts): verified VPN protection before any download. */
+  torrentProtection?: TorrentProtection;
   /** Projects for the command center (on the memory projects). */
   projects?: Projects;
   /** Reads inside the apps Hearth understands (M9). */
@@ -804,21 +810,28 @@ export async function buildApp({
   memoryOps = memoryOperations(handle),
   stagedChanges = new StagedChanges(),
   homelabSteps = {} as { current?: HomelabBuilder },
+  torrentProtection = new TorrentProtection({
+    handle,
+    run: realRun,
+    arrClients: (id) => new AppWatcher(handle, vault).arrDownloadClients(id),
+  }),
   jobs = new Jobs(
     handle,
-    runnerOperations(
-      handle,
-      runner,
-      new AppOperations(handle, vault, runner, undefined, memory),
-      admin.config,
-      keyImportOperations(handle, vault, runner.containerTools, new AppWatcher(handle, vault)),
-      fileOps,
-      raidOps,
-      tinyauthUsers,
-      hearthSelf,
-      memoryOps,
-      browserChangeOperations(handle, stagedChanges),
-      homelabSteps,
+    new TorrentGate(handle, torrentProtection).wrap(
+      runnerOperations(
+        handle,
+        runner,
+        new AppOperations(handle, vault, runner, undefined, memory),
+        admin.config,
+        keyImportOperations(handle, vault, runner.containerTools, new AppWatcher(handle, vault)),
+        fileOps,
+        raidOps,
+        tinyauthUsers,
+        hearthSelf,
+        memoryOps,
+        browserChangeOperations(handle, stagedChanges),
+        homelabSteps,
+      ),
     ),
   ),
   apps = new AppWatcher(handle, vault),
@@ -1717,6 +1730,7 @@ export async function buildApp({
     elevation: admin.elevation,
     run: realRun,
     jobs: () => jobs,
+    protection: torrentProtection,
     appsRoot: defaultAppsRoot(),
     install: installInfo(config.dataDir ?? config.keyDir, path.resolve(SERVER_ROOT, "../..")),
     // Hearth watches the apps it built: a scan, adopting them beside what it already watches.
@@ -1746,9 +1760,11 @@ export async function buildApp({
         }),
       );
     },
-    ...(process.env.DC_BUILD_TEST_NO_VPN === "1" ? { noVpnForTests: true } : {}),
+    ...(buildTestNoVpn(process.env) ? { noVpnForTests: true } : {}),
   });
   homelabSteps.current = homelab;
+  // Compose installs and changes check the torrent apps they run (torrent protection, 12-10).
+  admin.config.protection = torrentProtection;
   if (agents.cave) agents.cave.homelab = homelab;
   app.get("/api/plan/build", async (request) => {
     planOwner(request);
@@ -1851,6 +1867,8 @@ export async function buildApp({
         password: z.string().max(500).optional(),
         privateKey: z.string().trim().max(200).optional(),
         addresses: z.string().trim().max(200).optional(),
+        // Your own VPN's WireGuard or OpenVPN file (provider "custom").
+        config: z.string().max(64_000).optional(),
       })
       .strict()
       .parse(request.body);
@@ -3365,6 +3383,10 @@ export async function buildApp({
     fakeApps?.fetch ?? (fetch as unknown as Fetch),
   );
   const lifecycle = new LifecycleWatch(handle, {
+    mayGrab: async (serviceId) => {
+      const a = await torrentProtection.authorizeArr(serviceId);
+      return a.ok ? undefined : a.reason;
+    },
     requesters: async () => {
       const seerr = (await db.select().from(tables.services))
         .filter((x) => x.lifecycle === "active" && appOf(x) === "seerr" && x.localUrl)
@@ -5251,6 +5273,34 @@ export async function buildApp({
       return apps.piholeCheck(request.params.id, domain);
     },
   );
+  /* ---------- Torrent protection (12-10) ---------- */
+  // Every torrent app and where it stands: protected, needs a VPN, being checked, not protected,
+  // or disconnected. Hearth sends downloads only to protected ones (protection/gate.ts).
+  app.get("/api/torrent-protection", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return { clients: await torrentProtection.list() };
+  });
+  app.post<{ Params: { id: string } }>("/api/torrent-protection/:id/check", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const s = await db
+      .select()
+      .from(tables.services)
+      .where(eq(tables.services.id, request.params.id))
+      .get();
+    if (!s || !isTorrentClient(s)) throw new NotFoundError("Not a torrent app Hearth watches.");
+    return torrentProtection.verify(s.id);
+  });
+  // Checked every 10 minutes (and at start), so a VPN that drops is noticed and alerted on.
+  if (process.env.NODE_ENV === "production") {
+    const check = () =>
+      void torrentProtection
+        .checkAll()
+        .catch((e: unknown) => console.warn("[torrent-protection] check failed:", e));
+    const protectionTimer = setInterval(check, 10 * 60_000);
+    protectionTimer.unref();
+    setTimeout(check, 60_000).unref();
+    app.addHook("onClose", async () => clearInterval(protectionTimer));
+  }
   // Download Health: stuck and failing downloads, explained; POST checks now. It changes nothing.
   app.get("/api/download-health", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");

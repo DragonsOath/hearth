@@ -174,6 +174,22 @@ what this computer can run (**How much memory does this computer have?**) and bu
   calendar and 500 GB of storage), and **Private Internet Access** as the cheapest that does the
   job (about $2 a month on its longest plan, and the pick when you chose **Keep it free**).
   Hearth is free; you bring your own AI (Ollama is free) and, for downloads, your own VPN.
+  Already have a VPN from another provider? Choose **A different one**, then **Your own VPN** in
+  the VPN step, and add its WireGuard (.conf) or OpenVPN (.ovpn) file: any provider works.
+- **Torrent protection** (everywhere in Hearth, not only this plan): Hearth sends a torrent app
+  (qBittorrent, Transmission, Deluge or any other) nothing to download, and asks Radarr, Sonarr,
+  Lidarr, Chaptarr, Prowlarr and Seerr to search, grab or request nothing, until every torrent app
+  involved is **verified** behind a VPN. Hearth looks from inside the torrent app's own network:
+  its only way out must be the VPN tunnel, a firewall must stop traffic if the VPN drops (a kill
+  switch), DNS and IPv6 must stay inside, and the internet must see the VPN's address, not yours.
+  Which VPN doesn't matter: one Hearth sets up, your own WireGuard or OpenVPN file, or a VPN
+  container you already run. Each torrent app's overview, and Download Health, shows where it
+  stands: **Protected by VPN**, **Needs a VPN**, **Checking the VPN**, **Not protected: blocked**,
+  **VPN disconnected: paused** (the VPN is down and nothing leaks), or **Can't check: blocked**,
+  with why, what to do, each check, and **Check now**. Hearth checks every 10 minutes and alerts
+  you when one loses protection. A Compose install or edit that would give a torrent app a way to
+  the internet outside a VPN is refused, and one that leaves it unprotected is put back. Hearth
+  can only verify torrent apps running in Docker on the same computer as Hearth.
 - **Your app accounts**: the email, username and passwords Hearth gives each app it sets up.
 - **Start over** clears it.
 

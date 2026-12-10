@@ -301,6 +301,55 @@ describe("Build my plan", () => {
     expect(user).toMatchObject({ value: "user+pmp", username: "user+pmp" });
   });
 
+  it("your own VPN, any provider: its WireGuard or OpenVPN file goes to the vault whole (12-10)", async () => {
+    const { builder, vault } = await setup({ docker: true, helper: ["docker.install"] });
+    const wg = [
+      "[Interface]",
+      "PrivateKey = cHJpdmF0ZS1rZXktZm9yLXRlc3RzLW9ubHktMDAwMDA=",
+      "Address = 10.66.0.2/32, fd00:66::2/128",
+      "DNS = 10.66.0.1",
+      "",
+      "[Peer]",
+      "PublicKey = cHVibGljLWtleS1mb3ItdGVzdHMtb25seS0wMDAwMDA=",
+      "AllowedIPs = 0.0.0.0/0, ::/0",
+      "Endpoint = vpn.example.net:51820",
+    ].join("\n");
+    expect(await builder.saveVpn({ provider: "custom", type: "wireguard", config: wg })).toEqual({
+      provider: "custom",
+      type: "wireguard",
+    });
+    expect([...vault.kept.values()].map((v) => v.value)).toContain(wg);
+    const p = await builder.planStep({
+      kind: "build-app",
+      serviceId: "this-host",
+      params: { app: "qbittorrent" },
+    });
+    const compose = String(p.change?.settings.find((x) => x.name === "compose.yaml")?.after ?? "");
+    expect(compose).toContain('VPN_SERVICE_PROVIDER: "custom"');
+    expect(compose).toContain("WIREGUARD_ENDPOINT_IP");
+    expect(JSON.stringify(p)).not.toContain("cHJpdmF0ZS1rZXk");
+    // Something that isn't a VPN file is turned away in plain words; nothing is kept.
+    await expect(
+      builder.saveVpn({ provider: "custom", type: "wireguard", config: "hello" }),
+    ).rejects.toThrow(/isn't an OpenVPN file/);
+    // An OpenVPN file that asks for a login needs the VPN's own pair.
+    const ovpn = ["client", "dev tun", "remote vpn.example.net 1194 udp", "auth-user-pass"].join(
+      "\n",
+    );
+    await expect(
+      builder.saveVpn({ provider: "custom", type: "openvpn", config: ovpn }),
+    ).rejects.toThrow(/asks for a username and password/);
+    expect(
+      await builder.saveVpn({
+        provider: "custom",
+        type: "openvpn",
+        config: ovpn,
+        username: "vpnuser",
+        password: "vpnpass",
+      }),
+    ).toEqual({ provider: "custom", type: "openvpn" });
+  });
+
   it("an email as the VPN username is turned away with the reason (the browser filled it, 11-22)", async () => {
     const { builder, vault } = await setup({ docker: true, helper: ["docker.install"] });
     await expect(

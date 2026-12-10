@@ -124,3 +124,48 @@ describe("the mount guard", () => {
     ]);
   });
 });
+
+describe("the torrent rule: a torrent app only ever inside a VPN's network (12-10)", () => {
+  const torrent = (over: Partial<ComposeServiceSpec> = {}) =>
+    svc({ name: "qbittorrent", image: "lscr.io/linuxserver/qbittorrent:5.3.0", ...over });
+  const refused = (s: ComposeServiceSpec) =>
+    guardService(s, policy).filter((i) => i.verdict === "refused");
+
+  it("refuses a torrent app with its own way to the internet, or on the machine's network", () => {
+    expect(refused(torrent())[0]).toMatchObject({
+      what: "a way to the internet outside a VPN",
+      why: expect.stringMatching(/Any VPN works, including your own WireGuard or OpenVPN file/),
+    });
+    expect(refused(torrent({ networkMode: "host" }))).toHaveLength(1);
+    expect(refused(torrent({ networkMode: "bridge" }))).toHaveLength(1);
+    // Any torrent client, not only the ones Hearth has panels for; never a metrics exporter.
+    expect(refused(svc({ name: "rt", image: "crazymax/rtorrent-rutorrent" }))).toHaveLength(1);
+    expect(refused(svc({ name: "x", image: "metalmatze/transmission-exporter" }))).toEqual([]);
+  });
+
+  it("allows any VPN's network: one in the same file, a gateway already running, or a VPN built in", () => {
+    expect(refused(torrent({ networkMode: "service:gluetun" }))).toEqual([]);
+    expect(refused(torrent({ networkMode: "service:my-wireguard" }))).toEqual([]);
+    expect(refused(torrent({ networkMode: "container:vpn-gateway" }))).toEqual([]);
+    expect(refused(torrent({ image: "binhex/arch-qbittorrentvpn" }))).toEqual([]);
+  });
+
+  it("an edit that takes a torrent app out of its VPN is refused; an unrelated edit is not", () => {
+    const before = [torrent({ networkMode: "service:gluetun" })];
+    const out = [torrent()];
+    expect(
+      newIssues(
+        before.flatMap((s) => guardService(s, policy)),
+        out.flatMap((s) => guardService(s, policy)),
+      ),
+    ).toHaveLength(1);
+    // Already outside a VPN before (it stays blocked from downloads by the gate): not made worse.
+    const unrelated = [torrent({ restart: "always" })];
+    expect(
+      newIssues(
+        out.flatMap((s) => guardService(s, policy)),
+        unrelated.flatMap((s) => guardService(s, policy)),
+      ),
+    ).toEqual([]);
+  });
+});

@@ -728,6 +728,21 @@ describe("the planning assumptions are labelled as assumptions", () => {
 });
 
 describe("the VPN rule: downloading only ever through a VPN that allows P2P", () => {
+  it("a VPN they already have from any provider is used, never replaced by a purchase (12-10)", () => {
+    const plan = recommendBuild(
+      answers({ wants: ["watch", "request"], budget: "free", existingVpn: "other" }),
+      scan({ vpns: [] }),
+    );
+    expect(plan.choices.find((x) => x.id === "vpn-needed")).toBeUndefined();
+    const vpn = plan.choices.find((x) => x.id === "vpn")!;
+    expect(vpn.recommended).toBe("have-custom");
+    expect(vpn.options[0]).toMatchObject({
+      name: "The VPN you already have",
+      cost: "Nothing extra",
+    });
+    expect(vpn.why).toMatch(/your own VPN works with Hearth through its WireGuard or OpenVPN file/);
+  });
+
   const noVpn = answers({ wants: ["watch", "request"], budget: "free", existingVpn: "none" });
   const noScanVpn = scan({ vpns: [] });
   const starter = (plan: BuildPlan) =>

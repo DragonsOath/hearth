@@ -46,6 +46,8 @@ export interface SettingValues {
   incident_mutes: Record<string, { title: string; at: string }>;
   /** When downloads started or stopped needing attention, newest first. */
   download_health_log: import("./../apps/download-health").HealthRecord[];
+  /** Torrent protection results, per torrent app (protection/service.ts). */
+  torrent_protection: Record<string, import("@dragon-control/core").ProtectionRecord>;
   /** Audiobook intake, per Audiobookshelf service (its setup plan turns it on). */
   audiobook_intake: Record<string, import("@dragon-control/core").IntakeConfig>;
   /** The releases intake has judged, per Audiobookshelf service, newest first. */

@@ -987,6 +987,10 @@ export async function buildApp({
     uninstall: (deleteData) => selfUninstall(readInstallInfo(), deleteData),
   });
   auth.joinedTo = () => member.status();
+  // Leaving your Hearth (removed there, or Leave pressed here) clears what it set up on this PC.
+  member.onLeft = () => {
+    engine?.clearOllamaFromHub();
+  };
   const pcs = new Pcs(handle, auth, pcIcons);
   // Passing the account's Ollama setup to joined PCs is Hearth Connected's (Premium package).
   if (engine) {

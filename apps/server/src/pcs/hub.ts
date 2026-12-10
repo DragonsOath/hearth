@@ -45,6 +45,8 @@ export class PcLink {
   private readonly streams = new Map<number, WebSocket>();
   hello: Extract<FromPc, { t: "hello" }> | null = null;
   onUninstalling?: (ok: boolean, message: string) => void;
+  /** The PC said it is leaving this Hearth (its owner pressed Leave on it). */
+  onLeaving?: () => void;
   /** The PC's own Premium licences, from its hello and whenever they change. */
   onLicences?: (tokens: string[]) => void;
 
@@ -85,6 +87,8 @@ export class PcLink {
         this.streams.delete(m.sid);
       } else if (m.t === "uninstalling") {
         this.onUninstalling?.(m.ok, m.message);
+      } else if (m.t === "leaving") {
+        this.onLeaving?.();
       }
     });
     ws.on("close", () => {
@@ -294,6 +298,7 @@ export class Pcs {
       },
     );
     link.onLicences = (tokens) => void this.onLicences?.(pcId, tokens);
+    link.onLeaving = () => void this.left(pcId).catch(() => undefined);
     this.links.set(pcId, link);
     this.onChange?.();
     return link;
@@ -374,11 +379,9 @@ export class Pcs {
   /** Takes a PC out of your Hearth: its link is cut and it forgets your Hearth. */
   async remove(id: string) {
     const row = await this.get(id);
-    await this.onLicences?.(id, []);
     const link = this.link(id);
     link?.send({ t: "removed" });
-    await this.db.delete(t.pcs).where(eq(t.pcs.id, id));
-    for (const ext of Object.values(ICON_TYPES)) rmSync(this.iconFile(id, ext), { force: true });
+    await this.drop(id);
     setTimeout(() => link?.close(), 500);
     await recordAudit(this.db, {
       actor: "you",
@@ -386,6 +389,26 @@ export class Pcs {
       target: `pc:${id}`,
     });
     this.onChange?.();
+  }
+
+  /** A PC left by itself (Leave this Hearth, pressed on it): the same as removing it here. */
+  async left(id: string) {
+    const row = await this.db.select().from(t.pcs).where(eq(t.pcs.id, id)).get();
+    if (!row) return;
+    await this.drop(id);
+    await recordAudit(this.db, {
+      actor: "you",
+      action: `The PC ${row.name} left this Hearth (from the PC itself)`,
+      target: `pc:${id}`,
+    });
+    this.onChange?.();
+  }
+
+  /** Forgets a PC: its shared licences, its row (and so its link token) and its icon. */
+  private async drop(id: string) {
+    await this.onLicences?.(id, []);
+    await this.db.delete(t.pcs).where(eq(t.pcs.id, id));
+    for (const ext of Object.values(ICON_TYPES)) rmSync(this.iconFile(id, ext), { force: true });
   }
 
   /** Asks a PC to uninstall Hearth from itself; it answers whether it could. */

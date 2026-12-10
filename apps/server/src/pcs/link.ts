@@ -59,6 +59,8 @@ export type FromPc =
   | { t: "ws-data"; sid: number; d: string; bin?: boolean }
   | { t: "ws-close"; sid: number; code?: number }
   | { t: "uninstalling"; ok: boolean; message: string }
+  /** The PC is leaving your Hearth by itself (Leave this Hearth, on the PC). */
+  | { t: "leaving" }
   | { t: "pong" };
 
 /** How an installation was made (its install.json), and so whether it can remove itself. */

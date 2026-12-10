@@ -77,6 +77,11 @@ export class HubMember {
   licences?: () => Promise<string[]>;
   /** The licences your Hearth counts (an empty list when this PC leaves it). */
   onLicences?: (tokens: string[]) => Promise<void> | void;
+  /**
+   * Told once this PC has left your Hearth (removed there, or Leave pressed here), to clear what
+   * your Hearth set up on it, such as its Ollama setting (app.ts).
+   */
+  onLeft?: () => Promise<void> | void;
 
   private ws: WebSocket | null = null;
   private retry = 1000;
@@ -98,10 +103,15 @@ export class HubMember {
     return this.d.handle.db.select().from(t.hubLink).where(eq(t.hubLink.id, 1)).get();
   }
 
-  /** What the PC's own page says: which Hearth it belongs to. */
+  /**
+   * What the PC's own page says: which Hearth it belongs to, and whether this PC kept an account
+   * of its own (then Leave asks for that account's password).
+   */
   async status() {
     const row = await this.joined();
-    return row ? { name: row.hubName, url: row.hubUrl, online: this.online, pcId: row.pcId } : null;
+    if (!row) return null;
+    const ownAccount = Boolean(await getSetting(this.d.handle.db, "pc_kept_own_account"));
+    return { name: row.hubName, url: row.hubUrl, online: this.online, pcId: row.pcId, ownAccount };
   }
 
   /** Starts the link if joined; joins first if the installer left a join link. */
@@ -208,6 +218,40 @@ export class HubMember {
     // No longer linked: your Hearth's licences stop counting here.
     await this.onLicences?.([]);
     this.online = false;
+    // What your Hearth set up here (its Ollama setting) is cleared too; never stops the leaving.
+    await Promise.resolve(this.onLeft?.()).catch(() => undefined);
+  }
+
+  /**
+   * Leave this Hearth, pressed on the PC itself (the caller checked who pressed it): tells your
+   * Hearth when it can be reached, so it drops this PC too, then forgets it here. Works offline:
+   * a PC whose Hearth is gone can always leave.
+   */
+  async leave(): Promise<{ hubName: string; kept: boolean; told: boolean }> {
+    const row = await this.joined();
+    if (!row) throw new ConflictError("This PC doesn't belong to another Hearth.");
+    const kept = Boolean(await getSetting(this.d.handle.db, "pc_kept_own_account"));
+    const told = await this.sendNow({ t: "leaving" });
+    await this.forget();
+    await recordAudit(this.d.handle.db, {
+      actor: "you",
+      action: `Left the Hearth on ${row.hubName}, from this PC${told ? "" : " (it couldn't be reached, so it wasn't told)"}`,
+      target: "security",
+    });
+    return { hubName: row.hubName, kept, told };
+  }
+
+  /** Sends one message and waits (up to 2 seconds) until it has gone; false when offline. */
+  private sendNow(m: FromPc): Promise<boolean> {
+    const ws = this.ws;
+    if (ws?.readyState !== WebSocket.OPEN) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 2000);
+      ws.send(JSON.stringify(m), (err) => {
+        clearTimeout(timer);
+        resolve(!err);
+      });
+    });
   }
 
   /** This PC's own licences changed: tells your Hearth, which passes them to its other PCs. */

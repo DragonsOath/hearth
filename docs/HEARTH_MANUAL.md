@@ -2961,6 +2961,14 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   can join later: on it, Settings, PCs and devices, **Join another Hearth** (confirm it's you,
   then the same steps). Everything on it stays (its projects, systems, memory and keys), a
   backup is made first, and if your Hearth ever removes it, it goes back to its own account.
+- **Leave** (on a joined PC's own page, under **Open your Hearth**): the PC leaves your Hearth by
+  itself, even when your Hearth is off or gone; when it can be reached, your Hearth is told and
+  drops the PC from its list. A PC that kept its own account leaves with that account's password
+  and keeps everything. A PC that joined fresh has no password anyone knows, so it leaves only
+  from Hearth on that computer itself (its own window, or a browser on it at localhost), and goes
+  back to its setup page with its vault emptied, as when it is removed. Leaving or being removed
+  also clears what your Hearth set up there for Ember (its Ollama setting); one set on the PC
+  itself stays.
 - **Projects folder** (on each PC's card in Settings, PCs and devices): where War Room projects
   made on that PC are saved, each in its own folder with its files, notes and docs (by default
   Hearth Projects in your home folder). Type another folder (the whole path, on any drive) and

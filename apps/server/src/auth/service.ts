@@ -722,6 +722,21 @@ export class Auth {
     return open(kek, keys.privateByPassword, "private-key");
   }
 
+  /**
+   * Only checks the owner's password (throttled like a sign-in), for an action taken at a page
+   * nobody is signed in to: Leave this Hearth on a joined PC that kept its own account.
+   */
+  async checkPassword(password: string, ctx: SignInContext = {}): Promise<void> {
+    const throttle = this.throttleFor(ctx);
+    throttle.check();
+    const owner = await this.ownerRow();
+    if (!(await verifySecret(password, owner.passwordHash))) {
+      throttle.fail();
+      throw new UnauthorizedError("That password is not right.");
+    }
+    throttle.succeed();
+  }
+
   /** Signs in with the password, or (with a session) confirms it is you and unlocks the vault. */
   async withPassword(
     password: string,

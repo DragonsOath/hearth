@@ -14614,6 +14614,65 @@ describe("one account: a PC set up on its own first joins later", () => {
   );
 });
 
+describe("Leave this Hearth, on a PC that kept its own account (12-09)", () => {
+  withPremiumPackage(
+    "it leaves with its own password, even when your Hearth can't be reached, and keeps its account",
+    async () => {
+      const hub = await makeApp({ signedIn: false, listen: true, premium: true });
+      const owner = hub.cookieOf(
+        await hub.send("POST", "/api/auth/setup", {
+          code: (await hub.auth.setupCode())!,
+          password: TEST_PASSWORD,
+        }),
+      )!;
+      const hubUrl = `http://127.0.0.1:${(hub.app.server.address() as AddressInfo).port}`;
+      const pc = await makeApp({ signedIn: false, listen: true, premium: true });
+      const pcOwner = pc.cookieOf(
+        await pc.send("POST", "/api/auth/setup", {
+          code: (await pc.auth.setupCode())!,
+          password: TEST_PASSWORD,
+        }),
+      )!;
+      const made = (await hub.send("POST", "/api/pcs/codes", {}, owner)).json<{ code: string }>();
+      const joined = await pc.send(
+        "POST",
+        "/api/pcs/join-hub",
+        { link: `${hubUrl}/join?code=${made.code}`, name: "Office-PC" },
+        pcOwner,
+      );
+      expect(joined.statusCode, joined.body).toBe(200);
+      const status = async () =>
+        (await pc.send("GET", "/api/auth/status")).json<{
+          joinedTo: { ownAccount?: boolean } | null;
+        }>().joinedTo;
+      expect((await status())?.ownAccount).toBe(true);
+
+      // Your Hearth is gone (switched off, moved, never coming back).
+      await hub.app.close();
+
+      // Its own password, and nothing else, lets it leave (from any computer at home).
+      expect((await pc.send("POST", "/api/pcs/leave-hub", {})).statusCode).toBe(403);
+      expect(
+        (await pc.send("POST", "/api/pcs/leave-hub", { password: "not-the-password" })).statusCode,
+      ).toBe(401);
+      const left = await pc.send("POST", "/api/pcs/leave-hub", { password: TEST_PASSWORD });
+      expect(left.statusCode, left.body).toBe(200);
+      expect(left.json()).toMatchObject({ kept: true, told: false });
+      expect(await status()).toBe(null);
+      // Back to its own account: it signs in as before.
+      expect(await pc.auth.claimed()).toBe(true);
+      expect(
+        (await pc.send("POST", "/api/auth/login", { password: TEST_PASSWORD })).statusCode,
+      ).toBe(204);
+      // Nothing left to leave.
+      expect(
+        (await pc.send("POST", "/api/pcs/leave-hub", { password: TEST_PASSWORD })).statusCode,
+      ).toBe(409);
+    },
+    30_000,
+  );
+});
+
 describe("copying another Hearth's layout", () => {
   it("copies Homeserver's layout here with its key, matching apps by name, and undoes it", async () => {
     // The home server: its own Hearth, set up, with Sonarr and Kavita, a Lair layout, a browser layout.
@@ -14815,6 +14874,39 @@ describe("one account: Ollama is set up once, for every PC", () => {
       // A change on your Hearth reaches the PC too.
       await hubEngine!.prepareOllama("qwen3-coder:30b");
       await until(() => pcEngine.ollamaConfig()?.model === "qwen3-coder-30b-hearth");
+
+      // Leave this Hearth, on the PC (12-09). It joined fresh, so it has no password anyone
+      // knows: another computer can't make it leave, nor can one behind a proxy on this one.
+      const leave = (remoteAddress: string, headers: Record<string, string> = {}) =>
+        pc.app.inject({
+          method: "POST",
+          url: "/api/pcs/leave-hub",
+          payload: {},
+          remoteAddress,
+          headers,
+        });
+      expect((await leave("192.168.1.20")).statusCode).toBe(403);
+      expect((await leave("127.0.0.1", { "x-forwarded-for": "192.168.1.30" })).statusCode).toBe(
+        403,
+      );
+      expect(pcEngine.ollamaConfig()).not.toBeNull();
+      // From this computer itself it leaves: your Hearth is told and drops it, and the Ollama
+      // setting your Hearth passed down is cleared. It is back to its setup page.
+      const left = await leave("127.0.0.1");
+      expect(left.statusCode, left.body).toBe(200);
+      expect(left.json()).toMatchObject({ kept: false, told: true });
+      expect(pcEngine.ollamaConfig()).toBeNull();
+      expect(pcEngine.config().engines.ollama?.enabled).toBe(false);
+      expect(await pc.auth.claimed()).toBe(false);
+      const end = Date.now() + 10_000;
+      while (
+        (await hub.send("GET", "/api/pcs", undefined, owner)).json<{ pcs: unknown[] }>().pcs.length
+      ) {
+        if (Date.now() > end) throw new Error("your Hearth never dropped the PC");
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      // Your Hearth's own Ollama setting is untouched.
+      expect(hubEngine!.ollamaConfig()?.model).toBe("qwen3-coder-30b-hearth");
     },
   );
 

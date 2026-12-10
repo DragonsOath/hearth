@@ -74,8 +74,8 @@ export const VPN_PROVIDERS: Record<
   proton: {
     name: "Proton VPN",
     portForwarding: true,
-    cost: "About $4 to $5 a month on a long plan (P2P needs Plus, not the free plan)",
-    note: "Well-known for privacy (Swiss, audited no-logs), easy app, P2P and port forwarding.",
+    cost: "About $4 to $5 a month for VPN Plus on a long plan, or about $10 to $13 a month for Proton Unlimited (P2P needs a paid plan, not the free one)",
+    note: "Hearth's pick: well-known for privacy (Swiss, audited no-logs), easy app, P2P and port forwarding. Proton Unlimited is much more than a VPN: it adds a password manager, email aliases (handy for a separate account in Radarr, Sonarr and the rest), email at your own domain, a calendar and 500 GB of storage.",
   },
   airvpn: {
     name: "AirVPN",
@@ -92,8 +92,8 @@ export const VPN_PROVIDERS: Record<
   pia: {
     name: "Private Internet Access",
     portForwarding: true,
-    cost: "About $2 to $3 a month on a long plan",
-    note: "Cheap on long plans, with P2P and port forwarding.",
+    cost: "About $2 a month on its longest plan, paid up front (about $11 to $12 month to month)",
+    note: "The cheapest VPN Hearth recommends: P2P on every server, no data cap, and port forwarding (not on its US servers).",
   },
   nord: {
     name: "NordVPN",
@@ -763,7 +763,7 @@ export function recommendBuild(
             name: "Yes, request it and it turns up",
             summary:
               "Seerr to ask, Radarr for movies, Sonarr for shows, Prowlarr to search, and qBittorrent to download, only ever through a VPN.",
-            cost: "The apps are free; a VPN that allows P2P is about $3 to $5 a month",
+            cost: "The apps are free; a VPN that allows P2P is about $2 to $5 a month",
           },
           {
             id: "no",
@@ -797,7 +797,8 @@ export function recommendBuild(
           id: "vpn-needed",
           question: "Automatic downloads need a VPN",
           notice: [
-            "Automatic downloads need a VPN that allows P2P (torrenting). Free VPNs almost never allow it. Hearth is free, but you bring your own VPN, the same way you bring your own AI.",
+            "Automatic downloads need a VPN that allows P2P (torrenting). Your media server works either way, but without a VPN the request and download apps (Seerr, Radarr, Sonarr, Prowlarr and qBittorrent) can't download anything, so Hearth waits to add them until you have one.",
+            "There's no good free VPN for this: free VPNs almost never allow P2P, and the few that do cap data at about 10 GB a month (one or two movies). The cheapest one Hearth recommends is Private Internet Access, about $2 a month on its longest plan. Hearth is free, but you bring your own VPN, the same way you bring your own AI.",
             "Without a VPN, your internet provider can see your downloads and may warn you, slow you down, or cut off your service.",
             "What you download is your responsibility. Hearth will not set up downloading without a VPN.",
           ],
@@ -821,7 +822,7 @@ export function recommendBuild(
           recommended: a.budget === "free" ? "skip" : "get",
           why:
             a.budget === "free"
-              ? "You asked to keep it free, and a VPN that allows downloading costs money. Adding downloads later costs about $2 to $5 a month for the VPN."
+              ? "You asked to keep it free, and a VPN that allows downloading costs money. If you want downloads later, the cheapest VPN Hearth recommends is Private Internet Access, about $2 a month."
               : "It fits the budget you chose, and it's the only safe way to download.",
         }
       : undefined;
@@ -848,14 +849,18 @@ export function recommendBuild(
                 },
               ]
             : []),
-          ...(["proton", "airvpn", "mullvad"] as VpnProvider[])
+          ...(["proton", "pia", "airvpn", "mullvad"] as VpnProvider[])
             .filter((id) => id !== have)
             .map(vpnOption),
         ],
-        recommended: have ? `have-${have}` : "proton",
+        recommended: have ? `have-${have}` : a.budget === "free" ? "pia" : "proton",
         why: have
           ? `No need to pay twice: ${VPN_PROVIDERS[have].name} already does the job.`
-          : `${a.budget === "free" ? "There's no free VPN Hearth will use for this: free ones either don't allow P2P or cap data at about 10 GB a month (one or two movies). " : ""}Proton VPN is the best value overall: a strong privacy reputation, P2P, and port forwarding for faster downloads, for about $4 to $5 a month. AirVPN costs a little less if price matters most. Prices change, so they're checked again before you sign up, and you create the account yourself.`,
+          : `${
+              a.budget === "free"
+                ? "There's no free VPN Hearth will use for this: free ones either don't allow P2P or cap data at about 10 GB a month (one or two movies). You asked to keep it free, so Private Internet Access is the pick: the cheapest one that does the job, about $2 a month on its longest plan, with no data cap, P2P and port forwarding. If you'd use more than a VPN, Proton Unlimited (about $10 to $13 a month) adds a password manager, email aliases (handy for a separate account in Radarr, Sonarr and the rest), email at your own domain, a calendar and 500 GB of storage."
+                : "Proton is Hearth's pick: a strong privacy reputation, P2P, and port forwarding for faster downloads, for about $4 to $5 a month. Proton Unlimited (about $10 to $13 a month) is much more than a VPN: it adds a password manager, email aliases (handy for a separate account in Radarr, Sonarr and the rest), email at your own domain, a calendar and 500 GB of storage. If you only want the cheapest VPN that does the job, Private Internet Access is about $2 a month on its longest plan."
+            } Prices change, so they're checked again before you sign up, and you create the account yourself.`,
       }
     : undefined;
 

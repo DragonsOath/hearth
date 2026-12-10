@@ -159,15 +159,23 @@ describe("the beginner's plan", () => {
     expect(plan.choices.map((c) => c.id)).toEqual(["media-app", "downloads", "vpn-needed", "vpn"]);
     expect(plan.choices[1]!.recommended).toBe("yes");
     expect(plan.choices[3]).toMatchObject({ recommended: "proton" });
-    expect(plan.choices[3]!.options.map((o) => o.id)).toEqual(["proton", "airvpn", "mullvad"]);
+    expect(plan.choices[3]!.options.map((o) => o.id)).toEqual([
+      "proton",
+      "pia",
+      "airvpn",
+      "mullvad",
+    ]);
     const q = plan.capabilities.flatMap((c) => c.apps).find((x) => x.id === "qbittorrent")!;
     expect(q.why).toMatch(/only ever through Proton VPN,/);
-    // A free budget is told plainly there is no good free option; Proton stays the best value.
+    // A free budget is told plainly there is no good free option, and gets the cheapest that does
+    // the job (Private Internet Access), with Proton still offered for what else it gives.
     const free = recommendBuild(answers({ wants: ["explore"], budget: "free" }), scan(), {
       "vpn-needed": "get",
     });
-    expect(free.choices[3]).toMatchObject({ recommended: "proton" });
+    expect(free.choices[3]).toMatchObject({ recommended: "pia" });
     expect(free.choices[3]!.why).toMatch(/no free VPN Hearth will use/);
+    expect(free.choices[3]!.why).toMatch(/Proton Unlimited/);
+    expect(plan.choices[3]!.why).toMatch(/Private Internet Access is about \$2 a month/);
     // Saying no to downloads leaves just the media server.
     expect(
       apps(recommendBuild(answers({ wants: ["explore"] }), scan(), { downloads: "no" })),
@@ -230,6 +238,6 @@ describe("the beginner's plan", () => {
     expect(fv.recommended).toBe("have-proton");
     expect(fv.options[0]!.summary).toMatch(/^Found on this computer/);
     // Proton is not offered twice.
-    expect(fv.options.map((o) => o.id)).toEqual(["have-proton", "airvpn", "mullvad"]);
+    expect(fv.options.map((o) => o.id)).toEqual(["have-proton", "pia", "airvpn", "mullvad"]);
   });
 });

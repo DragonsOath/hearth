@@ -167,7 +167,12 @@ what this computer can run (**How much memory does this computer have?**) and bu
   you use to Prowlarr later. Hearth never names or suggests any site.
 - **The VPN rule**: Hearth never sets up downloading without a VPN that allows P2P. Without one,
   the plan says why and you pick **I'll get a VPN (about $2 to $5 a month)** or **Skip automatic
-  downloads for now (just play my own files, free)**. Nothing is assumed until you pick.
+  downloads for now (just play my own files, free)**. Nothing is assumed until you pick. Your media
+  server works without a VPN, but the request and download apps can't download anything, so they
+  wait until you have one. There's no good free VPN for this. Hearth recommends **Proton**
+  (Proton Unlimited also gives you a password manager, email aliases, email at your own domain, a
+  calendar and 500 GB of storage), and **Private Internet Access** as the cheapest that does the
+  job (about $2 a month on its longest plan, and the pick when you chose **Keep it free**).
   Hearth is free; you bring your own AI (Ollama is free) and, for downloads, your own VPN.
 - **Your app accounts**: the email, username and passwords Hearth gives each app it sets up.
 - **Start over** clears it.

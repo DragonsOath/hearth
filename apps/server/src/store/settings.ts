@@ -238,6 +238,8 @@ export interface SettingValues {
   plex_client_id: string;
   /** Release watch (docs/design/RELEASE_WATCH.md): on or off, which country, which news to send. */
   release_watch: import("@dragon-control/core").ReleaseWatchSettings;
+  /** Paid indexers: downloads from them and what the other indexers had (apps/paid-indexers.ts). */
+  paid_indexers: import("../apps/paid-indexers").PaidStore;
   /**
    * Seerr services whose existing requests were already picked up once. The first pass is quiet,
    * so switching watching on does not send a note for every old request.

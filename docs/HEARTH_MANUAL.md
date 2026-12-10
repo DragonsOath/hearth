@@ -1655,6 +1655,21 @@ Tabs: Overview, People, Servers, Settings (General and Wizard, as in Wizarr).
   - **Automatic Recovery** (a switch in the panel, off unless you turn it on): Hearth does Fix it
     by itself for each one that needs you, and the bell and **History** say what was done.
 
+<!-- feature: paid-indexers -->
+
+- **Paid indexers** (a tab in Download Health) shows what the indexers you pay for (a Usenet
+  indexer, a paid tracker) get you that your other indexers don't, as facts for you to weigh, not
+  a verdict. Tick the indexers you pay for (until you do, Usenet ones count as paid), optionally
+  the day to count from, and **Start comparing**. Every download Radarr and Sonarr imported from a
+  paid indexer is searched for on your other indexers through Prowlarr, at the same quality or
+  better and with someone seeding: **Elsewhere already** (up by the time you downloaded it, or
+  within a day), **Elsewhere later** (and how many days later, from the upload date), or **Still
+  only there**. Those are looked for again, daily for two weeks and then less often, so the day a
+  copy lands elsewhere is caught. Each paid indexer gets a card with its counts, the middle and
+  longest waits, and, if you enter **What you pay a year**, the price per download the others
+  didn't have. It only searches (one download every 30 seconds, so private trackers aren't
+  flooded); nothing is downloaded or changed.
+
 <!-- feature: audiobook-intake -->
 
 - Audiobookshelf's **Intake** tab brings finished audiobook downloads into your library.

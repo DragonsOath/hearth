@@ -3564,6 +3564,37 @@ export const FEATURES: Feature[] = [
     needs: [],
   },
   {
+    id: "paid-indexers",
+    name: "Paid indexers",
+    summary:
+      "What the indexers you pay for (Usenet indexers, paid trackers) get you that your other indexers don't, as facts, not a verdict. Every download Radarr and Sonarr imported from a paid indexer is searched for on the others (through Prowlarr): had it already, got it later (and how many days later), or still don't have it at the same quality. Hearth keeps looking (daily, then less often), so the day a copy lands elsewhere is caught. Per indexer, with an optional yearly cost to see the price per download only it had. Reads only, spaced out so private trackers aren't flooded; off until started.",
+    aliases: [
+      "is usenet worth it",
+      "should i keep paying for usenet",
+      "usenet vs torrents",
+      "usenet vs free",
+      "is my paid indexer worth it",
+      "would i have found it on 1337x",
+      "what does my private tracker get me",
+      "paid indexers",
+    ],
+    where: { route: "/", path: "The Lair: Download Health panel, tab Paid indexers" },
+    open: { panel: "downloads" },
+    labels: ["Paid indexers", "Start comparing", "Still only there", "Elsewhere later", "Elsewhere already"],
+    status: "working",
+    evidence: [
+      {
+        file: "apps/server/src/apps/paid-indexers.test.ts",
+        test: "finds imported downloads from paid indexers and looks for each on the others, one per tick",
+      },
+      {
+        file: "apps/server/src/apps/paid-indexers.test.ts",
+        test: "catches a copy that lands elsewhere later, on the next look",
+      },
+    ],
+    needs: [],
+  },
+  {
     id: "audiobook-intake",
     name: "Audiobook intake",
     summary:

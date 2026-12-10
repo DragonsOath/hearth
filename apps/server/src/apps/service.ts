@@ -294,6 +294,7 @@ import {
 import { CredentialBroker, CredentialError } from "../credentials/broker";
 import { AppSessions } from "../credentials/app-session";
 import { sourceIndex, trackerSource, type GrabRecord } from "./grab-sources";
+import { PaidIndexers } from "./paid-indexers";
 import {
   SEEDING_ACTION_LABEL,
   checkRule,
@@ -3394,6 +3395,44 @@ export class AppWatcher {
         qbSession: (s) => this.torrentOps.sessionFor(s),
       },
     ));
+  }
+
+  private paidCache?: PaidIndexers;
+  /**
+   * Paid indexers: their downloads looked for on the other indexers (reads only). Read
+   * straight, not through appApi, whose answers are shortened for conversations: a history page
+   * must arrive whole, and a search across indexers can take a while.
+   */
+  get paidIndexers(): PaidIndexers {
+    const purpose = "compare downloads from paid indexers with the other indexers";
+    return (this.paidCache ??= new PaidIndexers(this.handle.db, {
+      services: async () =>
+        (await this.targets())
+          .filter(
+            (x) =>
+              ["radarr", "sonarr", "prowlarr"].includes(x.app) &&
+              Boolean(x.service.localUrl) &&
+              !x.service.checkTarget?.startsWith("demo:"),
+          )
+          .map((x) => ({ id: x.service.id, name: x.service.name, app: x.app })),
+      read: async (serviceId, path) => {
+        const target = (await this.targets([serviceId]))[0];
+        if (!target?.service.localUrl) throw new Error("Hearth doesn't know that app's address");
+        const base = target.service.localUrl.replace(/\/+$/, "");
+        return this.broker.use(
+          { serviceId, purpose, access: "read", destination: base },
+          async ({ value }) => {
+            const f = this.fetchImpl ?? (fetch as unknown as Fetch);
+            const res = await f(`${base}${path}`, {
+              headers: { "X-Api-Key": value, Accept: "application/json" },
+              signal: AbortSignal.timeout(120_000),
+            });
+            if (!res.ok) throw new Error(`${target.service.name} answered ${res.status}`);
+            return (await res.json()) as unknown;
+          },
+        );
+      },
+    }));
   }
 
   private healthCache?: DownloadHealth;

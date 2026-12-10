@@ -1657,18 +1657,21 @@ Tabs: Overview, People, Servers, Settings (General and Wizard, as in Wizarr).
 
 <!-- feature: paid-indexers -->
 
-- **Paid indexers** (a tab in Download Health) shows what the indexers you pay for (a Usenet
-  indexer, a paid tracker) get you that your other indexers don't, as facts for you to weigh, not
-  a verdict. Tick the indexers you pay for (until you do, Usenet ones count as paid), optionally
-  the day to count from, and **Start comparing**. Every download Radarr and Sonarr imported from a
-  paid indexer is searched for on your other indexers through Prowlarr, at the same quality or
-  better and with someone seeding: **Elsewhere already** (up by the time you downloaded it, or
-  within a day), **Elsewhere later** (and how many days later, from the upload date), or **Still
-  only there**. Those are looked for again, daily for two weeks and then less often, so the day a
-  copy lands elsewhere is caught. Each paid indexer gets a card with its counts, the middle and
-  longest waits, and, if you enter **What you pay a year**, the price per download the others
-  didn't have. It only searches (one download every 30 seconds, so private trackers aren't
-  flooded); nothing is downloaded or changed.
+- **Paid indexers** (a tab in Download Health) puts the indexers you pay for (a Usenet indexer,
+  a paid tracker) side by side with your free ones, as facts for you to weigh, not a verdict.
+  Tick the indexers you pay for (until you do, Usenet ones count as paid), optionally the day to
+  count from, and **Start comparing**. Every download Radarr and Sonarr imported is looked up on
+  the other side through Prowlarr, at the same quality or better and with someone seeding: one
+  from a paid indexer on your free ones, one from a free indexer on your paid ones. **Came
+  through** shows how often the paid side delivered and whether free indexers had it too, got it
+  later or still don't; **Filled in** shows how often free indexers delivered instead, and
+  whether the paid side didn't have it yet, got it later, or had it but its download failed.
+  Waits are counted in days from the other copy's upload date, so each side's head start is
+  real. What the other side doesn't have is looked for again, daily for two weeks and then less
+  often, so the day it lands is caught. Each paid indexer gets a card, and if you enter **What
+  you pay a year**, the price per download your free indexers didn't have. It only searches (one
+  download every 30 seconds, so private trackers aren't flooded); nothing is downloaded or
+  changed.
 
 <!-- feature: audiobook-intake -->
 

@@ -39,10 +39,12 @@ describe("matching a release to a download", () => {
     expect(covers(m, "Blade.Runner.2049.2017.2160p.UHD.BluRay")).toBe(true);
     expect(covers(m, "Blade Runner 2049 (2017) 1080p")).toBe(true);
     expect(covers({ kind: "movie", name: "Dune", year: 2021 }, "Dune 1984 1080p")).toBe(false);
-    expect(covers({ kind: "movie", name: "The Batman", year: 2022 }, "Batman 2022 1080p")).toBe(true);
-    expect(covers({ kind: "movie", name: "Grey's Fable", year: 2020 }, "Greys.Fable.2020.720p")).toBe(
+    expect(covers({ kind: "movie", name: "The Batman", year: 2022 }, "Batman 2022 1080p")).toBe(
       true,
     );
+    expect(
+      covers({ kind: "movie", name: "Grey's Fable", year: 2020 }, "Greys.Fable.2020.720p"),
+    ).toBe(true);
   });
 
   it("reads quality from the title", () => {
@@ -61,33 +63,82 @@ describe("matching a release to a download", () => {
   });
 });
 
-describe("judging what the free indexers had", () => {
+describe("judging what the other side had", () => {
   const now = new Date("2026-12-09T12:00:00Z");
   const grab = { grabbedAt: "2026-11-01T12:00:00Z", resolution: 1080 };
 
-  it("free first: uploaded before the download (or within a day)", () => {
-    const v = judge(grab, ep, [
-      { title: "Tracker S01E05 1080p", indexer: "1337x", publishDate: "2026-11-02T06:00:00Z", seeders: 40 },
-    ], now);
-    expect(v).toMatchObject({ verdict: "free-first", free: { indexer: "1337x" } });
+  it("other first: uploaded before the download (or within a day)", () => {
+    const v = judge(
+      grab,
+      ep,
+      [
+        {
+          title: "Tracker S01E05 1080p",
+          indexer: "1337x",
+          publishDate: "2026-11-02T06:00:00Z",
+          seeders: 40,
+        },
+      ],
+      now,
+    );
+    expect(v).toMatchObject({ verdict: "other-first", other: { indexer: "1337x" } });
   });
 
-  it("free later: says how long Usenet saved", () => {
-    const v = judge(grab, ep, [
-      { title: "Tracker S01 1080p", indexer: "TPB", publishDate: "2026-11-22T12:00:00Z", seeders: 9 },
-      { title: "Tracker S01E05 2160p", indexer: "1337x", publishDate: "2026-12-01T12:00:00Z", seeders: 3 },
-    ], now);
-    expect(v).toMatchObject({ verdict: "free-later", lagDays: 21, free: { indexer: "TPB" } });
+  it("other later: says how long this side was ahead", () => {
+    const v = judge(
+      grab,
+      ep,
+      [
+        {
+          title: "Tracker S01 1080p",
+          indexer: "TPB",
+          publishDate: "2026-11-22T12:00:00Z",
+          seeders: 9,
+        },
+        {
+          title: "Tracker S01E05 2160p",
+          indexer: "1337x",
+          publishDate: "2026-12-01T12:00:00Z",
+          seeders: 3,
+        },
+      ],
+      now,
+    );
+    expect(v).toMatchObject({ verdict: "other-later", lagDays: 21, other: { indexer: "TPB" } });
   });
 
   it("a lower quality or unseeded copy doesn't count, but is noted", () => {
     expect(
-      judge(grab, ep, [{ title: "Tracker S01E05 720p", indexer: "TPB", publishDate: "2026-10-01T00:00:00Z", seeders: 5 }], now),
-    ).toMatchObject({ verdict: "only-paid", lesser: { why: "quality" } });
+      judge(
+        grab,
+        ep,
+        [
+          {
+            title: "Tracker S01E05 720p",
+            indexer: "TPB",
+            publishDate: "2026-10-01T00:00:00Z",
+            seeders: 5,
+          },
+        ],
+        now,
+      ),
+    ).toMatchObject({ verdict: "only-here", lesser: { why: "quality" } });
     expect(
-      judge(grab, ep, [{ title: "Tracker S01E05 1080p", indexer: "TPB", publishDate: "2026-10-01T00:00:00Z", seeders: 0 }], now),
-    ).toMatchObject({ verdict: "only-paid", lesser: { why: "seeders" } });
-    expect(judge(grab, ep, [], now)).toEqual({ verdict: "only-paid" });
+      judge(
+        grab,
+        ep,
+        [
+          {
+            title: "Tracker S01E05 1080p",
+            indexer: "TPB",
+            publishDate: "2026-10-01T00:00:00Z",
+            seeders: 0,
+          },
+        ],
+        now,
+      ),
+    ).toMatchObject({ verdict: "only-here", lesser: { why: "seeders" } });
+    expect(judge(grab, ep, [], now)).toEqual({ verdict: "only-here" });
   });
 
   it("looks again often at first, then less", () => {
@@ -108,6 +159,7 @@ function fakePort(searches: string[], torrents: Record<string, unknown>[]) {
       eventType: "grabbed",
       downloadId: "SAB_1",
       sourceTitle: "Tracker.S01E05.1080p.WEB.h264-ETHEL",
+      episodeId: 105,
       series: { title: "Tracker (2024)" },
       episode: { seasonNumber: 1, episodeNumber: 5 },
       data: { protocol: "1", indexer: "NZBgeek (Prowlarr)" },
@@ -118,32 +170,49 @@ function fakePort(searches: string[], torrents: Record<string, unknown>[]) {
       eventType: "grabbed",
       downloadId: "SAB_2",
       sourceTitle: "Mayor.of.Kingstown.S03.1080p.AMZN.WEB-DL",
+      episodeId: 300 + n,
       series: { title: "Mayor of Kingstown" },
       episode: { seasonNumber: 3, episodeNumber: n },
       data: { protocol: "1", indexer: "NZBgeek (Prowlarr)" },
     })),
-    // A torrent download: counted, not compared.
+    // A free download: Usenet didn't have it yet (it got it three days later).
     {
       date: "2026-11-11T12:00:00Z",
       eventType: "grabbed",
       downloadId: "HASH1",
       sourceTitle: "Tracker.S01E06.1080p",
+      episodeId: 106,
       series: { title: "Tracker (2024)" },
       episode: { seasonNumber: 1, episodeNumber: 6 },
       data: { protocol: "2", indexer: "1337x (Prowlarr)" },
     },
-    // Grabbed from Usenet but never imported (it failed): not counted.
+    // Grabbed from Usenet but never imported (it failed), then from a free indexer.
+    {
+      date: "2026-11-13T12:00:00Z",
+      eventType: "grabbed",
+      downloadId: "HASH2",
+      sourceTitle: "Tracker.S01E07.1080p.WEB",
+      episodeId: 107,
+      series: { title: "Tracker (2024)" },
+      episode: { seasonNumber: 1, episodeNumber: 7 },
+      data: { protocol: "2", indexer: "TPB (Prowlarr)" },
+    },
     {
       date: "2026-11-12T12:00:00Z",
       eventType: "grabbed",
       downloadId: "SAB_3",
       sourceTitle: "Tracker.S01E07.1080p",
+      episodeId: 107,
       series: { title: "Tracker (2024)" },
       episode: { seasonNumber: 1, episodeNumber: 7 },
       data: { protocol: "1", indexer: "NZBgeek" },
     },
   ];
-  const imports = ["SAB_1", "SAB_2", "HASH1"].map((d) => ({ downloadId: d, date: "2026-11-12T00:00:00Z", eventType: "downloadFolderImported" }));
+  const imports = ["SAB_1", "SAB_2", "HASH1", "HASH2"].map((d) => ({
+    downloadId: d,
+    date: "2026-11-12T00:00:00Z",
+    eventType: "downloadFolderImported",
+  }));
   const radarrGrabs = [
     {
       date: "2026-10-01T12:00:00Z",
@@ -155,8 +224,37 @@ function fakePort(searches: string[], torrents: Record<string, unknown>[]) {
     },
   ];
   torrents.push(
-    { title: "Tracker S01E05 1080p WEB", indexer: "1337x", protocol: "torrent", publishDate: "2026-11-23T12:00:00Z", seeders: 30 },
-    { title: "Dune Part Two 2024 2160p", indexer: "TPB", protocol: "torrent", publishDate: "2026-09-01T00:00:00Z", seeders: 300 },
+    // On Usenet: S01E06 three days after the free download, S01E07 the day before its failed grab.
+    {
+      title: "Tracker S01E06 1080p WEB-DL",
+      indexer: "NZBgeek",
+      indexerId: 1,
+      protocol: "usenet",
+      publishDate: "2026-11-14T12:00:00Z",
+    },
+    {
+      title: "Tracker S01E07 1080p WEB-DL",
+      indexer: "NZBgeek",
+      indexerId: 1,
+      protocol: "usenet",
+      publishDate: "2026-11-11T12:00:00Z",
+    },
+    {
+      title: "Tracker S01E05 1080p WEB",
+      indexer: "1337x",
+      indexerId: 2,
+      protocol: "torrent",
+      publishDate: "2026-11-23T12:00:00Z",
+      seeders: 30,
+    },
+    {
+      title: "Dune Part Two 2024 2160p",
+      indexer: "TPB",
+      indexerId: 3,
+      protocol: "torrent",
+      publishDate: "2026-09-01T00:00:00Z",
+      seeders: 300,
+    },
   );
   const port: PaidPort = {
     services: async () => [
@@ -174,16 +272,26 @@ function fakePort(searches: string[], torrents: Record<string, unknown>[]) {
           { id: 4, name: "Paid tracker", protocol: "torrent", enable: true },
         ];
       if (id === "pro" && u.pathname === "/api/v1/search") {
-        searches.push(`${u.searchParams.get("query")} [${u.searchParams.getAll("indexerIds").join(",")}]`);
+        searches.push(
+          `${u.searchParams.get("query")} [${u.searchParams.getAll("indexerIds").join(",")}]`,
+        );
         const words = (u.searchParams.get("query") ?? "").toLowerCase().split(" ");
-        return torrents.filter((t) => words.every((w) => String(t.title).toLowerCase().includes(w)));
+        const ids = u.searchParams.getAll("indexerIds").map(Number);
+        return torrents.filter(
+          (t) =>
+            ids.includes(t.indexerId as number) &&
+            words.every((w) => String(t.title).toLowerCase().includes(w)),
+        );
       }
       if (u.pathname === "/api/v3/history") {
         const ev = u.searchParams.get("eventType");
         if (u.searchParams.get("page") !== "1") return { records: [] };
         if (id === "son") return { records: ev === "1" ? sonarrGrabs : imports };
         if (id === "rad")
-          return { records: ev === "1" ? radarrGrabs : [{ downloadId: "SAB_9", date: "2026-10-02T00:00:00Z" }] };
+          return {
+            records:
+              ev === "1" ? radarrGrabs : [{ downloadId: "SAB_9", date: "2026-10-02T00:00:00Z" }],
+          };
       }
       throw new Error(`unexpected ${id} ${p}`);
     },
@@ -220,32 +328,67 @@ describe("PaidIndexers", () => {
     // The owner pays for a tracker too: it's marked paid, so it isn't searched as an "other".
     await svc.setSettings({ on: true, paid: [1, 4] });
     await svc.idle();
-    for (let i = 0; i < 4; i++) await svc.tick();
+    for (let i = 0; i < 6; i++) await svc.tick();
     const v = await svc.view();
-    expect(v.allDownloads).toBe(4);
-    expect(v.totals).toMatchObject({ downloads: 3, checked: 3, freeFirst: 1, freeLater: 1, onlyPaid: 1, medianLagDays: 22 });
+    expect(v.paid).toMatchObject({
+      downloads: 3,
+      checked: 3,
+      otherFirst: 1,
+      otherLater: 1,
+      onlyHere: 1,
+      medianLagDays: 22,
+    });
+    expect(v.free).toMatchObject({
+      downloads: 2,
+      checked: 2,
+      otherFirst: 1,
+      otherLater: 1,
+      onlyHere: 0,
+      paidFailed: 1,
+      medianLagDays: 3,
+    });
     expect(v.byIndexer).toEqual([
-      expect.objectContaining({ name: "NZBgeek", id: 1, downloads: 3, onlyPaid: 1 }),
+      expect.objectContaining({ name: "NZBgeek", id: 1, downloads: 3, onlyHere: 1 }),
     ]);
     expect(v.since).toBe("2026-10-01T12:00:00Z");
-    const by = Object.fromEntries(v.grabs.map((g) => [g.title, g]));
-    expect(by["Tracker S01E05"]).toMatchObject({ verdict: "free-later", lagDays: 22, indexer: "NZBgeek" });
-    expect(by["Dune: Part Two (2024)"]).toMatchObject({ verdict: "free-first", resolution: 2160 });
-    expect(by["Mayor of Kingstown season 3"]).toMatchObject({ verdict: "only-paid" });
+    const by = Object.fromEntries(v.downloads.map((g) => [g.title, g]));
+    expect(by["Tracker S01E05"]).toMatchObject({
+      side: "paid",
+      verdict: "other-later",
+      lagDays: 22,
+      indexer: "NZBgeek",
+    });
+    expect(by["Dune: Part Two (2024)"]).toMatchObject({ verdict: "other-first", resolution: 2160 });
+    // Free downloads, looked for on the paid side: Usenet was three days behind on one, and on
+    // the other it had a copy that failed.
+    expect(by["Tracker S01E06"]).toMatchObject({
+      side: "free",
+      verdict: "other-later",
+      lagDays: 3,
+      indexer: "1337x",
+    });
+    expect(by["Tracker S01E07"]).toMatchObject({
+      side: "free",
+      verdict: "other-first",
+      paidFailed: true,
+    });
+    expect(by["Mayor of Kingstown season 3"]).toMatchObject({ verdict: "only-here" });
     expect(by["Mayor of Kingstown season 3"]!.nextCheckAt).toBeDefined();
-    // Only the indexers not marked paid were searched; an episode also looked for its season pack.
+    // Paid downloads were looked for on the free indexers, free ones on the paid; an episode
+    // also looked for its season pack.
     expect(searches).toContain("tracker S01E05 [2,3]");
     expect(searches).toContain("tracker S01 [2,3]");
     expect(searches).toContain("mayor of kingstown S03 [2,3]");
+    expect(searches).toContain("tracker S01E06 [1,4]");
   });
 
   it("catches a copy that lands elsewhere later, on the next look", async () => {
     const { svc, at, torrents, searches } = await setup();
     await svc.setSettings({ on: true });
     await svc.idle();
-    for (let i = 0; i < 4; i++) await svc.tick();
-    const mayor = (await svc.view()).grabs.find((g) => g.title.startsWith("Mayor"))!;
-    expect(mayor.verdict).toBe("only-paid");
+    for (let i = 0; i < 6; i++) await svc.tick();
+    const mayor = (await svc.view()).downloads.find((g) => g.title.startsWith("Mayor"))!;
+    expect(mayor.verdict).toBe("only-here");
     // A month old: looked at again in three days, not before.
     expect(mayor.nextCheckAt).toBe("2026-12-12T12:00:00.000Z");
     const before = searches.length;
@@ -254,14 +397,15 @@ describe("PaidIndexers", () => {
     torrents.push({
       title: "Mayor.of.Kingstown.S03.1080p.WEB",
       indexer: "1337x",
+      indexerId: 2,
       protocol: "torrent",
       publishDate: "2026-12-11T00:00:00Z",
       seeders: 12,
     });
     at("2026-12-12T12:00:00Z");
     await svc.tick();
-    const later = (await svc.view()).grabs.find((g) => g.title.startsWith("Mayor"))!;
-    expect(later).toMatchObject({ verdict: "free-later", lagDays: 30.5, checks: 2 });
+    const later = (await svc.view()).downloads.find((g) => g.title.startsWith("Mayor"))!;
+    expect(later).toMatchObject({ verdict: "other-later", lagDays: 30.5, checks: 2 });
     expect(later.nextCheckAt).toBeUndefined();
   });
 
@@ -273,7 +417,11 @@ describe("PaidIndexers", () => {
     await svc.idle();
     expect(v.settings.since).toBe("2026-11-05");
     const after = await svc.view();
-    expect(after.grabs.map((g) => g.title)).toEqual(["Mayor of Kingstown season 3"]);
+    expect(after.downloads.map((g) => g.title)).toEqual([
+      "Tracker S01E07",
+      "Tracker S01E06",
+      "Mayor of Kingstown season 3",
+    ]);
     await expect(svc.setSettings({ since: "last week" })).rejects.toThrow(/start day/);
   });
 
@@ -286,7 +434,7 @@ describe("PaidIndexers", () => {
     const v = await svc.setSettings({ yearlyCost: { "1": 60 } });
     expect(v.byIndexer[0]).toMatchObject({ name: "NZBgeek", yearlyCost: 60 });
     // A cost doesn't start everything over.
-    expect(v.grabs.length).toBe(3);
+    expect(v.downloads.length).toBe(5);
     await expect(svc.setSettings({ yearlyCost: { "1": -5 } })).rejects.toThrow(/yearly cost/);
   });
 });

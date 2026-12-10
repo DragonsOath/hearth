@@ -1,20 +1,21 @@
 import {
-  paidCounts,
-  type FreeCopy,
-  type PaidGrab,
+  sideCounts,
+  type OtherCopy,
+  type PaidDownload,
   type PaidIndexersSettings,
   type PaidIndexersView,
+  type Side,
 } from "@dragon-control/core";
 import type { Database } from "../db/client";
 import { InvalidRequestError } from "../store/errors";
 import { getSetting, setSetting } from "../store/settings";
 
 /**
- * What paid indexers get you (packages/core/src/paid-indexers.ts has the why). Reads what Radarr
- * and Sonarr grabbed from an indexer the owner pays for and imported, then searches the other
- * indexers through Prowlarr for each one, slowly (one download per tick), so a private tracker
- * never sees a burst. Only reads: nothing is grabbed, and nothing changes in any app. Off until
- * the owner starts it.
+ * Paid indexers against free ones (packages/core/src/paid-indexers.ts has the why). Reads every
+ * download Radarr and Sonarr imported, then searches the other side through Prowlarr for each one
+ * (a paid download on the free indexers, a free one on the paid), slowly (one download per tick),
+ * so a private tracker never sees a burst. Only reads: nothing is grabbed, and nothing changes in
+ * any app. Off until the owner starts it.
  */
 
 const DAY = 86_400_000;
@@ -30,13 +31,12 @@ const PAGE = 250;
 
 export interface PaidStore {
   settings: PaidIndexersSettings;
-  grabs: Record<string, PaidGrab>;
-  /** Every download imported since the start day (any indexer), from the last full read. */
-  allDownloads: number;
+  /** Every imported download since the start day, by `<service id>:<download id>`. */
+  downloads: Record<string, PaidDownload>;
   /** The first paid download found, when no start day is set. */
   firstPaid?: string;
   lastDiscoverAt?: string;
-  /** What each download is, for searching (kept beside the grab, not shown). */
+  /** What each download is, for searching (kept beside it, not shown). */
   wanted: Record<string, Wanted>;
 }
 
@@ -149,7 +149,7 @@ export function queriesFor(want: Wanted): string[] {
   return [`${name} S${pad(want.season)}E${pad(want.episode)}`, `${name} S${pad(want.season)}`];
 }
 
-export interface FreeResult {
+export interface OtherResult {
   title: string;
   indexer: string;
   publishDate?: string;
@@ -157,29 +157,29 @@ export interface FreeResult {
 }
 
 /**
- * What one look decides: a free copy at the same quality or better with someone seeding settles
- * it (up within a day of the download: free-first; later: free-later and how long). A copy
- * that's lower quality or unseeded is noted, and the download stays only-paid.
+ * What one look decides: the other side's copy at the same quality or better, with someone
+ * seeding, settles it (up within a day of the download: other-first; later: other-later and how
+ * long). A copy that's lower quality or unseeded is noted, and the download stays only-here.
  */
 export function judge(
-  grab: Pick<PaidGrab, "grabbedAt" | "resolution">,
+  grab: Pick<PaidDownload, "grabbedAt" | "resolution">,
   want: Wanted,
-  results: FreeResult[],
+  results: OtherResult[],
   now: Date,
-): Pick<PaidGrab, "verdict" | "free" | "lagDays" | "lesser"> {
-  const copy = (r: FreeResult): FreeCopy => ({
+): Pick<PaidDownload, "verdict" | "other" | "lagDays" | "lesser"> {
+  const copy = (r: OtherResult): OtherCopy => ({
     indexer: r.indexer,
     title: r.title,
     publishedAt: r.publishDate ?? now.toISOString(),
     ...(r.seeders !== undefined ? { seeders: r.seeders } : {}),
   });
   const matching = results.filter((r) => covers(want, r.title));
-  const goodQuality = (r: FreeResult) => {
+  const goodQuality = (r: OtherResult) => {
     if (grab.resolution === undefined) return true;
     const res = resolutionOf(r.title);
     return res !== undefined && res >= grab.resolution;
   };
-  const seeded = (r: FreeResult) => r.seeders === undefined || r.seeders > 0;
+  const seeded = (r: OtherResult) => r.seeders === undefined || r.seeders > 0;
   const good = matching
     .filter((r) => goodQuality(r) && seeded(r))
     .map(copy)
@@ -187,22 +187,23 @@ export function judge(
   const first = good[0];
   if (first) {
     const lag = (Date.parse(first.publishedAt!) - Date.parse(grab.grabbedAt)) / DAY;
-    // Up within a day of the download: the free copy would have done.
+    // Up within a day of the download: the other side's copy would have done.
     return lag <= 1
-      ? { verdict: "free-first", free: first }
-      : { verdict: "free-later", free: first, lagDays: Math.round(lag * 10) / 10 };
+      ? { verdict: "other-first", other: first }
+      : { verdict: "other-later", other: first, lagDays: Math.round(lag * 10) / 10 };
   }
   const lowQ = matching.find((r) => seeded(r));
-  if (lowQ) return { verdict: "only-paid", lesser: { ...copy(lowQ), why: "quality" } };
+  if (lowQ) return { verdict: "only-here", lesser: { ...copy(lowQ), why: "quality" } };
   const dead = matching.find((r) => goodQuality(r));
-  if (dead) return { verdict: "only-paid", lesser: { ...copy(dead), why: "seeders" } };
-  return { verdict: "only-paid" };
+  if (dead) return { verdict: "only-here", lesser: { ...copy(dead), why: "seeders" } };
+  return { verdict: "only-here" };
 }
 
-/** When to look again for a download no free indexer has: often at first, then less. */
+/** When to look again for a download the other side doesn't have: often at first, then less. */
 export function nextLook(grabbedAt: string, now: Date): string {
   const age = now.getTime() - Date.parse(grabbedAt);
-  const gap = age < 14 * DAY ? DAY : age < 60 * DAY ? 3 * DAY : age < 365 * DAY ? 7 * DAY : 30 * DAY;
+  const gap =
+    age < 14 * DAY ? DAY : age < 60 * DAY ? 3 * DAY : age < 365 * DAY ? 7 * DAY : 30 * DAY;
   return new Date(now.getTime() + gap).toISOString();
 }
 
@@ -213,6 +214,8 @@ interface HistoryRecord {
   eventType?: string | number;
   downloadId?: string;
   sourceTitle?: string;
+  movieId?: number;
+  episodeId?: number;
   movie?: { title?: string; year?: number };
   series?: { title?: string };
   episode?: { seasonNumber?: number; episodeNumber?: number };
@@ -224,7 +227,10 @@ const isUsenet = (r: HistoryRecord) => /^(1|usenet)$/i.test(r.data?.protocol ?? 
 
 /** Indexer names without the *arr's "(Prowlarr)" suffix, compared loosely. */
 const cleanIndexer = (s: string) => s.replace(/\s*\(Prowlarr\)\s*$/i, "").trim();
-const loose = (s: string) => cleanIndexer(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
+const loose = (s: string) =>
+  cleanIndexer(s)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
 
 /** One app's records of one kind (1 grabbed, 3 imported), newest first, back to `since`. */
 async function historySince(
@@ -257,20 +263,25 @@ function wantedOf(app: "radarr" | "sonarr", records: HistoryRecord[]): Wanted | 
   const r = records[0]!;
   if (app === "radarr") {
     const name = r.movie?.title;
-    return name ? { kind: "movie", name, ...(r.movie?.year ? { year: r.movie.year } : {}) } : undefined;
+    return name
+      ? { kind: "movie", name, ...(r.movie?.year ? { year: r.movie.year } : {}) }
+      : undefined;
   }
   const name = r.series?.title ? bareName(r.series.title) : undefined;
   const eps = records
     .map((x) => x.episode)
-    .filter((e): e is { seasonNumber: number; episodeNumber: number } =>
-      Number.isInteger(e?.seasonNumber) && Number.isInteger(e?.episodeNumber),
+    .filter(
+      (e): e is { seasonNumber: number; episodeNumber: number } =>
+        Number.isInteger(e?.seasonNumber) && Number.isInteger(e?.episodeNumber),
     );
   if (!name || !eps.length) return undefined;
   const season = eps[0]!.seasonNumber;
   const tagged = /s\d{1,2}e\d{1,3}/i.test(r.sourceTitle ?? "");
   if (eps.length > 1 && !tagged && eps.every((e) => e.seasonNumber === season))
     return { kind: "season", name, season };
-  const episode = Math.min(...eps.filter((e) => e.seasonNumber === season).map((e) => e.episodeNumber));
+  const episode = Math.min(
+    ...eps.filter((e) => e.seasonNumber === season).map((e) => e.episodeNumber),
+  );
   return { kind: "episode", name, season, episode };
 }
 
@@ -283,7 +294,7 @@ const label = (w: Wanted) =>
 
 // ---------------------------------------------------------------- the service
 
-const EMPTY: PaidStore = { settings: { on: false }, grabs: {}, allDownloads: 0, wanted: {} };
+const EMPTY: PaidStore = { settings: { on: false }, downloads: {}, wanted: {} };
 
 type Indexer = { id: number; name: string; protocol: string; paid: boolean };
 
@@ -361,11 +372,12 @@ export class PaidIndexers {
           "Prowlarr didn't answer, so its indexers couldn't be listed. Hearth tries again on its own.";
       }
     }
-    const grabs = Object.values(s.grabs).sort(
+    const all = Object.values(s.downloads).sort(
       (a, b) => Date.parse(b.grabbedAt) - Date.parse(a.grabbedAt),
     );
-    const groups = new Map<string, PaidGrab[]>();
-    for (const g of grabs) groups.set(g.indexer, [...(groups.get(g.indexer) ?? []), g]);
+    const paid = all.filter((d) => d.side === "paid");
+    const groups = new Map<string, PaidDownload[]>();
+    for (const d of paid) groups.set(d.indexer, [...(groups.get(d.indexer) ?? []), d]);
     const byIndexer = [...groups].map(([name, list]) => {
       const ix = indexers.find((i) => loose(i.name) === loose(name));
       const cost = ix ? s.settings.yearlyCost?.[String(ix.id)] : undefined;
@@ -373,21 +385,23 @@ export class PaidIndexers {
         name,
         ...(ix ? { id: ix.id } : {}),
         ...(cost !== undefined ? { yearlyCost: cost } : {}),
-        ...paidCounts(list),
+        ...sideCounts(list),
       };
     });
     byIndexer.sort((a, b) => b.downloads - a.downloads);
     const since = s.settings.since ?? s.firstPaid;
     return {
       settings: s.settings,
-      ...(since ? { since } : {}),
+      ...(since
+        ? { since, spanDays: Math.max(0, (this.now().getTime() - Date.parse(since)) / DAY) }
+        : {}),
       indexers,
-      allDownloads: s.allDownloads,
-      totals: paidCounts(grabs),
+      paid: sideCounts(paid),
+      free: sideCounts(all.filter((d) => d.side === "free")),
       byIndexer,
-      grabs,
+      downloads: all,
       ...(why ? { blocked: why } : {}),
-      queued: grabs.filter((g) => g.verdict === "unchecked").length,
+      queued: all.filter((d) => d.verdict === "unchecked").length,
       ...(s.lastDiscoverAt ? { lastDiscoverAt: s.lastDiscoverAt } : {}),
     };
   }
@@ -415,10 +429,11 @@ export class PaidIndexers {
     const redo =
       (change.since !== undefined && change.since !== (s.settings.since ?? "")) ||
       (change.paid !== undefined &&
-        JSON.stringify([...next.paid!].sort()) !== JSON.stringify([...(s.settings.paid ?? [])].sort()));
+        JSON.stringify([...next.paid!].sort()) !==
+          JSON.stringify([...(s.settings.paid ?? [])].sort()));
     s.settings = next;
     if (redo) {
-      s.grabs = {};
+      s.downloads = {};
       s.wanted = {};
       delete s.firstPaid;
       delete s.lastDiscoverAt;
@@ -472,7 +487,10 @@ export class PaidIndexers {
     await this.lookOnce(s, prowlarr.id, indexers, now);
   }
 
-  /** New downloads from paid indexers in every Radarr and Sonarr, and the count of all downloads. */
+  /**
+   * Every download Radarr and Sonarr imported since the start day, from either side. A free one
+   * whose movie or episode had a paid grab first that never imported is marked paidFailed.
+   */
   private async discover(
     s: PaidStore,
     arrs: { id: string; name: string; app: "radarr" | "sonarr" }[],
@@ -484,14 +502,13 @@ export class PaidIndexers {
     const known = new Set(indexers.map((i) => loose(i.name)));
     // An indexer added straight to Radarr or Sonarr isn't in Prowlarr: with nothing marked yet,
     // a Usenet one counts as paid, as Prowlarr's do.
-    const isPaid = (r: HistoryRecord) => {
+    const sideOf = (r: HistoryRecord): Side => {
       const name = loose(r.data?.indexer ?? "");
-      if (name && known.has(name)) return paid.has(name);
-      return !s.settings.paid && isUsenet(r);
+      if (name && known.has(name)) return paid.has(name) ? "paid" : "free";
+      return !s.settings.paid && isUsenet(r) ? "paid" : "free";
     };
-    let all = 0;
+    const itemOf = (r: HistoryRecord) => r.movieId ?? r.episodeId;
     let firstPaid = s.firstPaid;
-    let readAll = true;
     for (const arr of arrs) {
       let grabs: HistoryRecord[];
       let imports: HistoryRecord[];
@@ -501,10 +518,18 @@ export class PaidIndexers {
           historySince(this.port, arr.id, arr.app, 3, since),
         ]);
       } catch {
-        readAll = false;
         continue; // One app down never hides the others; it's read next time.
       }
       const imported = new Set(imports.map((r) => r.downloadId?.toLowerCase()).filter(Boolean));
+      // Paid grabs that never imported, by movie or episode, to tell "failed" from "not there".
+      const failedPaid = new Map<number, number>();
+      for (const r of grabs) {
+        const item = itemOf(r);
+        const id = r.downloadId?.toLowerCase();
+        if (item === undefined || (id && imported.has(id)) || sideOf(r) !== "paid") continue;
+        const at = Date.parse(r.date ?? "");
+        failedPaid.set(item, Math.min(failedPaid.get(item) ?? Infinity, at));
+      }
       const byId = new Map<string, HistoryRecord[]>();
       for (const r of grabs) {
         const id = r.downloadId?.toLowerCase();
@@ -513,39 +538,49 @@ export class PaidIndexers {
       }
       for (const [id, records] of byId) {
         const r = records[0]!;
-        all++;
-        if (!isPaid(r)) continue;
-        if (!since && (!firstPaid || Date.parse(r.date!) < Date.parse(firstPaid))) firstPaid = r.date;
+        const side = sideOf(r);
+        if (
+          side === "paid" &&
+          !since &&
+          (!firstPaid || Date.parse(r.date!) < Date.parse(firstPaid))
+        )
+          firstPaid = r.date;
         const key = `${arr.id}:${id}`;
-        if (s.grabs[key]) continue;
+        if (s.downloads[key]) continue;
         const want = wantedOf(arr.app, records);
         if (!want) continue;
         const release = r.sourceTitle ?? label(want);
         const res = resolutionOf(release);
+        const failedAt = records
+          .map((x) => failedPaid.get(itemOf(x) ?? -1))
+          .find((t) => t !== undefined && t < Date.parse(r.date ?? ""));
         s.wanted[key] = want;
-        s.grabs[key] = {
+        s.downloads[key] = {
           key,
           app: arr.app,
+          side,
           title: label(want),
           release,
-          indexer: cleanIndexer(r.data?.indexer ?? "") || "Usenet",
+          indexer: cleanIndexer(r.data?.indexer ?? "") || (isUsenet(r) ? "Usenet" : "Torrent"),
           grabbedAt: r.date ?? now.toISOString(),
           ...(res ? { resolution: res } : {}),
           verdict: "unchecked",
+          ...(side === "free" && failedAt !== undefined ? { paidFailed: true } : {}),
           checks: 0,
         };
       }
     }
-    if (readAll) s.allDownloads = all;
     if (firstPaid) s.firstPaid = firstPaid;
     // Keep the newest.
-    const keys = Object.keys(s.grabs);
+    const keys = Object.keys(s.downloads);
     if (keys.length > MAX_GRABS) {
       const old = keys
-        .sort((a, b) => Date.parse(s.grabs[a]!.grabbedAt) - Date.parse(s.grabs[b]!.grabbedAt))
+        .sort(
+          (a, b) => Date.parse(s.downloads[a]!.grabbedAt) - Date.parse(s.downloads[b]!.grabbedAt),
+        )
         .slice(0, keys.length - MAX_GRABS);
       for (const k of old) {
-        delete s.grabs[k];
+        delete s.downloads[k];
         delete s.wanted[k];
       }
     }
@@ -554,11 +589,14 @@ export class PaidIndexers {
 
   /** Looks for the one download most in need of it: never looked at first, then the most overdue. */
   private async lookOnce(s: PaidStore, prowlarrId: string, indexers: Indexer[], now: Date) {
-    const due = Object.values(s.grabs)
+    const sideIds = (side: Side) =>
+      indexers.filter((i) => (side === "paid" ? !i.paid : i.paid)).map((i) => i.id);
+    const due = Object.values(s.downloads)
       .filter(
         (g) =>
           s.wanted[g.key] &&
-          (g.verdict === "unchecked" || g.verdict === "only-paid") &&
+          sideIds(g.side).length > 0 &&
+          (g.verdict === "unchecked" || g.verdict === "only-here") &&
           // Never looked at: due at once, unless a failed look set a retry time.
           (g.nextCheckAt === undefined || Date.parse(g.nextCheckAt) <= now.getTime()),
       )
@@ -570,9 +608,10 @@ export class PaidIndexers {
     const g = due[0];
     if (!g) return;
     const want = s.wanted[g.key]!;
-    const ids = indexers.filter((i) => !i.paid).map((i) => i.id);
+    // The other side: free indexers for a paid download, paid ones for a free download.
+    const ids = sideIds(g.side);
     const cat = want.kind === "movie" ? 2000 : 5000;
-    const results: FreeResult[] = [];
+    const results: OtherResult[] = [];
     try {
       for (const q of queriesFor(want)) {
         const params = new URLSearchParams({ query: q, type: "search", limit: "100", offset: "0" });
@@ -585,7 +624,9 @@ export class PaidIndexers {
             title: r.title,
             indexer: typeof r.indexer === "string" ? r.indexer : "?",
             ...(typeof r.publishDate === "string" ? { publishDate: r.publishDate } : {}),
-            ...(typeof r.seeders === "number" && r.protocol !== "usenet" ? { seeders: r.seeders } : {}),
+            ...(typeof r.seeders === "number" && r.protocol !== "usenet"
+              ? { seeders: r.seeders }
+              : {}),
           });
         }
       }
@@ -597,13 +638,13 @@ export class PaidIndexers {
     }
     const verdict = judge(g, want, results, now);
     delete g.error;
-    delete g.free;
+    delete g.other;
     delete g.lagDays;
     delete g.lesser;
     Object.assign(g, verdict);
     g.checks++;
     g.checkedAt = now.toISOString();
-    if (g.verdict === "only-paid") g.nextCheckAt = nextLook(g.grabbedAt, now);
+    if (g.verdict === "only-here") g.nextCheckAt = nextLook(g.grabbedAt, now);
     else delete g.nextCheckAt;
     await this.save(s);
   }

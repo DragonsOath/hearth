@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { copyText } from "../../lib/clipboard";
+
+export { copyText };
 import {
   ACTION_LABEL,
   ACTIONS,
@@ -29,27 +32,6 @@ const DONE_ICON = (
     <path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z" />
   </svg>
 );
-
-export async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    // Older browsers or no clipboard permission: a hidden text box.
-    const ta = Object.assign(document.createElement("textarea"), { value: text });
-    ta.style.cssText = "position:fixed;opacity:0";
-    document.body.appendChild(ta);
-    ta.select();
-    let ok: boolean;
-    try {
-      ok = document.execCommand("copy");
-    } catch {
-      ok = false;
-    }
-    ta.remove();
-    return ok;
-  }
-}
 
 export function CopyButton({ text }: { text: () => string }) {
   const [done, setDone] = useState<boolean | null>(null);

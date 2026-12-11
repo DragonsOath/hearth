@@ -6,6 +6,7 @@ import { Modal } from "../workspace/dialogs";
 import { Button, cx } from "../ui";
 import { MusicAssistantSetup } from "./MusicAssistantSetup";
 import { useVault } from "../../data/auth";
+import { copyText } from "../../lib/clipboard";
 
 /**
  * Connecting a service for the home dashboard (11-04), through Home Assistant's own setup, a
@@ -568,8 +569,7 @@ function Copy({ text }: { text: string }) {
         type="button"
         className="rounded-md border border-line px-2 py-0.5 text-[0.75rem] text-muted hover:text-ink"
         onClick={() =>
-          void navigator.clipboard
-            ?.writeText(text)
+          void copyText(text)
             .then(() => {
               setDone(true);
               window.setTimeout(() => setDone(false), 1500);

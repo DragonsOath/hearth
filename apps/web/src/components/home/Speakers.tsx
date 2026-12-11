@@ -9,6 +9,7 @@ import { Modal } from "../workspace/dialogs";
 import type { Ctx } from "./parts";
 import { startSpeakerHere, stopSpeakerHere, useSpeakerHere } from "./speakerHere";
 import { SpeakerChoice } from "./SpeakerChoice";
+import { copyText } from "../../lib/clipboard";
 
 /**
  * Speakers (11-06: "What is this mess", "Idk how to use this"): a short list. The speakers
@@ -159,8 +160,7 @@ function OtherComputer() {
   const [confirming, setConfirming] = useState(false);
   const [copied, setCopied] = useState(false);
   const copy = (text: string) =>
-    navigator.clipboard
-      ?.writeText(text)
+    copyText(text)
       .then(() => setCopied(true))
       .catch(() => setCopied(false));
   // The link is copied straight away (remote desktop shares the clipboard with the PC you sit at).

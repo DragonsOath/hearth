@@ -2060,7 +2060,11 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
   );
 
   // Trailers (12-08): the lines Ember reads, making one, how it's going, and the file itself.
-  const Length = z.union([z.literal(10), z.literal(30), z.literal(60)]);
+  const Length = z.union([
+    z.literal(TRAILER_LENGTHS[0]),
+    z.literal(TRAILER_LENGTHS[1]),
+    z.literal(TRAILER_LENGTHS[2]),
+  ]);
   app.post<{ Params: { id: string } }>(
     "/api/premieres/videos/:id/trailer/script",
     async (request, reply) => {

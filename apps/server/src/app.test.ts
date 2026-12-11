@@ -9444,6 +9444,7 @@ describe("the AI operator", () => {
         "unreviewed_notes",
         "suggest_preference",
         "list_findings",
+        "check_my_setup",
         "get_finding",
         "record_finding",
         "update_finding",

@@ -348,6 +348,21 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
   is** (back if it changes) or **Dismiss**; for an incident, **Dismiss** (back if it changes, or
   if it recovers and happens again). An incident's timeline keeps one line for its repeated
   checks ("3:10 PM to 6:40 PM, 42 checks").
+<!-- feature: check-my-setup -->
+
+- **Check my setup** (beside the alert pills): when something feels wrong (a movie keeps
+  pausing, everything is slow) and you don't know where to look. Hearth looks at everything it
+  watches again, and, when Ember may administer this machine (Settings > Ember >
+  Administration), at the server itself: its network cards (a card that froze, errors, a slow
+  link), data being lost on the network (for the server and inside each container), memory,
+  disks and processor, and the system log. It changes nothing and takes up to a minute. The
+  answer comes worst first: **Needs fixing**, **Worth a look**, **Couldn't check** (what it
+  could not see is said, never counted as fine) and **Fine**. **What Hearth saw** shows the
+  evidence, **Details and fixes** opens the finding, and **Check again** looks once more. Telling
+  Ember "my movie keeps pausing" runs the same check first.
+- Hearth also watches for **known problems** on its own, every few minutes: for example a
+  network card whose send queue froze (videos stop with a loading circle while downloads look
+  fine). It appears as a finding with the plain fix and, if it keeps happening, the lasting one.
 - **At a glance**: CPU, memory, storage, containers, services and the last backup; each opens
   its page. With more than one PC, the numbers are for the PC you are at (a window opened from a
   joined PC shows that PC); **Stats for** switches to another PC or **All PCs**. A PC with no

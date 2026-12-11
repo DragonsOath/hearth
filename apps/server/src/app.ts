@@ -17,6 +17,7 @@ import {
   safePlayerLink,
   isTorrentClient,
   type Player,
+  type SetupCheck,
 } from "@dragon-control/core";
 import { timingSafeEqual } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
@@ -280,6 +281,7 @@ import { runnerOperations } from "./jobs/operations";
 import { createAdmin, registerAdminRoutes, type Admin } from "./admin";
 import { GapError } from "./admin/scope";
 import { realRun } from "./admin/host";
+import { checkMySetup } from "./investigation/sweep";
 import { buildTestNoVpn } from "./build/recipes";
 import { TorrentGate } from "./protection/gate";
 import { TorrentProtection } from "./protection/service";
@@ -1414,6 +1416,21 @@ export async function buildApp({
   };
   registerTodoRoutes(app, todos);
   registerFindingRoutes(app, handle, findings, todos);
+  // Check my setup (docs/design/INVESTIGATION.md): one read-only sweep, one at a time: asked
+  // again while one is running, the same answer is given; asked after, it looks again.
+  let setupCheck: Promise<SetupCheck> | undefined;
+  app.post("/api/setup-check", async () => {
+    if (!setupCheck) {
+      const run = checkMySetup({ engine: findings, ...(admin ? { host: admin.host } : {}) });
+      setupCheck = run;
+      void run
+        .catch(() => undefined)
+        .finally(() => {
+          if (setupCheck === run) setupCheck = undefined;
+        });
+    }
+    return setupCheck;
+  });
   // Browser tests only: the simulated RAID machine starts over (DC_FAKE_RAID, never a real install).
   if (raidOps.simulated)
     app.post("/api/test/fake-raid", async (request) => {

@@ -68,6 +68,7 @@ export * from "./work";
 export * from "./getting-started";
 export * from "./features";
 export * from "./findings";
+export * from "./investigation";
 export * from "./blockers";
 export * from "./raid";
 export * from "./capabilities";

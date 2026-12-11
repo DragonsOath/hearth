@@ -272,6 +272,40 @@ test("attention home surfaces every matter and approval is saved", async ({ page
   await expect(page.getByTestId("audit-row").first()).toContainText("Approved a repair");
 });
 
+test("Check my setup: one read-only sweep, problems first, and what it couldn't see", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/");
+  await expect(page.getByTestId("headline")).toHaveText("Nothing requires your attention.");
+  await page.getByTestId("check-my-setup").click();
+  const sheet = page.getByTestId("setup-check");
+  // Host administration is off here: said plainly, never counted as fine.
+  await expect(sheet).toContainText("This server's own health wasn't checked");
+  await expect(sheet).toContainText("Settings > Ember > Administration");
+  await expect(sheet).toContainText("Your apps, containers, storage and backups look fine");
+  await expect(page.getByRole("dialog", { name: "Check my setup" })).toContainText(
+    "some parts it couldn't look at",
+  );
+  expect(await seriousViolations(page)).toEqual([]);
+  await closeSheet(page);
+
+  // Trouble: the problems come first, each one step from its details and fixes.
+  await useScenario(page.request, "attention");
+  await page.goto("/");
+  await page.getByTestId("check-my-setup").click();
+  await expect(page.getByRole("dialog", { name: "Check my setup" })).toContainText(
+    /needs? fixing\./,
+  );
+  const first = page.getByTestId("setup-check-item").first();
+  await expect(first).toContainText("Needs fixing");
+  // Settled (the sheet's opening fade done) before the picture.
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `test-results/screens/${testInfo.project.name}/setup-check.png` });
+  await first.getByRole("link", { name: "Details and fixes" }).click();
+  await expect(page).toHaveURL(/\/findings\/\d+$/);
+  await expect(page.getByTestId("evidence")).toBeVisible();
+});
+
 test("findings: the dashboard says what needs you and why, what works, and what Hearth can see", async ({
   page,
 }, testInfo) => {

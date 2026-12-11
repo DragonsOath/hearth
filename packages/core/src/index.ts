@@ -72,6 +72,7 @@ export * from "./blockers";
 export * from "./raid";
 export * from "./capabilities";
 export * from "./show";
+export * from "./premieres";
 export * from "./browser";
 export * from "./catalog";
 export * from "./release-search";

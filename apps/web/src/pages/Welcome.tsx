@@ -31,6 +31,7 @@ import { NameField } from "../components/settings/NameField";
 import { OwnerAvatarField } from "../components/shell/OwnerAvatar";
 import { AiNameField, PersonalityControls } from "../components/settings/AiStyle";
 import { ThemePicker } from "../components/settings/ThemePicker";
+import { LayoutPicker } from "../components/settings/LayoutPicker";
 import { AiPictureUpload, LookPicker, avatarSrc, lookFit } from "../components/settings/LookPicker";
 import { Button, Wordmark, cx } from "../components/ui";
 import { FormError } from "./auth/AuthFrame";
@@ -78,7 +79,7 @@ const STEPS = [
   { id: "voice", stage: "yours", label: "Its voice" },
   { id: "look", stage: "yours", label: "Its look" },
   { id: "personality", stage: "yours", label: "Personality" },
-  { id: "theme", stage: "yours", label: "Theme" },
+  { id: "theme", stage: "yours", label: "Theme and layout" },
 ] as const satisfies readonly { id: string; stage: OnboardingStage; label: string }[];
 type StepId = (typeof STEPS)[number]["id"];
 /** "Make it yours": counted on its own ("Step 4 of 7: Its voice"). */
@@ -534,7 +535,7 @@ export function WelcomePage() {
     voice: `${name}'s voice`,
     look: `${name}'s look`,
     personality: "Personality",
-    theme: "Theme",
+    theme: "Theme and layout",
   };
   const title = done ? "All set" : titles[id];
   // Starting from nothing: after the AI step comes the plan, not the "Make it yours" steps.
@@ -635,7 +636,13 @@ export function WelcomePage() {
           ) : id === "personality" ? (
             <PersonalityStep />
           ) : (
-            <ThemePicker bare />
+            // The last step (12-06, the owner): how Hearth looks and how the Lair is arranged.
+            <>
+              <ThemePicker bare />
+              <div className="mt-8">
+                <LayoutPicker bare />
+              </div>
+            </>
           )}
           <FormError error={settings.error} />
         </section>

@@ -75,7 +75,8 @@ export type FeatureOpen =
         | "downloads"
         | "curator"
         | "movie-nights"
-        | "crucible";
+        | "crucible"
+        | "premieres";
       tab?: string;
     }
   | { app: AppKind[]; tab?: string };
@@ -4892,6 +4893,37 @@ export const FEATURES: Feature[] = [
       { fact: "media-destination", why: "a destination ticked for New in your library" },
     ],
     ember: { execute: HEARTH_PLAN("Turn media announcements on or off and choose where they go") },
+  },
+  {
+    id: "premieres",
+    name: "Studio",
+    summary:
+      "Give your own videos (weddings, games, recitals, trips) a film's presentation: a poster from one of its stills, its story, and the people in it as its cast.",
+    aliases: [
+      "personal videos",
+      "home videos",
+      "my own videos",
+      "make a poster for my video",
+      "wedding video",
+      "cast bubbles",
+      "premiere",
+      "studio",
+    ],
+    where: {
+      route: "/",
+      path: "The Lair: Studio",
+    },
+    open: { panel: "premieres" },
+    labels: ["Add a folder", "What kind of video", "Name someone from a still", "All videos"],
+    status: "working",
+    statusNote:
+      "Folders, stills, the poster, details and the people library work. Trailers, Ember's help and publishing to Plex, Jellyfin and Emby are next. Stills need ffmpeg on Hearth's computer.",
+    evidence: [
+      {
+        file: E2E("premieres.spec.ts"),
+        test: "Studio: add a folder, open a video, and give it a poster, a story and a cast",
+      },
+    ],
   },
   {
     id: "movie-nights",

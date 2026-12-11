@@ -112,3 +112,46 @@ test("Jellyfin and Emby open on their home screens too", async ({ page }, testIn
     await page.request.delete(`/api/services/${emby}`);
   }
 });
+
+test("a poster on Plex's or Jellyfin's Home opens the title the way Seerr does", async ({
+  page,
+}, testInfo) => {
+  // 12-07, the owner: clicking a poster in Seerr opens the title front and center; Plex's,
+  // Jellyfin's and Emby's posters should open the same window.
+  test.setTimeout(90_000);
+  const run = `${testInfo.project.name}${Date.now() % 100000}`;
+  await page.request.post("/api/test/fake-apps", { data: { media: { reset: true } } });
+  const seerr = await add(page, `Seerr ${run}`, 5055, 8, `e2e-poster-${run}`);
+  const plex = await add(page, `Plex: posters ${run}`, 32400, 43, "e2e-home-posters-plex");
+  const jf = await add(page, `Jellyfin ${run}`, 8096, 44, "e2e-home-posters-jellyfin");
+  try {
+    let panel = await openPanel(page, plex);
+    const poster = panel
+      .getByTestId("server-home")
+      .getByRole("button", { name: /^Harbor Lights, 2019: details$/ })
+      .first();
+    await expect(poster).toBeVisible({ timeout: 20_000 });
+    await poster.click();
+    const sheet = page.getByTestId("discover-title");
+    await expect(sheet).toBeVisible({ timeout: 15_000 });
+    await expect(sheet.getByRole("heading", { level: 2 })).toHaveText("Harbor Lights");
+    // In the library: Watch, not Request.
+    await expect(sheet.getByTestId("discover-request-open")).toHaveCount(0);
+    await page.screenshot({
+      path: `test-results/screens/${testInfo.project.name}/plex-poster-opens.png`,
+    });
+    await sheet.getByRole("button", { name: "Close" }).first().click();
+    await expect(sheet).toHaveCount(0);
+
+    // Jellyfin's posters open the same window (Emby shares this screen).
+    panel = await openPanel(page, jf);
+    const jfPoster = panel.getByTestId("server-home").getByTestId("screen-poster-open").first();
+    await expect(jfPoster).toBeVisible({ timeout: 20_000 });
+    await jfPoster.click();
+    await expect(
+      page.getByTestId("discover-title").or(page.getByTestId("open-title-missing")),
+    ).toBeVisible({ timeout: 15_000 });
+  } finally {
+    for (const id of [seerr, plex, jf]) await page.request.delete(`/api/services/${id}`);
+  }
+});

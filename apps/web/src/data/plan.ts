@@ -148,6 +148,8 @@ export function useSaveBuildVpn() {
       password?: string;
       privateKey?: string;
       addresses?: string;
+      /** Your own VPN's WireGuard or OpenVPN file (provider "custom"). */
+      config?: string;
     }) => api<{ provider: VpnProvider; type: string }>("PUT", "/api/plan/build/vpn", b),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["plan-build"] }),
   });

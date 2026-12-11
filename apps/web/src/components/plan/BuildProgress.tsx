@@ -183,6 +183,10 @@ export function VpnNeed({ provider: given }: { provider?: VpnProvider }) {
   const t = wireguardOnly ? "wireguard" : type;
   const [a, setA] = useState("");
   const [b, setB] = useState("");
+  const [file, setFile] = useState("");
+  const custom = provider === "custom";
+  const fileIsWg = /\[Interface\]/i.test(file);
+  const fileAsksLogin = !fileIsWg && /^\s*auth-user-pass\s*$/m.test(file);
   return (
     <form
       className="mt-2 rounded-xl border border-line p-3"
@@ -190,13 +194,22 @@ export function VpnNeed({ provider: given }: { provider?: VpnProvider }) {
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate(
-          t === "wireguard"
-            ? { provider, type: t, privateKey: a, ...(b ? { addresses: b } : {}) }
-            : { provider, type: t, username: a, password: b },
+          custom
+            ? {
+                provider,
+                type: fileIsWg ? "wireguard" : "openvpn",
+                config: file,
+                ...(a ? { username: a } : {}),
+                ...(b ? { password: b } : {}),
+              }
+            : t === "wireguard"
+              ? { provider, type: t, privateKey: a, ...(b ? { addresses: b } : {}) }
+              : { provider, type: t, username: a, password: b },
           {
             onSuccess: () => {
               setA("");
               setB("");
+              setFile("");
             },
           },
         );
@@ -207,30 +220,39 @@ export function VpnNeed({ provider: given }: { provider?: VpnProvider }) {
         AI never sees it.
       </p>
       {/* The usual mix-up (11-22): the VPN app's sign-in is not the pair VPN connections use. */}
-      <div
-        className="mb-3 rounded-lg border border-gold/40 bg-gold/5 p-3 text-[0.84rem] text-ink"
-        data-testid="vpn-login-where"
-      >
-        <p>
-          This is <strong>not</strong> the username and password you sign in to{" "}
-          {VPN_PROVIDERS[provider].name} with. {VPN_PROVIDERS[provider].name} gives VPN connections
-          a separate pair
-          {VPN_LOGIN_PAGES[provider]
-            ? `: ${VPN_LOGIN_PAGES[provider]!.where}.`
-            : " (often under OpenVPN or manual setup)."}
+      {custom ? (
+        <p className="mb-3 text-[0.84rem] leading-relaxed text-ink" data-testid="vpn-own-file">
+          Any VPN works. In your VPN's account, look for <strong>manual setup</strong> (or
+          WireGuard, or OpenVPN) and download its <strong>.conf</strong> or <strong>.ovpn</strong>{" "}
+          file. Choose it here or paste what&apos;s in it. Before anything downloads, Hearth checks
+          that it really protects qBittorrent.
         </p>
-        {VPN_LOGIN_PAGES[provider] && (
-          <a
-            href={VPN_LOGIN_PAGES[provider]!.url}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-2 inline-flex min-h-10 items-center rounded-lg border border-gold px-3 text-[0.84rem] font-semibold text-gold"
-          >
-            Open {VPN_PROVIDERS[provider].name}&apos;s page for it
-          </a>
-        )}
-        <p className="mt-2 text-[0.78rem] text-muted">Copy each one there and paste it here.</p>
-      </div>
+      ) : (
+        <div
+          className="mb-3 rounded-lg border border-gold/40 bg-gold/5 p-3 text-[0.84rem] text-ink"
+          data-testid="vpn-login-where"
+        >
+          <p>
+            This is <strong>not</strong> the username and password you sign in to{" "}
+            {VPN_PROVIDERS[provider].name} with. {VPN_PROVIDERS[provider].name} gives VPN
+            connections a separate pair
+            {VPN_LOGIN_PAGES[provider]
+              ? `: ${VPN_LOGIN_PAGES[provider]!.where}.`
+              : " (often under OpenVPN or manual setup)."}
+          </p>
+          {VPN_LOGIN_PAGES[provider] && (
+            <a
+              href={VPN_LOGIN_PAGES[provider]!.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-flex min-h-10 items-center rounded-lg border border-gold px-3 text-[0.84rem] font-semibold text-gold"
+            >
+              Open {VPN_PROVIDERS[provider].name}&apos;s page for it
+            </a>
+          )}
+          <p className="mt-2 text-[0.78rem] text-muted">Copy each one there and paste it here.</p>
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-[0.82rem] text-muted">
           Your VPN
@@ -246,7 +268,32 @@ export function VpnNeed({ provider: given }: { provider?: VpnProvider }) {
             ))}
           </select>
         </label>
-        {!wireguardOnly && (
+        {custom && (
+          <label className="block text-[0.82rem] text-muted sm:col-span-2">
+            Your VPN&apos;s file (WireGuard .conf or OpenVPN .ovpn)
+            <input
+              type="file"
+              accept=".conf,.ovpn,.txt"
+              data-testid="vpn-file-pick"
+              className="mt-1 block w-full text-[0.84rem] text-ink"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void f.text().then(setFile);
+              }}
+            />
+            <textarea
+              value={file}
+              onChange={(e) => setFile(e.target.value)}
+              rows={6}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder={"[Interface]\nPrivateKey = ...\n\n[Peer]\nEndpoint = ..."}
+              data-testid="vpn-file"
+              className={`${field} font-mono text-[0.8rem]`}
+            />
+          </label>
+        )}
+        {!wireguardOnly && !custom && (
           <label className="block text-[0.82rem] text-muted">
             Login type
             <select
@@ -259,52 +306,63 @@ export function VpnNeed({ provider: given }: { provider?: VpnProvider }) {
             </select>
           </label>
         )}
-        <label className="block text-[0.82rem] text-muted">
-          {t === "wireguard"
-            ? "WireGuard private key"
-            : provider === "proton"
-              ? "OpenVPN / IKEv2 username"
-              : "OpenVPN username"}
-          <input
-            value={a}
-            onChange={(e) => setA(e.target.value)}
-            type={t === "wireguard" ? "password" : "text"}
-            // Never the browser's saved login for Hearth (11-22: Chrome filled the owner's own
-            // email and password here, and Gluetun got those instead of the VPN's login).
-            name="vpn-login-user"
-            autoComplete="off"
-            data-lpignore="true"
-            data-1p-ignore=""
-            data-testid="vpn-user"
-            className={field}
-          />
-        </label>
-        <label className="block text-[0.82rem] text-muted">
-          {t === "wireguard"
-            ? "Address (if your VPN gives one)"
-            : provider === "proton"
-              ? "OpenVPN / IKEv2 password"
-              : "OpenVPN password"}
-          <input
-            value={b}
-            onChange={(e) => setB(e.target.value)}
-            type={t === "wireguard" ? "text" : "password"}
-            name="vpn-login-secret"
-            autoComplete="new-password"
-            data-lpignore="true"
-            data-1p-ignore=""
-            data-testid="vpn-pass"
-            className={field}
-          />
-        </label>
+        {(!custom || fileAsksLogin) && (
+          <label className="block text-[0.82rem] text-muted">
+            {custom
+              ? "OpenVPN username (this file asks for one)"
+              : t === "wireguard"
+                ? "WireGuard private key"
+                : provider === "proton"
+                  ? "OpenVPN / IKEv2 username"
+                  : "OpenVPN username"}
+            <input
+              value={a}
+              onChange={(e) => setA(e.target.value)}
+              type={t === "wireguard" ? "password" : "text"}
+              // Never the browser's saved login for Hearth (11-22: Chrome filled the owner's own
+              // email and password here, and Gluetun got those instead of the VPN's login).
+              name="vpn-login-user"
+              autoComplete="off"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-testid="vpn-user"
+              className={field}
+            />
+          </label>
+        )}
+        {(!custom || fileAsksLogin) && (
+          <label className="block text-[0.82rem] text-muted">
+            {custom
+              ? "OpenVPN password"
+              : t === "wireguard"
+                ? "Address (if your VPN gives one)"
+                : provider === "proton"
+                  ? "OpenVPN / IKEv2 password"
+                  : "OpenVPN password"}
+            <input
+              value={b}
+              onChange={(e) => setB(e.target.value)}
+              type={t === "wireguard" ? "text" : "password"}
+              name="vpn-login-secret"
+              autoComplete="new-password"
+              data-lpignore="true"
+              data-1p-ignore=""
+              data-testid="vpn-pass"
+              className={field}
+            />
+          </label>
+        )}
       </div>
       <Button
         tone="primary"
         type="submit"
         className="mt-3"
-        disabled={!a || (t === "openvpn" && !b) || save.isPending}
+        disabled={
+          save.isPending ||
+          (custom ? !file.trim() || (fileAsksLogin && (!a || !b)) : !a || (t === "openvpn" && !b))
+        }
       >
-        {save.isPending ? "Saving…" : "Save my VPN login"}
+        {save.isPending ? "Saving…" : custom ? "Save my VPN file" : "Save my VPN login"}
       </Button>
       <FormError error={save.error} />
     </form>

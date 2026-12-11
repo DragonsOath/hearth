@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { TorrentProtectionSummary } from "./TorrentProtection";
 import { NearMisses } from "../crucible/NearMisses";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, MessageCircle, RefreshCw, Wrench } from "lucide-react";
@@ -106,7 +107,10 @@ export function DownloadHealthPanel({
       ) : current === "history" ? (
         <History v={v} />
       ) : (
-        <Now v={v} />
+        <div className="space-y-4">
+          <TorrentProtectionSummary />
+          <Now v={v} />
+        </div>
       )}
     </WorkspaceFrame>
   );

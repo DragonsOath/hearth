@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { PathClass } from "@dragon-control/core";
+import { bundlesOwnVpn, isTorrentClient, type PathClass } from "@dragon-control/core";
 import type { Runner } from "./host";
 
 /**
@@ -209,6 +209,17 @@ export function guardService(s: ComposeServiceSpec, policy: GuardPolicy): GuardI
   const unconfined = s.securityOpt.filter((o) => /unconfined/i.test(o));
   if (unconfined.length)
     add("protected", `security_opt: ${unconfined.join(", ")}`, "switches off a security profile");
+  // Torrent protection (12-10): a torrent app only ever runs inside a VPN's network, so it has no
+  // way to the internet of its own. Which VPN is up to the owner; Hearth then verifies it works.
+  if (isTorrentClient({ image: s.image ?? null, name: s.name })) {
+    const nm = s.networkMode ?? "";
+    if (nm === "host" || (!/^(service|container):/.test(nm) && !bundlesOwnVpn(s.image)))
+      add(
+        "refused",
+        "a way to the internet outside a VPN",
+        `a torrent app must run inside a VPN's network (network_mode: "service:<your VPN>" in the same file, or "container:<your VPN container>"), so the VPN is its only way out. Any VPN works, including your own WireGuard or OpenVPN file in a VPN container such as Gluetun; Hearth checks the protection before it sends the app anything`,
+      );
+  }
   return issues;
 }
 

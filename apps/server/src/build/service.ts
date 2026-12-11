@@ -1,4 +1,6 @@
+import type { ProjectProtection } from "../admin/compose-ops";
 import { createHash, randomBytes } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -35,6 +37,8 @@ import {
   RECIPES,
   RECIPE_IDS,
   WIREGUARD_ONLY,
+  checkOpenvpn,
+  parseWireguard,
   internalHost,
   type RecipeContext,
   type RecipeId,
@@ -130,6 +134,11 @@ export interface HomelabBuildDeps {
   setup?: SetupDeps;
   platform?: NodeJS.Platform;
   wait?: (ms: number) => Promise<void>;
+  /**
+   * Torrent protection (protection/service.ts): qBittorrent is checked from inside its network
+   * after it starts, before it is marked done, and before Radarr or Sonarr are given it.
+   */
+  protection?: ProjectProtection;
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -513,9 +522,11 @@ export class HomelabBuilder {
           detail: "Add your VPN login (any time), so qBittorrent downloads only through it.",
           need: {
             kind: "vpn-login",
-            ...(saved?.answers.existingVpn && saved.answers.existingVpn in VPN_PROVIDERS
-              ? { provider: saved.answers.existingVpn as VpnProvider }
-              : {}),
+            ...(saved?.answers.existingVpn === "other"
+              ? { provider: "custom" as VpnProvider }
+              : saved?.answers.existingVpn && saved.answers.existingVpn in VPN_PROVIDERS
+                ? { provider: saved.answers.existingVpn as VpnProvider }
+                : {}),
           },
         };
       else if (earlierPending)
@@ -726,7 +737,10 @@ export class HomelabBuilder {
     password?: string;
     privateKey?: string;
     addresses?: string;
+    /** "custom": the VPN's own WireGuard (.conf) or OpenVPN (.ovpn) file, as text. */
+    config?: string;
   }) {
+    if (input.provider === "custom") return this.saveCustomVpn(input);
     if (WIREGUARD_ONLY.includes(input.provider) && input.type !== "wireguard")
       throw new SetupError(
         `${VPN_PROVIDERS[input.provider].name} works with Hearth's VPN through WireGuard: add its WireGuard private key.`,
@@ -768,6 +782,59 @@ export class HomelabBuilder {
       l.vpn = { provider: input.provider, type: input.type, ids };
     });
     return { provider: input.provider, type: input.type };
+  }
+
+  /**
+   * Any VPN, from its own file (12-10): a WireGuard or OpenVPN file from whichever provider, or the
+   * owner's own server. It goes into Secure Vault whole; Gluetun's custom provider uses it, and
+   * torrent protection verifies it from inside qBittorrent's network before anything downloads.
+   */
+  private async saveCustomVpn(input: { config?: string; username?: string; password?: string }) {
+    const config = (input.config ?? "").replace(/\r\n/g, "\n").trim();
+    if (!config) throw new SetupError("Paste or choose your VPN's WireGuard or OpenVPN file.");
+    if (config.length > 64_000) throw new SetupError("That file is too big to be a VPN file.");
+    const isWg = /\[Interface\]/i.test(config);
+    const values: Record<string, string> = {};
+    if (isWg) {
+      const wg = parseWireguard(config);
+      if (typeof wg === "string") throw new SetupError(wg);
+      values.WIREGUARD_CONF = config;
+    } else {
+      const ovpn = checkOpenvpn(config);
+      if (typeof ovpn === "string")
+        throw new SetupError(
+          `${ovpn} Use the WireGuard (.conf) or OpenVPN (.ovpn) file your VPN gives you for "manual setup".`,
+        );
+      if (ovpn.needsLogin && (!input.username?.trim() || !input.password))
+        throw new SetupError(
+          "This OpenVPN file asks for a username and password: add the VPN's own OpenVPN username and password too.",
+        );
+      values.OPENVPN_CONF = config;
+      if (input.username?.trim()) values.OPENVPN_USER = input.username.trim();
+      if (input.password) values.OPENVPN_PASSWORD = input.password;
+    }
+    const type = isWg ? "wireguard" : "openvpn";
+    const before = (await this.ledger()).vpn;
+    const ids: Record<string, string> = {};
+    for (const [envName, value] of Object.entries(values)) {
+      const v = await this.d.vault.add({
+        name: `VPN for downloads: ${envName === "WIREGUARD_CONF" ? "WireGuard file" : envName === "OPENVPN_CONF" ? "OpenVPN file" : envName.toLowerCase().replaceAll("_", " ")}`,
+        kind: envName === "OPENVPN_USER" ? "login" : "password",
+        ...(envName === "OPENVPN_USER" ? { username: value } : {}),
+        tier: "automation",
+        value,
+        category: "Homelab plan",
+        notes: "Your own VPN, used by Hearth's VPN (Gluetun, custom provider) for qBittorrent.",
+        actor: "you",
+      });
+      ids[envName] = v.id;
+    }
+    for (const id of Object.values(before?.ids ?? {}))
+      await this.d.vault.removeInternal(id).catch(() => undefined);
+    await this.save((l) => {
+      l.vpn = { provider: "custom", type, ids };
+    });
+    return { provider: "custom" as const, type };
   }
 
   /* ---------- the steps, for the job engine ---------- */
@@ -1098,9 +1165,28 @@ export class HomelabBuilder {
     return true;
   }
 
+  /**
+   * Why Hearth's qBittorrent isn't verified as protected by its VPN, or undefined when it is.
+   * The no-VPN test recipe has nothing to verify (it only exists under the test runner).
+   */
+  private async qbittorrentUnprotected(ctx: RecipeContext): Promise<string | undefined> {
+    if (ctx.noVpnForTests || !this.d.protection) return undefined;
+    const r = await this.d.protection.checkContainer("qbittorrent");
+    return r.state === "protected" ? undefined : `${r.reason}${r.fix ? ` ${r.fix}` : ""}`;
+  }
+
   private async runConfirm(step: StepRun): Promise<StepOutcome> {
     const app = String(step.params?.app) as RecipeId;
     const recipe = RECIPES[app];
+    // "I checked it myself" sets aside Hearth's check that the app answers, never its VPN check.
+    if (app === "qbittorrent") {
+      const why = await this.qbittorrentUnprotected(await this.context(app));
+      if (why)
+        return {
+          ok: false,
+          result: `qBittorrent can't be marked done until its VPN protection is verified: ${why}`,
+        };
+    }
     const setupDeps: SetupDeps = {
       ...this.d.setup,
       ...(this.d.wait ? { wait: this.d.wait } : {}),
@@ -1306,7 +1392,44 @@ export class HomelabBuilder {
         const id = ids[name];
         if (!id) {
           if (name === "WIREGUARD_ADDRESSES") continue;
+          // Your own OpenVPN file may need no login.
+          if (ctx.vpn?.provider === "custom" && /^OPENVPN_(USER|PASSWORD)$/.test(name)) continue;
           return { ok: false, result: `${name} is not in Secure Vault: add your VPN login again.` };
+        }
+        if (name === "WIREGUARD_CONF" || name === "OPENVPN_CONF") {
+          const conf = await this.d.vault.use(id, `Start ${recipe.name} for your homelab plan`, {
+            actor: "dragon-control",
+          });
+          if (name === "OPENVPN_CONF") {
+            // Beside the Compose file, readable only by this account; Gluetun reads it read-only.
+            await fs.mkdir(path.join(dir, "vpn"), { recursive: true, mode: 0o700 });
+            await fs.writeFile(path.join(dir, "vpn", "custom.conf"), `${conf}\n`, { mode: 0o600 });
+            continue;
+          }
+          const wg = parseWireguard(conf);
+          if (typeof wg === "string")
+            return { ok: false, result: `${wg} Add your VPN file again.` };
+          // Gluetun wants the server's address: a name in the file is looked up here.
+          const endpoint = /^[\d.]+$/.test(wg.endpointHost)
+            ? wg.endpointHost
+            : await dnsLookup(wg.endpointHost, { family: 4 })
+                .then((r) => r.address)
+                .catch(() => undefined);
+          if (!endpoint)
+            return {
+              ok: false,
+              result: `Your VPN's server ${wg.endpointHost} couldn't be looked up. Check your internet connection, then try again.`,
+            };
+          for (const [k, v] of [
+            ["WIREGUARD_PRIVATE_KEY", wg.privateKey],
+            ["WIREGUARD_PUBLIC_KEY", wg.publicKey],
+            ["WIREGUARD_PRESHARED_KEY", wg.presharedKey ?? ""],
+            ["WIREGUARD_ADDRESSES", wg.addresses],
+            ["WIREGUARD_ENDPOINT_IP", endpoint],
+            ["WIREGUARD_ENDPOINT_PORT", String(wg.endpointPort)],
+          ] as const)
+            lines.push(`${k}='${v.replaceAll("'", "'\\''")}'`);
+          continue;
         }
         let v = await this.d.vault.use(id, `Start ${recipe.name} for your homelab plan`, {
           actor: "dragon-control",
@@ -1340,6 +1463,19 @@ export class HomelabBuilder {
         };
     }
     const up = await applyCompose(this.d.run, file, this.d.wait);
+    // qBittorrent is only kept once it is verified from inside its own network: its only way out
+    // is the VPN, with a kill switch, DNS and IPv6 held in (12-10). Otherwise it goes again.
+    if (up.ok && app === "qbittorrent" && !ctx.noVpnForTests && this.d.protection) {
+      const bad = await this.d.protection.checkProject(file);
+      if (bad.length) {
+        await this.d.run("docker", ["compose", "-f", file, "down"], 120_000).catch(() => undefined);
+        const r = bad[0]!.record;
+        return {
+          ok: false,
+          result: `qBittorrent started, but its VPN protection couldn't be verified, so it was removed again (nothing downloaded): ${r.reason}${r.fix ? ` ${r.fix}` : ""}`,
+        };
+      }
+    }
     if (!up.ok) {
       // The VPN's own words first, before its container goes: a refused login is the owner's to
       // fix and says so plainly, not as Compose's wall of text (11-22, the laptop retest).
@@ -1499,6 +1635,15 @@ export class HomelabBuilder {
         );
         lines.push(`Plex has your libraries: ${r.join(", ")}.`);
       }
+    }
+    // Radarr and Sonarr are only given qBittorrent once its VPN protection is verified (12-10).
+    if (have("qbittorrent") && (have("radarr") || have("sonarr"))) {
+      const why = await this.qbittorrentUnprotected(ctx);
+      if (why)
+        return {
+          ok: false,
+          result: `Radarr and Sonarr were not connected to qBittorrent: ${why}`,
+        };
     }
     const qbtLogin = have("qbittorrent")
       ? {

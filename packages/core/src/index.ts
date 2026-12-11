@@ -38,6 +38,7 @@ export * from "./blueprint";
 export * from "./seeding-rules";
 export * from "./agent-setup";
 export * from "./policy";
+export * from "./torrent-protection";
 export * from "./notify";
 export * from "./media";
 export * from "./ember-lines";

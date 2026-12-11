@@ -73,6 +73,53 @@ export interface ComposeWriter {
   ): Promise<void>;
 }
 
+/**
+ * Torrent protection for Compose projects (protection/service.ts): torrent apps a project runs
+ * are checked from inside their network after an install or change.
+ */
+export interface ProjectProtection {
+  projectTorrentContainers(file: string): Promise<string[]>;
+  checkContainer(container: string): Promise<{ state: string; reason: string; fix?: string }>;
+  checkProject(
+    file: string,
+  ): Promise<{ container: string; record: { state: string; reason: string; fix?: string } }[]>;
+  refreshProject(file: string): Promise<void>;
+}
+
+/** A project's torrent apps before a change: which exist, and which are protected now. */
+export async function torrentsBefore(p: ProjectProtection | undefined, file: string) {
+  const exist = new Set(p ? await p.projectTorrentContainers(file).catch(() => []) : []);
+  const safe = new Set<string>();
+  for (const c of exist)
+    if ((await p!.checkContainer(c).catch(() => undefined))?.state === "protected") safe.add(c);
+  return { exist, safe };
+}
+
+/**
+ * After a change: the problem when a torrent app that was protected isn't any more, or a new one
+ * isn't protected. Torrent apps that weren't protected before stay blocked from downloads (the
+ * gate), and the change itself didn't make them worse.
+ */
+export async function torrentsAfter(
+  p: ProjectProtection | undefined,
+  file: string,
+  before: { exist: Set<string>; safe: Set<string> },
+): Promise<string | undefined> {
+  if (!p) return undefined;
+  const bad = (await p.checkProject(file)).filter(
+    (b) => !before.exist.has(b.container) || before.safe.has(b.container),
+  );
+  await p.refreshProject(file).catch(() => undefined);
+  if (!bad.length) return undefined;
+  return bad
+    .map(
+      (b) =>
+        `${b.container} isn't protected by a VPN after this (${b.record.reason}${b.record.fix ? ` ${b.record.fix}` : ""})`,
+    )
+    .join("; ")
+    .concat(". Hearth never leaves a torrent app running without verified VPN protection.");
+}
+
 export interface ComposeOpsDeps {
   scopes: HostScopes;
   runner: ActionRunner;
@@ -80,6 +127,8 @@ export interface ComposeOpsDeps {
   elevation?: Elevation;
   writer: ComposeWriter;
   guardPolicy(): GuardPolicy;
+  /** Torrent protection, once Hearth has it (set after construction). */
+  protection?: () => ProjectProtection | undefined;
   /** For tests: how long to wait between container checks. */
   wait?: (ms: number) => Promise<void>;
 }
@@ -545,6 +594,7 @@ export class ComposeOperations {
         result: `Could not download ${ref}: ${pull.out.trim().slice(-300)}. Nothing was changed.`,
       };
     const newId = await this.imageId(ref);
+    const torrents = await torrentsBefore(this.d.protection?.(), file);
     const w = await this.d.writer.put(step, key, file, cur, next, "image");
     if (!w.ok) return { ok: false, ...(w.stale ? { stale: true } : {}), result: w.result };
     if ((await readTarget(file)).hash !== p.afterHash) {
@@ -554,7 +604,9 @@ export class ComposeOperations {
         result: `${path.basename(file)} did not read back as approved; it was put back.`,
       };
     }
-    const problem = await this.applyAndCheck(file, sid, container, newId);
+    const problem =
+      (await this.applyAndCheck(file, sid, container, newId)) ??
+      (await torrentsAfter(this.d.protection?.(), file, torrents));
     if (!problem) {
       const result = `${name} now runs ${ref} (was ${String(p.previous)}): containers running and Hearth's check passes. Backup of the file: ${w.backup}.`;
       await this.d.writer.record(step, name, sid, result, true, {
@@ -737,7 +789,14 @@ export class ComposeOperations {
     const made = await this.create(step, dir, file, content);
     if (!made.ok) return { ok: false, result: made.result };
     const before = await this.existing(content, file);
-    const a = await applyCompose(this.d.run, file, (ms) => this.wait(ms));
+    let a = await applyCompose(this.d.run, file, (ms) => this.wait(ms));
+    if (a.ok) {
+      const leak = await torrentsAfter(this.d.protection?.(), file, {
+        exist: new Set(),
+        safe: new Set(),
+      });
+      if (leak) a = { ok: false, detail: leak };
+    }
     if (a.ok) {
       const result = `Installed ${project} in ${dir}: ${a.detail} To have Hearth watch it, add it with a discovery scan (Settings, Discover); until then it can be administered by its project name.`;
       await this.d.writer.record(step, project, THIS_HOST, result, true, { file });

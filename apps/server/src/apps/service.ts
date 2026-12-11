@@ -700,6 +700,60 @@ export class AppWatcher {
    * Only Plex artwork paths are accepted.
    */
   /** A book cover from Audiobookshelf, fetched with its key server side. */
+  /**
+   * The download clients a Radarr-like app (Radarr, Sonarr, Lidarr, Readarr, Chaptarr, Prowlarr)
+   * sends to, read with its key: torrent protection checks each torrent one is verified before
+   * Hearth asks the app to search or grab.
+   */
+  async arrDownloadClients(
+    serviceId: string,
+  ): Promise<{ name: string; enable: boolean; protocol: string; host?: string; port?: number }[]> {
+    const s = await this.handle.db
+      .select()
+      .from(t.services)
+      .where(eq(t.services.id, serviceId))
+      .get();
+    if (!s) throw new NotFoundError("No such app.");
+    if (!s.localUrl) throw new ConflictError(`Hearth does not know ${s.name}'s address.`);
+    const base = s.localUrl;
+    const v1 = /lidarr|readarr|chaptarr|prowlarr/i.test(`${s.image ?? ""} ${s.name}`);
+    const raw = await this.broker.use(
+      {
+        serviceId,
+        purpose: "check which download clients it uses (torrent protection)",
+        access: "read",
+        destination: base,
+      },
+      async ({ value }) => {
+        const f = this.fetchImpl ?? (fetch as unknown as Fetch);
+        const r = await f(joinUrl(base, `/api/${v1 ? "v1" : "v3"}/downloadclient`), {
+          headers: { "X-Api-Key": value, Accept: "application/json" },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!r.ok) throw new Error(`${s.name} answered ${r.status}`);
+        return (await r.json()) as {
+          name?: string;
+          enable?: boolean;
+          protocol?: string;
+          fields?: { name?: string; value?: unknown }[];
+        }[];
+      },
+    );
+    const field = (c: (typeof raw)[number], n: string) =>
+      c.fields?.find((x) => x.name === n)?.value;
+    return raw.map((c) => {
+      const host = field(c, "host");
+      const port = Number(field(c, "port"));
+      return {
+        name: c.name ?? "",
+        enable: c.enable !== false,
+        protocol: c.protocol ?? "",
+        ...(typeof host === "string" && host ? { host } : {}),
+        ...(Number.isFinite(port) && port > 0 ? { port } : {}),
+      };
+    });
+  }
+
   /** A Jellyfin poster for its panel (sample data answers from the stand-in). */
   async jellyfinPoster(
     serviceId: string,

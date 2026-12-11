@@ -29,7 +29,13 @@ import {
   siteEdits,
   type SiteChange,
 } from "./caddy-panel";
-import { ComposeOperations, composeRoot } from "./compose-ops";
+import {
+  ComposeOperations,
+  composeRoot,
+  torrentsAfter,
+  torrentsBefore,
+  type ProjectProtection,
+} from "./compose-ops";
 import type { Elevation } from "./elevation";
 import {
   applyEdits,
@@ -152,9 +158,13 @@ export class ConfigOperations {
       ...(elevation ? { elevation } : {}),
       writer: this,
       guardPolicy: () => this.guardPolicy(),
+      protection: () => this.protection,
       ...(protectedDeps?.wait ? { wait: protectedDeps.wait } : {}),
     });
   }
+
+  /** Torrent protection (protection/service.ts), set once Hearth has it. */
+  protection?: ProjectProtection;
 
   /** Compose administration steps (update an image, install, remove). */
   readonly compose: ComposeOperations;
@@ -1296,6 +1306,8 @@ export class ConfigOperations {
         }
       }
       const exitBefore = p.vpn ? await exitAddress(this.deps().exec, String(p.vpn)) : undefined;
+      const torrents =
+        p.apply === "compose" ? await torrentsBefore(this.protection, String(p.path)) : undefined;
       const w = await this.put(
         step,
         key,
@@ -1317,6 +1329,8 @@ export class ConfigOperations {
           exitNow = await exitAddress(this.deps().exec, String(p.vpn));
           if (!exitNow) problem = "The VPN did not get an internet connection on the new server.";
         }
+        if (!problem && torrents)
+          problem = await torrentsAfter(this.protection, String(p.path), torrents);
         if (problem) {
           // Put it back exactly as it was, and apply that, so a failed change leaves nothing broken.
           const undone = await this.putBack(step, w, file, cur);

@@ -5,6 +5,7 @@ import {
   type MovieFacts,
   type RequestedMovie,
   type RequestedShow,
+  type ShowOutlook,
   type RequestStage,
   type SeerrDashboard,
 } from "@dragon-control/core";
@@ -41,6 +42,9 @@ type ShowDetail = {
   networks?: { name?: string }[];
   status?: string;
   numberOfSeasons?: number;
+  nextEpisodeToAir?: { airDate?: string; seasonNumber?: number } | null;
+  lastEpisodeToAir?: { airDate?: string; seasonNumber?: number } | null;
+  seasons?: { seasonNumber?: number; airDate?: string | null }[];
   firstAirDate?: string;
   externalIds?: { tvdbId?: number };
 };
@@ -60,6 +64,8 @@ type SonarrSeries = {
     statistics?: { episodeFileCount?: number; episodeCount?: number };
   }[];
 };
+
+export type { ShowDetail, SonarrSeries };
 
 type CalendarEpisode = {
   seriesId?: number;
@@ -544,6 +550,7 @@ export class SeerrLive {
           : {}),
         ...(d?.networks?.[0]?.name ? { network: d.networks[0].name } : {}),
         ...(d?.status ? { showStatus: d.status } : {}),
+        ...((o) => (o ? { outlook: o } : {}))(outlookOf(d, match?.s, match?.next)),
         requestedAt: req.createdAt ?? new Date(0).toISOString(),
         requestedBy: req.requestedBy?.displayName ?? "Someone",
         mine: meId !== undefined && req.requestedBy?.id === meId,
@@ -572,6 +579,53 @@ export class SeerrLive {
     }
     return out.sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
   }
+}
+
+/** A TMDB day ("2027-03-04") as noon UTC, so it shows as that day everywhere. */
+const day = (d?: string | null) =>
+  d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T12:00:00.000Z` : d || undefined;
+
+/**
+ * Whether a show is coming back (12-04, the owner: "if it's for sure done or finished or
+ * cancelled or there's another season, let me know so I can either stop monitoring it or keep
+ * monitoring it"; "If it's unknown, don't say so"). A new season counts only past the last one
+ * that aired: TMDB's next episode or announced seasons (through Seerr), or Sonarr's next episode
+ * or seasons. Otherwise TMDB's Canceled or Ended (or Sonarr's ended) says it is done. A show still
+ * "Returning Series" with nothing announced gets nothing.
+ */
+export function outlookOf(
+  d: ShowDetail | undefined,
+  s: SonarrSeries | undefined,
+  next: NextEpisode | undefined,
+): ShowOutlook | undefined {
+  const aired =
+    d?.lastEpisodeToAir?.seasonNumber ??
+    Math.max(
+      -1,
+      ...(s?.seasons ?? [])
+        .filter((x) => (x.seasonNumber ?? 0) > 0 && (x.statistics?.episodeCount ?? 0) > 0)
+        .map((x) => x.seasonNumber!),
+    );
+  if (aired > 0) {
+    const found: { season: number; date?: string }[] = [];
+    const add = (season: number | undefined, date?: string | null) => {
+      if (season && season > aired)
+        found.push({ season, ...(day(date) ? { date: day(date)! } : {}) });
+    };
+    add(d?.nextEpisodeToAir?.seasonNumber, d?.nextEpisodeToAir?.airDate);
+    if (next) add(next.season, s?.nextAiring);
+    for (const x of d?.seasons ?? []) add(x.seasonNumber, x.airDate);
+    for (const x of s?.seasons ?? []) add(x.seasonNumber);
+    if (found.length) {
+      const season = Math.min(...found.map((f) => f.season));
+      const dates = found.filter((f) => f.season === season && f.date).map((f) => f.date!);
+      return { kind: "renewed", season, ...(dates.length ? { date: dates.sort()[0] } : {}) };
+    }
+  }
+  const status = d?.status?.toLowerCase();
+  if (status === "canceled" || status === "cancelled") return { kind: "canceled" };
+  if (status === "ended" || (!status && s?.status === "ended")) return { kind: "ended" };
+  return undefined;
 }
 
 /** Where a request stands, from what Seerr and Radarr said (never inferred from a date alone). */

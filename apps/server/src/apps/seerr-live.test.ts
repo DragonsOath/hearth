@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CredentialError } from "../credentials/broker";
 import type { MovieReleases } from "../watches/movie-release";
-import { SeerrLive } from "./seerr-live";
+import { SeerrLive, outlookOf } from "./seerr-live";
 
 /**
  * The Seerr dashboard against realistic answers: requests from two people, movies split over two
@@ -313,5 +313,98 @@ describe("a requested show's seasons from Sonarr", () => {
       ],
       missing: 6,
     });
+  });
+});
+
+describe("outlookOf: is the show coming back", () => {
+  const sonarr = (seasons: [number, number][], extra: object = {}) =>
+    ({
+      id: 1,
+      seasons: seasons.map(([n, eps]) => ({
+        seasonNumber: n,
+        statistics: { episodeCount: eps, episodeFileCount: eps },
+      })),
+      ...extra,
+    }) as Parameters<typeof outlookOf>[1];
+
+  it("says nothing while nobody knows", () => {
+    expect(
+      outlookOf(
+        { status: "Returning Series", lastEpisodeToAir: { seasonNumber: 3 } },
+        sonarr([
+          [1, 8],
+          [2, 8],
+          [3, 8],
+        ]),
+        undefined,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("tells canceled apart from finished", () => {
+    expect(outlookOf({ status: "Canceled" }, undefined, undefined)).toEqual({ kind: "canceled" });
+    expect(outlookOf({ status: "Ended" }, undefined, undefined)).toEqual({ kind: "ended" });
+    expect(outlookOf(undefined, sonarr([[1, 10]], { status: "ended" }), undefined)).toEqual({
+      kind: "ended",
+    });
+  });
+
+  it("names the next season, with its date when TMDB has one", () => {
+    expect(
+      outlookOf(
+        {
+          status: "Returning Series",
+          lastEpisodeToAir: { seasonNumber: 4 },
+          nextEpisodeToAir: { seasonNumber: 5, airDate: "2027-03-04" },
+          seasons: [{ seasonNumber: 4 }, { seasonNumber: 5, airDate: "2027-03-04" }],
+        },
+        undefined,
+        undefined,
+      ),
+    ).toEqual({ kind: "renewed", season: 5, date: "2027-03-04T12:00:00.000Z" });
+  });
+
+  it("counts an announced season with no date yet", () => {
+    expect(
+      outlookOf(
+        {
+          status: "Returning Series",
+          lastEpisodeToAir: { seasonNumber: 2 },
+          seasons: [{ seasonNumber: 3, airDate: null }],
+        },
+        undefined,
+        undefined,
+      ),
+    ).toEqual({ kind: "renewed", season: 3 });
+  });
+
+  it("uses Sonarr's next episode when Seerr has no details", () => {
+    expect(
+      outlookOf(
+        undefined,
+        sonarr(
+          [
+            [1, 10],
+            [2, 10],
+          ],
+          { nextAiring: "2027-01-08T02:00:00Z" },
+        ),
+        { season: 3, episode: 1 },
+      ),
+    ).toEqual({ kind: "renewed", season: 3, date: "2027-01-08T02:00:00Z" });
+  });
+
+  it("is not a new season when the current one is still airing", () => {
+    expect(
+      outlookOf(
+        {
+          status: "Returning Series",
+          lastEpisodeToAir: { seasonNumber: 2 },
+          nextEpisodeToAir: { seasonNumber: 2, airDate: "2027-01-01" },
+        },
+        undefined,
+        undefined,
+      ),
+    ).toBeUndefined();
   });
 });

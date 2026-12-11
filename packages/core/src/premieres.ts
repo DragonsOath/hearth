@@ -80,9 +80,10 @@ export const premiereProfile = (id: PremiereProfile | undefined): PremiereProfil
  * Poster designs, each built from the same still (12-08, the owner: "a real poster, not just the
  * picture": title art, tagline, a credits block and a designed background, several to choose from).
  */
-export const POSTER_STYLE_IDS = ["legend", "split", "indie", "zine"] as const;
+export const POSTER_STYLE_IDS = ["ember", "legend", "split", "indie", "zine"] as const;
 export type PosterStyle = (typeof POSTER_STYLE_IDS)[number];
 export const POSTER_STYLES: { id: PosterStyle; name: string; hint: string }[] = [
+  { id: "ember", name: "Ember's design", hint: "Designed for this video after watching it" },
   { id: "legend", name: "Headliner", hint: "Big title, the star lit from behind" },
   { id: "split", name: "Split", hint: "Bold color, a second still below" },
   { id: "indie", name: "Festival", hint: "One quiet frame, an elegant title" },
@@ -138,6 +139,74 @@ export interface PremiereDetails {
   updatedAt?: string;
 }
 
+/**
+ * What Ember suggests after watching a video (12-10): she looks at stills from start to end and,
+ * when Hearth's voice is set up, hears what's said, then suggests from that and the owner's details.
+ */
+export interface PremiereSuggestions {
+  /** What she saw and heard, in a few plain sentences (kept, so later drafts use it too). */
+  saw: string;
+  /** Whether anything was heard (Hearth's voice turned what's said into words). */
+  heard: boolean;
+  /** Why she only looked, in plain words (voice not set up, no sound), when she didn't hear. */
+  listenNote?: string;
+  titles: string[];
+  taglines: string[];
+  stories: string[];
+  /** Her poster design for it. */
+  poster?: EmberPoster;
+}
+
+/**
+ * Ember's art direction for one video's poster (12-10), chosen after watching it: the still, where
+ * its subject is, the layout, colors, title type and finish. Studio draws it; every value is from
+ * a fixed set (colors are checked hex), so a poster can't be broken by what she answers.
+ */
+export const EMBER_POSTER_LAYOUTS = ["full", "hero", "framed", "type"] as const;
+export const EMBER_POSTER_FONTS = [
+  "Anton",
+  "Bebas Neue",
+  "Playfair Display",
+  "Permanent Marker",
+  "Archivo Black",
+  "Oswald",
+] as const;
+export const EMBER_POSTER_GRADES = [
+  "natural",
+  "warm",
+  "cool",
+  "mono",
+  "vivid",
+  "faded",
+  "duotone",
+] as const;
+export const EMBER_POSTER_TEXTURES = ["clean", "grain", "halftone"] as const;
+export interface EmberPoster {
+  /** The still she picked, by its time in the video. */
+  atSec: number;
+  /** Her idea in one line, shown under the design. */
+  idea: string;
+  layout: (typeof EMBER_POSTER_LAYOUTS)[number];
+  font: (typeof EMBER_POSTER_FONTS)[number];
+  grade: (typeof EMBER_POSTER_GRADES)[number];
+  texture: (typeof EMBER_POSTER_TEXTURES)[number];
+  titleAt: "top" | "middle" | "bottom";
+  /** #rrggbb. */
+  colors: { bg: string; accent: string; text: string };
+  /** Where the subject is in the still, 0 to 1 from the left and the top. */
+  focus: { x: number; y: number };
+}
+
+/** What Ember noted when she watched a video, kept per video. */
+export interface PremiereWatched {
+  /** Her poster design for it, when she made one. */
+  poster?: EmberPoster;
+  saw: string;
+  /** What was heard, by time (machine-transcribed); absent when nothing was. */
+  heard?: string;
+  at: string;
+}
+
 /** A video found in one of the folders. */
 export interface PremiereVideo {
   id: string;
@@ -157,7 +226,7 @@ export interface PremiereVideo {
  * can lay Ember's voice over it, reading a few lines she wrote only from the details. Made once
  * and kept; the video itself is never changed.
  */
-export const TRAILER_LENGTHS = [30, 60] as const;
+export const TRAILER_LENGTHS = [10, 30, 60] as const;
 export type TrailerLength = (typeof TRAILER_LENGTHS)[number];
 
 /**

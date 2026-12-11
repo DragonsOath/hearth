@@ -13,6 +13,8 @@ describe("a trailer's moments", () => {
   it("a short video gives fewer moments, a long one the full count", () => {
     expect(trailerShape(30, 600)).toEqual({ clipSec: 2.8, count: 8 });
     expect(trailerShape(60, 600).count).toBe(15);
+    // A 10-second teaser: three quick moments, then the poster.
+    expect(trailerShape(10, 600)).toEqual({ clipSec: 2, count: 3 });
     expect(trailerShape(30, 20).count).toBe(3);
     expect(trailerShape(30, 3).count).toBe(1);
   });

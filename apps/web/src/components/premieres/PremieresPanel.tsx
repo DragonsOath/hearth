@@ -27,6 +27,7 @@ import {
   usePremiereFrames,
   usePremieres,
   usePremiereVideo,
+  usePremiereWatched,
 } from "../../data/premieres";
 import { WorkspaceFrame, type TabDef } from "../command/WorkspaceFrame";
 import { ToolImage } from "../panels/ToolImage";
@@ -288,11 +289,14 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
     }, 600);
     return () => window.clearTimeout(timer.current);
   }, [draft, id, q.data, save]);
+  // Ember's own poster design for this video, once she has watched it (12-10).
+  const plan = usePremiereWatched(id).data?.watched?.poster;
   const designs = usePosterArt(
     id,
     draft ?? { title: "", profile: "family", cast: [] },
     all.data?.people ?? [],
     frames.data,
+    plan,
   );
 
   if (q.isLoading || !draft) return <Skeleton className="h-96" />;
@@ -395,6 +399,7 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
                 ))}
               </div>
             </div>
+            <StoryDrafts videoId={id} details={draft} onUse={set} />
             <label className={label}>
               Title
               <input
@@ -434,11 +439,6 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
                 onChange={(e) => set({ description: e.target.value || undefined })}
               />
             </label>
-            <StoryDrafts
-              videoId={id}
-              details={draft}
-              onUse={(text) => set({ description: text })}
-            />
             <label className={label}>
               {profile.maker}
               <input
@@ -517,19 +517,28 @@ function VideoWorkspace({ id, onBack }: { id: string; onBack: () => void }) {
             )}
           </section>
 
-          {posterSrc && (
+          {(posterSrc || plan) && (
             <section aria-labelledby="pm-designs" className="space-y-3">
               <h3 id="pm-designs" className="font-display text-[1.25rem] text-ink">
                 The poster&apos;s design
               </h3>
               <p className="text-[0.84rem] text-muted">
-                Each one is built from the still you picked, with your title, tagline and names.
+                Ember designs one for this video when she watches it; the others are built from the
+                still you picked. All use your title, tagline and names.
               </p>
               <PosterDesigns
                 art={designs.art}
                 busy={designs.busy}
                 picked={style}
-                onPick={(s) => set({ posterStyle: s })}
+                idea={plan?.idea}
+                onPick={(s) =>
+                  // Ember's design uses her own still: it becomes the poster's still too.
+                  set(
+                    s === "ember" && designs.emberFrame !== undefined
+                      ? { posterStyle: s, posterFrame: designs.emberFrame }
+                      : { posterStyle: s },
+                  )
+                }
               />
             </section>
           )}

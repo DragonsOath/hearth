@@ -7692,8 +7692,11 @@ export async function buildApp({
       db,
       files: fileManager,
       dataDir: config.dataDir ?? path.join(tmpdir(), "hearth-premieres"),
-      // Ember drafts a video's story (no tools: only the details Studio sends are known to her).
-      ask: (system, prompt) => agents.suggest(system, prompt),
+      // Ember drafts a video's story (no tools: only the details Studio sends are known to her),
+      // and watches it when asked (its stills and what was heard, through watch_video alone).
+      ask: (system, prompt, video) => agents.suggest(system, prompt, undefined, video),
+      // What's said in a video, heard with Hearth's voice (built-in or the owner's own).
+      hear: (pcm, rate) => voice.transcribe(pcm, rate),
       // A trailer's voiceover, read by one of the built-in voice's narrators.
       speak: (text, name, speed) => voice.narrate(text, name, speed),
       eleven: { speak: (text, id, speed) => elevenLabs.speak(text, id, speed) },

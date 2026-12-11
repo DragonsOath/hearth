@@ -8,12 +8,17 @@ import type {
   PremierePerson,
   PremiereVideo,
   PremieresView,
+  PremiereSuggestions,
   PremiereTrailer,
+  PremiereWatched,
   TrailerLength,
   TrailerNarrator,
 } from "@dragon-control/core";
 import type { FileRootInfo } from "../components/storage/FileManager";
 import { api } from "./api";
+
+/** How Ember writes a story: Short and simple, Movie trailer, Personal, or Funny. */
+export type StoryVoice = "short" | "trailer" | "personal" | "funny";
 
 /** Premieres (12-07): your video folders, the videos in them, and the people you've named. */
 export function usePremieres() {
@@ -66,6 +71,18 @@ export function usePremiereScan(id: string, enabled: boolean) {
 }
 
 /** A video's trailer: asked again every couple of seconds while it's being made. */
+/** What Ember noted when she last watched this video (12-10), or null. */
+export function usePremiereWatched(id: string) {
+  return useQuery({
+    queryKey: ["premieres", "watched", id],
+    queryFn: () =>
+      api<{ watched: PremiereWatched | null }>(
+        "GET",
+        `/api/premieres/videos/${encodeURIComponent(id)}/watched`,
+      ),
+  });
+}
+
 export function usePremiereTrailer(id: string) {
   return useQuery({
     queryKey: ["premieres", "trailer", id],
@@ -146,7 +163,7 @@ export function usePremiereActions() {
   });
   /** Two drafts of the story from Ember. */
   const story = useMutation({
-    mutationFn: (b: { id: string; voice: "short" | "trailer" | "personal"; details: PremiereDetails }) => {
+    mutationFn: (b: { id: string; voice: StoryVoice; details: PremiereDetails }) => {
       const { updatedAt: _u, ...details } = b.details;
       return api<{ drafts: string[] }>(
         "POST",
@@ -154,6 +171,18 @@ export function usePremiereActions() {
         { voice: b.voice, details },
       );
     },
+  });
+  /** Ember watches the video, then suggests titles, taglines and the story (12-10). */
+  const watch = useMutation({
+    mutationFn: (b: { id: string; voice: StoryVoice; details: PremiereDetails }) => {
+      const { updatedAt: _u, ...details } = b.details;
+      return api<PremiereSuggestions>(
+        "POST",
+        `/api/premieres/videos/${encodeURIComponent(b.id)}/watch`,
+        { voice: b.voice, details },
+      );
+    },
+    onSuccess: (_r, b) => qc.invalidateQueries({ queryKey: ["premieres", "watched", b.id] }),
   });
   /** Sends the premiere (details, cast, the poster drawn here, the trailer if asked) to Plex or Jellyfin. */
   const publish = useMutation({
@@ -213,6 +242,7 @@ export function usePremiereActions() {
     removePerson,
     setPhoto,
     story,
+    watch,
   };
 }
 

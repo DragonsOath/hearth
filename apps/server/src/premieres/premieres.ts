@@ -17,7 +17,14 @@ import {
   premiereProfile,
   titleFromFile,
   type PremiereCredit,
+  EMBER_POSTER_FONTS,
+  EMBER_POSTER_GRADES,
+  EMBER_POSTER_LAYOUTS,
+  EMBER_POSTER_TEXTURES,
+  type EmberPoster,
   type PremiereDetails,
+  type PremiereSuggestions,
+  type PremiereWatched,
   type PremiereFolder,
   type PremiereFrames,
   type PremierePerson,
@@ -128,8 +135,13 @@ export interface PremieresDeps {
   dataDir: string;
   /** Tests: a stand-in for running ffmpeg and ffprobe. */
   run?: Run;
-  /** Ember, for drafting a story; absent when no AI is connected. */
-  ask?: (system: string, prompt: string) => Promise<string>;
+  /**
+   * Ember, for drafting a story; absent when no AI is connected. With a video, she can look at its
+   * stills (and read what was heard) before answering, and nothing else.
+   */
+  ask?: (system: string, prompt: string, video?: VideoForEmber) => Promise<string>;
+  /** Hearth's voice turning speech into words (16-bit mono PCM); absent when there is no voice here. */
+  hear?: (pcm: Buffer, rate: number) => Promise<string>;
   /** A narrator's voice (the built-in voice's, at a speed): text to a WAV file, for a trailer's voiceover; absent when there is no voice here. */
   speak?: (text: string, voice: string, speed: number) => Promise<Buffer>;
   /** ElevenLabs, when the owner connected it: one line in one of its voices, as MP3 bytes. */
@@ -191,8 +203,137 @@ export interface PublishResult {
   missed: string[];
 }
 
+/** A video shown to Ember: what it is and what was heard in it, and stills from start to end. */
+export interface VideoForEmber {
+  about: string;
+  stills: { atSec: number; jpeg: Buffer }[];
+}
+
+/** Stills Ember looks at when she watches a video (fewer for a very short one). */
+const WATCH_STILLS = 12;
+/** What Ember hears: up to this many stretches of this many seconds, spread through the video. */
+const LISTEN_STRETCHES = 6;
+const LISTEN_SEC = 40;
+
+/** A time in a video, as people read it: 1:05, 1:02:30. */
+export function clock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const h = Math.floor(s / 3600),
+    m = Math.floor((s % 3600) / 60),
+    r = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
+}
+
+/** Where Ember listens: the whole video in stretches when it's short, else stretches spread through it. */
+export function listenAt(durationSec: number): number[] {
+  const whole = Math.ceil(durationSec / LISTEN_SEC);
+  if (whole <= LISTEN_STRETCHES) return Array.from({ length: whole }, (_, i) => i * LISTEN_SEC);
+  return Array.from({ length: LISTEN_STRETCHES }, (_, i) =>
+    Math.max(0, Math.round((durationSec * (i + 0.5)) / LISTEN_STRETCHES - LISTEN_SEC / 2)),
+  );
+}
+
+const WATCH_SYSTEM = `You help the owner present a personal video (a family video, a wedding, a game, an event, a business or creator video) in their media library (Plex, Jellyfin, Emby), the way a streaming service presents a film. First call watch_video once: it shows stills from the start of the video to the end, in order, each with its time, and what was heard in it. Then suggest titles, taglines and the story from what you actually saw and heard, and the facts the owner entered.
+
+Rules:
+- Ground everything in what is visible or audible, or in the owner's facts. Describe what you see (a beach at sunset, a packed gym, a cake being cut). Never guess what isn't shown, said or given: no names, places, dates, results, ages or relationships from nowhere. If you aren't sure what something is, leave it out.
+- The owner's facts win over your reading of the pictures. Use the people's names and roles they gave, and no other names unless they are clearly said or written in the video.
+- What was heard was transcribed by machine: it can mishear, and words over music or silence may be wrong. Use something heard only when it clearly fits what you see.
+- Titles: like a film's, at most six words. Taglines: one line for the poster, at most twelve words, specific and evocative, never generic ("Three generations, one very long table" beats "A fun family video"). The story: in the voice asked for.
+- No hashtags, emoji or em dashes.
+
+Then design this video's poster, as an art director would for a real film: one poster that could only belong to this video, not a template.
+- atSec: the time of the one still that makes the best poster (a clear subject, a striking moment; never a blurry or in-between frame). Use a time shown in watch_video.
+- focus: where the main subject is in that still, x and y from 0 to 1 (0,0 is the top left), so the crop keeps them (their face, not their feet).
+- layout: "full" (the still fills the poster, the title over it), "hero" (the person lifted out and standing large over a blurred backdrop; only when one person is clearly the subject), "framed" (the still inside a border on a solid color, gallery or festival style), or "type" (a huge title is the poster, the still in a band).
+- font: "Anton" or "Bebas Neue" (blockbuster, sports), "Playfair Display" (elegant, weddings, heartfelt), "Permanent Marker" (playful, kids, funny), "Archivo Black" (bold, modern), "Oswald" (clean, documentary).
+- grade: "natural", "warm", "cool", "mono", "vivid", "faded" or "duotone", for the mood.
+- texture: "clean", "grain" or "halftone".
+- titleAt: "top", "middle" or "bottom": wherever the still has calm space, never over a face.
+- colors: bg, accent and text as #rrggbb, taken from the still's own palette, with the text easy to read on the background.
+- idea: one short line on the idea behind the design.
+Match the design to the video and the voice asked for: a funny video can be loud and playful, a wedding quiet and elegant.
+
+Reply with only this JSON, nothing before or after it:
+{"saw": "two or three plain sentences on what the video shows and what is said in it", "titles": ["three different titles"], "taglines": ["three different taglines"], "stories": ["two different versions of the story"], "poster": {"atSec": 0, "focus": {"x": 0.5, "y": 0.4}, "layout": "full", "font": "Anton", "grade": "warm", "texture": "grain", "titleAt": "top", "colors": {"bg": "#101010", "accent": "#e0782a", "text": "#fff4e0"}, "idea": "one line"}}`;
+
+const pick = <T extends string>(v: unknown, from: readonly T[], or: T): T =>
+  typeof v === "string" && (from as readonly string[]).includes(v) ? (v as T) : or;
+const hex = (v: unknown, or: string) =>
+  typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : or;
+const unit = (v: unknown, or: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : or;
+
+/** Ember's poster design, every value checked against what Studio can draw; undefined if none. */
+export function parsePoster(v: unknown): EmberPoster | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const p = v as Record<string, unknown>;
+  const colors = (p.colors ?? {}) as Record<string, unknown>;
+  const focus = (p.focus ?? {}) as Record<string, unknown>;
+  const at = typeof p.atSec === "number" && Number.isFinite(p.atSec) ? Math.max(0, p.atSec) : 0;
+  return {
+    atSec: Math.round(at),
+    idea:
+      typeof p.idea === "string"
+        ? p.idea
+            .replace(/\s*—\s*/g, ", ")
+            .trim()
+            .slice(0, 200)
+        : "",
+    layout: pick(p.layout, EMBER_POSTER_LAYOUTS, "full"),
+    font: pick(p.font, EMBER_POSTER_FONTS, "Anton"),
+    grade: pick(p.grade, EMBER_POSTER_GRADES, "natural"),
+    texture: pick(p.texture, EMBER_POSTER_TEXTURES, "grain"),
+    titleAt: pick(p.titleAt, ["top", "middle", "bottom"] as const, "top"),
+    colors: {
+      bg: hex(colors.bg, "#0e0c0a"),
+      accent: hex(colors.accent, "#e0782a"),
+      text: hex(colors.text, "#fff4e0"),
+    },
+    focus: { x: unit(focus.x, 0.5), y: unit(focus.y, 0.4) },
+  };
+}
+
+/** Ember's answer after watching, read leniently (a sentence around the JSON, curly quotes). */
+export function parseWatch(reply: string): Omit<PremiereSuggestions, "heard" | "listenNote"> {
+  const from = reply.indexOf("{"),
+    to = reply.lastIndexOf("}");
+  let j: Record<string, unknown> | undefined;
+  try {
+    j =
+      from >= 0 && to > from
+        ? (JSON.parse(reply.slice(from, to + 1)) as Record<string, unknown>)
+        : undefined;
+  } catch {
+    j = undefined;
+  }
+  const clean = (t: string) =>
+    t
+      .replace(/\s*—\s*/g, ", ")
+      .replace(/^["“]+|["”]+$/g, "")
+      .trim();
+  const list = (v: unknown, n: number) =>
+    Array.isArray(v)
+      ? v
+          .filter((x): x is string => typeof x === "string")
+          .map(clean)
+          .filter((x) => x.length > 0)
+          .slice(0, n)
+      : [];
+  const out = {
+    saw: typeof j?.saw === "string" ? clean(j.saw) : "",
+    titles: list(j?.titles, 3),
+    taglines: list(j?.taglines, 3),
+    stories: list(j?.stories, 2),
+    ...(parsePoster(j?.poster) ? { poster: parsePoster(j?.poster)! } : {}),
+  };
+  if (!out.titles.length && !out.taglines.length && !out.stories.length)
+    throw new ConflictError("Ember's answer didn't come back in a form Studio can use. Try again.");
+  return out;
+}
+
 /** How Ember writes a video's story. */
-export const STORY_VOICES = ["short", "trailer", "personal"] as const;
+export const STORY_VOICES = ["short", "trailer", "personal", "funny"] as const;
 export type StoryVoice = (typeof STORY_VOICES)[number];
 const VOICE_WORDS: Record<StoryVoice, string> = {
   short: "Short and plain: two or three sentences that say what it is and who is in it.",
@@ -200,9 +341,11 @@ const VOICE_WORDS: Record<StoryVoice, string> = {
     "Like a movie trailer's voice: punchy, a little dramatic, present tense, two to four short sentences.",
   personal:
     "Warm and personal, the way a family member would describe it to someone who wasn't there: two to four sentences.",
+  funny:
+    "Funny and goofy: playful, a little over the top, like a fond friend introducing it with a grin. Mock-epic drama, gentle teasing and silly exaggeration are welcome; meanness is not. The jokes come from what is really in the video and the details, never from made-up events. Two to four sentences.",
 };
 
-const STORY_SYSTEM = `You write the short description shown on a personal video's page in a media library (Plex, Jellyfin, Emby), the way a streaming service describes a film. You are given only the facts the owner entered. Rules:
+const STORY_SYSTEM = `You write the short description shown on a personal video's page in a media library (Plex, Jellyfin, Emby), the way a streaming service describes a film. You are given only the facts the owner entered and, when Ember has watched the video, a note on what it shows and what is said in it. Rules:
 - Use only those facts. Never invent places, dates, events, results, relationships, ages or anything that happens in the video. If a fact isn't given, leave it out; a short honest description is better than a rich made-up one.
 - Name the people given, with their role when it reads naturally.
 - No hashtags, no emoji, no quotation marks around the whole thing, no em dashes.
@@ -222,8 +365,8 @@ export function sceneTimes(log: string): number[] {
 
 /** How many moments a trailer of this length cuts together, and how long each is. */
 export function trailerShape(lengthSec: TrailerLength, durationSec: number) {
-  const clipSec = lengthSec === 30 ? 2.8 : 3.2;
-  const want = lengthSec === 30 ? 8 : 15;
+  const clipSec = lengthSec === 10 ? 2 : lengthSec === 30 ? 2.8 : 3.2;
+  const want = lengthSec === 10 ? 3 : lengthSec === 30 ? 8 : 15;
   // A short video can't give many different moments: at most one per few seconds of it.
   const fits = Math.floor((durationSec * 0.8) / (clipSec * 1.6));
   return { clipSec, count: Math.max(1, Math.min(want, fits)) };
@@ -315,7 +458,7 @@ export function wavSeconds(wav: Buffer): number {
   return 0;
 }
 
-const TRAILER_SYSTEM = `You write the voiceover for a short trailer of a personal video (a family video, a wedding, a game, an event). A narrator with a film-trailer voice reads it over the video's best moments, one line at a time with the picture in between. You are given only the facts the owner entered.
+const TRAILER_SYSTEM = `You write the voiceover for a short trailer of a personal video (a family video, a wedding, a game, an event). A narrator with a film-trailer voice reads it over the video's best moments, one line at a time with the picture in between. You are given only the facts the owner entered and, when Ember has watched the video, a note on what it shows and what is said in it.
 
 How a good trailer voiceover sounds:
 - It builds. The first line sets the scene, the middle lines raise the stakes or the feeling, the last line lands the title.
@@ -350,6 +493,8 @@ export class Premieres {
   private readonly fetching = new Map<string, Promise<string>>();
   /** Trailers being made now, with where they are. */
   private readonly making = new Map<string, PremiereTrailer>();
+  /** Ember watching a video now (one at a time per video). */
+  private readonly watching = new Map<string, Promise<PremiereSuggestions>>();
 
   constructor(private readonly deps: PremieresDeps) {
     this.run = deps.run ?? run;
@@ -631,6 +776,185 @@ export class Premieres {
     return this.dir("frames", id, `${n}.jpg`);
   }
 
+  /** What Ember noted when she last watched this video, if she has. */
+  async watched(id: string): Promise<PremiereWatched | undefined> {
+    if (!/^[\w-]{1,80}$/.test(id)) return undefined;
+    const kept = await readFile(this.dir("watched", `${id}.json`), "utf8").catch(() => undefined);
+    return kept ? (JSON.parse(kept) as PremiereWatched) : undefined;
+  }
+
+  /** The watch note as a line of facts for a draft ("" when she hasn't watched it). */
+  private async sawLine(id: string): Promise<string> {
+    const w = await this.watched(id).catch(() => undefined);
+    return w?.saw ? `What the video shows (Ember watched it): ${w.saw}` : "";
+  }
+
+  /**
+   * Ember watches the video (12-10): stills from start to end and, when Hearth's voice is set up,
+   * what's said in it; then she suggests titles, taglines and two versions of the story. What she
+   * saw is kept, so redrafting the story and the trailer's lines use it too. One at a time per video.
+   */
+  async watch(
+    id: string,
+    voice: StoryVoice,
+    details: PremiereDetails,
+  ): Promise<PremiereSuggestions> {
+    const busy = this.watching.get(id);
+    if (busy) return busy;
+    const job = this.watchNow(id, voice, details).finally(() => this.watching.delete(id));
+    this.watching.set(id, job);
+    return job;
+  }
+
+  private async watchNow(
+    id: string,
+    voice: StoryVoice,
+    details: PremiereDetails,
+  ): Promise<PremiereSuggestions> {
+    const ask = this.deps.ask;
+    if (!ask)
+      throw new NotConnected(
+        "Ember needs an AI connected to watch it. Connect one on the AI Agent page, or fill these in yourself.",
+      );
+    if (!(await this.ffmpeg()))
+      throw new FfmpegMissing("Ember watching a video needs ffmpeg on this computer.");
+    const { video, abs } = await this.fileOf(id);
+    const durationSec = await this.duration(abs);
+    const stills = await this.watchStills(id, abs, durationSec);
+    const listened = await this.listen(id, abs, durationSec);
+    const s = await this.store();
+    const profile = premiereProfile(details.profile);
+    const people = details.cast
+      .map((c) => {
+        const p = s.people.find((x) => x.id === c.personId);
+        return p ? `${p.name}${c.role ? ` (${c.role})` : ""}` : undefined;
+      })
+      .filter(Boolean);
+    const facts = [
+      details.title ? `Title so far: ${details.title}` : "",
+      `Kind of video: ${profile.name}`,
+      details.tagline ? `Tagline so far: ${details.tagline}` : "",
+      details.date ? `Date: ${details.date}` : "",
+      people.length ? `${profile.cast}: ${people.join(", ")}` : "",
+      details.maker ? `${profile.maker}: ${details.maker}` : "",
+      `File name: ${video.name}`,
+    ].filter(Boolean);
+    const about = [
+      `The video "${video.name}", ${clock(durationSec)} long: ${stills.length} stills from start to end, each after its time.`,
+      listened.text
+        ? `What was heard in it (machine-transcribed, by time; may contain mistakes):\n${listened.text}`
+        : `Nothing was heard: ${listened.note ?? "no one speaks in the stretches listened to"}.`,
+    ].join("\n");
+    const reply = await ask(
+      WATCH_SYSTEM,
+      `Voice for the story: ${VOICE_WORDS[voice]}\n\nThe owner's facts:\n${facts.join("\n")}`,
+      { about, stills },
+    );
+    const out = parseWatch(reply);
+    if (out.saw) {
+      const kept: PremiereWatched = {
+        saw: out.saw,
+        ...(out.poster ? { poster: out.poster } : {}),
+        ...(listened.text ? { heard: listened.text } : {}),
+        at: new Date().toISOString(),
+      };
+      await mkdir(this.dir("watched"), { recursive: true });
+      await writeFile(this.dir("watched", `${id}.json`), JSON.stringify(kept));
+    }
+    return {
+      ...out,
+      heard: Boolean(listened.text),
+      ...(listened.text ? {} : { listenNote: listened.note ?? "No one speaks in it." }),
+    };
+  }
+
+  /** Stills for Ember to watch, spread from start to end; pulled once and kept. */
+  private async watchStills(id: string, abs: string, durationSec: number) {
+    const dir = this.dir("watch", id);
+    await mkdir(dir, { recursive: true });
+    const count = Math.max(1, Math.min(WATCH_STILLS, Math.round(durationSec / 5)));
+    const crop = await this.bars(abs, durationSec);
+    const out: { atSec: number; jpeg: Buffer }[] = [];
+    for (let i = 0; i < count; i++) {
+      const at = (durationSec * (i + 0.5)) / count;
+      const file = path.join(dir, `${count}-${i + 1}.jpg`);
+      if (!existsSync(file))
+        await this.run(
+          "ffmpeg",
+          [
+            "-y",
+            "-ss",
+            at.toFixed(2),
+            "-i",
+            abs,
+            "-frames:v",
+            "1",
+            "-vf",
+            `${crop ? `${crop},` : ""}scale=w=768:h=768:force_original_aspect_ratio=decrease`,
+            "-q:v",
+            "5",
+            file,
+          ],
+          60_000,
+        ).catch(() => "");
+      const jpeg = await readFile(file).catch(() => undefined);
+      if (jpeg?.length) out.push({ atSec: Math.round(at), jpeg });
+    }
+    if (!out.length) throw new Error("ffmpeg couldn't read stills from this video.");
+    return out;
+  }
+
+  /** What's said in the video, heard with Hearth's voice; a plain reason when nothing could be. */
+  private async listen(
+    id: string,
+    abs: string,
+    durationSec: number,
+  ): Promise<{ text?: string; note?: string }> {
+    const hear = this.deps.hear;
+    if (!hear) return { note: "Hearth's voice isn't set up here, so Ember only looked" };
+    const dir = this.dir("watch", id);
+    await mkdir(dir, { recursive: true });
+    const parts: string[] = [];
+    let note: string | undefined;
+    for (const at of listenAt(durationSec)) {
+      const file = path.join(dir, `heard-${at}.pcm`);
+      await this.run(
+        "ffmpeg",
+        [
+          "-y",
+          "-ss",
+          String(at),
+          "-t",
+          String(LISTEN_SEC),
+          "-i",
+          abs,
+          "-vn",
+          "-ac",
+          "1",
+          "-ar",
+          "16000",
+          "-f",
+          "s16le",
+          file,
+        ],
+        120_000,
+      ).catch(() => "");
+      const pcm = await readFile(file).catch(() => undefined);
+      await rm(file, { force: true }).catch(() => undefined);
+      // Under half a second of sound: nothing to hear (or the video has no sound at all).
+      if (!pcm || pcm.length < 16_000) continue;
+      try {
+        const words = (await hear(pcm, 16_000)).trim();
+        if (words) parts.push(`[${clock(at)}] ${words}`);
+      } catch (e) {
+        // Voice not set up, or still getting ready: she watches without listening.
+        note = `Ember couldn't listen: ${e instanceof Error ? e.message.replace(/\.$/, "") : String(e)}`;
+        break;
+      }
+    }
+    return parts.length ? { text: parts.join("\n") } : { ...(note ? { note } : {}) };
+  }
+
   /** Two drafts of the video's story from Ember, written only from what the owner entered. */
   async story(id: string, voice: StoryVoice, details: PremiereDetails): Promise<string[]> {
     if (!this.deps.ask)
@@ -656,6 +980,7 @@ export class Premieres {
       details.maker ? `${profile.maker}: ${details.maker}` : "",
       durationSec ? `Length: ${Math.round(durationSec / 60) || 1} minutes` : "",
       `File name: ${video.name}`,
+      await this.sawLine(id),
     ].filter(Boolean);
     const reply = await this.deps.ask(
       STORY_SYSTEM,
@@ -710,12 +1035,14 @@ export class Premieres {
       people.length ? `${profile.cast}: ${people.join(", ")}` : "",
       details.maker ? `${profile.maker}: ${details.maker}` : "",
       `File name: ${video.name}`,
+      await this.sawLine(id),
     ].filter(Boolean);
-    const lines = lengthSec === 30 ? "three" : "five";
-    const reply = await this.deps.ask(
-      TRAILER_SYSTEM,
-      `Write ${lines} lines for a ${lengthSec}-second trailer.\n\nThe facts:\n${facts.join("\n")}`,
-    );
+    // A 10-second teaser has room for one line: the one that lands the title.
+    const ask =
+      lengthSec === 10
+        ? "Write one line for a 10-second teaser: it is the last line, so it lands the title."
+        : `Write ${lengthSec === 30 ? "three" : "five"} lines for a ${lengthSec}-second trailer.`;
+    const reply = await this.deps.ask(TRAILER_SYSTEM, `${ask}\n\nThe facts:\n${facts.join("\n")}`);
     return reply
       .split(/\r?\n/)
       .map((l) =>
@@ -1263,9 +1590,23 @@ export class Premieres {
         // Each person's photo, on the person Jellyfin made for them.
         const after = await call<JfItem>("GET", `/Users/${admin.Id}/Items/${item.Id}`);
         let photos = 0;
-        for (const { p } of cast) {
+        // The maker (Filmed by) too, when that name is in People with a photo.
+        const maker = details.maker
+          ? s.people.find(
+              (x) => x.name.trim().toLowerCase() === details.maker!.trim().toLowerCase(),
+            )
+          : undefined;
+        const pictured = [
+          ...cast.map(({ p }) => p),
+          ...(maker && !cast.some(({ p }) => p.id === maker.id)
+            ? [{ ...maker, name: details.maker! }]
+            : []),
+        ];
+        for (const p of pictured) {
           if (!p.photo) continue;
-          const person = after.People?.find((x) => x.Name === p.name && x.Id);
+          const person = after.People?.find(
+            (x) => x.Name?.trim().toLowerCase() === p.name.trim().toLowerCase() && x.Id,
+          );
           const jpeg = await readFile(this.personPath(p.id)).catch(() => undefined);
           if (!person?.Id || !jpeg) continue;
           await upload(`/Items/${person.Id}/Images/Primary`, jpeg)
@@ -1668,6 +2009,26 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
       }
     },
   );
+  // Ember watches the video (12-10) and suggests titles, taglines and the story from it.
+  app.post<{ Params: { id: string } }>(
+    "/api/premieres/videos/:id/watch",
+    async (request, reply) => {
+      owner(request);
+      const b = z
+        .object({ voice: z.enum(STORY_VOICES), details: Details })
+        .strict()
+        .parse(request.body);
+      try {
+        return await premieres.watch(request.params.id, b.voice, b.details);
+      } catch (e) {
+        return failing(e, reply);
+      }
+    },
+  );
+  app.get<{ Params: { id: string } }>("/api/premieres/videos/:id/watched", async (request) => {
+    owner(request);
+    return { watched: (await premieres.watched(request.params.id)) ?? null };
+  });
   app.put<{ Params: { id: string } }>(
     "/api/premieres/people/:id/photo",
     { bodyLimit: 4 * 1024 * 1024 },
@@ -1713,7 +2074,11 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
   );
 
   // Trailers (12-08): the lines Ember reads, making one, how it's going, and the file itself.
-  const Length = z.union([z.literal(TRAILER_LENGTHS[0]), z.literal(TRAILER_LENGTHS[1])]);
+  const Length = z.union([
+    z.literal(TRAILER_LENGTHS[0]),
+    z.literal(TRAILER_LENGTHS[1]),
+    z.literal(TRAILER_LENGTHS[2]),
+  ]);
   app.post<{ Params: { id: string } }>(
     "/api/premieres/videos/:id/trailer/script",
     async (request, reply) => {

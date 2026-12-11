@@ -1255,17 +1255,30 @@ export class Agents {
    * A list from Ember for a panel (Recommend): her own instructions, no tools at all (only what
    * the panel sends is known to her), read only, within today's AI budget, counted like any answer.
    */
-  async suggest(system: string, prompt: string, signal?: AbortSignal): Promise<string> {
+  async suggest(
+    system: string,
+    prompt: string,
+    signal?: AbortSignal,
+    video?: AgentContext["video"],
+  ): Promise<string> {
     const budget = this.cave ? await this.cave.usage.check() : { allowed: true };
     if (!budget.allowed)
       throw new ConflictError(
         ("reason" in budget && budget.reason) ||
           "Today's AI limit is reached, so Ember can't suggest anything until tomorrow.",
       );
+    // With a video (Studio), she may watch it and do nothing else.
     const { reply } = await this.run(
       prompt,
-      { quiet: "look", onlyTools: [] },
-      { system, kind: "question", limits: { maxTurns: 2 }, ...(signal ? { signal } : {}) },
+      video
+        ? { quiet: "look", onlyTools: ["watch_video"], video }
+        : { quiet: "look", onlyTools: [] },
+      {
+        system,
+        kind: "question",
+        limits: { maxTurns: video ? 4 : 2 },
+        ...(signal ? { signal } : {}),
+      },
     );
     if (reply.error && !reply.text)
       throw new ConflictError(`Ember couldn't answer this time: ${reply.error}`);

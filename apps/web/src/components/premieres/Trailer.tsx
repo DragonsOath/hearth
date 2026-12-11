@@ -13,7 +13,11 @@ import { trailerSrc, usePremiereActions, usePremiereTrailer } from "../../data/p
 import { Button, cx } from "../ui";
 import { ElevenLabsNarrator } from "./ElevenLabsNarrator";
 
-const LENGTH_WORDS: Record<TrailerLength, string> = { 30: "30 seconds", 60: "1 minute" };
+const LENGTH_WORDS: Record<TrailerLength, string> = {
+  10: "10 seconds",
+  30: "30 seconds",
+  60: "1 minute",
+};
 
 /**
  * The trailer (12-08, the owner: "I don't know how to make a proper trailer with home videos"):

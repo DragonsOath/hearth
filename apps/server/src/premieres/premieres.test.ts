@@ -1,12 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { dateFromFile, titleFromFile } from "@dragon-control/core";
 import { SERVER_ROOT } from "../config";
 import { openDatabase, runMigrations } from "../db/client";
-import { Premieres, barsCrop, scan, videoId, type PremieresDeps } from "./premieres";
+import {
+  Premieres,
+  barsCrop,
+  clock,
+  listenAt,
+  parsePoster,
+  parseWatch,
+  scan,
+  videoId,
+  type PremieresDeps,
+  type VideoForEmber,
+} from "./premieres";
 
 const hasFfmpeg = (() => {
   try {
@@ -68,6 +79,57 @@ describe("Premieres (12-07)", () => {
     const found = await scan(videos, 4, 100);
     expect(found.map((f) => f.file)).toEqual(["2024/game.mp4", "Party.MOV"]);
   });
+
+  it.skipIf(!hasFfmpeg)(
+    "makes a 10-second teaser: three quick moments, then the poster",
+    async () => {
+      const { premieres, videos } = await setup();
+      const make = (args: string[]) => execFileSync("ffmpeg", ["-y", ...args], { stdio: "ignore" });
+      make([
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=60:size=320x240:rate=15",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=330:duration=60",
+        "-pix_fmt",
+        "yuv420p",
+        "-shortest",
+        path.join(videos, "teaser.mp4"),
+      ]);
+      const posterFile = path.join(videos, "..", "poster.jpg");
+      make(["-f", "lavfi", "-i", "color=c=orange:size=400x600", "-frames:v", "1", posterFile]);
+      const folder = await premieres.addFolder("root", "", "V");
+      const id = videoId(folder.id, "teaser.mp4");
+      await premieres.makeTrailer(id, readFileSync(posterFile), {
+        lengthSec: 10,
+        voice: false,
+        lines: [],
+      });
+      let t = await premieres.trailer(id);
+      for (let i = 0; i < 240 && t.state === "making"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        t = await premieres.trailer(id);
+      }
+      expect(t.state).toBe("ready");
+      const length = Number(
+        execFileSync("ffprobe", [
+          "-v",
+          "error",
+          "-show_entries",
+          "format=duration",
+          "-of",
+          "default=nw=1:nk=1",
+          premieres.trailerPath(id),
+        ]).toString(),
+      );
+      expect(length).toBeGreaterThan(8.5);
+      expect(length).toBeLessThan(12);
+    },
+    150_000,
+  );
 
   it.skipIf(!hasFfmpeg)(
     "pulls stills, names a person from a face, and keeps the details",
@@ -202,6 +264,43 @@ describe("Premieres (12-07)", () => {
     expect((await premieres.view()).videos[0]?.published?.server).toBe("Jellyfin");
   });
 
+  it("sends the Filmed by photo to Jellyfin like the cast's", async () => {
+    const uploads: string[] = [];
+    const item = { Id: "jf1", Name: "trip", Path: "/v/trip.mp4" };
+    const { premieres, videos } = await setup({
+      media: {
+        servers: async () => [{ serviceId: "svc", server: "jellyfin", name: "Jellyfin" }],
+        change: async (_id, _purpose, work) =>
+          work(
+            async <R>(_method: "GET" | "POST" | "DELETE", p: string) => {
+              if (p.startsWith("/Items?")) return { Items: [item] } as R;
+              if (p === "/Users") return [{ Id: "u1", Policy: { IsAdministrator: true } }] as R;
+              if (p.startsWith("/Users/u1/Items/"))
+                return { ...item, People: [{ Name: "Dragon's Vault Productions", Id: "p7" }] } as R;
+              return undefined as R;
+            },
+            async (p) => {
+              uploads.push(p);
+            },
+          ),
+      },
+    });
+    writeFileSync(path.join(videos, "trip.mp4"), "x");
+    const folder = await premieres.addFolder("root", "", "V");
+    const id = videoId(folder.id, "trip.mp4");
+    const maker = await premieres.addPerson("Dragon's Vault Productions");
+    await premieres.setPhoto(maker.id, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]));
+    await premieres.saveDetails(id, {
+      title: "Trip",
+      profile: "family",
+      cast: [],
+      maker: "dragon's vault productions",
+    });
+    const r = await premieres.publish(id, Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+    expect(uploads).toEqual(["/Items/jf1/Images/Primary", "/Items/p7/Images/Primary"]);
+    expect(r.sent).toContain("1 cast photo");
+  });
+
   it("publishes to Plex with Plex's own edit calls, picked from the servers Hearth watches", async () => {
     const calls: { method: string; path: string }[] = [];
     const uploads: string[] = [];
@@ -332,5 +431,152 @@ describe("Premieres (12-07)", () => {
     await expect(
       missing.premieres.publish(videoId(g.id, "a.mp4"), Buffer.from([0xff, 0xd8, 0xff, 0xe0])),
     ).rejects.toThrow(/doesn't have "a.mp4" yet/);
+  });
+
+  it("reads Ember's suggestions after watching, leniently, and refuses an answer with none", () => {
+    const got = parseWatch(
+      'Here you go:\n{"saw": "A family at a long table.", "titles": ["“The Long Table”", "Sunday", "", "A", "B"], "taglines": ["Three generations — one table"], "stories": ["One", "Two", "Three"]}',
+    );
+    expect(got).toEqual({
+      saw: "A family at a long table.",
+      titles: ["The Long Table", "Sunday", "A"],
+      taglines: ["Three generations, one table"],
+      stories: ["One", "Two"],
+    });
+    expect(() => parseWatch("I couldn't see it.")).toThrow(/form Studio can use/);
+    expect(clock(65)).toBe("1:05");
+    expect(clock(3750)).toBe("1:02:30");
+    // A short video is heard whole; a long one in six stretches spread through it.
+    expect(listenAt(100)).toEqual([0, 40, 80]);
+    const long = listenAt(3600);
+    expect(long).toHaveLength(6);
+    expect(long[0]).toBe(280);
+    expect(long[5]).toBe(3280);
+    // Her poster design: anything Studio can't draw falls back to something it can.
+    expect(
+      parsePoster({
+        atSec: 21.6,
+        layout: "hero",
+        font: "Comic Sans",
+        grade: "vivid",
+        texture: "halftone",
+        titleAt: "bottom",
+        colors: { bg: "#112233", accent: "red", text: "#FFEEDD" },
+        focus: { x: 1.4, y: 0.3 },
+        idea: "Kaboom — but make it cute",
+      }),
+    ).toEqual({
+      atSec: 22,
+      layout: "hero",
+      font: "Anton",
+      grade: "vivid",
+      texture: "halftone",
+      titleAt: "bottom",
+      colors: { bg: "#112233", accent: "#e0782a", text: "#ffeedd" },
+      focus: { x: 1, y: 0.3 },
+      idea: "Kaboom, but make it cute",
+    });
+    expect(parsePoster("nope")).toBeUndefined();
+  });
+
+  it("watches a video: stills from start to end and what was heard, then keeps what she saw", async () => {
+    let shown: VideoForEmber | undefined;
+    let system = "";
+    const heard: number[] = [];
+    const { premieres, videos } = await setup({
+      // ffprobe says 90 seconds; ffmpeg writes a still or a stretch of sound where asked.
+      run: async (bin, args) => {
+        if (bin === "ffprobe") return args.includes("-version") ? "ok" : "90";
+        if (args.includes("-version")) return "ok";
+        const out = args[args.length - 1]!;
+        if (out === "-") return ""; // the black-bars check writes nothing
+        if (args.includes("-frames:v"))
+          writeFileSync(out, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]));
+        else if (args.includes("s16le")) writeFileSync(out, Buffer.alloc(32_000));
+        return "";
+      },
+      hear: async (pcm) => {
+        heard.push(pcm.length);
+        return heard.length === 1 ? "Happy birthday, Grandma" : "";
+      },
+      ask: async (sys, _prompt, video) => {
+        system = sys;
+        shown = video;
+        return JSON.stringify({
+          saw: "A birthday dinner; everyone sings to Grandma.",
+          titles: ["Ninety Candles"],
+          taglines: ["She asked for no fuss. She didn't get it."],
+          stories: ["A", "B"],
+          poster: { atSec: 40, layout: "framed", font: "Playfair Display", idea: "Candlelight" },
+        });
+      },
+    });
+    writeFileSync(path.join(videos, "bday.mp4"), "x");
+    const f = await premieres.addFolder("root", "", "V");
+    const id = videoId(f.id, "bday.mp4");
+    const r = await premieres.watch(id, "short", { title: "", profile: "family", cast: [] });
+    expect(r).toMatchObject({ titles: ["Ninety Candles"], heard: true, stories: ["A", "B"] });
+    expect(system).toMatch(/First call watch_video once/);
+    expect(shown?.stills).toHaveLength(12);
+    expect(shown?.stills[0]?.atSec).toBe(4);
+    expect(shown?.about).toMatch(/1:30 long/);
+    expect(shown?.about).toMatch(/\[0:00\] Happy birthday, Grandma/);
+    expect(heard).toHaveLength(3);
+    // Kept, so the story's redrafts use what she saw.
+    expect((await premieres.watched(id))?.saw).toMatch(/birthday dinner/);
+    expect((await premieres.watched(id))?.poster).toMatchObject({
+      atSec: 40,
+      layout: "framed",
+      font: "Playfair Display",
+      idea: "Candlelight",
+    });
+    let storyPrompt = "";
+    (premieres as unknown as { deps: PremieresDeps }).deps.ask = async (_s, p) => {
+      storyPrompt = p;
+      return "One\n---\nTwo";
+    };
+    await premieres.story(id, "short", { title: "Ninety Candles", profile: "family", cast: [] });
+    expect(storyPrompt).toMatch(/Ember watched it\): A birthday dinner/);
+  });
+
+  it("watches without listening when Hearth's voice can't hear, and says why", async () => {
+    const { premieres, videos } = await setup({
+      run: async (bin, args) => {
+        if (bin === "ffprobe") return args.includes("-version") ? "ok" : "20";
+        if (args.includes("-version")) return "ok";
+        const out = args[args.length - 1]!;
+        if (out === "-") return ""; // the black-bars check writes nothing
+        writeFileSync(
+          out,
+          args.includes("-frames:v") ? Buffer.from([0xff, 0xd8]) : Buffer.alloc(32_000),
+        );
+        return "";
+      },
+      hear: async () => {
+        throw new Error("Voice is not set up yet: Settings > Ember > Voice.");
+      },
+      ask: async () =>
+        '{"saw":"A dog on a beach.","titles":["Good Boy"],"taglines":[],"stories":[]}',
+    });
+    writeFileSync(path.join(videos, "dog.mp4"), "x");
+    const f = await premieres.addFolder("root", "", "V");
+    const r = await premieres.watch(videoId(f.id, "dog.mp4"), "short", {
+      title: "",
+      profile: "family",
+      cast: [],
+    });
+    expect(r.heard).toBe(false);
+    expect(r.listenNote).toMatch(/couldn't listen: Voice is not set up/);
+    // Without an AI, it says so plainly.
+    const none = await setup();
+    writeFileSync(path.join(none.videos, "dog.mp4"), "x");
+    const g = await none.premieres.addFolder("root", "", "V");
+    await expect(
+      none.premieres.watch(videoId(g.id, "dog.mp4"), "short", {
+        title: "",
+        profile: "family",
+        cast: [],
+      }),
+    ).rejects.toThrow(/needs an AI connected/);
   });
 });

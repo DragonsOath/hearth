@@ -10,8 +10,8 @@ allowBuilds:
 # The terminal's prebuilt pseudo-terminal binaries: keep both Linux processors and Windows in the
 # lockfile, so one release archive runs on x64 and arm64.
 supportedArchitectures:
-  os: [ current, linux, win32 ]
-  cpu: [ current, x64, arm64 ]
+  os: [current, linux, win32]
+  cpu: [current, x64, arm64]
 # Security fixes in packages Hearth only gets through others (pnpm audit, 2026-12-01). Neither code
 # path is used (the MCP SDK's Express helpers and stdio client), but patched versions cost nothing.
 overrides:

@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -257,11 +264,93 @@ describe("Premieres (12-07)", () => {
         { Name: "Sam", Role: "Head coach", Type: "Director" },
       ],
     });
-    // Only that item changes: no other POST, no DELETE.
-    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual(["/Items/jf1"]);
+    // Only that item and its own people change (kept private): no other POST, no DELETE.
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual([
+      "/Items/jf1",
+      "/Items/p9",
+    ]);
+    expect(calls.find((c) => c.path === "/Items/p9")?.body).toMatchObject({
+      Overview: "",
+      ProviderIds: {},
+      LockData: true,
+    });
     expect(uploads).toEqual(["/Items/jf1/Images/Primary"]); // no stills pulled, no photos: just the poster
     expect(r).toMatchObject({ server: "Jellyfin", missed: [] });
     expect((await premieres.view()).videos[0]?.published?.server).toBe("Jellyfin");
+  });
+
+  it("keeps the people private: what Jellyfin looked up online for a name is cleared", async () => {
+    const calls: { method: string; path: string; body?: unknown }[] = [];
+    const item = { Id: "jf1", Name: "trip", Path: "/v/Trip/trip.mp4" };
+    const { premieres, videos } = await setup({
+      media: {
+        servers: async () => [{ serviceId: "svc", server: "jellyfin", name: "Jellyfin" }],
+        change: async (_id, _purpose, work) =>
+          work(
+            async <R>(method: "GET" | "POST" | "DELETE", p: string, body?: unknown) => {
+              calls.push({ method, path: p, body });
+              if (p.startsWith("/Items?")) return { Items: [item] } as R;
+              if (p === "/Users") return [{ Id: "u1", Policy: { IsAdministrator: true } }] as R;
+              // Jellyfin matched "Jon" to a famous actor online.
+              if (p === "/Users/u1/Items/p1")
+                return {
+                  Id: "p1",
+                  Name: "Jon",
+                  Overview: "Jonathan Edward Bernthal is an American actor.",
+                  PremiereDate: "1976-09-20T00:00:00Z",
+                  ProviderIds: { Tmdb: "19498", Imdb: "nm1256532" },
+                } as R;
+              if (p.startsWith("/Users/u1/Items/"))
+                return { ...item, People: [{ Name: "Jon", Id: "p1" }] } as R;
+              return undefined as R;
+            },
+            async () => undefined,
+          ),
+      },
+    });
+    mkdirSync(path.join(videos, "Trip"));
+    writeFileSync(path.join(videos, "Trip", "trip.mp4"), "x");
+    const folder = await premieres.addFolder("root", "", "V");
+    const id = videoId(folder.id, "Trip/trip.mp4");
+    const jon = await premieres.addPerson("Jon");
+    await premieres.saveDetails(id, {
+      title: "Trip",
+      profile: "family",
+      cast: [{ personId: jon.id, role: "The Instigator" }],
+    });
+    await premieres.publish(id, Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+    const cleared = calls.find((c) => c.method === "POST" && c.path === "/Items/p1");
+    expect(cleared?.body).toMatchObject({
+      Name: "Jon",
+      Overview: "",
+      PremiereDate: null,
+      ProviderIds: {},
+      LockData: true,
+    });
+    // No photo in Studio and the picture was the stranger's: it goes.
+    expect(calls.some((c) => c.method === "DELETE" && c.path === "/Items/p1/Images/Primary")).toBe(
+      true,
+    );
+  });
+
+  it("keeps everything when a video is moved into its own folder, and skips its trailer", async () => {
+    const { premieres, videos } = await setup();
+    writeFileSync(path.join(videos, "Kaboom.mp4"), "x");
+    const folder = await premieres.addFolder("root", "", "V");
+    const before = videoId(folder.id, "Kaboom.mp4");
+    await premieres.saveDetails(before, {
+      title: "Lights, Camera, Kaboom",
+      profile: "family",
+      cast: [],
+    });
+    // The owner moves it into its own folder, with its trailer beside it.
+    mkdirSync(path.join(videos, "Kaboom"));
+    renameSync(path.join(videos, "Kaboom.mp4"), path.join(videos, "Kaboom", "Kaboom.mp4"));
+    writeFileSync(path.join(videos, "Kaboom", "Kaboom-trailer.mp4"), "x");
+    const view = await premieres.view();
+    expect(view.videos.map((v) => v.file)).toEqual(["Kaboom/Kaboom.mp4"]);
+    expect(view.videos[0]?.details?.title).toBe("Lights, Camera, Kaboom");
+    expect(view.videos[0]?.id).toBe(videoId(folder.id, "Kaboom/Kaboom.mp4"));
   });
 
   it("sends the Filmed by photo to Jellyfin like the cast's", async () => {

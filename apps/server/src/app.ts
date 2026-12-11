@@ -2867,7 +2867,10 @@ export async function buildApp({
             : "movies";
       try {
         const { sections = [] } = await read({});
-        for (const sec of sections.filter((x) => x.type === want)) {
+        // Personal videos count as films too (12-11): Jellyfin keeps them in "Home videos"
+        // libraries (Plex's Other Videos are already movie libraries).
+        const fits = (t?: string) => t === want || (want === "movies" && t === "homevideos");
+        for (const sec of sections.filter((x) => fits(x.type))) {
           const { items = [] } = await read({ section: sec.id, q: title });
           for (const it of items)
             hits.push({

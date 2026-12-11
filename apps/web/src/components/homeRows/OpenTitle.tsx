@@ -4,8 +4,10 @@ import { useWorkspace } from "../../data/api";
 import { appKindOf } from "../command/Diagnostics";
 import { TitleSheet } from "../dashboards/seerr/DiscoverRows";
 import { useSeerrView, type SearchResult } from "../dashboards/seerr/data";
+import { usePremieres } from "../../data/premieres";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import { Skeleton } from "../ui";
+import { findPremiere, PremiereSheet } from "./PremiereSheet";
 
 /**
  * A poster on Plex's, Jellyfin's or Emby's Home opens the same window as a poster in Seerr
@@ -134,7 +136,12 @@ export function OpenTitle({
     10 * 60_000,
   );
   const act = useApproveHere(seerr, "From a poster on the media server's Home.");
+  // A personal video given its details in Studio (12-11): Seerr only knows published films, so
+  // Studio's own window opens instead, with its poster, story, cast and trailer.
+  const studio = usePremieres().data;
+  const premiere = hint.kind !== "tv" && studio ? findPremiere(studio.videos, h.title) : undefined;
   const match = q.data ? pickMatch(q.data.results, hint) : undefined;
+  if (premiere) return <PremiereSheet video={premiere} people={studio!.people} onClose={onClose} />;
   return (
     <>
       {match ? (

@@ -731,7 +731,8 @@ const SWITCH_WORDS: Record<string, string> = {
   removeCompletedDownloads: "Remove completed downloads",
   removeFailedDownloads: "Remove failed downloads",
   onGrab: "When a release is grabbed",
-  onDownload: "When something is imported",
+  onDownload: "When each file is imported",
+  onImportComplete: "When a whole download is imported",
   onUpgrade: "When something is upgraded",
   onRename: "When files are renamed",
   onMovieAdded: "When a movie is added",
@@ -762,6 +763,7 @@ export function ConnectionsSettings({ serviceId, focus }: { serviceId: string; f
           Passwords and API keys stay hidden and are never sent through a plan. To add a new
           connection or change its password or key, do it in {w.name} for now.
         </p>
+        <PerFileMessages serviceId={serviceId} groups={q.data.groups} />
         {q.data.groups.map((g) => (
           <section
             key={g.kind}
@@ -783,6 +785,79 @@ export function ConnectionsSettings({ serviceId, focus }: { serviceId: string; f
         ))}
       </div>
     </Guard>
+  );
+}
+
+/**
+ * A message for every file of a season pack (the owner, 12-08: Discord got 22 messages for one
+ * pack). Sonarr sends "On File Import" for each episode and "On Import Complete" once per
+ * download; with both on, the per-file one only repeats. Offered as one plan per connection that
+ * turns the per-file one off, for every owner whose Sonarr is set up like that.
+ */
+function PerFileMessages({
+  serviceId,
+  groups,
+}: {
+  serviceId: string;
+  groups: { kind: string; items: Connection[] }[];
+}) {
+  const w = useServarr();
+  const act = usePropose(serviceId);
+  if (w.app !== "sonarr") return null;
+  const noisy = groups
+    .flatMap((g) => g.items)
+    .filter(
+      (c) =>
+        c.kind === "notification" &&
+        c.enabled &&
+        c.switches.onDownload === true &&
+        c.switches.onImportComplete === true &&
+        // A media server's scan on import isn't a message: leave it as it is.
+        !/plex|jellyfin|emby|kodi|synology|custom ?script|webhook/i.test(c.implementation),
+    );
+  if (!noisy.length) return null;
+  return (
+    <div
+      className="space-y-2 rounded-xl border border-amber/40 bg-amber/5 p-3"
+      role="status"
+      data-testid="per-file-messages"
+    >
+      <p className="text-[0.86rem] text-ink">
+        {noisy.map((c) => c.name).join(", ")} {noisy.length === 1 ? "sends" : "send"} a message for
+        every episode file, and again when the whole download is in. A 22-episode season pack is 23
+        messages.
+      </p>
+      <p className="text-[0.78rem] text-muted">
+        Turn off &ldquo;When each file is imported&rdquo; and keep &ldquo;When a whole download is
+        imported&rdquo;: one message per download, a single episode or a whole season.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {noisy.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={btnGold}
+            disabled={!act.can || act.busy}
+            onClick={() =>
+              act.propose(
+                "app-arr-edit",
+                {
+                  resource: "notification",
+                  id: c.id,
+                  changes: JSON.stringify({ onDownload: false }),
+                },
+                `One message per download from ${c.name}`,
+              )
+            }
+            data-hearth-target={`connection:notification:${c.id}:one-message`}
+          >
+            One message per download{noisy.length > 1 ? `: ${c.name}` : ""}
+          </button>
+        ))}
+      </div>
+      <ProposeError error={act.error} />
+      {act.dialog}
+    </div>
   );
 }
 

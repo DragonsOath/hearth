@@ -667,6 +667,38 @@ export function profileItems(template: ArrProfileItem[], r: CrucibleRow): ArrPro
   return template.map(allow);
 }
 
+/**
+ * One group per resolution (for season packs Always first): every allowed source at 1080p (WEB-DL,
+ * WEBRip, HDTV, Blu-ray) becomes one "1080p" item, so Sonarr ranks them equal and the scores
+ * decide. Resolutions stay apart (1080p still beats 720p). Unallowed items are left as they were.
+ */
+export function groupByResolution(items: ArrProfileItem[]): ArrProfileItem[] {
+  const byRes = new Map<number, number[]>();
+  items.forEach((i, at) => {
+    const res = resolutionOf(i);
+    if (i.allowed && res) byRes.set(res, [...(byRes.get(res) ?? []), at]);
+  });
+  let nextId = Math.max(999, ...items.map((i) => (i.items?.length ? (i.id ?? 0) : 0))) + 1;
+  const replace = new Map<number, ArrProfileItem>();
+  const drop = new Set<number>();
+  for (const [res, at] of byRes) {
+    if (at.length < 2) continue;
+    const children = at.flatMap((k) => {
+      const i = items[k]!;
+      return i.items?.length ? i.items : [{ ...i, allowed: true }];
+    });
+    // In Sonarr's order (lowest first), the group goes where its best member was.
+    replace.set(at[at.length - 1]!, {
+      id: nextId++,
+      name: `${HEARTH_PREFIX}${res}p, any source`,
+      items: children,
+      allowed: true,
+    });
+    for (const k of at.slice(0, -1)) drop.add(k);
+  }
+  return items.flatMap((i, k) => (drop.has(k) ? [] : [replace.get(k) ?? i]));
+}
+
 /** Where Radarr stops upgrading: the best allowed item at the ladder's top quality. */
 export function cutoffOf(items: ArrProfileItem[], r: CrucibleRow): number | undefined {
   const top = RESOLUTIONS[r.ladder[0]!.quality];
@@ -723,7 +755,7 @@ export function capSpecifications(quality: CrucibleQuality, gb: number) {
  * that many GB for the whole season. Sonarr does it with its own custom formats ("Release Type:
  * Season Pack"), so it holds for every request, Hearth on or off.
  */
-export type SeasonPackChoice = "prefer" | "neutral" | "avoid";
+export type SeasonPackChoice = "first" | "prefer" | "neutral" | "avoid";
 export interface SeasonPackSettings {
   choice: SeasonPackChoice;
   /** The most a whole season pack may be, in GB; null: no limit. */
@@ -731,6 +763,7 @@ export interface SeasonPackSettings {
 }
 export const DEFAULT_SEASON_PACKS: SeasonPackSettings = { choice: "neutral", maxGB: null };
 export const SEASON_PACK_WORDS: Record<SeasonPackChoice, string> = {
+  first: "Always first",
   prefer: "Preferred",
   neutral: "No preference",
   avoid: "Not preferred",
@@ -741,6 +774,14 @@ export const SEASON_PACK_WORDS: Record<SeasonPackChoice, string> = {
  * disk are never downloaded again just to swap them for a pack.
  */
 export const SEASON_PACK_SCORE = 50;
+/**
+ * Always first (the owner, 12-08: "season packs should take priority over the other quality
+ * controls"): a pack outscores every bonus a profile gives (streaming service, release group),
+ * yet stays far below the -10000 that turns junk down, so a bad pack is still refused. Sonarr
+ * compares quality before score, so for this the row's sources at each resolution are one
+ * group (see groupByResolution): a WEB-DL episode can't outrank a pack named "HDTV" any more.
+ */
+export const SEASON_PACK_FIRST_SCORE = 5000;
 export const SEASON_PACK_FORMAT = `${HEARTH_PREFIX}Season pack`;
 export const seasonPackCapName = (gb: number) => `${HEARTH_PREFIX}Season pack over ${gb} GB`;
 /** Sonarr's release type for a whole season (its ReleaseType enum: 3). */
@@ -776,7 +817,7 @@ export function seasonPackCapSpecifications(gb: number) {
 export function seasonPacksOf(s: Pick<CrucibleSetup, "seasonPacks">): SeasonPackSettings {
   const p = s.seasonPacks;
   const choice: SeasonPackChoice =
-    p?.choice === "prefer" || p?.choice === "avoid" ? p.choice : "neutral";
+    p?.choice === "first" || p?.choice === "prefer" || p?.choice === "avoid" ? p.choice : "neutral";
   const maxGB =
     typeof p?.maxGB === "number" && p.maxGB > 0 && p.maxGB <= 2000 ? Math.round(p.maxGB) : null;
   return { choice, maxGB };
@@ -784,11 +825,13 @@ export function seasonPacksOf(s: Pick<CrucibleSetup, "seasonPacks">): SeasonPack
 /** The setting in a sentence, for the plan and the request box. */
 export function seasonPackSentence(p: SeasonPackSettings): string {
   const how =
-    p.choice === "prefer"
-      ? "Season packs preferred: a whole season in one download when one fits, else episode by episode"
-      : p.choice === "avoid"
-        ? "Season packs not preferred: episode by episode, a pack only when nothing else fits"
-        : "No preference between season packs and single episodes";
+    p.choice === "first"
+      ? "Season packs always first: a whole season in one download whenever one fits your size rules, over single episodes of any source at that resolution; else episode by episode"
+      : p.choice === "prefer"
+        ? "Season packs preferred: a whole season in one download when one fits, else episode by episode"
+        : p.choice === "avoid"
+          ? "Season packs not preferred: episode by episode, a pack only when nothing else fits"
+          : "No preference between season packs and single episodes";
   return `${how}${p.maxGB ? `; packs over ${p.maxGB} GB turned down` : ""}`;
 }
 

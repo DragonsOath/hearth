@@ -303,13 +303,15 @@ export class Auth {
    * hash is kept. Making one is a sensitive step: the caller checks you confirmed it is you.
    */
   async newPairCode(
-    purpose: "device" | "pc" | "home",
+    purpose: "device" | "pc" | "home" | "job",
   ): Promise<{ code: string; expiresAt: string }> {
     // A PC code is typed on the new PC (11-24: "install Hearth, paste one code"), so it is short
     // like a device code; it works once, for 30 minutes, and wrong guesses are throttled.
     const code = newSetupCode();
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + (purpose === "pc" ? 30 : 10) * 60_000).toISOString();
+    const expiresAt = new Date(
+      now.getTime() + (purpose === "pc" || purpose === "job" ? 30 : 10) * 60_000,
+    ).toISOString();
     await this.db.delete(t.pairCodes).where(lt(t.pairCodes.expiresAt, now.toISOString()));
     await this.db.insert(t.pairCodes).values({
       id: sha256(pairKey(code)),
@@ -324,7 +326,9 @@ export class Auth {
           ? "Made a code to sign in a device"
           : purpose === "home"
             ? "Made a code to pair a home tablet"
-            : "Made a link to add a PC",
+            : purpose === "job"
+              ? "Made a code to add someone else's PC for a setup job"
+              : "Made a link to add a PC",
       target: "security",
     });
     return { code, expiresAt };
@@ -333,9 +337,11 @@ export class Auth {
   /** Uses a code once; wrong guesses are throttled like passwords. */
   async usePairCode(
     code: string,
-    purpose: "device" | "pc" | ("device" | "pc" | "home")[],
+    purpose: "device" | "pc" | ("device" | "pc" | "home" | "job")[],
     ctx: SignInContext = {},
-  ): Promise<"device" | "pc" | "home"> {
+    /** A right code that still can't be used here: its reason, and the code stays unused. */
+    refuse?: (purpose: "device" | "pc" | "home" | "job") => string | null,
+  ): Promise<"device" | "pc" | "home" | "job"> {
     const allowed = Array.isArray(purpose) ? purpose : [purpose];
     const throttle = this.throttleFor(ctx);
     throttle.check();
@@ -349,6 +355,11 @@ export class Auth {
           ? "That code was already used or has run out. Make a new one."
           : "That code is not right. Check it, or make a new one.",
       );
+    }
+    const refused = refuse?.(row.purpose);
+    if (refused) {
+      throttle.succeed();
+      throw new ConflictError(refused);
     }
     await this.db.update(t.pairCodes).set({ usedAt: now }).where(eq(t.pairCodes.id, id));
     throttle.succeed();
@@ -720,6 +731,21 @@ export class Auth {
     const keys = await this.keys();
     const kek = await kdf(password, saltBytes(keys.passwordKdfSalt), this.cost);
     return open(kek, keys.privateByPassword, "private-key");
+  }
+
+  /**
+   * Only checks the owner's password (throttled like a sign-in), for an action taken at a page
+   * nobody is signed in to: Leave this Hearth on a joined PC that kept its own account.
+   */
+  async checkPassword(password: string, ctx: SignInContext = {}): Promise<void> {
+    const throttle = this.throttleFor(ctx);
+    throttle.check();
+    const owner = await this.ownerRow();
+    if (!(await verifySecret(password, owner.passwordHash))) {
+      throttle.fail();
+      throw new UnauthorizedError("That password is not right.");
+    }
+    throttle.succeed();
   }
 
   /** Signs in with the password, or (with a session) confirms it is you and unlocks the vault. */

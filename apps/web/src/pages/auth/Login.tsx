@@ -5,6 +5,7 @@ import { Button } from "../../components/ui";
 import {
   passkeysSupported,
   useAuthStatus,
+  useLeaveHub,
   usePasskeyLogin,
   usePasswordLogin,
   useRecover,
@@ -127,6 +128,7 @@ export function LoginPage() {
         >
           Open your Hearth
         </a>
+        <LeaveHub name={joined.name} ownAccount={Boolean(joined.ownAccount)} />
       </AuthFrame>
     );
   }
@@ -203,4 +205,66 @@ export function LoginPage() {
 /** Your Hearth's address, saying which PC this is (the window then names this PC). */
 function hubHref(j: { url: string; pcId?: string }) {
   return j.pcId ? `${j.url.replace(/\/$/, "")}/?from=${encodeURIComponent(j.pcId)}` : j.url;
+}
+
+/**
+ * Leave this Hearth, on the PC itself (12-09): so a PC is never stuck in a Hearth it can't reach.
+ * A PC that kept its own account leaves with that account's password and keeps everything; one
+ * that joined fresh has no password anyone knows, so it leaves only from Hearth on this computer
+ * itself and goes back to its setup page (the server checks both).
+ */
+function LeaveHub({ name, ownAccount }: { name: string; ownAccount: boolean }) {
+  const leave = useLeaveHub();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  if (!open)
+    return (
+      <Button
+        tone="quiet"
+        className="mt-3 w-full"
+        onClick={() => setOpen(true)}
+        data-testid="leave-hub-open"
+      >
+        Leave {name}
+      </Button>
+    );
+  return (
+    <form
+      className="mt-6 border-t border-line pt-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        leave.mutate(ownAccount ? { password } : {});
+      }}
+      data-testid="leave-hub"
+    >
+      <p className="mb-4 text-[0.86rem] leading-relaxed text-muted">
+        {ownAccount
+          ? `This PC stops being part of ${name} and goes back to its own account, with its apps, settings and saved secrets. Anything ${name} set up for its AI here is removed.`
+          : `This PC stops being part of ${name} and goes back to its setup page. Its apps keep running, but the secrets saved in its vault (like app keys) are removed, so you set it up again afterwards. It only works in Hearth on this computer itself.`}
+      </p>
+      {ownAccount && (
+        <TextField
+          id="leave-password"
+          label="This PC's own Hearth password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      )}
+      <Button
+        type="submit"
+        tone="primary"
+        className="w-full"
+        disabled={leave.isPending || (ownAccount && !password)}
+        data-testid="leave-hub-confirm"
+      >
+        {leave.isPending ? "Leaving…" : `Leave ${name}`}
+      </Button>
+      <FormError error={leave.error} />
+      <Button tone="quiet" className="mt-2 w-full" onClick={() => setOpen(false)}>
+        Cancel
+      </Button>
+    </form>
+  );
 }

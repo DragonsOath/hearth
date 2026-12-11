@@ -54,6 +54,8 @@ export interface SettingValues {
   audiobook_intake_jobs: Record<string, import("@dragon-control/core").IntakeJob[]>;
   /** This PC had its own account before it joined another Hearth: it keeps it if removed. */
   pc_kept_own_account: boolean;
+  /** This PC joined another Hearth for a setup job (Professional Installer, 12-10). */
+  pc_setup_job: boolean;
   /** The layout last arranged in a browser here, for another Hearth to copy (layout/copy.ts). */
   layout_browser: { values: Record<string, string>; at: string };
   /** The layout before the last copy, for Undo. */

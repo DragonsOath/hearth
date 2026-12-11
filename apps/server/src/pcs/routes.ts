@@ -8,7 +8,7 @@ import { WebSocketServer } from "ws";
 import { z } from "zod";
 import { isColor } from "@dragon-control/core";
 import { ForbiddenAuthError, type Auth, type Session } from "../auth/service";
-import { isFullSession, originOf, SESSION_COOKIE } from "../auth/routes";
+import { isFullSession, originOf, SESSION_COOKIE, signInContext } from "../auth/routes";
 import { reachableAddresses } from "./addresses";
 import { openToNetwork } from "./network";
 import { findHearths, type FoundHearth } from "./discover";
@@ -359,6 +359,13 @@ export function registerPcs(app: FastifyInstance, deps: PcsDeps): ConnectedKit {
     return reply.code(204).send();
   });
 
+  // Hand over (Professional Installer, 12-10): a setup job is done; the PC goes back to its owner.
+  // The answer lists the chats and memories written while the job ran, for you to delete.
+  app.post<{ Params: { id: string } }>("/api/pcs/:id/hand-over", async (request) => {
+    fresh(owner(request), "hand the PC over");
+    return pcs.handOver(request.params.id);
+  });
+
   // Uninstall Hearth from a PC. Typing its name is the confirmation.
   app.post<{ Params: { id: string } }>("/api/pcs/:id/uninstall", async (request) => {
     fresh(owner(request), "uninstall Hearth");
@@ -427,6 +434,29 @@ export function registerPcs(app: FastifyInstance, deps: PcsDeps): ConnectedKit {
       icon: body.icon,
       ...(how === "owner" ? { keepAccount: true } : {}),
     });
+  });
+
+  // Leave this Hearth, pressed on the PC's own page (nobody is signed in there). A PC that kept
+  // its own account asks for that account's password. A PC that joined fresh has a password
+  // nobody knows, so it can leave only from Hearth on this computer itself: the same trust as
+  // the machine-only owner reset (it goes back to its setup page, as when it is removed).
+  app.post("/api/pcs/leave-hub", async (request) => {
+    const body = z
+      .object({ password: z.string().max(200).optional() })
+      .strict()
+      .parse(request.body ?? {});
+    const joined = await member.status();
+    if (!joined) throw new ConflictError("This PC doesn't belong to another Hearth.");
+    if (joined.ownAccount) {
+      if (!body.password)
+        throw new ForbiddenAuthError("Type this PC's own Hearth password to leave.");
+      await auth.checkPassword(body.password, signInContext(request));
+    } else if (!atThisComputer(request)) {
+      throw new ForbiddenAuthError(
+        "This PC has no password of its own, so it can only leave from Hearth on this computer itself (its own window, or a browser on it at localhost).",
+      );
+    }
+    return member.leave();
   });
 
   /* ---------- The Hearth API key, in the Secure Vault ---------- */
@@ -506,3 +536,20 @@ function cookieValue(header: string | undefined): string | undefined {
 
 /** Whether a request came over this PC's link (set only inside the process). */
 export const viaLink = (headers: http.IncomingHttpHeaders) => headers[LINK_HEADER] === LINK_SECRET;
+
+/**
+ * Whether a request came from a browser on this computer itself: from the loopback address,
+ * with no proxy in between (a reverse proxy on the same machine forwards other people's requests
+ * from loopback too, and always adds a forwarding header).
+ */
+export function atThisComputer(request: {
+  socket: { remoteAddress?: string };
+  headers: http.IncomingHttpHeaders;
+}): boolean {
+  const ip = (request.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
+  const loopback = ip === "::1" || /^127\./.test(ip);
+  const proxied = ["x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host"].some(
+    (h) => request.headers[h] !== undefined,
+  );
+  return loopback && !proxied;
+}

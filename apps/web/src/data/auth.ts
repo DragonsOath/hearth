@@ -30,7 +30,14 @@ export interface AuthStatus {
   /** This page came in through the public address (internet), not home or Tailscale. */
   viaInternet?: boolean;
   /** This PC belongs to another Hearth (docs/design/ONE_ACCOUNT.md): use that one. */
-  joinedTo?: { name: string; url: string; online: boolean; pcId?: string } | null;
+  joinedTo?: {
+    name: string;
+    url: string;
+    online: boolean;
+    pcId?: string;
+    /** This PC kept its own account when it joined: Leave asks for that password. */
+    ownAccount?: boolean;
+  } | null;
 }
 
 export interface SignedInDevice {
@@ -247,6 +254,12 @@ export const useDecideTvLink = () =>
 export const useJoinHub = () =>
   useAuthWrite((body: { link: string; setupCode?: string; name?: string; icon?: string }) =>
     api<{ hubName: string; hubUrl: string }>("POST", "/api/pcs/join-hub", body),
+  );
+
+/** Leave this Hearth, on a joined PC's own page: with its own password when it kept an account. */
+export const useLeaveHub = () =>
+  useAuthWrite((body: { password?: string }) =>
+    api<{ hubName: string; kept: boolean; told: boolean }>("POST", "/api/pcs/leave-hub", body),
   );
 
 export const useRecover = () =>

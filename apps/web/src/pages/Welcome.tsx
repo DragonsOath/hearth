@@ -621,7 +621,7 @@ export function WelcomePage() {
               onDone={() => go(nextOf(index))}
             />
           ) : id === "ai" ? (
-            <ConnectAiStep />
+            <ConnectAiStep onSkip={afterAi} />
           ) : id === "you" ? (
             <YouStep />
           ) : id === "pc" ? (

@@ -2961,6 +2961,29 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   can join later: on it, Settings, PCs and devices, **Join another Hearth** (confirm it's you,
   then the same steps). Everything on it stays (its projects, systems, memory and keys), a
   backup is made first, and if your Hearth ever removes it, it goes back to its own account.
+- **Leave** (on a joined PC's own page, under **Open your Hearth**): the PC leaves your Hearth by
+  itself, even when your Hearth is off or gone; when it can be reached, your Hearth is told and
+  drops the PC from its list. A PC that kept its own account leaves with that account's password
+  and keeps everything. A PC that joined fresh has no password anyone knows, so it leaves only
+  from Hearth on that computer itself (its own window, or a browser on it at localhost), and goes
+  back to its setup page with its vault emptied, as when it is removed. Leaving or being removed
+  also clears what your Hearth set up there for Ember (its Ollama setting); one set on the PC
+  itself stays.
+- **Setting a PC up for someone else** (a paid install, a friend's server; Premium): on your
+  Hearth, **Add a PC**, **Setting it up for someone else**. On their PC, **Set up a new Hearth**
+  first, and let its owner make their own password (the first screen says so). At **Connect your
+  AI**, **Skip: no AI on this Hearth**. Then, signed in there: Settings, PCs and devices, **Join
+  another Hearth**, with the code. A setup-job code only joins a PC with its owner's own
+  password; **Connect to my existing Hearth** refuses it. While it's joined it shows **Setup job**
+  in your PC list, and you build and check everything from your Hearth, but AI sign-ins (Claude
+  Code, connecting an AI service, the Ollama setting) and Ember's Browser are refused on it from
+  your Hearth, and your Ollama setting is never passed to it. When the job is done: **Hand over**
+  (on its card, while it's online; confirm it's you). The PC checks it has its owner's account,
+  clears what your Hearth set up and leaves, keeping everything that was built. Then your
+  Hearth lists the chats and memories it wrote while the job ran, ticked: **Delete** them, or
+  untick what wasn't about the job (memories go to the memory's trash first). **Remove** still
+  works for a setup-job PC and also keeps its owner's account; **Hand over** is refused for your
+  own PCs.
 - **Projects folder** (on each PC's card in Settings, PCs and devices): where War Room projects
   made on that PC are saved, each in its own folder with its files, notes and docs (by default
   Hearth Projects in your home folder). Type another folder (the whole path, on any drive) and

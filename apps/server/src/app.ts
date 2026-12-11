@@ -150,6 +150,7 @@ import type { ActionRunner } from "./actions/service";
 import { linkSecret } from "./auth/link-secret";
 import { originOf, registerAuth, SESSION_COOKIE } from "./auth/routes";
 import { registerPcs } from "./pcs/routes";
+import { setupJobRefusal } from "./pcs/setup-job";
 import { attachSpeakerRelay } from "./apps/speaker-relay";
 import { HostSpeaker } from "./apps/host-speaker";
 import { Pcs } from "./pcs/hub";
@@ -987,6 +988,16 @@ export async function buildApp({
     uninstall: (deleteData) => selfUninstall(readInstallInfo(), deleteData),
   });
   auth.joinedTo = () => member.status();
+  // Leaving your Hearth (removed there, or Leave pressed here) clears what it set up on this PC.
+  member.onLeft = () => {
+    engine?.clearOllamaFromHub();
+  };
+  // A setup job (someone else's PC, Professional Installer): no AI sign-ins over the link.
+  app.addHook("onRequest", async (request) => {
+    if (request.session?.id !== "hub-link" || !member.setupJob) return;
+    const refused = setupJobRefusal(request.method, request.url);
+    if (refused) throw new ForbiddenAuthError(refused);
+  });
   const pcs = new Pcs(handle, auth, pcIcons);
   // Passing the account's Ollama setup to joined PCs is Hearth Connected's (Premium package).
   if (engine) {

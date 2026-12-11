@@ -1439,12 +1439,13 @@ export class Premieres {
         let seen = 0;
         for (let i = 0; i < 6 && !seen; i++) {
           await new Promise((r) => setTimeout(r, i ? 2000 : 1000));
-          seen = (
-            await call<{ MediaContainer?: { Metadata?: unknown[] } }>(
-              "GET",
-              `/library/metadata/${encodeURIComponent(key)}/extras`,
-            )
-          ).MediaContainer?.Metadata?.length ?? 0;
+          seen =
+            (
+              await call<{ MediaContainer?: { Metadata?: unknown[] } }>(
+                "GET",
+                `/library/metadata/${encodeURIComponent(key)}/extras`,
+              )
+            ).MediaContainer?.Metadata?.length ?? 0;
         }
         if (seen) sent.push("the trailer");
         else

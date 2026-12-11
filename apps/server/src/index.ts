@@ -527,8 +527,7 @@ async function main() {
     void apps.paidIndexers
       .tick()
       .catch((error: unknown) => app.log.error({ err: error }, "paid indexer comparison failed"));
-  const paidTimer =
-    process.env.DC_MONITOR === "off" ? undefined : setInterval(paidTick, 30_000);
+  const paidTimer = process.env.DC_MONITOR === "off" ? undefined : setInterval(paidTick, 30_000);
   // Briefs and watches: every minute, summaries that are due and watches that tripped or cleared.
   const briefTick = () =>
     void briefs.tick().catch((error: unknown) => app.log.error({ err: error }, "briefs failed"));

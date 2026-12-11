@@ -102,8 +102,8 @@ export function Publish({
             data-testid="premiere-publish-trailer"
           />
           <span>
-            Include the trailer. It&apos;s saved next to the video as its trailer file, the way
-            Plex and Jellyfin find one.
+            Include the trailer. It&apos;s saved next to the video as its trailer file, the way Plex
+            and Jellyfin find one.
           </span>
         </label>
       )}

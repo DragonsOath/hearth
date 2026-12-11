@@ -5341,7 +5341,9 @@ export async function buildApp({
         on: z.boolean().optional(),
         since: z.string().max(10).optional(),
         paid: z.array(z.number().int().positive()).max(500).optional(),
-        yearlyCost: z.record(z.string().regex(/^\d{1,9}$/), z.number().min(0).max(100_000)).optional(),
+        yearlyCost: z
+          .record(z.string().regex(/^\d{1,9}$/), z.number().min(0).max(100_000))
+          .optional(),
       })
       .strict()
       .parse(request.body);

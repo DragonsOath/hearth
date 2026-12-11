@@ -280,7 +280,10 @@ describe("Premieres (12-07)", () => {
     });
     const edits = calls.filter((c) => c.method !== "GET").map((c) => new URL(c.path, "http://p"));
     // Only that one item: the old tags come off, then the fields and tags go on, all locked.
-    expect(edits.map((u) => u.pathname)).toEqual(["/library/sections/7/all", "/library/sections/7/all"]);
+    expect(edits.map((u) => u.pathname)).toEqual([
+      "/library/sections/7/all",
+      "/library/sections/7/all",
+    ]);
     const [drop, set] = edits.map((u) => u.searchParams);
     expect(drop!.get("id")).toBe("41");
     expect(drop!.get("genre[].tag.tag-")).toBe("Home%20Video");

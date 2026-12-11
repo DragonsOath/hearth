@@ -365,8 +365,8 @@ export function sceneTimes(log: string): number[] {
 
 /** How many moments a trailer of this length cuts together, and how long each is. */
 export function trailerShape(lengthSec: TrailerLength, durationSec: number) {
-  const clipSec = lengthSec === 30 ? 2.8 : 3.2;
-  const want = lengthSec === 30 ? 8 : 15;
+  const clipSec = lengthSec === 10 ? 2 : lengthSec === 30 ? 2.8 : 3.2;
+  const want = lengthSec === 10 ? 3 : lengthSec === 30 ? 8 : 15;
   // A short video can't give many different moments: at most one per few seconds of it.
   const fits = Math.floor((durationSec * 0.8) / (clipSec * 1.6));
   return { clipSec, count: Math.max(1, Math.min(want, fits)) };
@@ -1037,11 +1037,12 @@ export class Premieres {
       `File name: ${video.name}`,
       await this.sawLine(id),
     ].filter(Boolean);
-    const lines = lengthSec === 30 ? "three" : "five";
-    const reply = await this.deps.ask(
-      TRAILER_SYSTEM,
-      `Write ${lines} lines for a ${lengthSec}-second trailer.\n\nThe facts:\n${facts.join("\n")}`,
-    );
+    // A 10-second teaser has room for one line: the one that lands the title.
+    const ask =
+      lengthSec === 10
+        ? "Write one line for a 10-second teaser: it is the last line, so it lands the title."
+        : `Write ${lengthSec === 30 ? "three" : "five"} lines for a ${lengthSec}-second trailer.`;
+    const reply = await this.deps.ask(TRAILER_SYSTEM, `${ask}\n\nThe facts:\n${facts.join("\n")}`);
     return reply
       .split(/\r?\n/)
       .map((l) =>
@@ -2059,7 +2060,7 @@ export function registerPremiereRoutes(app: FastifyInstance, premieres: Premiere
   );
 
   // Trailers (12-08): the lines Ember reads, making one, how it's going, and the file itself.
-  const Length = z.union([z.literal(TRAILER_LENGTHS[0]), z.literal(TRAILER_LENGTHS[1])]);
+  const Length = z.union([z.literal(10), z.literal(30), z.literal(60)]);
   app.post<{ Params: { id: string } }>(
     "/api/premieres/videos/:id/trailer/script",
     async (request, reply) => {

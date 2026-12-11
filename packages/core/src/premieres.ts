@@ -226,7 +226,7 @@ export interface PremiereVideo {
  * can lay Ember's voice over it, reading a few lines she wrote only from the details. Made once
  * and kept; the video itself is never changed.
  */
-export const TRAILER_LENGTHS = [30, 60] as const;
+export const TRAILER_LENGTHS = [10, 30, 60] as const;
 export type TrailerLength = (typeof TRAILER_LENGTHS)[number];
 
 /**

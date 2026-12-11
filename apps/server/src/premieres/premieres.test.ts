@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -79,6 +79,57 @@ describe("Premieres (12-07)", () => {
     const found = await scan(videos, 4, 100);
     expect(found.map((f) => f.file)).toEqual(["2024/game.mp4", "Party.MOV"]);
   });
+
+  it.skipIf(!hasFfmpeg)(
+    "makes a 10-second teaser: three quick moments, then the poster",
+    async () => {
+      const { premieres, videos } = await setup();
+      const make = (args: string[]) => execFileSync("ffmpeg", ["-y", ...args], { stdio: "ignore" });
+      make([
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=60:size=320x240:rate=15",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=330:duration=60",
+        "-pix_fmt",
+        "yuv420p",
+        "-shortest",
+        path.join(videos, "teaser.mp4"),
+      ]);
+      const posterFile = path.join(videos, "..", "poster.jpg");
+      make(["-f", "lavfi", "-i", "color=c=orange:size=400x600", "-frames:v", "1", posterFile]);
+      const folder = await premieres.addFolder("root", "", "V");
+      const id = videoId(folder.id, "teaser.mp4");
+      await premieres.makeTrailer(id, readFileSync(posterFile), {
+        lengthSec: 10,
+        voice: false,
+        lines: [],
+      });
+      let t = await premieres.trailer(id);
+      for (let i = 0; i < 240 && t.state === "making"; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        t = await premieres.trailer(id);
+      }
+      expect(t.state).toBe("ready");
+      const length = Number(
+        execFileSync("ffprobe", [
+          "-v",
+          "error",
+          "-show_entries",
+          "format=duration",
+          "-of",
+          "default=nw=1:nk=1",
+          premieres.trailerPath(id),
+        ]).toString(),
+      );
+      expect(length).toBeGreaterThan(8.5);
+      expect(length).toBeLessThan(12);
+    },
+    150_000,
+  );
 
   it.skipIf(!hasFfmpeg)(
     "pulls stills, names a person from a face, and keeps the details",

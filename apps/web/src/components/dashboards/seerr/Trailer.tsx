@@ -52,6 +52,9 @@ export function TrailerPlayer({
           src={`https://www.youtube-nocookie.com/embed/${videoKey}?autoplay=1&rel=0`}
           allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
           allowFullScreen
+          // Hearth's pages send no referrer to other sites, and YouTube's player refuses to play
+          // without one (12-11: "Video player configuration error, Error 153").
+          referrerPolicy="strict-origin-when-cross-origin"
           className="aspect-video w-full rounded-xl border border-line bg-black shadow-2xl"
         />
       </div>

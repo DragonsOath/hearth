@@ -3,7 +3,7 @@ import { ExternalLink, KeyRound, Pause, Play, Sparkles } from "lucide-react";
 import { useElevenLabs, useElevenLabsActions, useElevenVoices } from "../../data/premieres";
 import { Button, cx } from "../ui";
 
-const KEYS_URL = "https://elevenlabs.io/app/settings/api-keys";
+const KEYS_URL = "https://elevenlabs.io/app/developers/api-keys";
 const SIGN_UP_URL = "https://elevenlabs.io/app/sign-up";
 
 /**

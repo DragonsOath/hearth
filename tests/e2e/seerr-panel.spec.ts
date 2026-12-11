@@ -121,6 +121,11 @@ test.describe("the native Seerr panel", () => {
       "src",
       /youtube-nocookie\.com\/embed\/harborTrl01/,
     );
+    // YouTube refuses an embed with no referrer (Error 153); Hearth's pages send none by default.
+    await expect(player.locator("iframe")).toHaveAttribute(
+      "referrerpolicy",
+      "strict-origin-when-cross-origin",
+    );
     await player.getByRole("button", { name: "Close the trailer" }).click();
     await expect(player).toHaveCount(0);
     // More like this opens that title right here.

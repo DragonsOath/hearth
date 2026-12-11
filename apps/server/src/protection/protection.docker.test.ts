@@ -133,7 +133,25 @@ describe.skipIf(!ON)("torrent protection on real Docker networking", () => {
     ]);
     ipv6 = v6.code === 0;
     if (!ipv6) await must(["network", "create", "--subnet", "10.231.0.0/24", LAN]);
-    await must(["network", "create", "--subnet", "10.232.0.0/24", WAN]);
+    // The outside network gets IPv6 too: its bridge (fd32::1) is off the torrent apps' own
+    // network, so reaching it means getting out, not talking to the local network (which a VPN's
+    // firewall rightly allows).
+    if (ipv6) {
+      const w6 = await docker([
+        "network",
+        "create",
+        "--ipv6",
+        "--subnet",
+        "10.232.0.0/24",
+        "--subnet",
+        "fd32::/64",
+        WAN,
+      ]);
+      if (w6.code !== 0) {
+        ipv6 = false;
+        await must(["network", "create", "--subnet", "10.232.0.0/24", WAN]);
+      }
+    } else await must(["network", "create", "--subnet", "10.232.0.0/24", WAN]);
     for (const image of [ALPINE, PROBE_IMAGE]) await must(["pull", image], 600_000);
 
     // The WireGuard server: two peers (Gluetun, and the hand-built gateway), NAT to "outside".
@@ -272,7 +290,7 @@ describe.skipIf(!ON)("torrent protection on real Docker networking", () => {
     protection = new TorrentProtection({
       handle: undefined as never, // checkContainer reads nothing from the database
       run: realRun,
-      echo: { v4: [url(HOST_OUT)], v6: ipv6 ? [`http://[fd31::1]:${port}/`] : [] },
+      echo: { v4: [url(HOST_OUT)], v6: ipv6 ? [`http://[fd32::1]:${port}/`] : [] },
       homeExit: async () => ({ v4: HOST_OUT }),
     });
     await healthy("gluetun");
@@ -323,8 +341,8 @@ describe.skipIf(!ON)("torrent protection on real Docker networking", () => {
       return;
     }
     // The plain container gets out over IPv6; qBittorrent's network doesn't.
-    expect((await fetchFrom("hp-plain", `http://[fd31::1]:${port}/`, 6)).code).toBe(0);
-    expect((await fetchFrom("qbittorrent", `http://[fd31::1]:${port}/`, 6)).code).not.toBe(0);
+    expect((await fetchFrom("hp-plain", `http://[fd32::1]:${port}/`, 6)).code).toBe(0);
+    expect((await fetchFrom("qbittorrent", `http://[fd32::1]:${port}/`, 6)).code).not.toBe(0);
     const plain = await protection.checkContainer("hp-plain");
     expect(plain.checks.find((c) => c.id === "ipv6")!.result).toBe("fail");
   }, 300_000);

@@ -264,6 +264,43 @@ describe("Premieres (12-07)", () => {
     expect((await premieres.view()).videos[0]?.published?.server).toBe("Jellyfin");
   });
 
+  it("sends the Filmed by photo to Jellyfin like the cast's", async () => {
+    const uploads: string[] = [];
+    const item = { Id: "jf1", Name: "trip", Path: "/v/trip.mp4" };
+    const { premieres, videos } = await setup({
+      media: {
+        servers: async () => [{ serviceId: "svc", server: "jellyfin", name: "Jellyfin" }],
+        change: async (_id, _purpose, work) =>
+          work(
+            async <R>(_method: "GET" | "POST" | "DELETE", p: string) => {
+              if (p.startsWith("/Items?")) return { Items: [item] } as R;
+              if (p === "/Users") return [{ Id: "u1", Policy: { IsAdministrator: true } }] as R;
+              if (p.startsWith("/Users/u1/Items/"))
+                return { ...item, People: [{ Name: "Dragon's Vault Productions", Id: "p7" }] } as R;
+              return undefined as R;
+            },
+            async (p) => {
+              uploads.push(p);
+            },
+          ),
+      },
+    });
+    writeFileSync(path.join(videos, "trip.mp4"), "x");
+    const folder = await premieres.addFolder("root", "", "V");
+    const id = videoId(folder.id, "trip.mp4");
+    const maker = await premieres.addPerson("Dragon's Vault Productions");
+    await premieres.setPhoto(maker.id, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]));
+    await premieres.saveDetails(id, {
+      title: "Trip",
+      profile: "family",
+      cast: [],
+      maker: "dragon's vault productions",
+    });
+    const r = await premieres.publish(id, Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+    expect(uploads).toEqual(["/Items/jf1/Images/Primary", "/Items/p7/Images/Primary"]);
+    expect(r.sent).toContain("1 cast photo");
+  });
+
   it("publishes to Plex with Plex's own edit calls, picked from the servers Hearth watches", async () => {
     const calls: { method: string; path: string }[] = [];
     const uploads: string[] = [];

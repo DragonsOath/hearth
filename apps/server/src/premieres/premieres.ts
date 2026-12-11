@@ -1590,9 +1590,23 @@ export class Premieres {
         // Each person's photo, on the person Jellyfin made for them.
         const after = await call<JfItem>("GET", `/Users/${admin.Id}/Items/${item.Id}`);
         let photos = 0;
-        for (const { p } of cast) {
+        // The maker (Filmed by) too, when that name is in People with a photo.
+        const maker = details.maker
+          ? s.people.find(
+              (x) => x.name.trim().toLowerCase() === details.maker!.trim().toLowerCase(),
+            )
+          : undefined;
+        const pictured = [
+          ...cast.map(({ p }) => p),
+          ...(maker && !cast.some(({ p }) => p.id === maker.id)
+            ? [{ ...maker, name: details.maker! }]
+            : []),
+        ];
+        for (const p of pictured) {
           if (!p.photo) continue;
-          const person = after.People?.find((x) => x.Name === p.name && x.Id);
+          const person = after.People?.find(
+            (x) => x.Name?.trim().toLowerCase() === p.name.trim().toLowerCase() && x.Id,
+          );
           const jpeg = await readFile(this.personPath(p.id)).catch(() => undefined);
           if (!person?.Id || !jpeg) continue;
           await upload(`/Items/${person.Id}/Images/Primary`, jpeg)

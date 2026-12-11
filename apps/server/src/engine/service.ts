@@ -32,7 +32,7 @@ import { loadPty, ptyLoaded, Terminals } from "./terminal";
 import { Remotes, remoteTitle } from "./remote";
 import { CODE_ENTERED, type ChatLogin, LOGIN_COMMAND, signedOutHint } from "../agent/login-chat";
 import { LINK_HEADER, LINK_SECRET } from "../pcs/link";
-import { contentType, ProjectError, Projects } from "./projects";
+import { contentType, ProjectError, projectGitEnv, Projects } from "./projects";
 import {
   DEFAULT_ALLOWED_TOOLS,
   DEFAULT_RISKY,
@@ -1162,7 +1162,7 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
         execFile(
           "git",
           ["-C", p.path, "remote", "get-url", "origin"],
-          { windowsHide: true, timeout: 10_000 },
+          { windowsHide: true, timeout: 10_000, env: projectGitEnv() },
           (err, out) => resolve(err ? "" : String(out)),
         ),
       );

@@ -5324,6 +5324,29 @@ export async function buildApp({
     await apps.health.check();
     return apps.health.overview();
   });
+  // Paid indexers: their downloads looked for on the other indexers. Reads only; off until
+  // started, because every look is a search on the owner's indexers.
+  app.get("/api/paid-indexers", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return apps.paidIndexers.view();
+  });
+  app.post("/api/paid-indexers/check", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return apps.paidIndexers.discoverNow();
+  });
+  app.put("/api/paid-indexers/settings", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const b = z
+      .object({
+        on: z.boolean().optional(),
+        since: z.string().max(10).optional(),
+        paid: z.array(z.number().int().positive()).max(500).optional(),
+        yearlyCost: z.record(z.string().regex(/^\d{1,9}$/), z.number().min(0).max(100_000)).optional(),
+      })
+      .strict()
+      .parse(request.body);
+    return apps.paidIndexers.setSettings(b);
+  });
   // Automatic Recovery on or off (11-13, the owner's choice; off unless turned on).
   app.put("/api/download-health/settings", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");

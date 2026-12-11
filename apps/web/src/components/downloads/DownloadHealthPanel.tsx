@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { TorrentProtectionSummary } from "./TorrentProtection";
 import { NearMisses } from "../crucible/NearMisses";
+import { PaidIndexersTab } from "./PaidIndexersTab";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, MessageCircle, RefreshCw, Wrench } from "lucide-react";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
@@ -37,7 +38,7 @@ type View = DownloadHealthOverview & {
     text: string;
   }[];
 };
-type Tab = "now" | "history";
+type Tab = "now" | "history" | "paid";
 
 export function useDownloadHealth() {
   return useQuery({
@@ -66,11 +67,12 @@ export function DownloadHealthPanel({
     mutationFn: () => api<View>("POST", "/api/download-health/check"),
     onSuccess: (v) => qc.setQueryData(["download-health"], v),
   });
-  const current: Tab = tab === "history" ? "history" : "now";
+  const current: Tab = tab === "history" || tab === "paid" ? tab : "now";
   const v = q.data;
   const tabs: TabDef<Tab>[] = [
     { id: "now", label: v?.attention ? `Now (${v.attention})` : "Now" },
     { id: "history", label: "History" },
+    { id: "paid", label: "Paid indexers" },
   ];
   return (
     <WorkspaceFrame
@@ -106,6 +108,8 @@ export function DownloadHealthPanel({
         <Skeleton className="h-48" />
       ) : current === "history" ? (
         <History v={v} />
+      ) : current === "paid" ? (
+        <PaidIndexersTab />
       ) : (
         <div className="space-y-4">
           <TorrentProtectionSummary />

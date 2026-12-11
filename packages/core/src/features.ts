@@ -3565,6 +3565,43 @@ export const FEATURES: Feature[] = [
     needs: [],
   },
   {
+    id: "paid-indexers",
+    name: "Paid indexers",
+    summary:
+      "Paid indexers (Usenet, paid trackers) against free ones, as facts, not a verdict: of everything Radarr and Sonarr downloaded, how often the paid side came through, how often free indexers filled in (the paid side didn't have it yet, or its copy failed), and how many days each side was ahead. Every download is looked up on the other side through Prowlarr at the same quality or better; what the other side lacks is looked for again (daily, then less often), so the day it lands is caught. Per paid indexer, with an optional yearly cost to see the price per download the free indexers didn't have. Reads only, spaced out so private trackers aren't flooded; off until started.",
+    aliases: [
+      "is usenet worth it",
+      "should i keep paying for usenet",
+      "usenet vs torrents",
+      "usenet vs free",
+      "is my paid indexer worth it",
+      "would i have found it on 1337x",
+      "what does my private tracker get me",
+      "paid indexers",
+    ],
+    where: { route: "/", path: "The Lair: Download Health panel, tab Paid indexers" },
+    open: { panel: "downloads" },
+    labels: [
+      "Paid indexers",
+      "Start comparing",
+      "Free indexers filled in",
+      "What you pay a year",
+      "Look for new downloads now",
+    ],
+    status: "working",
+    evidence: [
+      {
+        file: "apps/server/src/apps/paid-indexers.test.ts",
+        test: "finds imported downloads from paid indexers and looks for each on the others, one per tick",
+      },
+      {
+        file: "apps/server/src/apps/paid-indexers.test.ts",
+        test: "catches a copy that lands elsewhere later, on the next look",
+      },
+    ],
+    needs: [],
+  },
+  {
     id: "audiobook-intake",
     name: "Audiobook intake",
     summary:

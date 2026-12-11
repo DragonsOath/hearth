@@ -334,7 +334,11 @@ function SeriesDetail({
 }) {
   const s = d.series;
   const act = usePropose(serviceId);
-  const [releases, setReleases] = useState<{ scope: ReleaseScope; label: string }>();
+  const [releases, setReleases] = useState<{
+    scope: ReleaseScope;
+    label: string;
+    episodes?: number;
+  }>();
   const name = `${s.title}${s.year ? ` (${s.year})` : ""}`;
   const command = (command: string, words: string) =>
     act.propose("app-arr-command", { command, seriesId: s.id }, `${words}: ${name}`);
@@ -349,6 +353,7 @@ function SeriesDetail({
           app="sonarr"
           scope={releases.scope}
           label={releases.label}
+          {...(releases.episodes ? { episodes: releases.episodes } : {})}
         />
       </div>
     );
@@ -418,7 +423,9 @@ function SeriesDetail({
       <Seasons
         serviceId={serviceId}
         d={d}
-        onReleases={(scope, label) => setReleases({ scope, label })}
+        onReleases={(scope, label, episodes) =>
+          setReleases({ scope, label, ...(episodes ? { episodes } : {}) })
+        }
       />
       <section className="space-y-2" aria-labelledby={`shist-${s.id}`}>
         <h4 id={`shist-${s.id}`} className="eyebrow">
@@ -590,7 +597,7 @@ function Seasons({
 }: {
   serviceId: string;
   d: SeriesView;
-  onReleases: (scope: ReleaseScope, label: string) => void;
+  onReleases: (scope: ReleaseScope, label: string, episodes?: number) => void;
 }) {
   const s = d.series;
   const act = usePropose(serviceId);
@@ -691,7 +698,11 @@ function Seasons({
                   disabled={d.sample}
                   data-hearth-target={`season:${season.number}:releases`}
                   onClick={() =>
-                    onReleases({ seriesId: s.id, seasonNumber: season.number }, `${name}, ${label}`)
+                    onReleases(
+                      { seriesId: s.id, seasonNumber: season.number },
+                      `${name}, ${label}`,
+                      season.episodes,
+                    )
                   }
                 >
                   <FolderSearch strokeWidth={1.5} className="h-3.5 w-3.5" /> Pick a release
@@ -729,7 +740,7 @@ function Episode({
   serviceId: string;
   e: SeriesView["episodes"][number];
   show: string;
-  onReleases: (scope: ReleaseScope, label: string) => void;
+  onReleases: (scope: ReleaseScope, label: string, episodes?: number) => void;
 }) {
   const act = usePropose(serviceId);
   const label = `${show} ${e.code}`;

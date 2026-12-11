@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../../data/api";
 import { Skeleton, cx } from "../ui";
 import { ScreenRow, ScreenTiles, type ScreenItem } from "./HomeScreen";
+import { OpenTitle, useSeerrId, type OpenHint } from "./OpenTitle";
 
 /**
  * Jellyfin's and Emby's home screen as the person sees it (11-22): their rows in their order,
@@ -10,7 +11,7 @@ import { ScreenRow, ScreenTiles, type ScreenItem } from "./HomeScreen";
  * rows editors read, so a change saved there shows here on Refresh.
  */
 
-type Poster = { id: string; title: string; year?: number };
+type Poster = { id: string; title: string; year?: number; kind?: "movie" | "tv" };
 interface View {
   kind?: "emby";
   users: { id: string; name: string; admin: boolean }[];
@@ -79,6 +80,8 @@ export function rowsOf(v: View): Row[] {
 
 export function JellyfinScreen({ serviceId }: { serviceId: string }) {
   const [userId, setUserId] = useState<string>();
+  const seerr = useSeerrId();
+  const [open, setOpen] = useState<OpenHint>();
   const view = useQuery({
     // The editors' own key: Refresh and a saved change read it again for both.
     queryKey: ["dashboard", serviceId, "jellyfin", "home", userId ?? ""],
@@ -100,13 +103,31 @@ export function JellyfinScreen({ serviceId }: { serviceId: string }) {
   if (!v) return <Skeleton className="h-64" />;
   const art = (id: string) =>
     `/api/services/${encodeURIComponent(serviceId)}/dashboard/jellyfin-poster?item=${encodeURIComponent(id)}`;
-  const items = (list: Poster[]): ScreenItem[] =>
-    list.map((p) => ({
-      key: p.id,
-      title: p.title,
-      ...(p.year ? { sub: String(p.year) } : {}),
-      src: art(p.id),
-    }));
+  // A library's kind says movie or show when the title doesn't (12-07).
+  const kindOf = (rowKey: string): "movie" | "tv" | undefined => {
+    const t = v.libraries.find((l) => `latest:${l.id}` === rowKey)?.type?.toLowerCase();
+    return t === "movies" ? "movie" : t === "tvshows" ? "tv" : undefined;
+  };
+  const items = (list: Poster[], rowKey: string): ScreenItem[] =>
+    list.map((p) => {
+      const kind =
+        p.kind ?? (rowKey === "resume" ? undefined : rowKey === "nextup" ? "tv" : kindOf(rowKey));
+      return {
+        key: p.id,
+        title: p.title,
+        ...(p.year ? { sub: String(p.year), year: p.year } : {}),
+        ...(kind ? { kind } : {}),
+        src: art(p.id),
+      };
+    });
+  const openOne = seerr
+    ? (x: ScreenItem) =>
+        setOpen({
+          title: x.title,
+          ...(x.year ? { year: x.year } : {}),
+          ...(x.kind ? { kind: x.kind } : {}),
+        })
+    : undefined;
   const rows = rowsOf(v);
   const name = v.users.find((u) => u.id === v.userId)?.name ?? "this person";
   return (
@@ -146,13 +167,22 @@ export function JellyfinScreen({ serviceId }: { serviceId: string }) {
             <ScreenRow
               key={r.key}
               title={r.title}
-              items={items(r.items ?? [])}
+              items={items(r.items ?? [], r.key)}
               empty={`Empty for ${name} right now.`}
+              {...(openOne ? { onOpen: openOne } : {})}
             />
           ),
         )
       ) : (
         <p className="text-[0.88rem] text-muted">Nothing is on {name}&apos;s home screen.</p>
+      )}
+      {open && seerr && (
+        <OpenTitle
+          key={`${open.title}-${open.year ?? ""}`}
+          seerr={seerr}
+          hint={open}
+          onClose={() => setOpen(undefined)}
+        />
       )}
     </div>
   );

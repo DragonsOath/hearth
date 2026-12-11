@@ -51,7 +51,7 @@ function where(roots: FileRootInfo[], s: Pick<CatalogShelfSetting, "rootId" | "p
 }
 
 /** Browse a drive or watched folder and choose one folder inside it. */
-function FolderPicker({
+export function FolderPicker({
   roots,
   onPick,
   onCancel,

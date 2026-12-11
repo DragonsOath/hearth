@@ -24,6 +24,7 @@ import { onPc, useStoragePc } from "./pc";
 import { ago, bytes, exactBytes, fullDateTime } from "../../lib/format";
 import { Button, cx } from "../ui";
 import { ChangeCard, useConfirmedChange } from "../dashboards/ConfirmedChange";
+import { copyText } from "../../lib/clipboard";
 
 /**
  * The Storage & Files file manager (spec section 6): start at a drive on this machine (or a
@@ -296,7 +297,7 @@ export function FileManager({
               className={toolBtn}
               aria-label="Copy this folder's path"
               title="Copy path"
-              onClick={() => void navigator.clipboard?.writeText(shownPath)}
+              onClick={() => void copyText(shownPath)}
             >
               <Copy className="h-4 w-4" />
             </button>
@@ -816,7 +817,7 @@ function Details({
         <button
           type="button"
           className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line-strong px-2.5 text-[0.78rem] text-ink hover:border-gold hover:text-gold"
-          onClick={() => p && void navigator.clipboard?.writeText(p.displayPath)}
+          onClick={() => p && void copyText(p.displayPath)}
         >
           <Copy className="h-3.5 w-3.5" aria-hidden /> Copy path
         </button>

@@ -156,6 +156,10 @@ export interface SettingValues {
   premium_package: import("../premium/package").PackageMemory;
   /** The Crucible's saved rows, per Radarr or Sonarr service id (crucible-apply.ts). */
   crucible: Record<string, import("@dragon-control/core").CrucibleSetup>;
+  /** Premieres: the video folders, the people named once, and what was set for each video. */
+  premieres: import("../premieres/premieres").PremieresStore;
+  /** ElevenLabs, for trailer narrators: where its key is in the vault (never the key). */
+  elevenlabs: { secretId: string; connectedAt: string };
   /** The highest movie id the Crucible's keeper has handled, per Radarr (crucible-keeper.ts). */
   crucible_seen: Record<string, number>;
   /** The day each app's titles last followed the rules as they aged (YYYY-MM-DD). */
@@ -242,6 +246,8 @@ export interface SettingValues {
   plex_client_id: string;
   /** Release watch (docs/design/RELEASE_WATCH.md): on or off, which country, which news to send. */
   release_watch: import("@dragon-control/core").ReleaseWatchSettings;
+  /** Paid indexers: downloads from them and what the other indexers had (apps/paid-indexers.ts). */
+  paid_indexers: import("../apps/paid-indexers").PaidStore;
   /**
    * Seerr services whose existing requests were already picked up once. The first pass is quiet,
    * so switching watching on does not send a note for every old request.

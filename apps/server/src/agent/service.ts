@@ -484,6 +484,12 @@ export class Agents {
 
   /** Live agent sessions by their MCP key id. */
   readonly contexts = new Map<string, AgentContext>();
+  /**
+   * Lair Remote Control sessions by conversation: their tools' context, so each message the
+   * owner sends becomes the turn Show & Tell and live steps attach to (12-07, the owner: Show &
+   * Tell worked in the Lair but not in a Remote Control session).
+   */
+  private readonly remoteKeys = new Map<string, string>();
   private queue: Promise<unknown> = Promise.resolve();
   private pending = new Set<string>();
   private inflight = new Set<Promise<unknown>>();
@@ -1460,6 +1466,7 @@ export class Agents {
     const ws = await loadWorkspace(db, { demo: this.deps.demo });
     const cave = this.cave;
     const full = this.full();
+    const showing = cave?.show ? await cave.show.settings() : undefined;
     const system = [
       CAVE_SYSTEM({
         aiName: (await getSetting(db, "ai_name")) || undefined,
@@ -1480,6 +1487,8 @@ export class Agents {
         premium: await this.cave?.premium?.(),
       }),
       "This is a live Remote Control session: each message comes from the owner in Hearth's Lair or in the Claude app. Read each one for what it asks (a chat, a question, a fix or a build), as you would in the Lair.",
+      // Show & Tell on: the same guidance a Lair answer gets (the owner watches the Lair).
+      showing && showing.mode !== "off" ? cave!.show!.hint(showing.mode) : "",
       transcript ? `The conversation so far:\n${transcript}` : "",
     ]
       .filter(Boolean)
@@ -1496,13 +1505,21 @@ export class Agents {
       full: full.on,
       conversationId,
       ...(c.projectId ? { projectId: c.projectId } : {}),
+      premium: (await this.cave?.premium?.()) ?? { show: true, panelBuilder: true },
     });
+    this.remoteKeys.set(conversationId, keyId);
     return {
       system,
       mcpUrl: this.deps.mcpUrl(),
       key,
       renew: () => this.keys.renew(keyId),
       release: async () => {
+        if (this.remoteKeys.get(conversationId) === keyId) {
+          const ctx = this.contexts.get(keyId);
+          if (ctx?.progress) await this.activity.settle(ctx.progress.turn, "Remote Control ended.");
+          this.cave?.show?.end(conversationId);
+          this.remoteKeys.delete(conversationId);
+        }
         this.contexts.delete(keyId);
         await this.keys.expire(keyId);
       },
@@ -1542,21 +1559,37 @@ export class Agents {
     from?: string,
   ) {
     const at = new Date().toISOString();
-    await withTransaction(this.handle, async () => {
-      await this.db.insert(t.conversationMessages).values({
-        conversationId,
-        role,
-        text,
-        at,
-        ...(role === "agent"
-          ? { meta: { mode: "remote", model: from ?? "Claude Code · Remote Control" } }
-          : {}),
-      });
+    const messageId = await withTransaction(this.handle, async () => {
+      const [row] = await this.db
+        .insert(t.conversationMessages)
+        .values({
+          conversationId,
+          role,
+          text,
+          at,
+          ...(role === "agent"
+            ? { meta: { mode: "remote", model: from ?? "Claude Code · Remote Control" } }
+            : {}),
+        })
+        .returning({ id: t.conversationMessages.id });
       await this.db
         .update(t.conversations)
         .set({ updatedAt: at })
         .where(eq(t.conversations.id, conversationId));
+      return row?.id;
     });
+    // In a Remote Control session, each owner message is the turn the session's tools work for:
+    // Show & Tell walks the screen for it and its steps show under it, as in a Lair answer.
+    const keyId = this.remoteKeys.get(conversationId);
+    const ctx = keyId ? this.contexts.get(keyId) : undefined;
+    if (ctx && role === "you" && messageId !== undefined && !text.trim().startsWith("/")) {
+      if (ctx.progress)
+        await this.activity.settle(ctx.progress.turn, "Stopped when you wrote again.");
+      this.cave?.show?.end(conversationId);
+      ctx.progress = { turn: { conversationId, messageId }, activity: this.activity };
+      const showing = this.cave?.show ? await this.cave.show.settings() : undefined;
+      if (showing && showing.mode !== "off") this.cave?.show?.start(conversationId);
+    }
     if (role === "agent") this.onReply?.(conversationId);
   }
 

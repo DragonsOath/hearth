@@ -39,6 +39,7 @@ import { HearthKeyCard, useHearthKeyId } from "../components/devices/HearthKey";
 import { useCredentials } from "../data/credentials";
 import { FormError, TextField } from "./auth/AuthFrame";
 import { ExportLogins } from "../components/plan/CopyPassword";
+import { copyText } from "../lib/clipboard";
 
 /**
  * Secure Vault: every credential the homelab needs (API keys, logins for
@@ -426,7 +427,7 @@ function SecretCard({
     reveal.mutate(secret.id, {
       onSuccess: (r) => {
         if (then === "copy") {
-          void navigator.clipboard?.writeText(r.value).then(() => {
+          void copyText(r.value).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
           });
@@ -490,7 +491,7 @@ function SecretCard({
                 data-testid="copy-username"
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-faint hover:text-gold"
                 onClick={() =>
-                  void navigator.clipboard?.writeText(secret.username ?? "").then(() => {
+                  void copyText(secret.username ?? "").then(() => {
                     setUserCopied(true);
                     setTimeout(() => setUserCopied(false), 2000);
                   })
@@ -558,9 +559,7 @@ function SecretCard({
         )}
         <Button
           tone="quiet"
-          onClick={() =>
-            shown !== null ? void navigator.clipboard?.writeText(shown) : fetchValue("copy")
-          }
+          onClick={() => (shown !== null ? void copyText(shown) : fetchValue("copy"))}
           disabled={reveal.isPending}
         >
           <Copy strokeWidth={1.5} className="h-4 w-4" /> {copied ? "Copied" : "Copy"}

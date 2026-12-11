@@ -75,7 +75,8 @@ export type FeatureOpen =
         | "downloads"
         | "curator"
         | "movie-nights"
-        | "crucible";
+        | "crucible"
+        | "premieres";
       tab?: string;
     }
   | { app: AppKind[]; tab?: string };
@@ -3564,6 +3565,43 @@ export const FEATURES: Feature[] = [
     needs: [],
   },
   {
+    id: "paid-indexers",
+    name: "Paid indexers",
+    summary:
+      "Paid indexers (Usenet, paid trackers) against free ones, as facts, not a verdict: of everything Radarr and Sonarr downloaded, how often the paid side came through, how often free indexers filled in (the paid side didn't have it yet, or its copy failed), and how many days each side was ahead. Every download is looked up on the other side through Prowlarr at the same quality or better; what the other side lacks is looked for again (daily, then less often), so the day it lands is caught. Per paid indexer, with an optional yearly cost to see the price per download the free indexers didn't have. Reads only, spaced out so private trackers aren't flooded; off until started.",
+    aliases: [
+      "is usenet worth it",
+      "should i keep paying for usenet",
+      "usenet vs torrents",
+      "usenet vs free",
+      "is my paid indexer worth it",
+      "would i have found it on 1337x",
+      "what does my private tracker get me",
+      "paid indexers",
+    ],
+    where: { route: "/", path: "The Lair: Download Health panel, tab Paid indexers" },
+    open: { panel: "downloads" },
+    labels: [
+      "Paid indexers",
+      "Start comparing",
+      "Free indexers filled in",
+      "What you pay a year",
+      "Look for new downloads now",
+    ],
+    status: "working",
+    evidence: [
+      {
+        file: "apps/server/src/apps/paid-indexers.test.ts",
+        test: "finds imported downloads from paid indexers and looks for each on the others, one per tick",
+      },
+      {
+        file: "apps/server/src/apps/paid-indexers.test.ts",
+        test: "catches a copy that lands elsewhere later, on the next look",
+      },
+    ],
+    needs: [],
+  },
+  {
     id: "audiobook-intake",
     name: "Audiobook intake",
     summary:
@@ -4892,6 +4930,37 @@ export const FEATURES: Feature[] = [
       { fact: "media-destination", why: "a destination ticked for New in your library" },
     ],
     ember: { execute: HEARTH_PLAN("Turn media announcements on or off and choose where they go") },
+  },
+  {
+    id: "premieres",
+    name: "Studio",
+    summary:
+      "Give your own videos (weddings, games, recitals, trips) a film's presentation: a poster from one of its stills, its story, and the people in it as its cast.",
+    aliases: [
+      "personal videos",
+      "home videos",
+      "my own videos",
+      "make a poster for my video",
+      "wedding video",
+      "cast bubbles",
+      "premiere",
+      "studio",
+    ],
+    where: {
+      route: "/",
+      path: "The Lair: Studio",
+    },
+    open: { panel: "premieres" },
+    labels: ["Add a folder", "What kind of video", "Name someone from a still", "All videos"],
+    status: "working",
+    statusNote:
+      "Folders, stills, the poster, details and the people library work. Trailers, Ember's help and publishing to Plex, Jellyfin and Emby are next. Stills need ffmpeg on Hearth's computer.",
+    evidence: [
+      {
+        file: E2E("premieres.spec.ts"),
+        test: "Studio: add a folder, open a video, and give it a poster, a story and a cast",
+      },
+    ],
   },
   {
     id: "movie-nights",

@@ -19,7 +19,7 @@ import {
   type Player,
 } from "@dragon-control/core";
 import { timingSafeEqual } from "node:crypto";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
 import { HearthSelf } from "./agent/hearth-self";
@@ -219,6 +219,8 @@ import { donationTokenAnalyzer } from "./findings/analyzers/donations";
 import { registerFindingRoutes } from "./findings/routes";
 import { Workspaces } from "./workspaces/service";
 import { Attachments, registerAttachmentRoutes } from "./cave/attachments";
+import { ElevenLabs, registerElevenLabsRoutes } from "./premieres/elevenlabs";
+import { Premieres, registerPremiereRoutes } from "./premieres/premieres";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
 import { WorkspacePlans } from "./workspaces/plans";
 import { registerWorkspaceRoutes } from "./workspaces/routes";
@@ -5322,6 +5324,31 @@ export async function buildApp({
     await apps.health.check();
     return apps.health.overview();
   });
+  // Paid indexers: their downloads looked for on the other indexers. Reads only; off until
+  // started, because every look is a search on the owner's indexers.
+  app.get("/api/paid-indexers", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return apps.paidIndexers.view();
+  });
+  app.post("/api/paid-indexers/check", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return apps.paidIndexers.discoverNow();
+  });
+  app.put("/api/paid-indexers/settings", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const b = z
+      .object({
+        on: z.boolean().optional(),
+        since: z.string().max(10).optional(),
+        paid: z.array(z.number().int().positive()).max(500).optional(),
+        yearlyCost: z
+          .record(z.string().regex(/^\d{1,9}$/), z.number().min(0).max(100_000))
+          .optional(),
+      })
+      .strict()
+      .parse(request.body);
+    return apps.paidIndexers.setSettings(b);
+  });
   // Automatic Recovery on or off (11-13, the owner's choice; off unless turned on).
   app.put("/api/download-health/settings", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
@@ -7654,6 +7681,29 @@ export async function buildApp({
     handle,
     [config.keyDir, config.dataDir].filter((x): x is string => Boolean(x)),
     volumeNames,
+  );
+  // ElevenLabs as an optional trailer narrator: the owner's key, kept in the vault.
+  const elevenLabs = new ElevenLabs({ db, vault });
+  registerElevenLabsRoutes(app, elevenLabs);
+  // Premieres (12-07): personal videos presented like films; reads the folders the owner adds.
+  registerPremiereRoutes(
+    app,
+    new Premieres({
+      db,
+      files: fileManager,
+      dataDir: config.dataDir ?? path.join(tmpdir(), "hearth-premieres"),
+      // Ember drafts a video's story (no tools: only the details Studio sends are known to her).
+      ask: (system, prompt) => agents.suggest(system, prompt),
+      // A trailer's voiceover, read by one of the built-in voice's narrators.
+      speak: (text, name, speed) => voice.narrate(text, name, speed),
+      eleven: { speak: (text, id, speed) => elevenLabs.speak(text, id, speed) },
+      // Publishing to Jellyfin or Emby: the key stays in the vault, used through the broker.
+      media: {
+        servers: () => apps.mediaServers(),
+        change: (serviceId, purpose, work) => apps.jellyfinChange(serviceId, purpose, work),
+        plexChange: (serviceId, purpose, work) => apps.plexChange(serviceId, purpose, work),
+      },
+    }),
   );
   // Your names for drives ("Film" for /mnt/f): display only, the mounts are never changed.
   app.put<{ Body: { mount?: string; name?: string | null } }>(

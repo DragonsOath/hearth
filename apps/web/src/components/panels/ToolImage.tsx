@@ -25,6 +25,8 @@ export const TOOL_IMAGES = {
   // Ember the quality inspector with her goggles, magnifying glass and checklist, for the
   // Crucible (the owner's artwork, 2026-11-17).
   crucible: "/brand/ember-crucible.webp",
+  // Ember the director in her studio coat, for the Studio (the owner's artwork, 2026-12-07).
+  premieres: "/brand/ember-studio.webp",
 } as const;
 
 const FALLBACK_ICONS: Partial<Record<keyof typeof TOOL_IMAGES, typeof HeartPulse>> = {};

@@ -90,6 +90,11 @@ const QUIET_UNTIL = 7;
  */
 export const GATHER_MS = 15 * 60_000;
 /**
+ * TV episodes wait this long (12-08): a season pack imports over a few minutes, and its episodes
+ * go out together as one message per show.
+ */
+export const EPISODE_GATHER_MS = 10 * 60_000;
+/**
  * A library item added longer ago than this is not news: an app read again after a long time
  * (or a kind turned on after months off) never announces old additions.
  */
@@ -266,11 +271,17 @@ export class MediaWatcher {
     const due = this.dueAt(s);
     // A burst-prone library kind waits a little, so the rest of its burst joins it.
     const gathered = new Date(Math.max(due.getTime(), this.now().getTime() + GATHER_MS));
+    const episodes = new Date(Math.max(due.getTime(), this.now().getTime() + EPISODE_GATHER_MS));
     const created = this.now().toISOString();
     for (const a of arrived)
       for (const c of channels) {
         if (!this.wanted(a, s, c.id)) continue;
-        const at = isLibrary(a.kind) && BATCHED_KINDS.includes(a.kind) ? gathered : due;
+        const at =
+          a.kind === "episode"
+            ? episodes
+            : isLibrary(a.kind) && BATCHED_KINDS.includes(a.kind)
+              ? gathered
+              : due;
         // One row per title and destination: a second sighting changes nothing.
         await this.db
           .insert(t.mediaDeliveries)
@@ -564,12 +575,14 @@ export class MediaWatcher {
         if (!result.ok && result.retryAfterMs) break;
         continue;
       }
-      // Several of a burst-prone library kind due together go as one message; the rest one each.
+      // Several of a burst-prone library kind, or several episodes of one show, due together go
+      // as one message; the rest one each.
       const known: { row: (typeof rows)[number]; item: AnnounceItem }[] = [];
       const lone: typeof rows = [];
       for (const r of rows) {
         const a = await this.arrivals.get(r.key);
-        if (a && isLibrary(a.kind)) known.push({ row: r, item: await this.item(a) });
+        if (a && (isLibrary(a.kind) || a.kind === "episode"))
+          known.push({ row: r, item: await this.item(a) });
         else lone.push(r);
       }
       const rowOf = new Map(known.map((k) => [k.item, k.row]));

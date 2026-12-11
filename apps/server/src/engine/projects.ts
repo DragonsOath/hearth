@@ -147,8 +147,25 @@ What this project is, in the owner's words, is in the Hearth section below.
 - Say in your reply which file to open to see the result.
 `;
 
+/**
+ * Git's own location settings, which a parent git process (a hook, `git rebase --exec`) passes
+ * down: with them, "git -C <project> init" acts on that other repository instead of the project
+ * (12-10: a push hook's test run made commits on the branch being pushed and set it bare).
+ */
+const GIT_LOCATION =
+  /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|PREFIX|NAMESPACE)$/;
+
+/** The environment for a project's own git: this process's, without another repository's. */
+export function projectGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !GIT_LOCATION.test(k)));
+}
+
 function git(cwd: string, ...args: string[]) {
-  execFileSync("git", ["-C", cwd, ...args], { stdio: "ignore", windowsHide: true });
+  execFileSync("git", ["-C", cwd, ...args], {
+    stdio: "ignore",
+    windowsHide: true,
+    env: projectGitEnv(),
+  });
 }
 
 export class Projects {

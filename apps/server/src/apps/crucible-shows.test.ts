@@ -173,6 +173,56 @@ describe("season packs in Sonarr", () => {
     ).toBe(false);
   });
 
+  it("always first (12-08): one group per resolution, and the pack outscores every bonus", async () => {
+    const { arr, get } = sonarr();
+    const setup = JSON.stringify({
+      ...CRUCIBLE_PRESETS.balanced.setup(),
+      seasonPacks: { choice: "first", maxGB: 30 },
+    });
+    const [change, params] = await planCrucible(arr, "Sonarr", { setup, app: "sonarr" }, 2026);
+    expect(change.settings.find((s) => s.name === "Season packs")?.after).toContain(
+      "Season packs always first",
+    );
+    expect(await runCrucible(arr, "Sonarr", params)).toMatchObject({ ok: true, verified: true });
+    let grouped = 0;
+    type Item = {
+      id?: number;
+      name?: string;
+      allowed: boolean;
+      quality?: { resolution: number };
+      items?: Item[];
+    };
+    const profiles =
+      await get<(Profile & { cutoff: number; items: Item[] })[]>("/api/v3/qualityprofile");
+    for (const p of profiles.filter(
+      (x) => x.name.startsWith("Hearth · ") && x.items.some((i) => i.allowed),
+    )) {
+      const allowed = p.items.filter((i) => i.allowed);
+      // One allowed item per resolution: a WEB-DL episode can't outrank a pack named HDTV.
+      const res = allowed.map(
+        (i) => i.quality?.resolution ?? i.items?.find((c) => c.quality)?.quality?.resolution,
+      );
+      expect(new Set(res).size).toBe(res.length);
+      const group = allowed.find((i) => i.name?.includes("1080p, any source"));
+      if (group) {
+        grouped++;
+        expect((group.items ?? []).length).toBeGreaterThan(1);
+        expect(
+          p.items.some(
+            (i) =>
+              i.id === p.cutoff || (i.quality && (i.quality as { id?: number }).id === p.cutoff),
+          ),
+        ).toBe(true);
+      }
+      const score = (n: string) => p.formatItems.find((f) => f.name === n)?.score;
+      expect(score("Hearth · Season pack")).toBe(5000);
+      expect(score("Hearth · Season pack over 30 GB")).toBe(-10000);
+      expect(p.minUpgradeFormatScore).toBeGreaterThan(5000);
+    }
+    expect(grouped).toBeGreaterThan(0);
+    expect(await undoCrucible(arr, "Sonarr", params)).toMatchObject({ ok: true, verified: true });
+  });
+
   it("not preferred: a pack scores below single episodes; no preference adds nothing", async () => {
     const { arr, get } = sonarr();
     const avoid = JSON.stringify({

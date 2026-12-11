@@ -48,6 +48,7 @@ import { Sheet, Skeleton, cx } from "../ui";
 import { agoWords } from "../../lib/format";
 import { EmbyHomeEditor } from "./EmbyHome";
 import { ScreenRow, type ScreenItem } from "./HomeScreen";
+import { OpenTitle, useSeerrId, type OpenHint } from "./OpenTitle";
 import { JellyfinScreen } from "./JellyfinScreen";
 import { JellyfinHomeEditor } from "./JellyfinHome";
 import { AddTitleToCollection } from "./AddTitle";
@@ -438,6 +439,17 @@ const ROW_COUNT = 24;
 /** Plex's Home, top to bottom: Continue Watching, then each library's rows in Plex's order. */
 function PlexScreen({ serviceId }: { serviceId: string }) {
   const opts = useHomeRowOptions(serviceId);
+  const seerr = useSeerrId();
+  const [open, setOpen] = useState<OpenHint>();
+  // A poster opens the title as Seerr shows it (12-07); without a Seerr they stay pictures.
+  const onOpen = seerr
+    ? (x: ScreenItem) =>
+        setOpen({
+          title: x.title,
+          ...(x.year ? { year: x.year } : {}),
+          ...(x.kind ? { kind: x.kind } : {}),
+        })
+    : undefined;
   if (opts.error)
     return (
       <p className="text-[0.88rem] text-amber" role="alert">
@@ -456,50 +468,75 @@ function PlexScreen({ serviceId }: { serviceId: string }) {
   );
   return (
     <div className="space-y-6">
-      <PlexContinue serviceId={serviceId} />
-      {rows.map(({ lib, e }) => (
-        <PlexRow
-          key={`${lib}-${e.id}`}
-          serviceId={serviceId}
-          lib={lib}
-          row={e.id}
-          title={e.title}
-        />
-      ))}
+      <PlexContinue serviceId={serviceId} onOpen={onOpen} />
+      {rows.map(({ lib, e }) => {
+        const t = o.libraries.find((l) => l.id === lib)?.type;
+        return (
+          <PlexRow
+            key={`${lib}-${e.id}`}
+            serviceId={serviceId}
+            lib={lib}
+            row={e.id}
+            title={e.title}
+            onOpen={onOpen}
+            kind={t === "movie" ? "movie" : t === "show" ? "tv" : undefined}
+          />
+        );
+      })}
       {!rows.length && (
         <p className="text-[0.88rem] text-muted">Nothing is on Plex&apos;s Home right now.</p>
+      )}
+      {open && seerr && (
+        <OpenTitle
+          key={`${open.title}-${open.year ?? ""}`}
+          seerr={seerr}
+          hint={open}
+          onClose={() => setOpen(undefined)}
+        />
       )}
     </div>
   );
 }
 
 type PlexTitle = { ratingKey: string; title: string; year?: number; sub?: string; thumb?: string };
-const plexItems = (serviceId: string, list: PlexTitle[]): ScreenItem[] =>
-  list.map((t) => ({
-    key: t.ratingKey,
-    title: t.title,
-    ...(t.sub ? { sub: t.sub } : t.year ? { sub: String(t.year) } : {}),
-    ...(t.thumb ? { src: plexArt(serviceId, t.thumb) } : {}),
-  }));
+const plexItems = (serviceId: string, list: PlexTitle[], kind?: "movie" | "tv"): ScreenItem[] =>
+  list.map((t) => {
+    // "S3 · E10" under it: an episode, which opens its show.
+    const k = t.sub && /^S\d/.test(t.sub) ? "tv" : kind;
+    return {
+      key: t.ratingKey,
+      title: t.title,
+      ...(t.sub ? { sub: t.sub } : t.year ? { sub: String(t.year) } : {}),
+      ...(t.year ? { year: t.year } : {}),
+      ...(k ? { kind: k } : {}),
+      ...(t.thumb ? { src: plexArt(serviceId, t.thumb) } : {}),
+    };
+  });
+type OnOpen = ((x: ScreenItem) => void) | undefined;
 
 function PlexRow({
   serviceId,
   lib,
   row,
   title,
+  onOpen,
+  kind,
 }: {
   serviceId: string;
   lib: string;
   row: string;
   title: string;
+  onOpen: OnOpen;
+  kind: "movie" | "tv" | undefined;
 }) {
   const q = useRowPosters(serviceId, lib, row, title, [], ROW_COUNT);
   return (
     <ScreenRow
       title={title}
       loading={q.isLoading}
-      items={plexItems(serviceId, q.data?.titles ?? [])}
+      items={plexItems(serviceId, q.data?.titles ?? [], kind)}
       empty="Plex fills this row when it has something for it."
+      {...(onOpen ? { onOpen } : {})}
     />
   );
 }
@@ -509,7 +546,7 @@ function PlexRow({
  * from Plex's Home rather than from a library's rows (where it is not listed). Hidden when there
  * is nothing to continue, as Plex hides it.
  */
-function PlexContinue({ serviceId }: { serviceId: string }) {
+function PlexContinue({ serviceId, onOpen }: { serviceId: string; onOpen: OnOpen }) {
   const p = usePlexContinue(serviceId, ROW_COUNT);
   const titles = p.data?.titles ?? [];
   if (!p.isLoading && !titles.length) return null;
@@ -518,6 +555,7 @@ function PlexContinue({ serviceId }: { serviceId: string }) {
       title="Continue Watching"
       loading={p.isLoading}
       items={plexItems(serviceId, titles)}
+      {...(onOpen ? { onOpen } : {})}
     />
   );
 }

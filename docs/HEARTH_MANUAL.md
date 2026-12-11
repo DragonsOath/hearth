@@ -1676,6 +1676,24 @@ Tabs: Overview, People, Servers, Settings (General and Wizard, as in Wizarr).
   - **Automatic Recovery** (a switch in the panel, off unless you turn it on): Hearth does Fix it
     by itself for each one that needs you, and the bell and **History** say what was done.
 
+<!-- feature: paid-indexers -->
+
+- **Paid indexers** (a tab in Download Health) puts the indexers you pay for (a Usenet indexer,
+  a paid tracker) side by side with your free ones, as facts for you to weigh, not a verdict.
+  Tick the indexers you pay for (until you do, Usenet ones count as paid), optionally the day to
+  count from, and **Start comparing**. Every download Radarr and Sonarr imported is looked up on
+  the other side through Prowlarr, at the same quality or better and with someone seeding: one
+  from a paid indexer on your free ones, one from a free indexer on your paid ones. **Came
+  through** shows how often the paid side delivered and whether free indexers had it too, got it
+  later or still don't; **Filled in** shows how often free indexers delivered instead, and
+  whether the paid side didn't have it yet, got it later, or had it but its download failed.
+  Waits are counted in days from the other copy's upload date, so each side's head start is
+  real. What the other side doesn't have is looked for again, daily for two weeks and then less
+  often, so the day it lands is caught. Each paid indexer gets a card, and if you enter **What
+  you pay a year**, the price per download your free indexers didn't have. It only searches (one
+  download every 30 seconds, so private trackers aren't flooded); nothing is downloaded or
+  changed.
+
 <!-- feature: audiobook-intake -->
 
 - Audiobookshelf's **Intake** tab brings finished audiobook downloads into your library.
@@ -2759,6 +2777,26 @@ kind is turned on later, and anything added more than two days earlier is not ne
   announce per library; **Never announce titles containing**.
 - **Preview with** a real title (with a test destination chosen, its tone is shown), **Send a
   test** (marked as a test), **Check now**, **Recent announcements** with **Try again**.
+
+<!-- feature: premieres -->
+
+### Studio
+
+Your own videos presented like films: each one gets a premiere. Its own panel in the Lair
+(**Studio**). **Add a folder**
+with your videos (weddings, games, recitals, trips: anything you filmed or had made); Hearth
+finds the video files a few folders deep and only ever reads them.
+
+Open a video to give it a premiere. **What kind of video** (Family, Wedding, Sports, Event,
+Business, Creator) changes the words (Wedding party, Team, Head coach) and the poster's light.
+Give it a **Title**, **Date**, **Tagline**, **The story** and who made it. Pick one of the stills
+Hearth pulls from the video for the poster; the poster shows the title, date, tagline and a
+credits block, and the picture itself is never altered. **Name someone from a still**: drag a box
+around their face and name them once. They join the cast with a role, and the **People** tab
+keeps them for every video after. Changes save as you go.
+
+Stills need ffmpeg on Hearth's computer. Trailers, Ember's help and publishing to Plex,
+Jellyfin and Emby come next.
 
 <!-- feature: movie-nights -->
 

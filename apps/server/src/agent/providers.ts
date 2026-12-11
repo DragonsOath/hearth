@@ -567,6 +567,24 @@ export function scriptedProvider(
             durationMs: Date.now() - started,
           };
         }
+        // Studio watching a video (12-10): watch it, then answer in the shape Studio reads.
+        if (task.system.includes("First call watch_video once")) {
+          const seen = await client.callTool({ name: "watch_video", arguments: {} });
+          const parts = seen.content as { type: string; text?: string }[];
+          const stills = parts.filter((p) => p.type === "image").length;
+          return {
+            text: JSON.stringify({
+              saw: `${stills} stills arrived. ${parts[0]?.text?.split("\n")[1] ?? ""} (test agent)`,
+              titles: ["The Long Table", "Everyone Came", "Sunday Best"],
+              taglines: ["Three generations, one very long table"],
+              stories: [
+                "A family dinner, start to finish. (test agent)",
+                "Everyone came. (test agent)",
+              ],
+            }),
+            durationMs: Date.now() - started,
+          };
+        }
         // Contextual screenshots (e2e): look at the attached capture and say what arrived.
         const capture = /attachment ([0-9a-f-]{36}):/.exec(
           task.prompt.slice(task.prompt.lastIndexOf("Owner, now:") - 2000),

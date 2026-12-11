@@ -5,7 +5,7 @@ import "@fontsource/oswald/300.css";
 import "@fontsource/oswald/600.css";
 import "@fontsource/permanent-marker";
 import "@fontsource/playfair-display/500-italic.css";
-import type { PosterStyle, PremiereProfileInfo } from "@dragon-control/core";
+import type { EmberPoster, PosterStyle, PremiereProfileInfo } from "@dragon-control/core";
 
 /**
  * Poster designs drawn on a canvas from a real still (12-08, the owner: a poster is title art, a
@@ -40,6 +40,8 @@ export interface PosterInput {
   /** The person lifted out of the still, cropped to them, transparent around. */
   person?: HTMLCanvasElement;
   text: PosterText;
+  /** Ember's design for this video (her still is passed as `still`), when she made one. */
+  plan?: EmberPoster;
 }
 
 const FONTS = [
@@ -85,6 +87,13 @@ function cover(
   const sw = dw / s;
   const sh = dh / s;
   x.drawImage(img, (w - sw) * fx, (h - sh) * fy, sw, sh, dx, dy, dw, dh);
+}
+
+/** The size a picture is drawn at to fit within a box, keeping its shape. */
+function fitBox(img: Img, maxW: number, maxH: number) {
+  const { w, h } = size(img);
+  const s = Math.min(maxW / w, maxH / h);
+  return { w: w * s, h: h * s };
 }
 
 function grain(x: CanvasRenderingContext2D, amount: number) {
@@ -209,8 +218,8 @@ function legend({ still, person, text: t }: PosterInput) {
   fit(x, top, (px) => `${px}px Anton`, W - 80, 330, 24);
   spaced(x, top, W / 2, 610, 24);
   if (person) {
-    const pw = W * 1.3;
-    const ph = person.height * (pw / person.width);
+    // A standing person fits by height (so the poster shows them, not just their feet).
+    const { w: pw, h: ph } = fitBox(person, W * 1.3, H * 0.72);
     const py = H - 170 - ph;
     x.save();
     x.shadowColor = "rgba(255,150,60,0.9)";
@@ -374,9 +383,8 @@ function zine({ still, person, text: t }: PosterInput) {
   x.fillStyle = "#f2d43c";
   x.fillRect(0, 0, W, H);
   const hero = person ?? still;
-  const { w: hw, h: hh } = size(hero);
-  const pw = W * (person ? 1.2 : 1);
-  const ph = hh * (pw / hw);
+  // Fits by height too, below the title and tagline, so a standing person is seen whole.
+  const { w: pw, h: ph } = fitBox(hero, W * (person ? 1.2 : 1), H - 180 - 440);
   const px = (W - pw) / 2;
   const py = H - 180 - ph;
   const s = canvas(Math.round(pw), Math.round(ph));
@@ -444,7 +452,199 @@ function zine({ still, person, text: t }: PosterInput) {
   return c;
 }
 
-export const DRAW: Record<PosterStyle, (input: PosterInput) => HTMLCanvasElement> = {
+const rgba = (hex: string, a: number) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+};
+
+const GRADE: Record<EmberPoster["grade"], string> = {
+  natural: "none",
+  warm: "sepia(0.22) saturate(1.2) brightness(1.03)",
+  cool: "saturate(0.85) hue-rotate(-10deg) brightness(0.97)",
+  mono: "grayscale(1) contrast(1.18)",
+  vivid: "saturate(1.5) contrast(1.12)",
+  faded: "saturate(0.65) contrast(0.86) brightness(1.08)",
+  duotone: "grayscale(1) contrast(1.1)",
+};
+
+/** Ember's font choice as canvas fonts; Playfair is the italic Studio loads. */
+const TITLE_FONT: Record<EmberPoster["font"], { font: (px: number) => string; upper: boolean }> = {
+  Anton: { font: (px) => `${px}px Anton`, upper: true },
+  "Bebas Neue": { font: (px) => `${px}px 'Bebas Neue'`, upper: true },
+  "Playfair Display": { font: (px) => `italic 500 ${px}px 'Playfair Display'`, upper: false },
+  "Permanent Marker": { font: (px) => `${px}px 'Permanent Marker'`, upper: false },
+  "Archivo Black": { font: (px) => `${px}px 'Archivo Black'`, upper: true },
+  Oswald: { font: (px) => `600 ${px}px Oswald`, upper: true },
+};
+
+/** The still drawn into a box with Ember's grade, cropped around her focus point. */
+function graded(
+  x: CanvasRenderingContext2D,
+  img: Img,
+  p: EmberPoster,
+  box: [number, number, number, number],
+  extra = "",
+) {
+  x.save();
+  x.beginPath();
+  x.rect(...box);
+  x.clip();
+  x.filter = [extra, p.grade === "natural" ? "" : GRADE[p.grade]].join(" ").trim() || "none";
+  cover(x, img, ...box, p.focus.x, p.focus.y);
+  x.filter = "none";
+  if (p.grade === "duotone") {
+    x.globalCompositeOperation = "multiply";
+    x.fillStyle = p.colors.accent;
+    x.fillRect(...box);
+    x.globalCompositeOperation = "screen";
+    x.fillStyle = rgba(p.colors.bg, 0.6);
+    x.fillRect(...box);
+  }
+  x.restore();
+}
+
+/** A soft band of the background color behind where the words go, so they always read. */
+function band(
+  x: CanvasRenderingContext2D,
+  color: string,
+  y0: number,
+  y1: number,
+  fromTop: boolean,
+) {
+  const g = x.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(fromTop ? 0 : 1, rgba(color, 0.92));
+  g.addColorStop(fromTop ? 1 : 0, rgba(color, 0));
+  x.fillStyle = g;
+  x.fillRect(0, y0, W, y1 - y0);
+}
+
+/**
+ * Ember's design (12-10): drawn from the art direction she chose after watching the video (its
+ * still, crop, layout, colors, type and finish), so each video gets a poster of its own. Undefined
+ * until she has watched it.
+ */
+function ember({ still, person, text: t, plan: p }: PosterInput): HTMLCanvasElement | undefined {
+  if (!p) return undefined;
+  const c = canvas();
+  const x = c.getContext("2d")!;
+  x.fillStyle = p.colors.bg;
+  x.fillRect(0, 0, W, H);
+  const layout = p.layout === "hero" && !person ? "full" : p.layout;
+  // Where the title goes: the "type" layout gives it the top half whatever she picked.
+  const at = layout === "type" ? "top" : p.titleAt;
+
+  // The title is measured first (up to two lines, as large as fits, in her font), so the picture
+  // is placed around it and nothing overlaps.
+  const tf = TITLE_FONT[p.font];
+  const title = tf.upper ? t.title.toUpperCase() : t.title;
+  const maxPx = layout === "type" ? 300 : 210;
+  x.font = tf.font(maxPx);
+  const lines = wrap(x, title, W - 100);
+  const set = lines.length > 2 ? [lines.slice(0, -1).join(" "), lines[lines.length - 1]!] : lines;
+  let px = maxPx;
+  for (const l of set) px = Math.min(px, fit(x, l, tf.font, W - 100, maxPx));
+  const lineH = px * 1.02;
+  const cap = px * 0.9;
+  const span = (set.length - 1) * lineH;
+  // Baselines of the first and last title lines, and where the tagline goes.
+  let firstY: number, tagY: number;
+  if (at === "top") {
+    tagY = 100;
+    firstY = (t.tagline ? 150 : 100) + cap;
+  } else if (at === "middle") {
+    firstY = H * 0.48 - (span + cap) / 2 + cap;
+    tagY = firstY + span + 90;
+  } else {
+    firstY = H - 300 - span;
+    tagY = H - 210;
+  }
+  const lastY = firstY + span;
+  const blockTop = (at === "top" && t.tagline ? tagY - 40 : firstY - cap) - 30;
+  const blockBottom = (at !== "top" && t.tagline ? tagY + 20 : lastY + 50) + 10;
+
+  if (layout === "full") {
+    graded(x, still, p, [0, 0, W, H]);
+  } else if (layout === "hero") {
+    graded(x, still, p, [-50, -50, W + 100, H + 100], "blur(18px)");
+    x.fillStyle = rgba(p.colors.bg, 0.45);
+    x.fillRect(0, 0, W, H);
+    // Standing below a top title, above a bottom one, or full height behind a middle one.
+    const room =
+      at === "top" ? H - 190 - (blockBottom - 80) : at === "bottom" ? blockTop - 60 : H * 0.75;
+    const { w: pw, h: ph } = fitBox(person!, W * 1.1, room);
+    const py = at === "bottom" ? blockTop - 20 - ph : H - 190 - ph;
+    x.save();
+    x.shadowColor = rgba(p.colors.accent, 0.85);
+    x.shadowBlur = 50;
+    x.filter = GRADE[p.grade];
+    x.drawImage(person!, (W - pw) / 2, py, pw, ph);
+    x.restore();
+  } else if (layout === "framed") {
+    const m = 70;
+    const frames: [number, number][] =
+      at === "top"
+        ? [[blockBottom + 40, H - 260]]
+        : at === "bottom"
+          ? [[90, blockTop - 40]]
+          : [
+              [90, blockTop - 30],
+              [blockBottom + 30, H - 260],
+            ];
+    x.strokeStyle = p.colors.accent;
+    x.lineWidth = 3;
+    for (const [top, bottom] of frames) {
+      if (bottom - top < 140) continue;
+      graded(x, still, p, [m, top, W - m * 2, bottom - top]);
+      x.strokeRect(m - 14, top - 14, W - m * 2 + 28, bottom - top + 28);
+    }
+  } else {
+    const from = Math.max(H * 0.5, blockBottom + 40);
+    graded(x, still, p, [0, from, W, H - from]);
+    band(x, p.colors.bg, from, from + 120, true);
+  }
+
+  // Keep the words legible where they sit over the picture.
+  if (layout === "full" || layout === "hero") {
+    if (at === "top") band(x, p.colors.bg, 0, blockBottom + 140, true);
+    else if (at === "middle") {
+      x.fillStyle = rgba(p.colors.bg, 0.55);
+      x.fillRect(0, blockTop - 20, W, blockBottom - blockTop + 40);
+    } else band(x, p.colors.bg, blockTop - 220, H, false);
+    if (at !== "bottom") band(x, p.colors.bg, H - 330, H, false);
+  }
+
+  x.textAlign = "center";
+  x.font = tf.font(px);
+  x.fillStyle = p.colors.text;
+  x.shadowColor = rgba(p.colors.bg, 0.7);
+  x.shadowBlur = layout === "full" || layout === "hero" ? 24 : 0;
+  set.forEach((l, i) => x.fillText(l, W / 2, firstY + i * lineH));
+  x.shadowBlur = 0;
+  // An accent rule under the title, and the tagline beside it.
+  x.fillStyle = p.colors.accent;
+  x.fillRect(W / 2 - 70, lastY + 30, 140, 6);
+  if (t.tagline) {
+    x.fillStyle = rgba(p.colors.text, 0.9);
+    const tag = t.tagline.toUpperCase();
+    fit(x, tag, (s) => `300 ${s}px Oswald`, W - 140, 30, 8);
+    spaced(x, tag, W / 2, tagY, 8);
+  }
+  if (p.texture === "grain") grain(x, 20);
+  if (p.texture === "halftone") {
+    x.fillStyle = rgba(p.colors.bg, 0.16);
+    for (let yy = 0; yy < H; yy += 10)
+      for (let xx = (yy / 10) % 2 ? 5 : 0; xx < W; xx += 10) {
+        x.beginPath();
+        x.arc(xx, yy, 1.6, 0, 7);
+        x.fill();
+      }
+  }
+  billing(x, t, H - 40, rgba(p.colors.text, 0.85));
+  return c;
+}
+
+export const DRAW: Record<PosterStyle, (input: PosterInput) => HTMLCanvasElement | undefined> = {
+  ember,
   legend,
   split,
   indie,

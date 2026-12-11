@@ -1648,6 +1648,11 @@ export interface AgentContext {
    * the keyboard; without it they are plan steps the owner approves.
    */
   full?: boolean;
+  /**
+   * Studio (12-10): a video the owner asked Ember to watch, set by the server. watch_video shows
+   * her its stills and what was heard in it; nothing else about the video reaches her.
+   */
+  video?: { about: string; stills: { atSec: number; jpeg: Buffer }[] };
 }
 
 /**
@@ -1906,6 +1911,8 @@ async function describeTool(
       };
     case "workspace_update":
       return { running: "Updating the workspace", done: "Updated the workspace" };
+    case "watch_video":
+      return { running: "Watching the video", done: "Watched the video" };
     case "view_attachment":
       return {
         running: "Looking at the image you attached",
@@ -3817,6 +3824,31 @@ export function registerTools(
       } catch (error) {
         return text(error instanceof Error ? error.message : String(error));
       }
+    },
+  );
+
+  server.registerTool(
+    "watch_video",
+    {
+      description:
+        "Watch the video the owner asked you to look at in Studio: stills from its start to its end, in order, each after its time, and what was heard in it. Call it once, before answering.",
+    },
+    async () => {
+      const v = ctx.video;
+      if (!v) return text("There is no video to watch here.");
+      consulted({ label: "The video's stills", ref: "studio:video", kind: "record" });
+      return {
+        content: [
+          { type: "text" as const, text: v.about },
+          ...v.stills.flatMap((s) => [
+            {
+              type: "text" as const,
+              text: `At ${Math.floor(s.atSec / 60)}:${String(s.atSec % 60).padStart(2, "0")}:`,
+            },
+            { type: "image" as const, data: s.jpeg.toString("base64"), mimeType: "image/jpeg" },
+          ]),
+        ],
+      };
     },
   );
 

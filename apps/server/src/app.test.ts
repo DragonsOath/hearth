@@ -9457,6 +9457,7 @@ describe("the AI operator", () => {
         "workspace_read",
         "propose_workspace_plan",
         "view_attachment",
+        "watch_video",
         "host_scope",
         "host_list",
         "host_stat",

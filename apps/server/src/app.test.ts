@@ -14742,7 +14742,7 @@ describe("Professional Installer: a setup job on someone else's PC (12-10)", () 
 
       // Over the link, AI sign-ins and Ember's Browser are refused; everything else works.
       const viaLink = (method: string, url: string, body?: unknown) =>
-        hub.send(method, `/api/on/${id}${url}`, body, owner);
+        hub.send(method as Parameters<typeof hub.send>[0], `/api/on/${id}${url}`, body, owner);
       for (const [method, url, body] of [
         ["POST", "/agent/claude/sign-in", {}],
         ["POST", "/agent/providers/claude-code/connect", {}],

@@ -4683,6 +4683,39 @@ export const FEATURES: Feature[] = [
     ember: { prepare: READS("Read watched releases", ["release_watches"]) },
   },
   {
+    id: "check-my-setup",
+    name: "Check my setup",
+    summary:
+      "One read-only sweep, answered in plain words: everything Hearth watches looked at again, and this server's network cards, lost data, memory, disks and system log.",
+    aliases: [
+      "check my setup",
+      "something is wrong with my server",
+      "why does my movie keep pausing",
+      "why is everything slow",
+      "health check",
+      "is my server ok",
+    ],
+    where: { route: "/", path: "Home, Check my setup (beside the alert pills)" },
+    labels: ["Check my setup", "What Hearth saw", "Details and fixes", "Check again"],
+    status: "working",
+    evidence: [
+      {
+        file: SMOKE,
+        test: "Check my setup: one read-only sweep, problems first, and what it couldn't see",
+      },
+      {
+        file: "apps/server/src/investigation/investigation.test.ts",
+        test: "replays the stalled show: the frozen card and Plex's lost data, read only",
+      },
+    ],
+    ember: {
+      prepare: READS("Run the sweep and investigate what it finds", [
+        "check_my_setup",
+        "host_diagnose",
+      ]),
+    },
+  },
+  {
     id: "findings",
     name: "Findings",
     summary: "What Hearth noticed that is not yet a problem, or a pattern.",

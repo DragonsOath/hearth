@@ -44,6 +44,7 @@ import { GAP_LABEL, trend, type GapKind } from "@dragon-control/core";
 import { BrowserError, hostOf, isRefusal } from "../browser/manager";
 import { GapError } from "../admin/scope";
 import { DIAGNOSTICS } from "../admin/host";
+import { checkMySetup } from "../investigation/sweep";
 import { hearthHelp } from "./help";
 import { describeSettings } from "../admin/recyclarr";
 
@@ -1885,6 +1886,8 @@ async function describeTool(
       };
     case "list_findings":
       return { running: "Reading what Hearth has found", done: "Read what Hearth has found" };
+    case "check_my_setup":
+      return { running: "Checking your setup", done: "Checked your setup" };
     case "get_finding":
       return { running: "Reading a finding", done: "Read a finding" };
     case "record_finding":
@@ -3205,6 +3208,24 @@ export function registerTools(
         })),
         note: "A gap in what Hearth can see is not a clean bill of health: say so when it matters.",
       });
+    },
+  );
+
+  server.registerTool(
+    "check_my_setup",
+    {
+      description:
+        "Check my setup: one read-only sweep, about a minute. Hearth looks at everything it watches again now (apps, containers, storage, backups, known faults), and, when host administration is on, this machine's own health: network cards (frozen send queues, errors, link speed), data being resent on the network (for this server and inside each container's own network, watched for 5 seconds), memory, disk and processor pressure, and the kernel log. Each result is judged in plain words with its evidence, worst first, and what could not be looked at is listed. Run it first when the owner says something is slow, stopping, buffering, or broken, before you form a theory; for something intermittent, run it while it is happening.",
+      inputSchema: {},
+    },
+    async () => {
+      if (!findingsEngine) return noFindings();
+      const r = await checkMySetup({
+        engine: findingsEngine,
+        ...(deps.cave?.admin ? { host: deps.cave.admin.host } : {}),
+      });
+      consulted({ label: "Check my setup", ref: "setup-check", kind: "record" });
+      return text(r);
     },
   );
 

@@ -13,6 +13,7 @@ import {
   MemoryStick,
   Server,
   ShieldCheck,
+  Stethoscope,
 } from "lucide-react";
 import { useBackups } from "../data/memory";
 import { CommandHub } from "../components/command/Hub";
@@ -49,6 +50,7 @@ import { FindingCard, refLink } from "../components/findings/FindingCard";
 import { AddToTodo } from "../components/todos/AddToTodo";
 import { RemoveItem } from "../components/findings/RemoveItem";
 import { CoverageList } from "./Findings";
+import { SetupCheckSheet } from "../components/findings/SetupCheck";
 import { statusTag } from "./Incidents";
 import { attentionIncidents, greeting, pct, shortAgo, storageTotals } from "../lib/format";
 import { usePcs } from "../data/pcs";
@@ -235,11 +237,13 @@ function AlertBand({
   ws,
   onOpen,
   onBriefing,
+  onCheck,
 }: {
   g: Groups;
   ws: Workspace;
   onOpen: (id: Group | "all") => void;
   onBriefing: () => void;
+  onCheck: () => void;
 }) {
   const shown = GROUPS.filter((p) => p.id !== "ideas" && groupCount(g, p.id) > 0);
   const offline =
@@ -272,6 +276,15 @@ function AlertBand({
           <ChevronRight strokeWidth={1.75} className="h-4 w-4 text-faint" aria-hidden="true" />
         </Link>
       )}
+      <button
+        type="button"
+        onClick={onCheck}
+        className="inline-flex min-h-10 items-center gap-2 rounded-full border border-line px-4 text-[0.86rem] text-muted hover:border-gold/50 hover:text-ink"
+        data-testid="check-my-setup"
+      >
+        <Stethoscope strokeWidth={1.75} className="h-4 w-4" aria-hidden="true" />
+        Check my setup
+      </button>
       <button
         type="button"
         onClick={onBriefing}
@@ -1042,7 +1055,7 @@ function Dashboard({ ws }: { ws: Workspace }) {
   const open = g.count;
   // The count waits for the briefing, so it never says fewer things than there are.
   const ready = briefing !== undefined || isError;
-  const [chosen, setSheet] = useState<Group | "all" | "briefing" | null>(null);
+  const [chosen, setSheet] = useState<Group | "all" | "briefing" | "check" | null>(null);
   const navigate = useNavigate();
   // From "N things need you" (the top bar, the bell): straight to the list, once it is there.
   const { hash } = useLocation();
@@ -1090,14 +1103,22 @@ function Dashboard({ ws }: { ws: Workspace }) {
       <HubWorkspaces />
       <CommandHub className="lg:min-h-0 lg:flex-1" />
       {ready && (
-        <AlertBand g={g} ws={ws} onOpen={setSheet} onBriefing={() => setSheet("briefing")} />
+        <AlertBand
+          g={g}
+          ws={ws}
+          onOpen={setSheet}
+          onBriefing={() => setSheet("briefing")}
+          onCheck={() => setSheet("check")}
+        />
       )}
       <div className="grid shrink-0 gap-2 2xl:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
         <Vitals ws={ws} scope={scope} onScope={setScope} />
         <RecentActivity ws={ws} onBriefing={() => setSheet("briefing")} />
       </div>
 
-      {sheet === "briefing" ? (
+      {sheet === "check" ? (
+        <SetupCheckSheet onClose={close} />
+      ) : sheet === "briefing" ? (
         <BriefingSheet ws={ws} briefing={briefing} since={since} onClose={close} />
       ) : sheet ? (
         <AttentionSheet key={sheet} g={g} initial={sheet} onClose={close} />

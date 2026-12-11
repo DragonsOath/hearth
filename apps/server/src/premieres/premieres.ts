@@ -550,7 +550,60 @@ export class Premieres {
         });
       }
     }
+    const moved = await this.followMoves(s, videos);
+    if (moved) return this.view();
     return { folders: s.folders, videos, people: s.people, ffmpeg: await this.ffmpeg() };
+  }
+
+  /**
+   * A video moved into its own folder (12-11, the owner did, so Jellyfin finds its trailer): its
+   * file name is the same, the old place is gone, and a video by that name is now inside the
+   * folder. What was made for it (details, stills, people found, trailer, what Ember saw) goes
+   * with it, so nothing is lost. Only a sure match: one video by that name, nothing at the old
+   * place, and nothing already set for the new one. Returns whether anything moved.
+   */
+  private async followMoves(s: PremieresStore, found: PremiereVideo[]): Promise<boolean> {
+    const here = new Set(found.map((v) => v.id));
+    const orphans = new Set(Object.keys(s.videos).filter((id) => !here.has(id)));
+    if (!orphans.size) return false;
+    const moves: [string, string][] = [];
+    for (const v of found) {
+      if (s.videos[v.id] || !v.file.includes("/")) continue;
+      const name = path.posix.basename(v.file);
+      // Where it would have been before: loose in the added folder.
+      const before = videoId(v.folderId, name);
+      if (!orphans.has(before)) continue;
+      // Only when that name is unique among the videos now (two copies: not sure, so leave it).
+      if (found.filter((x) => path.posix.basename(x.file) === name).length !== 1) continue;
+      moves.push([before, v.id]);
+      orphans.delete(before);
+    }
+    if (!moves.length) return false;
+    const next: PremieresStore = { ...s, videos: { ...s.videos } };
+    if (s.published) next.published = { ...s.published };
+    for (const [from, to] of moves) {
+      next.videos[to] = next.videos[from]!;
+      delete next.videos[from];
+      if (next.published?.[from]) {
+        next.published[to] = next.published[from]!;
+        delete next.published[from];
+      }
+      // Hearth's own files for it (never the video's folder): renamed, not copied.
+      for (const [dir, suffix] of [
+        ["frames", ""],
+        ["scan", ""],
+        ["watch", ""],
+        ["trailers", ".mp4"],
+        ["trailers", ".json"],
+        ["watched", ".json"],
+      ] as const) {
+        const a = this.dir(dir, `${from}${suffix}`),
+          b = this.dir(dir, `${to}${suffix}`);
+        if (existsSync(a) && !existsSync(b)) await rename(a, b).catch(() => undefined);
+      }
+    }
+    await this.save(next);
+    return true;
   }
 
   async addFolder(rootId: string, folderPath: string, name: string): Promise<PremiereFolder> {
@@ -1602,13 +1655,51 @@ export class Premieres {
             ? [{ ...maker, name: details.maker! }]
             : []),
         ];
+        // The people (12-11): Jellyfin looks every cast name up online and took a famous actor's
+        // biography, birthday and links for "Jon". These are private people: whatever it looked
+        // up is cleared, and each one is locked so a scan never looks them up again.
+        const named = [
+          ...cast.map(({ p }) => p.name),
+          ...(details.maker && !cast.some(({ p }) => p.id === maker?.id) ? [details.maker] : []),
+        ];
+        const lookedUp = new Set<string>();
+        for (const name of named) {
+          const person = after.People?.find(
+            (x) => x.Name?.trim().toLowerCase() === name.trim().toLowerCase() && x.Id,
+          );
+          if (!person?.Id) continue;
+          try {
+            const full = await call<JfItem>("GET", `/Users/${admin.Id}/Items/${person.Id}`);
+            const ids = full.ProviderIds as Record<string, string> | undefined;
+            if (ids && Object.values(ids).some(Boolean)) lookedUp.add(person.Id);
+            await call("POST", `/Items/${person.Id}`, {
+              ...full,
+              Overview: "",
+              PremiereDate: null,
+              EndDate: null,
+              ProductionYear: null,
+              ProductionLocations: [],
+              ProviderIds: {},
+              LockData: true,
+            });
+          } catch {
+            missed.push(`keeping ${name} private (Jellyfin may show details it looked up)`);
+          }
+        }
         for (const p of pictured) {
-          if (!p.photo) continue;
           const person = after.People?.find(
             (x) => x.Name?.trim().toLowerCase() === p.name.trim().toLowerCase() && x.Id,
           );
+          if (!person?.Id) continue;
+          if (!p.photo) {
+            // No photo in Studio, and Jellyfin had matched the name online: its picture is that
+            // stranger's, so it goes. A picture set by hand in Jellyfin (no match) stays.
+            if (lookedUp.has(person.Id))
+              await call("DELETE", `/Items/${person.Id}/Images/Primary`).catch(() => undefined);
+            continue;
+          }
           const jpeg = await readFile(this.personPath(p.id)).catch(() => undefined);
-          if (!person?.Id || !jpeg) continue;
+          if (!jpeg) continue;
           await upload(`/Items/${person.Id}/Images/Primary`, jpeg)
             .then(() => photos++)
             .catch(() => missed.push(`${p.name}'s photo`));
@@ -1916,6 +2007,12 @@ export function defaults(fileName: string): PremiereDetails {
 }
 
 /** Video files under a folder, a few levels deep, hidden folders skipped. */
+/** Plex's and Jellyfin's names for a video's extras: folders, and the end of a file's name. */
+const EXTRAS_FOLDER =
+  /^(trailers?|extras|behind the scenes|deleted scenes|featurettes|interviews|scenes|shorts|bloopers|other|clips)$/i;
+const EXTRA_FILE =
+  /-(trailer|behindthescenes|deleted|featurette|interview|scene|short|blooper|other|clip|extra)$/i;
+
 export async function scan(
   base: string,
   depth: number,
@@ -1930,8 +2027,14 @@ export async function scan(
       if (out.length >= limit) return;
       if (e.name.startsWith(".")) continue;
       if (e.isDirectory()) {
-        if (left > 0) await walk([...rel, e.name], left - 1);
-      } else if (PREMIERE_VIDEO_EXTENSIONS.includes(path.extname(e.name).toLowerCase())) {
+        // A video's own extras ("trailers", "behind the scenes"...), the way Plex and Jellyfin
+        // keep them, aren't videos to present.
+        if (left > 0 && !EXTRAS_FOLDER.test(e.name)) await walk([...rel, e.name], left - 1);
+      } else if (
+        PREMIERE_VIDEO_EXTENSIONS.includes(path.extname(e.name).toLowerCase()) &&
+        // A trailer saved next to its video (Studio's "<name>-trailer.mp4") isn't one either.
+        !EXTRA_FILE.test(path.parse(e.name).name)
+      ) {
         const st = await stat(path.join(base, ...rel, e.name)).catch(() => undefined);
         out.push({ file: [...rel, e.name].join("/"), name: e.name, sizeBytes: st?.size ?? 0 });
       }

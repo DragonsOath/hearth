@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   claudeCodeArgs,
@@ -9,6 +12,7 @@ import {
   streamSteps,
   type AgentStep,
   codexProvider,
+  needsWindowsShell,
   ollamaProvider,
   parseCodexRun,
   type OllamaBrain,
@@ -57,6 +61,28 @@ describe("Codex in the Lair", () => {
       error: "usage limit",
     });
   });
+
+  it("starts Windows .cmd and .bat launchers through the shell, nothing else", () => {
+    expect(needsWindowsShell("C:/Users/x/AppData/Roaming/npm/codex.cmd", "win32")).toBe(true);
+    expect(needsWindowsShell("C:/tools/codex.BAT", "win32")).toBe(true);
+    expect(needsWindowsShell("C:/tools/codex.exe", "win32")).toBe(false);
+    expect(needsWindowsShell("/usr/local/bin/codex.cmd", "linux")).toBe(false);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "finds Codex installed by npm on Windows (a codex.cmd launcher)",
+    async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), "dc codex "));
+      const launcher = path.join(dir, "codex.cmd");
+      writeFileSync(launcher, "@echo codex-cli 9.9.9\r\n");
+      try {
+        const r = await codexProvider(launcher).check();
+        expect(r).toEqual({ ok: true, detail: "codex-cli 9.9.9 on this machine." });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("runs with Full access off too, as in the War Room (here Codex is not installed)", async () => {
     const r = await codexProvider("no-such-codex").run({

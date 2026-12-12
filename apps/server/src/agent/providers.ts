@@ -1507,17 +1507,34 @@ export function parseCodexRun(stdout: string): {
  * access is on (the agent service checks), working in the Homelab project's folder with Hearth's
  * tools added as its "dragon-control" server, through a short-lived key.
  */
+/**
+ * npm installs Codex on Windows as a `codex.cmd` launcher. Node refuses to start a .cmd or .bat
+ * file without the command shell (EINVAL since the 2024 security fix), so those go through it.
+ */
+export function needsWindowsShell(command: string, platform = process.platform): boolean {
+  return platform === "win32" && /\.(cmd|bat)$/i.test(command);
+}
+
 export function codexProvider(command = "codex"): AgentProvider {
   return {
     id: "codex",
     check() {
       return new Promise((resolve) => {
-        execFile(command, ["--version"], { timeout: 15_000, windowsHide: true }, (error, stdout) =>
-          resolve(
-            error
-              ? { ok: false, detail: "Codex is not installed on this machine, or not on its PATH." }
-              : { ok: true, detail: `${stdout.trim() || "Codex"} on this machine.` },
-          ),
+        const shell = needsWindowsShell(command);
+        // Through the shell it is one command line: quote the path in case it has spaces.
+        execFile(
+          shell ? `"${command}" --version` : command,
+          shell ? [] : ["--version"],
+          { timeout: 15_000, windowsHide: true, shell },
+          (error, stdout) =>
+            resolve(
+              error
+                ? {
+                    ok: false,
+                    detail: "Codex is not installed on this machine, or not on its PATH.",
+                  }
+                : { ok: true, detail: `${stdout.trim() || "Codex"} on this machine.` },
+            ),
         );
       });
     },
@@ -1554,7 +1571,7 @@ export function codexProvider(command = "codex"): AgentProvider {
             windowsHide: true,
             stdio: ["pipe", "pipe", "pipe"],
             env: { ...process.env, HEARTH_AGENT_KEY: task.key },
-            shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(command),
+            shell: needsWindowsShell(command),
           });
           let out = "";
           let err = "";

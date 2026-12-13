@@ -165,11 +165,22 @@ test.describe("the native Seerr panel", () => {
     // Quiet Harbor was already requested: it says so instead of offering a request.
     await expect(panel.locator('[data-hearth-target="discover:9002"]')).toContainText("processing");
     await expect(panel.locator('[data-hearth-target="discover:9002:details"]')).toHaveCount(0);
+    // Its poster still opens the title's window: scores, trailer and cast (12-12, the owner).
+    await panel.locator('[data-hearth-target="discover:9002:poster"]').click();
+    await expect(page.getByTestId("discover-title")).toBeVisible();
+    await expect(page.getByTestId("discover-title")).toContainText("Quiet Harbor");
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).first().click();
+    await expect(page.getByTestId("discover-title")).toHaveCount(0);
     // Requesting asks where to save it: Seerr's quality profiles and root folders, defaults first.
+    // Request opens only the request part (12-12, the owner); Details opens everything else.
     await panel.locator('[data-hearth-target="discover:9101:details"]').click();
     const sheet = page.getByTestId("discover-title");
+    await expect(sheet).toHaveAttribute("data-only", "request");
+    await expect(sheet.getByTestId("discover-request")).toBeVisible();
+    await expect(sheet.getByTestId("trailer-link")).toHaveCount(0);
+    await sheet.getByTestId("discover-request-details").click();
     await expect(sheet.getByTestId("trailer-link")).toHaveAttribute("data-trailer", "harborTrl01");
-    await page.getByTestId("discover-title").getByTestId("discover-request-open").click();
+    await expect(sheet.getByTestId("discover-request")).toBeVisible();
     const folder = sheet.getByTestId("seerr-root-folder");
     await expect(folder).toHaveValue("/movies");
     await expect(folder).toContainText("/movies-archive (850 GB)");
@@ -193,8 +204,8 @@ test.describe("the native Seerr panel", () => {
     // behind the sheet (a modal dialog sits above the whole page), so nothing showed.
     test.skip(test.info().project.name !== "mobile", "Touch screens only.");
     const panel = await open(page, id, "discover/harbor");
+    // Request opens straight onto the request part (12-12).
     await panel.locator('[data-hearth-target="discover:9101:details"]').click();
-    await page.getByTestId("discover-title").getByTestId("discover-request-open").click();
     const folder = page.getByTestId("discover-title").getByTestId("seerr-root-folder");
     await folder.evaluate((e) => e.scrollIntoView({ block: "center" }));
     const box = (await folder.boundingBox())!;
@@ -328,8 +339,8 @@ test.describe("the native Seerr panel", () => {
     test.skip(test.info().project.name === "mobile", "Desk only.");
     const panel = await open(page, id, "discover/signal");
     await panel.locator('[data-hearth-target="discover:9102:details"]').click();
+    // Choose seasons opens straight onto the request part (12-12).
     const sheet = page.getByTestId("discover-title");
-    await page.getByTestId("discover-title").getByTestId("discover-request-open").click();
     const seasons = sheet.getByTestId("seerr-seasons");
     await expect(seasons.locator('[data-hearth-target^="discover:9102:season:"]')).toHaveCount(3);
     await expect(sheet.getByTestId("seerr-root-folder")).toHaveValue("/tv");
@@ -359,7 +370,6 @@ test.describe("the native Seerr panel", () => {
       const panel = await open(page, id, "discover/signal");
       await panel.locator('[data-hearth-target="discover:9102:details"]').click();
       const sheet = page.getByTestId("discover-title");
-      await sheet.getByTestId("discover-request-open").click();
       const packs = sheet.getByTestId("season-packs-switch");
       // Off in the Crucible, or not set up yet: either way, this request can try a pack.
       await expect(packs).toContainText("Season packs first", { timeout: 15_000 });

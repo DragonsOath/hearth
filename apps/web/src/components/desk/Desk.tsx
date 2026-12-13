@@ -51,6 +51,7 @@ import { ToolImage } from "../panels/ToolImage";
 import { StorageCenterPanel } from "../storage/StorageCenterPanel";
 import { HomeRowsPanel } from "../homeRows/HomeRowsPanel";
 import { PremieresPanel } from "../premieres/PremieresPanel";
+import { PlezyPanel } from "../plezy/PlezyPanel";
 import { CuratorPanel } from "../curator/CuratorPanel";
 import { MovieNightsPanel } from "../notify/MovieNightsPanel";
 import { CruciblePanel } from "../crucible/CruciblePanel";
@@ -477,6 +478,8 @@ export function Desk({ ws }: { ws: Workspace }) {
             <CruciblePanel onClose={() => close(keyOf(p))} />
           ) : p.kind === "tool" && p.id === "premieres" ? (
             <PremieresPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "plezy" ? (
+            <PlezyPanel onClose={() => close(keyOf(p))} />
           ) : p.kind === "tool" && p.id === "home-rows" ? (
             <HomeRowsPanel
               tab={p.tab ?? null}
@@ -1115,6 +1118,17 @@ export function LairSystems({
       image: undefined as string | undefined,
       pcId: undefined as string | undefined,
     },
+    // Plezy (12-12): your Plex the way Plezy shows it, once there is a Plex.
+    ...(ws.services.some((s) => appKindOf(s) === "plex")
+      ? [
+          {
+            key: "tool:plezy",
+            name: "Plezy",
+            image: undefined as string | undefined,
+            pcId: undefined as string | undefined,
+          },
+        ]
+      : []),
     ...ws.services.map((s) => ({
       key: `service:${s.id}`,
       name: s.name,
@@ -1142,7 +1156,9 @@ export function LairSystems({
                     ? "crucible"
                     : key === "tool:premieres"
                       ? "premieres"
-                      : undefined;
+                      : key === "tool:plezy"
+                        ? "plezy"
+                        : undefined;
   if (!ws.services.length) return null;
   const chip = (e: (typeof entries)[number]) => {
     const t = toggle(e.key);

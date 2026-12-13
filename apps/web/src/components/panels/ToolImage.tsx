@@ -1,4 +1,4 @@
-import { HeartPulse } from "lucide-react";
+import { HeartPulse, PlayCircle } from "lucide-react";
 
 /**
  * The pictures of Hearth's own panels (the owner's Ember mascot artwork, 2026-11-02): Ember at the
@@ -27,9 +27,13 @@ export const TOOL_IMAGES = {
   crucible: "/brand/ember-crucible.webp",
   // Ember the director in her studio coat, for the Studio (the owner's artwork, 2026-12-07).
   premieres: "/brand/ember-studio.webp",
+  // The Plezy panel (12-12): no Ember artwork yet, so it shows a play mark.
+  plezy: "",
 } as const;
 
-const FALLBACK_ICONS: Partial<Record<keyof typeof TOOL_IMAGES, typeof HeartPulse>> = {};
+const FALLBACK_ICONS: Partial<Record<keyof typeof TOOL_IMAGES, typeof HeartPulse>> = {
+  plezy: PlayCircle,
+};
 
 export function ToolImage({
   id,

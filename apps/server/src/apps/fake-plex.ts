@@ -417,6 +417,11 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       year: x.year,
       index: x.index,
       thumb: `/library/metadata/${x.ratingKey}/thumb/1`,
+      // The Plezy panel's backdrop and running time (12-12).
+      art: `/library/metadata/${x.ratingKey}/art/1`,
+      ...(x.type === "movie" || x.type === "episode"
+        ? { duration: x.type === "movie" ? 6_000_000 : 2_700_000 }
+        : {}),
       addedAt: x.addedAt,
       ...(x.guid ? { guid: x.guid } : {}),
       ...(x.released ? { originallyAvailableAt: x.released } : {}),
@@ -443,6 +448,7 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       const season = items.find((s) => s.ratingKey === x.parent);
       base.grandparentTitle = "Signal Hill";
       base.parentIndex = season?.index;
+      if (season?.parent) base.grandparentRatingKey = season.parent;
     }
     if (x.file)
       base.Media = [
@@ -881,6 +887,22 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
           ],
         },
       });
+    // On Deck (12-12, the Plezy panel's Continue watching): the first unwatched episode and the
+    // first unwatched film, each a third of the way in.
+    if (p === "/library/onDeck") {
+      const partway = [
+        items.find((x) => x.type === "episode" && !x.viewCount),
+        items.find((x) => x.type === "movie" && !x.viewCount),
+      ].filter((x): x is Item => Boolean(x));
+      return reply(200, {
+        MediaContainer: {
+          Metadata: partway.map((x) => ({
+            ...meta(x),
+            viewOffset: x.type === "movie" ? 2_000_000 : 900_000,
+          })),
+        },
+      });
+    }
     if (p === "/library/recentlyAdded")
       return reply(200, {
         MediaContainer: {

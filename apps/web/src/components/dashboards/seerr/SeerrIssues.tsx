@@ -4,6 +4,7 @@ import type { AppViewProps } from "../../panels/registry";
 import { ApproveDialog, useApproveHere } from "../../jobs/ApproveHere";
 import { Button, Skeleton, cx } from "../../ui";
 import { useSeerrView, type IssueRow, type IssueView } from "./data";
+import { Refusal } from "../../jobs/Refusal";
 
 /**
  * Seerr's Issues: problems people reported (video, audio, subtitles), open first, and one issue
@@ -120,7 +121,7 @@ function Issue({ serviceId, id, onBack }: { serviceId: string; id: number; onBac
               </Button>
             </div>
           </form>
-          {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+          <Refusal reason={act.error} />
         </>
       )}
     </div>

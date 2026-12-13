@@ -22,6 +22,7 @@ import { useNow } from "../home/parts";
 import { Skeleton, cx } from "../ui";
 import { PasteKey } from "./PasteKey";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Proxmox VE from Hearth. The Overview answers "is everything up, and is anything filling or
@@ -507,7 +508,7 @@ export function ProxmoxGuests({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: VMs and containers`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-line p-0.5" role="group">
           {(["all", "running", "stopped"] as const).map((s) => (

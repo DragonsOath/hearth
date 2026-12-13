@@ -72,7 +72,8 @@ function fakeDocker(boxes: Record<string, Box>, project: string[] = []) {
   return { run, calls };
 }
 
-async function setup(boxes: Record<string, Box>, arr: Record<string, ArrClient[]> = {}) {
+/** `arr` gives each Radarr-like app's download clients; an Error stands for an app that can't be read. */
+async function setup(boxes: Record<string, Box>, arr: Record<string, ArrClient[] | Error> = {}) {
   const handle = openDatabase(":memory:");
   await runMigrations(handle, path.join(SERVER_ROOT, "drizzle"));
   await handle.db.insert(t.hosts).values({
@@ -122,7 +123,11 @@ async function setup(boxes: Record<string, Box>, arr: Record<string, ArrClient[]
     handle,
     run: docker.run,
     homeExit: async () => HOME,
-    arrClients: async (id) => arr[id] ?? [],
+    arrClients: async (id) => {
+      const clients = arr[id];
+      if (clients instanceof Error) throw clients;
+      return clients ?? [];
+    },
   });
   return { handle, protection, docker };
 }
@@ -224,6 +229,45 @@ describe("torrent protection: the service (12-10)", () => {
     expect(sonarr.ok).toBe(false);
     // Seerr requests wait for every Radarr-like app.
     expect((await protection.authorizeSeerr()).ok).toBe(false);
+  });
+
+  it("a Seerr request waits only for the app it goes to: Radarr for a movie, Sonarr for a show (12-12)", async () => {
+    // 12-12: Lidarr had been stopped for two weeks, and every movie request was refused because
+    // Hearth couldn't read Lidarr's download clients. Seerr never sends anything to Lidarr.
+    const { handle, protection } = await setup(
+      { qbittorrent: PROTECTED, abc123: GATEWAY },
+      {
+        radarr: [{ ...QBT_TO_GLUETUN, host: "qbittorrent" }],
+        sonarr: new Error("fetch failed"),
+        lidarr: new Error("fetch failed"),
+      },
+    );
+    await handle.db.insert(t.services).values({
+      id: "lidarr",
+      name: "Lidarr",
+      category: "media",
+      hostId: "h1",
+      kind: "container",
+      image: "lscr.io/linuxserver/lidarr",
+      checkTarget: "container:lidarr",
+      localUrl: "http://10.0.0.5:8686",
+      health: "offline",
+      autonomyArea: "media",
+    });
+    expect(await protection.authorizeSeerr(undefined, "movie")).toEqual({ ok: true });
+    const show = await protection.authorizeSeerr(undefined, "tv");
+    expect(!show.ok && show.reason).toMatch(/couldn't read which download clients Sonarr uses/);
+    // Kind not known (an approval): both Radarr and Sonarr, still never Lidarr.
+    const either = await protection.authorizeSeerr();
+    expect(!either.ok && either.reason).toMatch(/Sonarr/);
+    // Through the gate, a movie request step goes ahead and a show request step waits.
+    const gate = new TorrentGate(handle, protection);
+    expect(
+      await gate.check("app-seerr-request", "seerr", { mediaType: "movie", tmdbId: 1 }, 60_000),
+    ).toBeUndefined();
+    expect(
+      await gate.check("app-seerr-request", "seerr", { mediaType: "tv", tmdbId: 2 }, 60_000),
+    ).toMatch(/Sonarr/);
   });
 
   it("matches a download client through its VPN container's name (Build my plan's own wiring)", async () => {

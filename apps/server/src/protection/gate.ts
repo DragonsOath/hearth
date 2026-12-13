@@ -170,7 +170,10 @@ export class TorrentGate {
       const a = await this.protection.authorizeArr(serviceId, maxAgeMs);
       return a.ok ? undefined : a.reason;
     }
-    const a = await this.protection.authorizeSeerr(maxAgeMs);
+    // A movie only reaches Radarr and a show only Sonarr; an approval without a kind checks both.
+    const mediaType =
+      params?.mediaType === "movie" || params?.mediaType === "tv" ? params.mediaType : undefined;
+    const a = await this.protection.authorizeSeerr(maxAgeMs, mediaType);
     return a.ok ? undefined : a.reason;
   }
 

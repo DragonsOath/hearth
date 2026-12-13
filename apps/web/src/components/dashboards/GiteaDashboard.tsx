@@ -7,6 +7,7 @@ import { keyPageHref } from "../../lib/keyPage";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import type { AppViewProps } from "../panels/registry";
 import { Skeleton, cx } from "../ui";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Gitea (or Forgejo) from Hearth. The Overview answers "are my repositories and mirrors fine?":
@@ -91,7 +92,7 @@ export function GiteaDashboard({ serviceId, name, onGo }: AppViewProps) {
       aria-label={`${name}: repositories`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <div className="stat-tile rounded-xl border border-line bg-bg/50 p-3">
           <p className={eyebrow}>Repositories</p>
@@ -264,7 +265,7 @@ export function GiteaActions({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: actions`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div data-hearth-target="actions:runners">
         <p className={eyebrow}>Runners</p>
         {!d.runners ? (

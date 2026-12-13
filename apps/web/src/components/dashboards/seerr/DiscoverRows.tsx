@@ -16,6 +16,7 @@ import {
 import { REQUESTABLE, SaveTo, Seasons, TrailerLink, saveParams, type SaveChoice } from "./request";
 import { Rail } from "./Rail";
 import { WatchLinks } from "./WatchLinks";
+import { Refusal } from "../../jobs/Refusal";
 
 /**
  * Discover (checklist 46.20; redesigned 11-19 after Ember's Tasterr panel, the owner: "no sliders
@@ -329,7 +330,7 @@ function Upgrade({
           grab the better copy.
         </p>
       )}
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="flex flex-wrap gap-2">
         <Button
           tone="primary"
@@ -585,7 +586,7 @@ export function TitleSheet({
               )}
               data-testid="discover-request"
             >
-              {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+              <Refusal reason={act.error} />
               {!can && inLibrary ? (
                 <div className="space-y-3" data-testid="discover-in-library">
                   <p className="text-[0.86rem] text-ink">

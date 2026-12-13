@@ -6,6 +6,7 @@ import { ago } from "../../lib/format";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import type { AppViewProps } from "../panels/registry";
 import { Skeleton, cx } from "../ui";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Tailscale from Hearth, read from Tailscale's own API. The Overview answers "can I reach home, and
@@ -108,7 +109,7 @@ export function TailscaleDashboard({ serviceId, name, onGo }: AppViewProps) {
       aria-label={`${name}: reading`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <button
           type="button"
@@ -437,7 +438,7 @@ export function TailscaleDevices({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: devices`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="flex flex-wrap gap-2">
         <input
           value={find}

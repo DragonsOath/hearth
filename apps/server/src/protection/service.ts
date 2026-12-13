@@ -53,6 +53,8 @@ type ServiceRow = typeof t.services.$inferSelect;
 
 const ARR_APPS = /radarr|sonarr|lidarr|readarr|chaptarr|prowlarr|whisparr/i;
 const SEERR_APPS = /seerr|overseerr|jellyseerr|ombi/i;
+/** The only apps Seerr hands a request to: movies to Radarr, shows to Sonarr. */
+const SEERR_SENDS_TO = { movie: /radarr/i, tv: /sonarr/i } as const;
 
 export const isArr = (s: { image?: string | null; name: string }) =>
   ARR_APPS.test(s.image ?? "") || ARR_APPS.test(s.name);
@@ -435,13 +437,20 @@ export class TorrentProtection {
     return { ok: true };
   }
 
-  /** May Hearth ask Seerr to request something? Only when every Radarr-like app it can send to is. */
+  /**
+   * May Hearth ask Seerr to request something? Only when every app Seerr can hand it to is: Radarr
+   * for a movie, Sonarr for a show, both when the kind isn't known. Seerr never sends to Lidarr,
+   * Readarr and the like, so one of those being stopped doesn't hold up a movie (12-12: a Lidarr
+   * stopped for two weeks blocked every request).
+   */
   async authorizeSeerr(
     maxAgeMs = PROTECTION_FRESH_MS,
+    mediaType?: "movie" | "tv",
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
-    for (const s of (await this.services()).filter(
-      (x) => isArr(x) && !/prowlarr/i.test(`${x.image} ${x.name}`),
-    )) {
+    const targets = mediaType ? [SEERR_SENDS_TO[mediaType]] : Object.values(SEERR_SENDS_TO);
+    const sendsTo = (x: ServiceRow) =>
+      targets.some((re) => re.test(x.image ?? "") || re.test(x.name));
+    for (const s of (await this.services()).filter((x) => isArr(x) && sendsTo(x))) {
       const ok = await this.authorizeArr(s.id, maxAgeMs);
       if (!ok.ok) return ok;
     }

@@ -11,6 +11,7 @@ import { useCave } from "../shell/cave-context";
 import { Button, Skeleton, cx } from "../ui";
 import { PasteKey } from "./PasteKey";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Pi-hole from Hearth. The Overview answers "is it blocking, and what?": queries and blocked in
@@ -299,7 +300,7 @@ export function PiholeDashboard({ serviceId, name, onGo }: AppViewProps) {
     >
       <ApproveDialog c={act} />
       <Blocking d={d} name={name} act={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <Tile
           label="Queries"
@@ -558,7 +559,7 @@ export function PiholeLists({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: lists and domains`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div>
         <p className={eyebrow}>Allow or block a domain, or a pattern</p>
         <form

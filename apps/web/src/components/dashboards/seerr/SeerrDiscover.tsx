@@ -6,6 +6,7 @@ import { Button, Skeleton, cx } from "../../ui";
 import { HAVE, posterSrc, useSeerrView, type SearchResult } from "./data";
 import { DiscoverRows, TitleSheet } from "./DiscoverRows";
 import { REQUESTABLE } from "./request";
+import { Refusal } from "../../jobs/Refusal";
 
 /**
  * Seerr's Discover: find a movie or show the way Seerr does (TMDB, through Seerr) and request it,
@@ -69,7 +70,7 @@ export function SeerrDiscover({ serviceId, name, sub, onSub }: AppViewProps) {
           Find
         </Button>
       </form>
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       {!query ? (
         <DiscoverRows serviceId={serviceId} name={name} act={act} />
       ) : q.isLoading ? (

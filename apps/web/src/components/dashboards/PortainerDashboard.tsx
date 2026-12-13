@@ -15,6 +15,7 @@ import { useCave } from "../shell/cave-context";
 import { Skeleton, cx } from "../ui";
 import { PasteKey } from "./PasteKey";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Portainer from Hearth. The Overview answers "is everything running?": each environment with its
@@ -172,7 +173,7 @@ export function PortainerDashboard({ serviceId, name, onGo }: AppViewProps) {
       aria-label={`${name}: reading`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid gap-3 @2xl:grid-cols-2">
         {d.environments.map((e) => (
           <button
@@ -360,7 +361,7 @@ export function PortainerStacks({ serviceId, name, sub }: AppViewProps) {
       aria-label={`${name}: stacks and containers`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="flex flex-wrap items-center gap-2">
         {d.environments.length > 1 && (
           <select

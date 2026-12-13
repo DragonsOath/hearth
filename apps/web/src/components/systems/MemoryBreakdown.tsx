@@ -7,6 +7,7 @@ import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import { useCave } from "../shell/cave-context";
 import { Button, Skeleton, cx } from "../ui";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Where a machine's memory goes (the owner, 2026-11-02: "what every GB is going toward", a quick
@@ -170,7 +171,7 @@ export function MemoryBreakdown({ name, pcId }: { name: string; pcId?: string })
           <EmberMark />
         </button>
       </div>
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
 
       <div>
         <div className="mb-1 flex items-center gap-2">

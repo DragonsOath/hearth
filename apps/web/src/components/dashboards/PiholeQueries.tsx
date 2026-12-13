@@ -9,6 +9,7 @@ import { useCave } from "../shell/cave-context";
 import { Button, Skeleton, cx } from "../ui";
 import { btn, eyebrow, Footer, Gate, usePihole } from "./PiholeDashboard";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Pi-hole's query log and "why is this blocked?", the two things people open Pi-hole for when a
@@ -182,7 +183,7 @@ function QueryLog({ serviceId, name, sub }: AppViewProps) {
       aria-label={`${name}: query log`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-line p-0.5" role="group">
           {(["all", "blocked", "allowed"] as const).map((s) => (
@@ -361,7 +362,7 @@ export function PiholeDns({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: local DNS`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <p className="text-[0.82rem] text-muted">
         Names {name} answers itself, so every device on your network can reach a server by name
         (plex.home) instead of its address. Pi-hole restarts its DNS for a second after each change.

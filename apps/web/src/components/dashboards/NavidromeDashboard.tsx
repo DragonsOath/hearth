@@ -9,6 +9,7 @@ import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import type { AppViewProps } from "../panels/registry";
 import { Skeleton, cx } from "../ui";
 import { MakePlaylist } from "../music/MakePlaylist";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Navidrome from Hearth. The Overview answers "is the music library up to date, and who is
@@ -97,7 +98,7 @@ export function NavidromeDashboard({ serviceId, name, onGo }: AppViewProps) {
       aria-label={`${name}: reading`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <div className="stat-tile rounded-xl border border-line bg-bg/50 p-3">
           <p className={eyebrow}>Songs</p>
@@ -250,7 +251,7 @@ export function NavidromePeople({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: people`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <input
         value={find}
         onChange={(e) => setFind(e.target.value)}

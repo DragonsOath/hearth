@@ -10,6 +10,7 @@ import type { AppViewProps } from "../panels/registry";
 import { useCave } from "../shell/cave-context";
 import { Button, Skeleton, cx } from "../ui";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * AdGuard Home from Hearth. The Overview answers "is it protecting, and from what?": queries and
@@ -329,7 +330,7 @@ export function AdguardDashboard({ serviceId, name, onGo }: AppViewProps) {
     >
       <ApproveDialog c={act} />
       <Protection d={d} name={name} act={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <Tile
           label="Queries"
@@ -513,7 +514,7 @@ export function AdguardFilters({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: filters`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div>
         <p className={eyebrow}>Allow or block a domain</p>
         <form
@@ -748,7 +749,7 @@ export function AdguardRewrites({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: DNS rewrites`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <p className="text-[0.82rem] text-muted">
         Names {name} answers itself, so every device on your network can reach a server by name
         (plex.home) instead of its address. *.home answers for every name under home.
@@ -874,7 +875,7 @@ export function AdguardServices({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: blocked services`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <p className="text-[0.82rem] text-muted">
         Block a whole app or site for every device, without hunting for its domains.{" "}
         {now.length ? `${now.length} blocked now.` : "None blocked now."}

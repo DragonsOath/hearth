@@ -14,6 +14,9 @@ export interface ScreenItem {
   /** The year, or an episode's "S3 · E10". */
   sub?: string;
   src?: string;
+  /** For opening it (OpenTitle.tsx): its year and whether it is a movie or a show. */
+  year?: number;
+  kind?: "movie" | "tv";
 }
 
 const TONES = [
@@ -27,10 +30,18 @@ const TONES = [
 
 const W = "w-[112px] sm:w-[136px]";
 
-function Poster({ item, tone }: { item: ScreenItem; tone: string }) {
+function Poster({
+  item,
+  tone,
+  onOpen,
+}: {
+  item: ScreenItem;
+  tone: string;
+  onOpen?: (item: ScreenItem) => void;
+}) {
   const [failed, setFailed] = useState(false);
-  return (
-    <li className={cx(W, "shrink-0 snap-start")} data-testid="screen-poster">
+  const body = (
+    <>
       {item.src && !failed ? (
         <img
           src={item.src}
@@ -54,6 +65,24 @@ function Poster({ item, tone }: { item: ScreenItem; tone: string }) {
         {item.title}
       </p>
       {item.sub && <p className="truncate text-[0.74rem] text-faint">{item.sub}</p>}
+    </>
+  );
+  return (
+    <li className={cx(W, "shrink-0 snap-start")} data-testid="screen-poster">
+      {onOpen ? (
+        // A tap opens the title, as a poster in Seerr does (12-07).
+        <button
+          type="button"
+          onClick={() => onOpen(item)}
+          aria-label={`${item.title}${item.sub ? `, ${item.sub}` : ""}: details`}
+          className="block w-full rounded-md text-left transition-transform duration-150 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+          data-testid="screen-poster-open"
+        >
+          {body}
+        </button>
+      ) : (
+        body
+      )}
     </li>
   );
 }
@@ -64,10 +93,13 @@ export function ScreenRow({
   items,
   loading,
   empty,
+  onOpen,
 }: {
   title: string;
   items: ScreenItem[];
   loading?: boolean;
+  /** Posters open the title's details (OpenTitle.tsx); without it they are pictures. */
+  onOpen?: (item: ScreenItem) => void;
   /** Said when the row has nothing right now; without it an empty row is left out. */
   empty?: string;
 }) {
@@ -118,7 +150,12 @@ export function ScreenRow({
             className="flex snap-x gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {items.map((x, i) => (
-              <Poster key={`${x.key}-${i}`} item={x} tone={TONES[i % TONES.length]!} />
+              <Poster
+                key={`${x.key}-${i}`}
+                item={x}
+                tone={TONES[i % TONES.length]!}
+                {...(onOpen ? { onOpen } : {})}
+              />
             ))}
           </ul>
           {!ends.start && (

@@ -1,5 +1,13 @@
 import type { StepChange } from "@dragon-control/core";
-import { findReleases, grabRelease, type Call } from "./release-search";
+import type { ReleaseOption } from "@dragon-control/core";
+import { findReleases, grabRelease } from "./release-search";
+
+/** A call to Sonarr; DELETE too, for cancelling queued episodes a pack replaces. */
+export type PackCall = <T>(
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  body?: unknown,
+) => Promise<{ ok: boolean; status: number; data: T }>;
 
 /**
  * A season pack for one request (the owner, 11-24), offered when the Crucible's season pack
@@ -45,16 +53,85 @@ export function seasonPackChange(serviceName: string, p: SeasonPackParams): Step
         name: which,
         before: "Episode by episode (Sonarr's own search)",
         after:
-          "A whole-season pack when Sonarr would take one under your quality rules; else episode by episode as before",
+          "A whole-season pack that fits your quality and size rules, even if Sonarr would rank single episodes higher; else episode by episode as before",
       },
       {
         name: "Already downloading",
-        before: "Episodes Sonarr already sent to the download client",
+        before: "Single episodes of that season Sonarr already sent to the download client",
         after:
-          "Left alone: Sonarr turns a pack down when that season is already queued. If both start in the same few seconds, cancel one in the Queue tab",
+          "Cancelled when a pack is found (what they downloaded so far is removed), so the pack replaces them; files already in your library are left alone",
       },
     ],
   };
+}
+
+/**
+ * Sonarr's reasons for turning a pack down that only mean "this season's episodes are already
+ * on their way or here": not about the pack itself, so a pack the owner asked for still wins.
+ * Anything else (a quality the profile doesn't want, over the size rule, the wrong show) stands.
+ */
+const ONLY_IN_THE_WAY = /in queue|queued/i;
+
+/** The season a release names as a whole ("S02", "Season 2"); undefined for an episode or none. */
+export function packSeason(title: string): number | undefined {
+  const m = /\bS(\d{1,2})(?!\d|E\d)/i.exec(title) ?? /\bSeason[\s._-]*(\d{1,2})\b/i.exec(title);
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
+ * The season's best whole-season pack that fits the owner's rules, even when Sonarr would rank
+ * single episodes higher: a pack it would take, or one refused only because the season's
+ * episodes are already queued. Then: custom format score, a pack that can actually download
+ * (Usenet, or a torrent with seeders), the higher resolution, and the smaller download.
+ */
+export function pickPack(releases: ReleaseOption[], season: number): ReleaseOption | undefined {
+  const ok = releases.filter(
+    (x) =>
+      x.fullSeason &&
+      // A pack for another season can turn up in a season's search ("Show S02" under season 1).
+      (packSeason(x.title) ?? season) === season &&
+      (x.approved ||
+        (x.rejections.length > 0 && x.rejections.every((r) => ONLY_IN_THE_WAY.test(r)))),
+  );
+  const live = (x: ReleaseOption) => (x.protocol === "torrent" ? (x.seeders ?? 0) >= 3 : true);
+  const res = (x: ReleaseOption) =>
+    Number.parseInt(x.resolution ?? x.quality?.match(/\d{3,4}/)?.[0] ?? "0");
+  return ok.sort(
+    (a, b) =>
+      (b.score ?? 0) - (a.score ?? 0) ||
+      Number(live(b)) - Number(live(a)) ||
+      res(b) - res(a) ||
+      (a.sizeGB ?? Infinity) - (b.sizeGB ?? Infinity),
+  )[0];
+}
+
+/** Cancels the single episodes of one season Sonarr has queued (packs stay). Returns how many. */
+async function cancelEpisodes(call: PackCall, seriesId: number, season: number): Promise<number> {
+  const r = await call<{ records?: QueueItem[] }>(
+    "GET",
+    `/api/v3/queue?seriesId=${seriesId}&pageSize=500&includeEpisode=true`,
+  );
+  const items = (r.ok ? (r.data?.records ?? []) : []).filter(
+    (x) =>
+      (x.episode?.seasonNumber ?? x.seasonNumber) === season &&
+      packSeason(x.title ?? "") === undefined && // a pack stays
+      !/complete/i.test(x.title ?? ""),
+  );
+  // One download can cover several episodes (a double episode): cancel each download once.
+  const ids = [...new Map(items.map((x) => [x.downloadId ?? String(x.id), x.id])).values()];
+  if (!ids.length) return 0;
+  const d = await call("DELETE", "/api/v3/queue/bulk?removeFromClient=true&blocklist=false", {
+    ids: items.map((x) => x.id),
+  });
+  return d.ok ? ids.length : 0;
+}
+
+interface QueueItem {
+  id: number;
+  title?: string;
+  downloadId?: string;
+  seasonNumber?: number;
+  episode?: { seasonNumber?: number };
 }
 
 interface RawSeries {
@@ -65,7 +142,7 @@ interface RawSeries {
 }
 
 export async function grabSeasonPacks(
-  call: Call,
+  call: PackCall,
   p: SeasonPackParams,
   wait: (ms: number) => Promise<void>,
   /** How long to wait for Seerr's request to reach Sonarr. */
@@ -89,6 +166,7 @@ export async function grabSeasonPacks(
       .filter((s) => s.seasonNumber > 0 && s.monitored !== false)
       .map((s) => s.seasonNumber);
   const grabbed: string[] = [];
+  const packed: number[] = [];
   const lines: string[] = [];
   for (const n of seasons) {
     let found;
@@ -98,16 +176,28 @@ export async function grabSeasonPacks(
       lines.push(`Season ${n}: the search did not finish; Sonarr searches episode by episode.`);
       continue;
     }
-    const pack = found.releases.find((x) => x.fullSeason && x.approved);
+    const pack = pickPack(found.releases, n);
     if (!pack) {
-      lines.push(`Season ${n}: no pack Sonarr would take; episode by episode.`);
+      lines.push(`Season ${n}: no pack fits your quality and size rules; episode by episode.`);
       continue;
     }
+    // The pack comes first (the owner, 12-08: "season packs should take priority"): the
+    // season's episodes Sonarr already queued are cancelled, then the pack is sent.
+    const cancelled = await cancelEpisodes(call, series.id, n);
     const g = await grabRelease("sonarr", call, { ...pack, release: pack.title }, wait);
     if (g.ok) {
       grabbed.push(pack.title);
-      lines.push(`Season ${n}: ${pack.title}${pack.sizeGB ? ` (${pack.sizeGB} GB)` : ""}.`);
+      packed.push(n);
+      lines.push(
+        `Season ${n}: ${pack.title}${pack.sizeGB ? ` (${pack.sizeGB} GB)` : ""}${cancelled ? `, in place of ${cancelled} queued episode${cancelled === 1 ? "" : "s"}` : ""}.`,
+      );
     } else lines.push(`Season ${n}: the pack was not sent (${g.result}); episode by episode.`);
+  }
+  // Sonarr's own search can still be finishing when the pack goes in: a second sweep takes out
+  // any single episodes of a packed season it queued meanwhile.
+  if (packed.length) {
+    await wait(20_000);
+    for (const n of packed) await cancelEpisodes(call, series.id, n);
   }
   return {
     ok: true,

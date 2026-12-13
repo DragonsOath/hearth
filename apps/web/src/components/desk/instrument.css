@@ -839,3 +839,23 @@ html:root[data-look="instrument"] .ins.full {
     stroke-width: 2;
   }
 }
+
+/* ---------- Show & Tell (12-07): what Ember shows takes the dial's place, her chat stays ---------- */
+.ins-stage {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  z-index: 5;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 1rem;
+  background: var(--color-panel);
+  padding: 0.5rem 1.25rem 1.5rem;
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8);
+  scrollbar-width: thin;
+}
+.ins.full .ins-stage {
+  grid-row: 1 / 3;
+}

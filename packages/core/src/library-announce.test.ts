@@ -145,6 +145,24 @@ describe("New in your library: bursts go out as one message", () => {
     expect(out[1]).toEqual({ item: game });
   });
 
+  it("a season pack's episodes are one message per show (12-08)", () => {
+    const ep = (title: string, episode: number): AnnounceItem =>
+      ({
+        kind: "episode",
+        title,
+        season: 1,
+        episode,
+        ids: {},
+        where: [],
+      }) as unknown as AnnounceItem;
+    const tracker = [1, 2, 3].map((n) => ep("Tracker", n));
+    const other = ep("Ghosts", 4);
+    const out = groupForBatch([tracker[0]!, other, tracker[1]!, tracker[2]!]);
+    expect(out).toEqual([{ batch: "episode", items: tracker }, { item: other }]);
+    const post = discordDigest(tracker, on, { batch: "episode" });
+    expect(post.embeds[0]!.title).toBe("Tracker: 3 new episodes");
+  });
+
   it("a single album is a normal card, not a batch of one", () => {
     expect(groupForBatch([album])).toEqual([{ item: album }]);
   });

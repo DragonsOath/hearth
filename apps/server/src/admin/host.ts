@@ -8,6 +8,18 @@ import { redactTranscript } from "../memory/redact";
 import { recordAudit } from "../store/audit";
 import { formatOf, maskSecrets } from "./files";
 import { GapError, type HostScopes } from "./scope";
+import {
+  checksText,
+  runHostChecks,
+  type CheckArea,
+  type HostCheckResult,
+} from "../investigation/checks";
+import {
+  hostFiles,
+  kernelLogArgs,
+  parseKernelLog,
+  type HostFiles,
+} from "../investigation/readings";
 
 /**
  * Investigation (tier T0): read only, automatic inside the host scope. Runs as Hearth's
@@ -57,6 +69,11 @@ interface Diagnostic {
   purpose: string;
   arg?: { name: string; pattern: RegExp };
   commands: (arg?: string) => [string, string[]][];
+  /**
+   * Instead of commands: readings from /proc and /sys and fixed read-only commands, judged
+   * (the investigation checks, docs/design/INVESTIGATION.md).
+   */
+  collect?: (env: { run: Runner; files: HostFiles }) => Promise<string>;
   timeoutMs?: number;
   /** Post-process the output before redaction. */
   shape?: (out: string) => string;
@@ -232,7 +249,50 @@ export const DIAGNOSTICS: Record<string, Diagnostic> = {
     purpose: "Which account Hearth runs as and its groups (what it can reach).",
     commands: () => [["id", []]],
   },
+  "kernel-log": {
+    purpose:
+      "The kernel's warnings and errors over the last 24 hours (drivers, network cards, disks, memory kills, overheating), with the known kinds of trouble listed first.",
+    commands: () => [["journalctl", kernelLogArgs("-24h")]],
+    shape: (o) => {
+      const ev = parseKernelLog(o);
+      const found = ev
+        .slice(-20)
+        .map((e) => `- ${e.kind}${e.subject ? ` (${e.subject})` : ""}: ${e.line}`);
+      const head = found.length
+        ? ["Known trouble found:", ...found]
+        : [
+            "No known kinds of trouble (network card freezes, disk errors, memory kills, hardware errors, overheating).",
+          ];
+      return [...head, "", "The last 150 lines:", ...o.split("\n").slice(-150)].join("\n");
+    },
+  },
+  "network-health": {
+    purpose:
+      "The network cards (driver, speed, errors, frozen send queues) and how much data is being resent, for this server and inside each container's own network, watched for 5 seconds. Run it while the problem is happening (a stream stalling).",
+    commands: () => [],
+    collect: (env) => areas(env, ["network", "resent"]),
+    timeoutMs: 60_000,
+  },
+  pressure: {
+    purpose:
+      "Whether work is waiting on memory (and swapping), the disks, or the processor, over the last minute.",
+    commands: () => [],
+    collect: (env) => areas(env, ["pressure"]),
+    timeoutMs: 60_000,
+  },
+  "health-checks": {
+    purpose:
+      "Every read-only health check at once (network cards, resent data, pressure, kernel log), judged in plain words. The first step for 'it's slow', 'it keeps stopping', or 'it's broken'.",
+    commands: () => [],
+    collect: (env) => areas(env),
+    timeoutMs: 60_000,
+  },
 };
+
+async function areas(env: { run: Runner; files: HostFiles }, only?: CheckArea[]) {
+  const r = await runHostChecks(env);
+  return checksText(only ? r.items.filter((i) => only.includes(i.area)) : r.items);
+}
 
 const MAX_OUT = 64 * 1024;
 
@@ -274,6 +334,7 @@ export class HostInvestigation {
     private readonly handle: DbHandle,
     private readonly scopes: HostScopes,
     private readonly run: Runner = realRun,
+    private readonly files: HostFiles = hostFiles(),
   ) {}
 
   private async audit(action: string) {
@@ -513,6 +574,13 @@ export class HostInvestigation {
       throw new GapError(`"${name}" needs a valid ${d.arg.name}.`, "unsupported");
     const parts: string[] = [];
     let failed = false;
+    if (d.collect) {
+      try {
+        parts.push(await d.collect({ run: this.run, files: this.files }));
+      } catch (error) {
+        throw gapOf(error, name);
+      }
+    }
     for (const [cmd, args] of d.commands(arg)) {
       try {
         const r = await this.run(cmd, args, d.timeoutMs ?? HOST_LIMITS.timeoutMs);
@@ -538,6 +606,20 @@ export class HostInvestigation {
       ...(arg ? { [d.arg!.name]: arg } : {}),
       ...(failed ? { note: "The command reported a problem; its message is included." } : {}),
       output: truncated ? `${out.slice(0, MAX_OUT)}\n[cut at 64 KB]` : out,
+    };
+  }
+
+  /** Every read-only health check (Check my setup), inside the host scope like any diagnostic. */
+  async checks(): Promise<HostCheckResult> {
+    await this.scopes.require("investigate");
+    const r = await runHostChecks({ run: this.run, files: this.files });
+    await this.audit("Ran the health checks (network cards, resent data, pressure, kernel log)");
+    return {
+      ...r,
+      items: r.items.map((i) => ({
+        ...i,
+        ...(i.evidence ? { evidence: i.evidence.map((e) => redactTranscript(e)) } : {}),
+      })),
     };
   }
 

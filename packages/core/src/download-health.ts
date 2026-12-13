@@ -16,6 +16,7 @@ export type DownloadProblem =
   | "metadata"
   | "usenet-failed"
   | "import-failed"
+  | "fake"
   | "download-failed"
   | "storage"
   | "unreachable";
@@ -25,6 +26,7 @@ export const PROBLEM_LABEL: Record<DownloadProblem, string> = {
   metadata: "Never started",
   "usenet-failed": "Usenet download failed",
   "import-failed": "Didn't import",
+  fake: "Fake or incomplete",
   "download-failed": "Download failed",
   storage: "Storage",
   unreachable: "Can't reach",
@@ -70,7 +72,28 @@ export const RECOVERABLE: readonly DownloadProblem[] = [
   "metadata",
   "usenet-failed",
   "download-failed",
+  "fake",
 ];
+
+/**
+ * A finished download the app can't import because the release itself is bad (the owner, 12-08:
+ * a "season 3" pack held 3 episodes): no usable video in it, only a sample, or fewer episodes
+ * than it claimed. Unlike other failed imports there is only one fix, another release, so Fix it
+ * and Automatic Recovery handle it. "Already have it", "not an upgrade", unmatched episodes and
+ * path or permission problems are not this: they stay with the app's own Import or Remove.
+ */
+export function isFakeRelease(detail = ""): boolean {
+  const d = detail.toLowerCase();
+  if (
+    /not (an )?upgrade|already|exists|permission|access (is )?denied|does not exist|not accessible/.test(
+      d,
+    )
+  )
+    return false;
+  return /no files found are eligible|no (video|eligible|usable) files|not a (valid|supported) video|only (a )?sample|sample file|expected in this release were not imported or missing|missing from the release/.test(
+    d,
+  );
+}
 
 /** Whether Fix it (or Automatic Recovery) applies to this item now. */
 export function canRecover(i: DownloadHealthItem): boolean {
@@ -276,6 +299,8 @@ function explainOf(o: DownloadObservation): string {
       return explainUsenet(o.detail);
     case "import-failed":
       return explainImport(o.detail);
+    case "fake":
+      return "It finished, but the release is bad: there's no usable video in it, or it holds fewer episodes than it claimed. Another release is the fix: Hearth blocklists this one so it's never grabbed again.";
     case "download-failed":
       // A Usenet failure the app reports in its own words reads the same as SABnzbd's.
       return /repair|article|par2|unpack|password|nzb/i.test(o.detail ?? "")

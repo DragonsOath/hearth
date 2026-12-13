@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "../../components/ui";
+import { copyText } from "../../lib/clipboard";
 
 /** A recovery key, shown once, with a way to copy it and a promise that it was saved. */
 export function RecoveryKeyPanel({
@@ -30,7 +31,7 @@ export function RecoveryKeyPanel({
       <Button
         tone="quiet"
         onClick={() => {
-          void navigator.clipboard?.writeText(recoveryKey).then(() => setCopied(true));
+          void copyText(recoveryKey).then(() => setCopied(true));
         }}
       >
         {copied ? "Copied" : "Copy to clipboard"}

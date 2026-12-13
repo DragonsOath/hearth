@@ -1,4 +1,5 @@
 import { DownloadHealthLine } from "../downloads/DownloadHealthPanel";
+import { TorrentProtectionStatus } from "../downloads/TorrentProtection";
 import { SourceBadge } from "./SourceBadge";
 import { useMemo } from "react";
 import { Plus } from "lucide-react";
@@ -107,6 +108,7 @@ function TorrentOverview({ serviceId, onGo }: Props) {
       data-testid="qb-dashboard"
     >
       <Header d={d} at={q.data!.at} sample={q.data!.sample} />
+      <TorrentProtectionStatus serviceId={serviceId} />
       <DownloadHealthLine serviceId={serviceId} />
       <div className="flex flex-wrap gap-2">
         <Button

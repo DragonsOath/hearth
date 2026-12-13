@@ -4,6 +4,7 @@ import { Button, Section, Sheet, Tag } from "../../components/ui";
 import { useCreateKey, useKeys, useRevokeKey } from "../../data/agent";
 import { ago } from "../../lib/format";
 import { FormError, TextField } from "./AuthFrame";
+import { copyText } from "../../lib/clipboard";
 
 const scopeLabel: Record<KeyScope, string> = {
   read: "Read",
@@ -44,9 +45,7 @@ function CreateKeySheet({ onClose }: { onClose: () => void }) {
         <div className="flex gap-3">
           <Button
             tone="primary"
-            onClick={() =>
-              void navigator.clipboard?.writeText(create.data.key).then(() => setCopied(true))
-            }
+            onClick={() => void copyText(create.data.key).then(() => setCopied(true))}
           >
             {copied ? "Copied" : "Copy"}
           </Button>

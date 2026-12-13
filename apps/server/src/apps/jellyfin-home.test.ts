@@ -63,7 +63,11 @@ describe("Jellyfin home rows", () => {
     expect(v.home.latest).toEqual(["lib-movies", "lib-shows"]);
     expect(v.previews.resume?.[0]?.title).toBe("Anora");
     // An episode shows its show's poster.
-    expect(v.previews.nextup?.[0]).toEqual({ id: "series-harbor", title: "Harbor Lights" });
+    expect(v.previews.nextup?.[0]).toEqual({
+      id: "series-harbor",
+      title: "Harbor Lights",
+      kind: "tv",
+    });
     expect(v.previews["latest:lib-movies"]?.length).toBe(2);
     expect(v.plugin).toBeNull();
   });

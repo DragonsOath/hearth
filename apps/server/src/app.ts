@@ -15,10 +15,12 @@ import {
   PLAYER_PLATFORMS,
   PLAYER_PRESETS,
   safePlayerLink,
+  isTorrentClient,
   type Player,
+  type SetupCheck,
 } from "@dragon-control/core";
 import { timingSafeEqual } from "node:crypto";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
 import { HearthSelf } from "./agent/hearth-self";
@@ -149,6 +151,7 @@ import type { ActionRunner } from "./actions/service";
 import { linkSecret } from "./auth/link-secret";
 import { originOf, registerAuth, SESSION_COOKIE } from "./auth/routes";
 import { registerPcs } from "./pcs/routes";
+import { setupJobRefusal } from "./pcs/setup-job";
 import { attachSpeakerRelay } from "./apps/speaker-relay";
 import { HostSpeaker } from "./apps/host-speaker";
 import { Pcs } from "./pcs/hub";
@@ -217,6 +220,8 @@ import { donationTokenAnalyzer } from "./findings/analyzers/donations";
 import { registerFindingRoutes } from "./findings/routes";
 import { Workspaces } from "./workspaces/service";
 import { Attachments, registerAttachmentRoutes } from "./cave/attachments";
+import { ElevenLabs, registerElevenLabsRoutes } from "./premieres/elevenlabs";
+import { Premieres, registerPremiereRoutes } from "./premieres/premieres";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
 import { WorkspacePlans } from "./workspaces/plans";
 import { registerWorkspaceRoutes } from "./workspaces/routes";
@@ -276,6 +281,10 @@ import { runnerOperations } from "./jobs/operations";
 import { createAdmin, registerAdminRoutes, type Admin } from "./admin";
 import { GapError } from "./admin/scope";
 import { realRun } from "./admin/host";
+import { checkMySetup } from "./investigation/sweep";
+import { buildTestNoVpn } from "./build/recipes";
+import { TorrentGate } from "./protection/gate";
+import { TorrentProtection } from "./protection/service";
 import { HomelabBuilder, defaultAppsRoot, installInfo } from "./build/service";
 import { StagedChanges, browserChangeOperations } from "./browser/staged";
 import { signIn as appSignIn, signInAppOf } from "./browser/signin";
@@ -363,6 +372,8 @@ export interface AppDeps {
   blueprint?: LabBlueprint;
   /** Plans of known operations (Cave 2); built from the runner when not given. */
   jobs?: Jobs;
+  /** Torrent protection (protection/service.ts): verified VPN protection before any download. */
+  torrentProtection?: TorrentProtection;
   /** Projects for the command center (on the memory projects). */
   projects?: Projects;
   /** Reads inside the apps Hearth understands (M9). */
@@ -804,21 +815,28 @@ export async function buildApp({
   memoryOps = memoryOperations(handle),
   stagedChanges = new StagedChanges(),
   homelabSteps = {} as { current?: HomelabBuilder },
+  torrentProtection = new TorrentProtection({
+    handle,
+    run: realRun,
+    arrClients: (id) => new AppWatcher(handle, vault).arrDownloadClients(id),
+  }),
   jobs = new Jobs(
     handle,
-    runnerOperations(
-      handle,
-      runner,
-      new AppOperations(handle, vault, runner, undefined, memory),
-      admin.config,
-      keyImportOperations(handle, vault, runner.containerTools, new AppWatcher(handle, vault)),
-      fileOps,
-      raidOps,
-      tinyauthUsers,
-      hearthSelf,
-      memoryOps,
-      browserChangeOperations(handle, stagedChanges),
-      homelabSteps,
+    new TorrentGate(handle, torrentProtection).wrap(
+      runnerOperations(
+        handle,
+        runner,
+        new AppOperations(handle, vault, runner, undefined, memory),
+        admin.config,
+        keyImportOperations(handle, vault, runner.containerTools, new AppWatcher(handle, vault)),
+        fileOps,
+        raidOps,
+        tinyauthUsers,
+        hearthSelf,
+        memoryOps,
+        browserChangeOperations(handle, stagedChanges),
+        homelabSteps,
+      ),
     ),
   ),
   apps = new AppWatcher(handle, vault),
@@ -974,6 +992,16 @@ export async function buildApp({
     uninstall: (deleteData) => selfUninstall(readInstallInfo(), deleteData),
   });
   auth.joinedTo = () => member.status();
+  // Leaving your Hearth (removed there, or Leave pressed here) clears what it set up on this PC.
+  member.onLeft = () => {
+    engine?.clearOllamaFromHub();
+  };
+  // A setup job (someone else's PC, Professional Installer): no AI sign-ins over the link.
+  app.addHook("onRequest", async (request) => {
+    if (request.session?.id !== "hub-link" || !member.setupJob) return;
+    const refused = setupJobRefusal(request.method, request.url);
+    if (refused) throw new ForbiddenAuthError(refused);
+  });
   const pcs = new Pcs(handle, auth, pcIcons);
   // Passing the account's Ollama setup to joined PCs is Hearth Connected's (Premium package).
   if (engine) {
@@ -1388,6 +1416,21 @@ export async function buildApp({
   };
   registerTodoRoutes(app, todos);
   registerFindingRoutes(app, handle, findings, todos);
+  // Check my setup (docs/design/INVESTIGATION.md): one read-only sweep, one at a time: asked
+  // again while one is running, the same answer is given; asked after, it looks again.
+  let setupCheck: Promise<SetupCheck> | undefined;
+  app.post("/api/setup-check", async () => {
+    if (!setupCheck) {
+      const run = checkMySetup({ engine: findings, ...(admin ? { host: admin.host } : {}) });
+      setupCheck = run;
+      void run
+        .catch(() => undefined)
+        .finally(() => {
+          if (setupCheck === run) setupCheck = undefined;
+        });
+    }
+    return setupCheck;
+  });
   // Browser tests only: the simulated RAID machine starts over (DC_FAKE_RAID, never a real install).
   if (raidOps.simulated)
     app.post("/api/test/fake-raid", async (request) => {
@@ -1717,6 +1760,7 @@ export async function buildApp({
     elevation: admin.elevation,
     run: realRun,
     jobs: () => jobs,
+    protection: torrentProtection,
     appsRoot: defaultAppsRoot(),
     install: installInfo(config.dataDir ?? config.keyDir, path.resolve(SERVER_ROOT, "../..")),
     // Hearth watches the apps it built: a scan, adopting them beside what it already watches.
@@ -1746,9 +1790,11 @@ export async function buildApp({
         }),
       );
     },
-    ...(process.env.DC_BUILD_TEST_NO_VPN === "1" ? { noVpnForTests: true } : {}),
+    ...(buildTestNoVpn(process.env) ? { noVpnForTests: true } : {}),
   });
   homelabSteps.current = homelab;
+  // Compose installs and changes check the torrent apps they run (torrent protection, 12-10).
+  admin.config.protection = torrentProtection;
   if (agents.cave) agents.cave.homelab = homelab;
   app.get("/api/plan/build", async (request) => {
     planOwner(request);
@@ -1851,6 +1897,8 @@ export async function buildApp({
         password: z.string().max(500).optional(),
         privateKey: z.string().trim().max(200).optional(),
         addresses: z.string().trim().max(200).optional(),
+        // Your own VPN's WireGuard or OpenVPN file (provider "custom").
+        config: z.string().max(64_000).optional(),
       })
       .strict()
       .parse(request.body);
@@ -2836,7 +2884,10 @@ export async function buildApp({
             : "movies";
       try {
         const { sections = [] } = await read({});
-        for (const sec of sections.filter((x) => x.type === want)) {
+        // Personal videos count as films too (12-11): Jellyfin keeps them in "Home videos"
+        // libraries (Plex's Other Videos are already movie libraries).
+        const fits = (t?: string) => t === want || (want === "movies" && t === "homevideos");
+        for (const sec of sections.filter((x) => fits(x.type))) {
           const { items = [] } = await read({ section: sec.id, q: title });
           for (const it of items)
             hits.push({
@@ -3365,6 +3416,10 @@ export async function buildApp({
     fakeApps?.fetch ?? (fetch as unknown as Fetch),
   );
   const lifecycle = new LifecycleWatch(handle, {
+    mayGrab: async (serviceId) => {
+      const a = await torrentProtection.authorizeArr(serviceId);
+      return a.ok ? undefined : a.reason;
+    },
     requesters: async () => {
       const seerr = (await db.select().from(tables.services))
         .filter((x) => x.lifecycle === "active" && appOf(x) === "seerr" && x.localUrl)
@@ -5251,6 +5306,34 @@ export async function buildApp({
       return apps.piholeCheck(request.params.id, domain);
     },
   );
+  /* ---------- Torrent protection (12-10) ---------- */
+  // Every torrent app and where it stands: protected, needs a VPN, being checked, not protected,
+  // or disconnected. Hearth sends downloads only to protected ones (protection/gate.ts).
+  app.get("/api/torrent-protection", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return { clients: await torrentProtection.list() };
+  });
+  app.post<{ Params: { id: string } }>("/api/torrent-protection/:id/check", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const s = await db
+      .select()
+      .from(tables.services)
+      .where(eq(tables.services.id, request.params.id))
+      .get();
+    if (!s || !isTorrentClient(s)) throw new NotFoundError("Not a torrent app Hearth watches.");
+    return torrentProtection.verify(s.id);
+  });
+  // Checked every 10 minutes (and at start), so a VPN that drops is noticed and alerted on.
+  if (process.env.NODE_ENV === "production") {
+    const check = () =>
+      void torrentProtection
+        .checkAll()
+        .catch((e: unknown) => console.warn("[torrent-protection] check failed:", e));
+    const protectionTimer = setInterval(check, 10 * 60_000);
+    protectionTimer.unref();
+    setTimeout(check, 60_000).unref();
+    app.addHook("onClose", async () => clearInterval(protectionTimer));
+  }
   // Download Health: stuck and failing downloads, explained; POST checks now. It changes nothing.
   app.get("/api/download-health", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
@@ -5260,6 +5343,31 @@ export async function buildApp({
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     await apps.health.check();
     return apps.health.overview();
+  });
+  // Paid indexers: their downloads looked for on the other indexers. Reads only; off until
+  // started, because every look is a search on the owner's indexers.
+  app.get("/api/paid-indexers", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return apps.paidIndexers.view();
+  });
+  app.post("/api/paid-indexers/check", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return apps.paidIndexers.discoverNow();
+  });
+  app.put("/api/paid-indexers/settings", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const b = z
+      .object({
+        on: z.boolean().optional(),
+        since: z.string().max(10).optional(),
+        paid: z.array(z.number().int().positive()).max(500).optional(),
+        yearlyCost: z
+          .record(z.string().regex(/^\d{1,9}$/), z.number().min(0).max(100_000))
+          .optional(),
+      })
+      .strict()
+      .parse(request.body);
+    return apps.paidIndexers.setSettings(b);
   });
   // Automatic Recovery on or off (11-13, the owner's choice; off unless turned on).
   app.put("/api/download-health/settings", async (request) => {
@@ -7593,6 +7701,32 @@ export async function buildApp({
     handle,
     [config.keyDir, config.dataDir].filter((x): x is string => Boolean(x)),
     volumeNames,
+  );
+  // ElevenLabs as an optional trailer narrator: the owner's key, kept in the vault.
+  const elevenLabs = new ElevenLabs({ db, vault });
+  registerElevenLabsRoutes(app, elevenLabs);
+  // Premieres (12-07): personal videos presented like films; reads the folders the owner adds.
+  registerPremiereRoutes(
+    app,
+    new Premieres({
+      db,
+      files: fileManager,
+      dataDir: config.dataDir ?? path.join(tmpdir(), "hearth-premieres"),
+      // Ember drafts a video's story (no tools: only the details Studio sends are known to her),
+      // and watches it when asked (its stills and what was heard, through watch_video alone).
+      ask: (system, prompt, video) => agents.suggest(system, prompt, undefined, video),
+      // What's said in a video, heard with Hearth's voice (built-in or the owner's own).
+      hear: (pcm, rate) => voice.transcribe(pcm, rate),
+      // A trailer's voiceover, read by one of the built-in voice's narrators.
+      speak: (text, name, speed) => voice.narrate(text, name, speed),
+      eleven: { speak: (text, id, speed) => elevenLabs.speak(text, id, speed) },
+      // Publishing to Jellyfin or Emby: the key stays in the vault, used through the broker.
+      media: {
+        servers: () => apps.mediaServers(),
+        change: (serviceId, purpose, work) => apps.jellyfinChange(serviceId, purpose, work),
+        plexChange: (serviceId, purpose, work) => apps.plexChange(serviceId, purpose, work),
+      },
+    }),
   );
   // Your names for drives ("Film" for /mnt/f): display only, the mounts are never changed.
   app.put<{ Body: { mount?: string; name?: string | null } }>(

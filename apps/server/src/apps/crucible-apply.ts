@@ -11,6 +11,7 @@ import {
   SMALLER_SCORE,
   smallerFormats,
   DEFAULT_SEASON_PACKS,
+  SEASON_PACK_FIRST_SCORE,
   SEASON_PACK_FORMAT,
   SEASON_PACK_SCORE,
   seasonPackCapName,
@@ -23,6 +24,7 @@ import {
   capSpecifications,
   cutoffOf,
   ladderWords,
+  groupByResolution,
   profileItems,
   rowBlocks,
   rowFor,
@@ -757,11 +759,13 @@ export async function runCrucible(
     if (!have) created.formats.push(f.name);
   }
   const packScore =
-    packs.choice === "prefer"
-      ? SEASON_PACK_SCORE
-      : packs.choice === "avoid"
-        ? -SEASON_PACK_SCORE
-        : 0;
+    packs.choice === "first"
+      ? SEASON_PACK_FIRST_SCORE
+      : packs.choice === "prefer"
+        ? SEASON_PACK_SCORE
+        : packs.choice === "avoid"
+          ? -SEASON_PACK_SCORE
+          : 0;
   const packCap = packs.maxGB ? seasonPackCapName(packs.maxGB) : undefined;
 
   // 1b. The checkpoint's hold format (every release turned down), when Seerr's search is the
@@ -804,7 +808,10 @@ export async function runCrucible(
   );
   for (const row of rows) {
     const name = rowProfileName(row);
-    const items = profileItems(tmpl.items as ArrProfileItem[], row);
+    const rowItems = profileItems(tmpl.items as ArrProfileItem[], row);
+    // Season packs Always first: the sources at each resolution are one group, so the pack's
+    // score decides (Sonarr ranks quality before score).
+    const items = packs.choice === "first" ? groupByResolution(rowItems) : rowItems;
     const cutoff = cutoffOf(items, row);
     if (cutoff === undefined)
       return {

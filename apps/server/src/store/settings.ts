@@ -46,12 +46,16 @@ export interface SettingValues {
   incident_mutes: Record<string, { title: string; at: string }>;
   /** When downloads started or stopped needing attention, newest first. */
   download_health_log: import("./../apps/download-health").HealthRecord[];
+  /** Torrent protection results, per torrent app (protection/service.ts). */
+  torrent_protection: Record<string, import("@dragon-control/core").ProtectionRecord>;
   /** Audiobook intake, per Audiobookshelf service (its setup plan turns it on). */
   audiobook_intake: Record<string, import("@dragon-control/core").IntakeConfig>;
   /** The releases intake has judged, per Audiobookshelf service, newest first. */
   audiobook_intake_jobs: Record<string, import("@dragon-control/core").IntakeJob[]>;
   /** This PC had its own account before it joined another Hearth: it keeps it if removed. */
   pc_kept_own_account: boolean;
+  /** This PC joined another Hearth for a setup job (Professional Installer, 12-10). */
+  pc_setup_job: boolean;
   /** The layout last arranged in a browser here, for another Hearth to copy (layout/copy.ts). */
   layout_browser: { values: Record<string, string>; at: string };
   /** The layout before the last copy, for Undo. */
@@ -152,6 +156,10 @@ export interface SettingValues {
   premium_package: import("../premium/package").PackageMemory;
   /** The Crucible's saved rows, per Radarr or Sonarr service id (crucible-apply.ts). */
   crucible: Record<string, import("@dragon-control/core").CrucibleSetup>;
+  /** Premieres: the video folders, the people named once, and what was set for each video. */
+  premieres: import("../premieres/premieres").PremieresStore;
+  /** ElevenLabs, for trailer narrators: where its key is in the vault (never the key). */
+  elevenlabs: { secretId: string; connectedAt: string };
   /** The highest movie id the Crucible's keeper has handled, per Radarr (crucible-keeper.ts). */
   crucible_seen: Record<string, number>;
   /** The day each app's titles last followed the rules as they aged (YYYY-MM-DD). */
@@ -238,6 +246,8 @@ export interface SettingValues {
   plex_client_id: string;
   /** Release watch (docs/design/RELEASE_WATCH.md): on or off, which country, which news to send. */
   release_watch: import("@dragon-control/core").ReleaseWatchSettings;
+  /** Paid indexers: downloads from them and what the other indexers had (apps/paid-indexers.ts). */
+  paid_indexers: import("../apps/paid-indexers").PaidStore;
   /**
    * Seerr services whose existing requests were already picked up once. The first pass is quiet,
    * so switching watching on does not send a note for every old request.

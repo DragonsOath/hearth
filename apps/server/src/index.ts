@@ -521,6 +521,13 @@ async function main() {
       .tick()
       .catch((error: unknown) => app.log.error({ err: error }, "release watch failed"));
   const watchTimer = process.env.DC_MONITOR === "off" ? undefined : setInterval(watchTick, 60_000);
+  // Paid indexers: every 30 seconds, at most one of their downloads looked for on the other
+  // indexers (and new downloads read every half hour). Does nothing until the owner starts it.
+  const paidTick = () =>
+    void apps.paidIndexers
+      .tick()
+      .catch((error: unknown) => app.log.error({ err: error }, "paid indexer comparison failed"));
+  const paidTimer = process.env.DC_MONITOR === "off" ? undefined : setInterval(paidTick, 30_000);
   // Briefs and watches: every minute, summaries that are due and watches that tripped or cleared.
   const briefTick = () =>
     void briefs.tick().catch((error: unknown) => app.log.error({ err: error }, "briefs failed"));
@@ -609,6 +616,7 @@ async function main() {
     clearInterval(workTimer);
     for (const timer of homelabTimers) clearTimeout(timer);
     if (watchTimer) clearInterval(watchTimer);
+    if (paidTimer) clearInterval(paidTimer);
     if (briefTimer) clearInterval(briefTimer);
     if (sortTimer) clearInterval(sortTimer);
     if (seedingTimer) clearInterval(seedingTimer);

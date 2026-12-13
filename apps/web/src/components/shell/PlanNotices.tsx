@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, X } from "lucide-react";
+import { Check, MessageCircle, X } from "lucide-react";
 import { JOB_DONE, type Job } from "@dragon-control/core";
 import { useJobs } from "../../data/jobs";
 import { cx } from "../ui";
+import { EmberMark } from "../ember/EmberMark";
+import { useCaveMaybe } from "./cave-context";
 
 /**
  * Tells you when an approved plan finishes, wherever you are in Hearth:
@@ -22,6 +24,15 @@ interface Notice {
 }
 
 const OK = new Set<Job["status"]>(["succeeded"]);
+
+/**
+ * What Ember is asked from a plan that did not finish (the owner, 12-08: "ask Ember about this
+ * whenever I get a plan did not finish"): the plan, where it stopped and why, and to find the
+ * cause and offer the fix as a plan to approve.
+ */
+export function failedPlanQuestion(n: Pick<Notice, "jobId" | "title" | "text">): string {
+  return `A plan did not finish: "${n.title}" (plan ${n.jobId}). ${n.text} Find out why it failed (read the plan and the app's own error), tell me in plain words, and propose the fix as a plan I approve.`;
+}
 
 /** Plans approved on this page: a quick plan can go from waiting to done between two looks. */
 const approvedHere = new Set<string>();
@@ -42,6 +53,11 @@ export function askToNotify() {
 export function PlanNotices() {
   const jobs = useJobs();
   const qc = useQueryClient();
+  const cave = useCaveMaybe();
+  const askRef = useRef(cave?.ask);
+  useEffect(() => {
+    askRef.current = cave?.ask;
+  }, [cave?.ask]);
   const seen = useRef<Map<string, Job["status"]> | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
 
@@ -70,11 +86,20 @@ export function PlanNotices() {
     if (typeof document !== "undefined" && document.hidden) {
       try {
         if (typeof Notification !== "undefined" && Notification.permission === "granted")
-          for (const f of fresh)
-            new Notification(`Plan ${f.ok ? "finished" : "did not finish"}: ${f.title}`, {
-              body: f.text,
-              icon: "/icon-192.png",
-            });
+          for (const f of fresh) {
+            const note = new Notification(
+              `Plan ${f.ok ? "finished" : "did not finish"}: ${f.title}`,
+              {
+                body: f.ok ? f.text : `${f.text} Click to ask Ember about it.`,
+                icon: "/icon-192.png",
+              },
+            );
+            if (!f.ok)
+              note.onclick = () => {
+                window.focus();
+                askRef.current?.(failedPlanQuestion(f));
+              };
+          }
       } catch {
         // Some browsers only notify through a service worker; the in-app notice is there.
       }
@@ -82,9 +107,15 @@ export function PlanNotices() {
   }, [jobs.data, qc]);
 
   // Each notice fades after a while; it can also be closed.
+  // A finished one fades after a while; one that did not finish stays until it's closed or
+  // asked about, so the Ask Ember button is still there when you look.
   useEffect(() => {
-    if (!notices.length) return;
-    const t = window.setTimeout(() => setNotices((n) => n.slice(1)), 12_000);
+    const first = notices.find((n) => n.ok);
+    if (!first) return;
+    const t = window.setTimeout(
+      () => setNotices((n) => n.filter((x) => x.id !== first.id)),
+      12_000,
+    );
     return () => window.clearTimeout(t);
   }, [notices]);
 
@@ -121,12 +152,29 @@ export function PlanNotices() {
               Plan {n.ok ? "finished" : "did not finish"}: {n.title}
             </p>
             <p className="mt-0.5 line-clamp-3 text-[0.78rem] leading-snug text-muted">{n.text}</p>
-            <Link
-              to={`/jobs/${n.jobId}`}
-              className="mt-1 inline-block text-[0.76rem] text-gold hover:underline"
-            >
-              See the plan
-            </Link>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              {!n.ok && cave && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    cave.ask(failedPlanQuestion(n));
+                    setNotices((list) => list.filter((x) => x.id !== n.id));
+                  }}
+                  className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-gold/40 px-2.5 text-[0.76rem] text-gold hover:bg-gold/10"
+                  data-testid="plan-notice-ask"
+                >
+                  <MessageCircle strokeWidth={1.5} className="h-3.5 w-3.5" />
+                  Ask Ember about this
+                  <EmberMark />
+                </button>
+              )}
+              <Link
+                to={`/jobs/${n.jobId}`}
+                className="inline-block text-[0.76rem] text-gold hover:underline"
+              >
+                See the plan
+              </Link>
+            </div>
           </div>
           <button
             type="button"

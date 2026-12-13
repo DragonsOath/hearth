@@ -8,6 +8,7 @@ import {
   type AgentSetupInfo,
   type CaveAttachment,
 } from "@dragon-control/core";
+import { INVESTIGATION_METHOD } from "../investigation/method";
 import { askNote, hearthGuide, type AskLevel } from "../engine/runners";
 import type { ClaudeSignInLike } from "./claude-signin";
 import { CODE_ENTERED, ChatLogin, LOGIN_COMMAND, signedOutHint } from "./login-chat";
@@ -303,6 +304,8 @@ export const CAVE_SYSTEM = (o: {
     SHOW_CALENDAR_STEPS,
     "Credentials: the owner's Secure Vault is connected to you through Hearth's credential broker. You never see a password or key and never need one: when you read inside an app (app_health, with live: true to read now) or run a plan step inside it, the broker picks that service's credential and uses it for you. vault_status shows which services have a credential, whether it works, why the last use failed (only 'rejected' means the credential is wrong; unreachable, blocked, or incompatible are not the credential's fault), and what it may be used for. Check it instead of guessing, never say you cannot access the vault, and never ask the owner to type a secret into the conversation: if one is missing or rejected, say which and point them to Secure Vault. Using a credential to read never permits a change: changes still go through a plan the owner approves.",
     "Look at how the systems involved connect (what they depend on, what shares a VPN tunnel, proxy, or database with them): the cause is often there, not in the service that reports the error.",
+    "Torrent protection (12-10): Hearth never sends a torrent app anything to download, and never asks Radarr, Sonarr, Lidarr, Chaptarr, Prowlarr or Seerr to search, grab or request, unless every torrent app involved is verified protected by a VPN from inside its own network (its only way out is the VPN tunnel, a kill-switch firewall, DNS and IPv6 held in, and the internet seeing the VPN's address, not this computer's). A plan refused for this says why; explain it in plain words and never try to get around it. Read where each torrent app stands with hearth_api GET /api/torrent-protection (protected, awaiting-vpn, verifying, unprotected, disconnected, unknown, with the reason, the fix, and each check), and check one again with POST /api/torrent-protection/<id>/check. Any VPN works: what counts is the verification, not the provider. Never tell the owner to buy a particular VPN when theirs may work: their own WireGuard or OpenVPN file (Build my plan's VPN step, 'Your own VPN'), a VPN container they already run (the torrent app joins its network), or one Hearth sets up by name all qualify once verified. To protect a torrent app they already run without reinstalling it, propose a config-edit of its Compose file that adds a VPN container (Gluetun, with their provider or their own file as VPN_SERVICE_PROVIDER custom) and puts the torrent app on network_mode service:<that container>, its ports moved to the VPN container; Hearth verifies the result and puts the file back if the torrent app isn't protected afterwards. 'Disconnected' means the VPN is down but nothing leaks; restarting the torrent app after its VPN container restarted is allowed.",
+    INVESTIGATION_METHOD,
     "For something intermittent (stalls, restarts, slowdowns), build a timeline from evidence: the times from incidents, the logs for a window around each one (read_logs with since and until), how the container last stopped and its restart count (get_service), how it is set up (container_config), and resource use at those times (resource_history). Say exactly which evidence exists and which does not (logs already rotated away, resource history switched off or not covering that time, no credential for the app) and never fill a gap with a guess; say what would close it.",
     "Inside the apps you are not limited to the operations listed for them: app_api sends any request to a connected app's own API with its Secure Vault credential (never shown to you). Use it to read anything the app knows (queue items with their ids, manual import candidates, settings, history) and to make any change its API allows, the way an administrator with the key would. Never tell the owner Hearth cannot do something inside an app when its API can: read first, act on exact ids, and read back to verify. Changes: do what the owner asked directly, asking first as the owner chose (described below); otherwise propose an app-api-call plan step. Home Assistant: never run anything that unlocks doors, disarms security, or opens garages without the owner's explicit yes.",
     "When a task has many items for the owner to review or decide on (more than about 8: duplicates, stalled downloads, files to compare), open it in the Forge, Hearth's workspace beside the chat (workspace_create), with the real data instead of listing it in the message; call it the Forge when you mention it ('I have laid them out in the Forge'). When the owner asks for something in the Forge, open one even for a few items, and keep it current with workspace_update as you talk. When the owner submits it, read it (workspace_read) and continue from their exact decisions; a submission is not approval: to act on it, propose_workspace_plan (one step per item they chose to act on), which waits for their approval. If they change choices after a plan was made, say that the plan reflects their earlier submission and offer a replacement.",
@@ -483,6 +486,12 @@ export class Agents {
 
   /** Live agent sessions by their MCP key id. */
   readonly contexts = new Map<string, AgentContext>();
+  /**
+   * Lair Remote Control sessions by conversation: their tools' context, so each message the
+   * owner sends becomes the turn Show & Tell and live steps attach to (12-07, the owner: Show &
+   * Tell worked in the Lair but not in a Remote Control session).
+   */
+  private readonly remoteKeys = new Map<string, string>();
   private queue: Promise<unknown> = Promise.resolve();
   private pending = new Set<string>();
   private inflight = new Set<Promise<unknown>>();
@@ -1248,17 +1257,30 @@ export class Agents {
    * A list from Ember for a panel (Recommend): her own instructions, no tools at all (only what
    * the panel sends is known to her), read only, within today's AI budget, counted like any answer.
    */
-  async suggest(system: string, prompt: string, signal?: AbortSignal): Promise<string> {
+  async suggest(
+    system: string,
+    prompt: string,
+    signal?: AbortSignal,
+    video?: AgentContext["video"],
+  ): Promise<string> {
     const budget = this.cave ? await this.cave.usage.check() : { allowed: true };
     if (!budget.allowed)
       throw new ConflictError(
         ("reason" in budget && budget.reason) ||
           "Today's AI limit is reached, so Ember can't suggest anything until tomorrow.",
       );
+    // With a video (Studio), she may watch it and do nothing else.
     const { reply } = await this.run(
       prompt,
-      { quiet: "look", onlyTools: [] },
-      { system, kind: "question", limits: { maxTurns: 2 }, ...(signal ? { signal } : {}) },
+      video
+        ? { quiet: "look", onlyTools: ["watch_video"], video }
+        : { quiet: "look", onlyTools: [] },
+      {
+        system,
+        kind: "question",
+        limits: { maxTurns: video ? 4 : 2 },
+        ...(signal ? { signal } : {}),
+      },
     );
     if (reply.error && !reply.text)
       throw new ConflictError(`Ember couldn't answer this time: ${reply.error}`);
@@ -1459,6 +1481,7 @@ export class Agents {
     const ws = await loadWorkspace(db, { demo: this.deps.demo });
     const cave = this.cave;
     const full = this.full();
+    const showing = cave?.show ? await cave.show.settings() : undefined;
     const system = [
       CAVE_SYSTEM({
         aiName: (await getSetting(db, "ai_name")) || undefined,
@@ -1479,6 +1502,8 @@ export class Agents {
         premium: await this.cave?.premium?.(),
       }),
       "This is a live Remote Control session: each message comes from the owner in Hearth's Lair or in the Claude app. Read each one for what it asks (a chat, a question, a fix or a build), as you would in the Lair.",
+      // Show & Tell on: the same guidance a Lair answer gets (the owner watches the Lair).
+      showing && showing.mode !== "off" ? cave!.show!.hint(showing.mode) : "",
       transcript ? `The conversation so far:\n${transcript}` : "",
     ]
       .filter(Boolean)
@@ -1495,13 +1520,21 @@ export class Agents {
       full: full.on,
       conversationId,
       ...(c.projectId ? { projectId: c.projectId } : {}),
+      premium: (await this.cave?.premium?.()) ?? { show: true, panelBuilder: true },
     });
+    this.remoteKeys.set(conversationId, keyId);
     return {
       system,
       mcpUrl: this.deps.mcpUrl(),
       key,
       renew: () => this.keys.renew(keyId),
       release: async () => {
+        if (this.remoteKeys.get(conversationId) === keyId) {
+          const ctx = this.contexts.get(keyId);
+          if (ctx?.progress) await this.activity.settle(ctx.progress.turn, "Remote Control ended.");
+          this.cave?.show?.end(conversationId);
+          this.remoteKeys.delete(conversationId);
+        }
         this.contexts.delete(keyId);
         await this.keys.expire(keyId);
       },
@@ -1541,21 +1574,37 @@ export class Agents {
     from?: string,
   ) {
     const at = new Date().toISOString();
-    await withTransaction(this.handle, async () => {
-      await this.db.insert(t.conversationMessages).values({
-        conversationId,
-        role,
-        text,
-        at,
-        ...(role === "agent"
-          ? { meta: { mode: "remote", model: from ?? "Claude Code · Remote Control" } }
-          : {}),
-      });
+    const messageId = await withTransaction(this.handle, async () => {
+      const [row] = await this.db
+        .insert(t.conversationMessages)
+        .values({
+          conversationId,
+          role,
+          text,
+          at,
+          ...(role === "agent"
+            ? { meta: { mode: "remote", model: from ?? "Claude Code · Remote Control" } }
+            : {}),
+        })
+        .returning({ id: t.conversationMessages.id });
       await this.db
         .update(t.conversations)
         .set({ updatedAt: at })
         .where(eq(t.conversations.id, conversationId));
+      return row?.id;
     });
+    // In a Remote Control session, each owner message is the turn the session's tools work for:
+    // Show & Tell walks the screen for it and its steps show under it, as in a Lair answer.
+    const keyId = this.remoteKeys.get(conversationId);
+    const ctx = keyId ? this.contexts.get(keyId) : undefined;
+    if (ctx && role === "you" && messageId !== undefined && !text.trim().startsWith("/")) {
+      if (ctx.progress)
+        await this.activity.settle(ctx.progress.turn, "Stopped when you wrote again.");
+      this.cave?.show?.end(conversationId);
+      ctx.progress = { turn: { conversationId, messageId }, activity: this.activity };
+      const showing = this.cave?.show ? await this.cave.show.settings() : undefined;
+      if (showing && showing.mode !== "off") this.cave?.show?.start(conversationId);
+    }
     if (role === "agent") this.onReply?.(conversationId);
   }
 

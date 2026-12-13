@@ -5,6 +5,7 @@ import { useBackupKeys, useBackups, useRunBackup } from "../data/memory";
 import { ago, bytes } from "../lib/format";
 import { FormError } from "./auth/AuthFrame";
 import { ConfirmIdentity } from "./auth/ConfirmIdentity";
+import { copyText } from "../lib/clipboard";
 
 function Row({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
   return (
@@ -56,7 +57,7 @@ function KeysToKeep() {
               <dt className="text-faint">{label}</dt>
               <dd className="flex flex-wrap items-center gap-3">
                 <code className="font-mono text-[0.78rem] break-all text-gold">{value}</code>
-                <Button tone="quiet" onClick={() => void navigator.clipboard?.writeText(value!)}>
+                <Button tone="quiet" onClick={() => void copyText(value!)}>
                   Copy
                 </Button>
               </dd>

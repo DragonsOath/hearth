@@ -1543,7 +1543,8 @@ export const engineUsage = sqliteTable(
 export const pairCodes = sqliteTable("pair_codes", {
   id: text("id").primaryKey(),
   // "home": a home tablet that opens only the home dashboard (11-04).
-  purpose: text("purpose", { enum: ["device", "pc", "home"] }).notNull(),
+  // "job": joins someone else's PC for a setup job (Professional Installer, 12-10).
+  purpose: text("purpose", { enum: ["device", "pc", "home", "job"] }).notNull(),
   createdAt: text("created_at").notNull(),
   expiresAt: text("expires_at").notNull(),
   usedAt: text("used_at"),
@@ -1585,6 +1586,12 @@ export const pcs = sqliteTable("pcs", {
   color: text("color"),
   joinedAt: text("joined_at").notNull(),
   lastSeenAt: text("last_seen_at"),
+  /**
+   * Joined for a setup job (Professional Installer, 12-10): someone else's PC, with its owner's
+   * own account, that this Hearth sets up and then hands over. AI sign-ins on it are refused over
+   * the link meanwhile.
+   */
+  setupJob: integer("setup_job", { mode: "boolean" }).notNull().default(false),
 });
 
 /** On a PC that joined another Hearth: where that Hearth is (single row, id 1). */

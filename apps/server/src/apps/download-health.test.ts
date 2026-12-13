@@ -11,7 +11,12 @@ import { SERVER_ROOT } from "../config";
 import { openDatabase, runMigrations } from "../db/client";
 import * as t from "../db/schema";
 import { autoRecover, DownloadHealth, type HealthRecord } from "./download-health";
-import { DEFAULT_HEALTH_SETTINGS, type DownloadHealthItem } from "@dragon-control/core";
+import {
+  canRecover,
+  DEFAULT_HEALTH_SETTINGS,
+  isFakeRelease,
+  type DownloadHealthItem,
+} from "@dragon-control/core";
 
 // Download Health, monitoring: only downloads an app tracks are judged, strikes build over checks,
 // Usenet failures and stuck imports need attention at once, an unreachable client is one cause.
@@ -136,6 +141,17 @@ async function setup() {
           stuckImport: true,
           problem: "Episode 1x03 was not found in the grabbed release",
         },
+        // A "season pack" that held only some of the season: one download, an entry per episode.
+        ...[4, 5, 6].map((n) => ({
+          queueId: n,
+          downloadId: "SABnzbd_nzo_pack",
+          title: `Show S02E0${n}`,
+          release: "Show.S02.1080p.WEB-DL-FAKE",
+          status: "completed",
+          stuckImport: true,
+          problem:
+            "No files found are eligible for import in /downloads/Show.S02.1080p.WEB-DL-FAKE",
+        })),
       ],
       missing: [],
       upcoming: [],
@@ -172,6 +188,17 @@ describe("download health monitoring", () => {
     expect(usenet.explain).toContain("Usenet provider");
     const stuck = o.items.find((i) => i.problem === "import-failed")!;
     expect(stuck.explain).toContain("manual import");
+    // A fake or incomplete pack: one problem for the whole download, named by the release, and
+    // Fix it applies (12-08).
+    const packs = o.items.filter((i) => i.problem === "fake");
+    expect(packs).toHaveLength(1);
+    expect(packs[0]).toMatchObject({
+      title: "Show.S02.1080p.WEB-DL-FAKE (3 episodes)",
+      state: "attention",
+      fix: { serviceId: "sonarr", queueId: 4 },
+    });
+    expect(canRecover(packs[0]!)).toBe(true);
+    expect(packs[0]!.explain).toContain("fewer episodes than it claimed");
     // The failed Usenet job is one problem, not also a separate failed queue item.
     expect(o.items.filter((i) => i.title === "Show S01E02")).toHaveLength(1);
 
@@ -292,5 +319,20 @@ describe("Automatic Recovery (11-13): the owner's switch is the standing approva
       item({ key: "d", state: "watching" }),
     ]);
     expect(r.made).toEqual([]);
+  });
+});
+
+describe("fake or incomplete releases (12-08)", () => {
+  it("only a bad release itself, never a library or path problem", () => {
+    expect(isFakeRelease("No files found are eligible for import in /downloads/X")).toBe(true);
+    expect(
+      isFakeRelease("One or more episodes expected in this release were not imported or missing"),
+    ).toBe(true);
+    expect(isFakeRelease("Sample file only")).toBe(true);
+    expect(isFakeRelease("Not an upgrade for existing episode file(s)")).toBe(false);
+    expect(isFakeRelease("Episode 1x03 was not found in the grabbed release")).toBe(false);
+    expect(isFakeRelease("Import failed, path does not exist or is not accessible by Sonarr")).toBe(
+      false,
+    );
   });
 });

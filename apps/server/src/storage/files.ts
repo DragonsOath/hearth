@@ -185,6 +185,18 @@ export class FileManager {
     };
   }
 
+  /**
+   * A folder picked in Storage & Files as a path on this machine (Premieres reads its videos).
+   * Refused for a sample root, another computer's drive, or a folder that holds secrets.
+   */
+  async absolute(rootId: string, relative?: string): Promise<string> {
+    const { root } = await this.root(rootId);
+    if (root.kind === "sample") throw new ForbiddenError("Sample folders have no files to read.");
+    const segments = toSegments(relative);
+    this.refuseHidden(root, segments);
+    return path.join(root.path, ...segments);
+  }
+
   async properties(rootId: string, relative?: string): Promise<ItemProperties> {
     const { root, source } = await this.root(rootId);
     const segments = toSegments(relative);

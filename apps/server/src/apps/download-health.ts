@@ -2,6 +2,7 @@ import {
   appKindOf,
   canRecover,
   assess,
+  isFakeRelease,
   DEFAULT_HEALTH_SETTINGS,
   type AppDashboard,
   type ArrDashboard,
@@ -116,6 +117,9 @@ export class DownloadHealth {
       stuck: boolean;
       failed: boolean;
       problem?: string;
+      /** The release's name (a season pack's, for every episode in it). */
+      release?: string;
+      downloadId?: string;
       /** Sonarr and Radarr: where Fix it acts. */
       fix?: { serviceId: string; queueId: number };
     }
@@ -134,6 +138,8 @@ export class DownloadHealth {
             stuck: q.stuckImport,
             failed: Boolean(q.failed),
             ...(q.problem ? { problem: q.problem } : {}),
+            ...(q.release ? { release: q.release } : {}),
+            ...(q.downloadId ? { downloadId: q.downloadId.toLowerCase() } : {}),
             fix: { serviceId: s.id, queueId: q.queueId },
           };
           appItems.push(t);
@@ -262,18 +268,29 @@ export class DownloadHealth {
       }
     }
     // What only the app knows: finished but not imported, or failed in its queue.
+    // A season pack is one queue entry per episode, all one download: judged once, by its name.
+    const perDownload = new Map<string, number>();
+    for (const a of appItems)
+      if (a.downloadId) perDownload.set(a.downloadId, (perDownload.get(a.downloadId) ?? 0) + 1);
+    const judged = new Set<string>();
     for (const a of appItems) {
-      const id = [...tracked.entries()].find(([, v]) => v === a)?.[0];
+      if (a.downloadId) {
+        if (judged.has(a.downloadId)) continue;
+        judged.add(a.downloadId);
+      }
+      const id = a.downloadId ?? [...tracked.entries()].find(([, v]) => v === a)?.[0];
       if (id && seen.has(id) && !a.stuck) continue;
       if (!a.stuck && !a.failed) continue;
+      const episodes = a.downloadId ? (perDownload.get(a.downloadId) ?? 1) : 1;
+      const fake = a.stuck && isFakeRelease(a.problem);
       observed.push({
         key: `${a.appServiceId}:${id ?? `q${a.queueId}`}`,
-        title: a.title,
+        title: episodes > 1 && a.release ? `${a.release} (${episodes} episodes)` : a.title,
         app: a.app,
         appServiceId: a.appServiceId,
         client: a.app,
         clientServiceId: a.appServiceId,
-        problem: a.stuck ? "import-failed" : "download-failed",
+        problem: fake ? "fake" : a.stuck ? "import-failed" : "download-failed",
         final: true,
         ...(a.problem ? { detail: a.problem } : {}),
         ...(a.fix ? { fix: a.fix } : {}),

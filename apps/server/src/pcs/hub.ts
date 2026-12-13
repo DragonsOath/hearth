@@ -8,7 +8,7 @@ import { randomToken, sha256 } from "../auth/crypto";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { recordAudit } from "../store/audit";
-import { NotFoundError } from "../store/errors";
+import { ConflictError, NotFoundError } from "../store/errors";
 import { isColor, pcIcon } from "@dragon-control/core";
 import type { FromPc, InstallInfo, ToPc } from "./link";
 
@@ -45,6 +45,10 @@ export class PcLink {
   private readonly streams = new Map<number, WebSocket>();
   hello: Extract<FromPc, { t: "hello" }> | null = null;
   onUninstalling?: (ok: boolean, message: string) => void;
+  /** The PC's answer to a hand-over. */
+  onHandingOver?: (ok: boolean, message: string) => void;
+  /** The PC said it is leaving this Hearth (its owner pressed Leave on it). */
+  onLeaving?: () => void;
   /** The PC's own Premium licences, from its hello and whenever they change. */
   onLicences?: (tokens: string[]) => void;
 
@@ -85,6 +89,10 @@ export class PcLink {
         this.streams.delete(m.sid);
       } else if (m.t === "uninstalling") {
         this.onUninstalling?.(m.ok, m.message);
+      } else if (m.t === "leaving") {
+        this.onLeaving?.();
+      } else if (m.t === "handing-over") {
+        this.onHandingOver?.(m.ok, m.message);
       }
     });
     ws.on("close", () => {
@@ -163,7 +171,21 @@ export interface PcView {
   lastSeenAt: string | null;
   /** Whether Hearth can uninstall itself there (installed by the one-command installer). */
   canUninstall: boolean;
+  /** Someone else's PC, joined for a setup job: it is handed over when the job is done. */
+  setupJob: boolean;
 }
+
+/** What this Hearth wrote while a setup job ran: offered for deleting after the hand-over. */
+export interface JobTraces {
+  since: string;
+  until: string;
+  conversations: { id: string; title: string; createdAt: string }[];
+  memories: { id: string; title: string; createdAt: string }[];
+}
+
+/** Why a code can't join this PC: a setup-job code needs the PC's owner's own account first. */
+export const JOB_NEEDS_OWN_ACCOUNT =
+  "This code is for setting up someone else's PC, and that PC needs its owner's own Hearth account first. On that PC: go back, choose Set up a new Hearth, and let its owner make their own password. Then join from Settings, PCs and devices, Join another Hearth, with a new code.";
 
 const ICON_TYPES: Record<string, string> = {
   "image/png": "png",
@@ -215,6 +237,7 @@ export class Pcs {
           joinedAt: r.joinedAt,
           lastSeenAt: r.lastSeenAt,
           canUninstall: Boolean(install && install.kind !== "manual"),
+          setupJob: r.setupJob,
         };
       });
   }
@@ -228,10 +251,22 @@ export class Pcs {
   /** A new PC joins with a join link's code. Returns its link token (shown only to it, once). */
   async join(
     code: string,
-    info: { name: string; os: string; version: string; install: InstallInfo | null },
+    info: {
+      name: string;
+      os: string;
+      version: string;
+      install: InstallInfo | null;
+      /** The PC kept its own account (joined from its Settings, signed in). Older PCs say nothing. */
+      ownAccount?: boolean;
+    },
     ctx: SignInContext = {},
-  ): Promise<{ pcId: string; token: string }> {
-    await this.auth.usePairCode(code, "pc", ctx);
+  ): Promise<{ pcId: string; token: string; setupJob: boolean }> {
+    // A setup-job code only joins a PC that has its owner's own account: otherwise the PC gets a
+    // password nobody knows and can't be handed over. Refused before the code is used up.
+    const purpose = await this.auth.usePairCode(code, ["pc", "job"], ctx, (p) =>
+      p === "job" && !info.ownAccount ? JOB_NEEDS_OWN_ACCOUNT : null,
+    );
+    const setupJob = purpose === "job";
     const pcId = randomBytes(5).toString("hex");
     const token = randomToken(32);
     const now = new Date().toISOString();
@@ -244,14 +279,17 @@ export class Pcs {
       install: info.install ? JSON.stringify(info.install) : null,
       joinedAt: now,
       lastSeenAt: now,
+      setupJob,
     });
     await recordAudit(this.db, {
       actor: "you",
-      action: `Added the PC ${info.name} to this Hearth`,
+      action: setupJob
+        ? `Added ${info.name} to this Hearth for a setup job (someone else's PC)`
+        : `Added the PC ${info.name} to this Hearth`,
       target: `pc:${pcId}`,
     });
     this.onChange?.();
-    return { pcId, token };
+    return { pcId, token, setupJob };
   }
 
   /** The PC's link token checks out: the PC row, else null. */
@@ -294,6 +332,7 @@ export class Pcs {
       },
     );
     link.onLicences = (tokens) => void this.onLicences?.(pcId, tokens);
+    link.onLeaving = () => void this.left(pcId).catch(() => undefined);
     this.links.set(pcId, link);
     this.onChange?.();
     return link;
@@ -374,11 +413,9 @@ export class Pcs {
   /** Takes a PC out of your Hearth: its link is cut and it forgets your Hearth. */
   async remove(id: string) {
     const row = await this.get(id);
-    await this.onLicences?.(id, []);
     const link = this.link(id);
     link?.send({ t: "removed" });
-    await this.db.delete(t.pcs).where(eq(t.pcs.id, id));
-    for (const ext of Object.values(ICON_TYPES)) rmSync(this.iconFile(id, ext), { force: true });
+    await this.drop(id);
     setTimeout(() => link?.close(), 500);
     await recordAudit(this.db, {
       actor: "you",
@@ -386,6 +423,79 @@ export class Pcs {
       target: `pc:${id}`,
     });
     this.onChange?.();
+  }
+
+  /** A PC left by itself (Leave this Hearth, pressed on it): the same as removing it here. */
+  async left(id: string) {
+    const row = await this.db.select().from(t.pcs).where(eq(t.pcs.id, id)).get();
+    if (!row) return;
+    await this.drop(id);
+    await recordAudit(this.db, {
+      actor: "you",
+      action: `The PC ${row.name} left this Hearth (from the PC itself)`,
+      target: `pc:${id}`,
+    });
+    this.onChange?.();
+  }
+
+  /**
+   * Hand over (Professional Installer, 12-10): a setup job is done and the PC goes back to its
+   * owner. Only an online setup-job PC: it checks it has its owner's own account, clears what this
+   * Hearth set up there, and leaves. Then this Hearth forgets it, and lists the chats and memories
+   * it wrote while the job ran, for you to delete (nothing is deleted by itself).
+   */
+  async handOver(id: string): Promise<{ ok: boolean; message: string; traces?: JobTraces }> {
+    const row = await this.get(id);
+    if (!row.setupJob)
+      throw new ConflictError(
+        `${row.name} is one of your own PCs, not a setup job. Use Remove to take it out of this Hearth.`,
+      );
+    const link = this.link(id);
+    if (!link)
+      throw new PcOfflineError(
+        `${row.name} is offline. Turn it on so it can be handed over cleanly, then try again.`,
+      );
+    const answer = await new Promise<{ ok: boolean; message: string }>((resolve) => {
+      const timer = setTimeout(
+        () => resolve({ ok: false, message: `${row.name} did not answer. Nothing was changed.` }),
+        20_000,
+      );
+      link.onHandingOver = (ok, message) => {
+        clearTimeout(timer);
+        resolve({ ok, message });
+      };
+      link.send({ t: "handover", by: "this Hearth" });
+    });
+    link.onHandingOver = undefined;
+    if (!answer.ok) return answer;
+    const until = new Date().toISOString();
+    await this.drop(id);
+    setTimeout(() => link.close(), 500);
+    await recordAudit(this.db, {
+      actor: "you",
+      action: `Handed ${row.name} over to its owner (setup job done)`,
+      target: `pc:${id}`,
+    });
+    this.onChange?.();
+    return { ...answer, traces: await this.jobTraces(row.joinedAt, until) };
+  }
+
+  /** The chats and memories this Hearth wrote between two moments (a setup job's dates). */
+  async jobTraces(since: string, until: string): Promise<JobTraces> {
+    const conversations = (await this.db.select().from(t.conversations))
+      .filter((c) => c.createdAt >= since && c.createdAt <= until)
+      .map((c) => ({ id: c.id, title: c.title, createdAt: c.createdAt }));
+    const memories = (await this.db.select().from(t.memoryEntries))
+      .filter((m) => !m.deletedAt && m.createdAt >= since && m.createdAt <= until)
+      .map((m) => ({ id: m.id, title: m.title, createdAt: m.createdAt }));
+    return { since, until, conversations, memories };
+  }
+
+  /** Forgets a PC: its shared licences, its row (and so its link token) and its icon. */
+  private async drop(id: string) {
+    await this.onLicences?.(id, []);
+    await this.db.delete(t.pcs).where(eq(t.pcs.id, id));
+    for (const ext of Object.values(ICON_TYPES)) rmSync(this.iconFile(id, ext), { force: true });
   }
 
   /** Asks a PC to uninstall Hearth from itself; it answers whether it could. */

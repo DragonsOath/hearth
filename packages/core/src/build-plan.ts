@@ -58,9 +58,21 @@ export interface BuildAnswers {
   priorities?: BuildWant[];
 }
 
-/** VPN providers the plan knows, all of which allow P2P on their paid plans. */
+/**
+ * VPN providers the plan knows by name (all allow P2P on their paid plans), and "custom": any
+ * other VPN, from its own WireGuard or OpenVPN file. Which one only decides how it's connected;
+ * whether downloads are protected is verified the same way for all (torrent protection, 12-10).
+ */
 export type VpnProvider =
-  "proton" | "mullvad" | "nord" | "surfshark" | "pia" | "express" | "windscribe" | "airvpn";
+  | "proton"
+  | "mullvad"
+  | "nord"
+  | "surfshark"
+  | "pia"
+  | "express"
+  | "windscribe"
+  | "airvpn"
+  | "custom";
 
 /**
  * What the plan says about each VPN: all allow P2P on paid plans; port forwarding makes
@@ -74,8 +86,8 @@ export const VPN_PROVIDERS: Record<
   proton: {
     name: "Proton VPN",
     portForwarding: true,
-    cost: "About $4 to $5 a month on a long plan (P2P needs Plus, not the free plan)",
-    note: "Well-known for privacy (Swiss, audited no-logs), easy app, P2P and port forwarding.",
+    cost: "About $4 to $5 a month for VPN Plus on a long plan, or about $10 to $13 a month for Proton Unlimited (P2P needs a paid plan, not the free one)",
+    note: "Hearth's pick: well-known for privacy (Swiss, audited no-logs), easy app, P2P and port forwarding. Proton Unlimited is much more than a VPN: it adds a password manager, email aliases (handy for a separate account in Radarr, Sonarr and the rest), email at your own domain, a calendar and 500 GB of storage.",
   },
   airvpn: {
     name: "AirVPN",
@@ -92,8 +104,8 @@ export const VPN_PROVIDERS: Record<
   pia: {
     name: "Private Internet Access",
     portForwarding: true,
-    cost: "About $2 to $3 a month on a long plan",
-    note: "Cheap on long plans, with P2P and port forwarding.",
+    cost: "About $2 a month on its longest plan, paid up front (about $11 to $12 month to month)",
+    note: "The cheapest VPN Hearth recommends: P2P on every server, no data cap, and port forwarding (not on its US servers).",
   },
   nord: {
     name: "NordVPN",
@@ -118,6 +130,12 @@ export const VPN_PROVIDERS: Record<
     portForwarding: true,
     cost: "About $5 to $9 a month (the free plan caps data at about 10 GB)",
     note: "Allows P2P on paid plans; port forwarding on its static IPs.",
+  },
+  custom: {
+    name: "Your own VPN (WireGuard or OpenVPN file)",
+    portForwarding: false,
+    cost: "Nothing extra if you already have it",
+    note: "Any VPN that gives you a WireGuard or OpenVPN file, whoever provides it. Hearth checks it really protects your downloads before anything downloads.",
   },
 };
 
@@ -763,7 +781,7 @@ export function recommendBuild(
             name: "Yes, request it and it turns up",
             summary:
               "Seerr to ask, Radarr for movies, Sonarr for shows, Prowlarr to search, and qBittorrent to download, only ever through a VPN.",
-            cost: "The apps are free; a VPN that allows P2P is about $3 to $5 a month",
+            cost: "The apps are free; a VPN that allows P2P is about $2 to $5 a month",
           },
           {
             id: "no",
@@ -784,9 +802,11 @@ export function recommendBuild(
     : false;
   // A VPN they already have (said, or found installed) is reused before anything is bought.
   const have: VpnProvider | undefined =
-    a.existingVpn && a.existingVpn in VPN_PROVIDERS
-      ? (a.existingVpn as VpnProvider)
-      : scan.vpns?.[0];
+    a.existingVpn === "other"
+      ? "custom"
+      : a.existingVpn && a.existingVpn in VPN_PROVIDERS
+        ? (a.existingVpn as VpnProvider)
+        : scan.vpns?.[0];
   // The VPN rule: downloading is never set up without a VPN that allows P2P, whatever the budget.
   // Someone without one is told so plainly and picks: get one, or skip downloads for now. Until
   // they pick, nothing is assumed and nothing costs money.
@@ -797,7 +817,8 @@ export function recommendBuild(
           id: "vpn-needed",
           question: "Automatic downloads need a VPN",
           notice: [
-            "Automatic downloads need a VPN that allows P2P (torrenting). Free VPNs almost never allow it. Hearth is free, but you bring your own VPN, the same way you bring your own AI.",
+            "Automatic downloads need a VPN that allows P2P (torrenting). Your media server works either way, but without a VPN the request and download apps (Seerr, Radarr, Sonarr, Prowlarr and qBittorrent) can't download anything, so Hearth waits to add them until you have one.",
+            "There's no good free VPN for this: free VPNs almost never allow P2P, and the few that do cap data at about 10 GB a month (one or two movies). The cheapest one Hearth recommends is Private Internet Access, about $2 a month on its longest plan. Hearth is free, but you bring your own VPN, the same way you bring your own AI.",
             "Without a VPN, your internet provider can see your downloads and may warn you, slow you down, or cut off your service.",
             "What you download is your responsibility. Hearth will not set up downloading without a VPN.",
           ],
@@ -821,7 +842,7 @@ export function recommendBuild(
           recommended: a.budget === "free" ? "skip" : "get",
           why:
             a.budget === "free"
-              ? "You asked to keep it free, and a VPN that allows downloading costs money. Adding downloads later costs about $2 to $5 a month for the VPN."
+              ? "You asked to keep it free, and a VPN that allows downloading costs money. If you want downloads later, the cheapest VPN Hearth recommends is Private Internet Access, about $2 a month."
               : "It fits the budget you chose, and it's the only safe way to download.",
         }
       : undefined;
@@ -840,22 +861,36 @@ export function recommendBuild(
         options: [
           ...(have
             ? [
-                {
-                  id: `have-${have}`,
-                  name: `The ${VPN_PROVIDERS[have].name} you already have`,
-                  summary: `${a.existingVpn === have ? "You said you have it" : "Found on this computer"}. It allows P2P${VPN_PROVIDERS[have].portForwarding ? " and port forwarding" : " (no port forwarding, so downloads can be a little slower)"}, and Hearth's VPN setup works with it.`,
-                  cost: "Nothing extra (a free plan won't do: P2P needs a paid one)",
-                },
+                have === "custom"
+                  ? {
+                      id: "have-custom",
+                      name: "The VPN you already have",
+                      summary:
+                        "Any provider works: add its WireGuard or OpenVPN file, and Hearth checks that it really protects your downloads before anything downloads. It needs to allow P2P.",
+                      cost: "Nothing extra",
+                    }
+                  : {
+                      id: `have-${have}`,
+                      name: `The ${VPN_PROVIDERS[have].name} you already have`,
+                      summary: `${a.existingVpn === have ? "You said you have it" : "Found on this computer"}. It allows P2P${VPN_PROVIDERS[have].portForwarding ? " and port forwarding" : " (no port forwarding, so downloads can be a little slower)"}, and Hearth's VPN setup works with it.`,
+                      cost: "Nothing extra (a free plan won't do: P2P needs a paid one)",
+                    },
               ]
             : []),
-          ...(["proton", "airvpn", "mullvad"] as VpnProvider[])
+          ...(["proton", "pia", "airvpn", "mullvad"] as VpnProvider[])
             .filter((id) => id !== have)
             .map(vpnOption),
         ],
-        recommended: have ? `have-${have}` : "proton",
+        recommended: have ? `have-${have}` : a.budget === "free" ? "pia" : "proton",
         why: have
-          ? `No need to pay twice: ${VPN_PROVIDERS[have].name} already does the job.`
-          : `${a.budget === "free" ? "There's no free VPN Hearth will use for this: free ones either don't allow P2P or cap data at about 10 GB a month (one or two movies). " : ""}Proton VPN is the best value overall: a strong privacy reputation, P2P, and port forwarding for faster downloads, for about $4 to $5 a month. AirVPN costs a little less if price matters most. Prices change, so they're checked again before you sign up, and you create the account yourself.`,
+          ? have === "custom"
+            ? "No need to pay twice: your own VPN works with Hearth through its WireGuard or OpenVPN file, as long as it allows P2P. Hearth verifies the protection itself."
+            : `No need to pay twice: ${VPN_PROVIDERS[have].name} already does the job.`
+          : `${
+              a.budget === "free"
+                ? "There's no free VPN Hearth will use for this: free ones either don't allow P2P or cap data at about 10 GB a month (one or two movies). You asked to keep it free, so Private Internet Access is the pick: the cheapest one that does the job, about $2 a month on its longest plan, with no data cap, P2P and port forwarding. If you'd use more than a VPN, Proton Unlimited (about $10 to $13 a month) adds a password manager, email aliases (handy for a separate account in Radarr, Sonarr and the rest), email at your own domain, a calendar and 500 GB of storage."
+                : "Proton is Hearth's pick: a strong privacy reputation, P2P, and port forwarding for faster downloads, for about $4 to $5 a month. Proton Unlimited (about $10 to $13 a month) is much more than a VPN: it adds a password manager, email aliases (handy for a separate account in Radarr, Sonarr and the rest), email at your own domain, a calendar and 500 GB of storage. If you only want the cheapest VPN that does the job, Private Internet Access is about $2 a month on its longest plan."
+            } Prices change, so they're checked again before you sign up, and you create the account yourself.`,
       }
     : undefined;
 
@@ -984,9 +1019,12 @@ export function recommendBuild(
       (o) => o.id === (chosen["vpn"] ?? vpnChoice!.recommended),
     );
     const vpn = vpnPick && {
-      name: vpnPick.id.startsWith("have-")
-        ? VPN_PROVIDERS[vpnPick.id.slice(5) as VpnProvider].name
-        : vpnPick.name,
+      name:
+        vpnPick.id === "have-custom"
+          ? "your own VPN"
+          : vpnPick.id.startsWith("have-")
+            ? VPN_PROVIDERS[vpnPick.id.slice(5) as VpnProvider].name
+            : vpnPick.name,
     };
     addCap("request", "Ask for a movie or show and it turns up on its own", [
       app(

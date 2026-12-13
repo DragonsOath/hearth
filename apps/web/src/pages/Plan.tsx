@@ -25,6 +25,7 @@ import { usePlan, useSavePlan, useScanComputer, useStartOver } from "../data/pla
 import { Button, LinkButton, PageHeader, PageSkeleton, Tag, cx } from "../components/ui";
 import { FormError } from "./auth/AuthFrame";
 import { YourHomelab } from "../components/plan/YourHomelab";
+import { copyText } from "../lib/clipboard";
 
 /**
  * "Help me build my first homelab": a few human questions, a look at this computer (only after
@@ -1196,11 +1197,7 @@ export function PlanPage() {
                 </LinkButton>
                 <Button
                   tone="quiet"
-                  onClick={() =>
-                    void navigator.clipboard
-                      ?.writeText(checklist(result, off))
-                      .then(() => setCopied(true))
-                  }
+                  onClick={() => void copyText(checklist(result, off)).then(() => setCopied(true))}
                 >
                   {copied ? "Copied" : "Copy as a checklist"}
                 </Button>

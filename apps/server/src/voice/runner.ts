@@ -21,7 +21,7 @@ export const WHISPER_REVISION = "51eefc0af78b103839eda9e7e4f4186acc6517fe";
 
 type Msg =
   | { id: number; op: "prepare" }
-  | { id: number; op: "speak"; text: string; voice: string }
+  | { id: number; op: "speak"; text: string; voice: string; speed?: number }
   | { id: number; op: "hear"; audio: Buffer; rate: number };
 
 const pack = process.env.HEARTH_VOICE_PACK ?? "";
@@ -55,7 +55,7 @@ interface Kokoro {
     ) => Promise<{
       generate: (
         text: string,
-        opts: { voice: string },
+        opts: { voice: string; speed?: number },
       ) => Promise<{ audio: Float32Array; sampling_rate: number }>;
     }>;
   };
@@ -111,12 +111,16 @@ async function setup(online: boolean, progress?: Progress) {
   });
 }
 
-async function speak(text: string, voice: string): Promise<{ audio: Buffer; rate: number }> {
+async function speak(
+  text: string,
+  voice: string,
+  speed = 1,
+): Promise<{ audio: Buffer; rate: number }> {
   if (!speaker) await setup(false);
   const parts: Buffer[] = [];
   let rate = 24000;
   for (const piece of pieces(text)) {
-    const out = await speaker!.generate(piece, { voice });
+    const out = await speaker!.generate(piece, { voice, speed });
     rate = out.sampling_rate;
     const pcm = Buffer.alloc(out.audio.length * 2);
     for (let i = 0; i < out.audio.length; i++)
@@ -149,7 +153,7 @@ if (process.send) {
         );
     if (m.op === "prepare")
       void done(setup(true, (progress) => reply({ id: m.id, progress })).then(() => ({})));
-    else if (m.op === "speak") void done(speak(m.text, m.voice));
+    else if (m.op === "speak") void done(speak(m.text, m.voice, m.speed));
     else if (m.op === "hear")
       void done(hear(Buffer.from(m.audio), m.rate).then((text) => ({ text })));
   });

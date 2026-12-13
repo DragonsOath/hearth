@@ -5,6 +5,8 @@ packages:
   - services/*
 allowBuilds:
   esbuild: true
+  # The face matcher runtime (onnxruntime-web) pulls it in; its install script only prints a notice.
+  protobufjs: false
 # The terminal's prebuilt pseudo-terminal binaries: keep both Linux processors and Windows in the
 # lockfile, so one release archive runs on x64 and arm64.
 supportedArchitectures:

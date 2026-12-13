@@ -567,6 +567,24 @@ export function scriptedProvider(
             durationMs: Date.now() - started,
           };
         }
+        // Studio watching a video (12-10): watch it, then answer in the shape Studio reads.
+        if (task.system.includes("First call watch_video once")) {
+          const seen = await client.callTool({ name: "watch_video", arguments: {} });
+          const parts = seen.content as { type: string; text?: string }[];
+          const stills = parts.filter((p) => p.type === "image").length;
+          return {
+            text: JSON.stringify({
+              saw: `${stills} stills arrived. ${parts[0]?.text?.split("\n")[1] ?? ""} (test agent)`,
+              titles: ["The Long Table", "Everyone Came", "Sunday Best"],
+              taglines: ["Three generations, one very long table"],
+              stories: [
+                "A family dinner, start to finish. (test agent)",
+                "Everyone came. (test agent)",
+              ],
+            }),
+            durationMs: Date.now() - started,
+          };
+        }
         // Contextual screenshots (e2e): look at the attached capture and say what arrived.
         const capture = /attachment ([0-9a-f-]{36}):/.exec(
           task.prompt.slice(task.prompt.lastIndexOf("Owner, now:") - 2000),
@@ -1489,17 +1507,34 @@ export function parseCodexRun(stdout: string): {
  * access is on (the agent service checks), working in the Homelab project's folder with Hearth's
  * tools added as its "dragon-control" server, through a short-lived key.
  */
+/**
+ * npm installs Codex on Windows as a `codex.cmd` launcher. Node refuses to start a .cmd or .bat
+ * file without the command shell (EINVAL since the 2024 security fix), so those go through it.
+ */
+export function needsWindowsShell(command: string, platform = process.platform): boolean {
+  return platform === "win32" && /\.(cmd|bat)$/i.test(command);
+}
+
 export function codexProvider(command = "codex"): AgentProvider {
   return {
     id: "codex",
     check() {
       return new Promise((resolve) => {
-        execFile(command, ["--version"], { timeout: 15_000, windowsHide: true }, (error, stdout) =>
-          resolve(
-            error
-              ? { ok: false, detail: "Codex is not installed on this machine, or not on its PATH." }
-              : { ok: true, detail: `${stdout.trim() || "Codex"} on this machine.` },
-          ),
+        const shell = needsWindowsShell(command);
+        // Through the shell it is one command line: quote the path in case it has spaces.
+        execFile(
+          shell ? `"${command}" --version` : command,
+          shell ? [] : ["--version"],
+          { timeout: 15_000, windowsHide: true, shell },
+          (error, stdout) =>
+            resolve(
+              error
+                ? {
+                    ok: false,
+                    detail: "Codex is not installed on this machine, or not on its PATH.",
+                  }
+                : { ok: true, detail: `${stdout.trim() || "Codex"} on this machine.` },
+            ),
         );
       });
     },
@@ -1536,7 +1571,7 @@ export function codexProvider(command = "codex"): AgentProvider {
             windowsHide: true,
             stdio: ["pipe", "pipe", "pipe"],
             env: { ...process.env, HEARTH_AGENT_KEY: task.key },
-            shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(command),
+            shell: needsWindowsShell(command),
           });
           let out = "";
           let err = "";

@@ -449,6 +449,40 @@ export function sampleReleases(app: SearchApp): ReleaseSearchResult {
       approved: false,
       rejections: ["Not wanted in profile: the quality is above what the profile allows"],
     },
+    // Shows: whole-season packs too, a small one and a big one, so the picker's pack filter and
+    // size sort have something to show.
+    ...(tv
+      ? [
+          {
+            guid: "sample-3",
+            indexerId: 2,
+            title: "Ghosts.US.2021.S02.1080p.WEBRip.x265-iVy",
+            indexer: "TrackerTwo (Prowlarr)",
+            sizeGB: 9.4,
+            quality: "WEBRip-1080p",
+            protocol: "torrent",
+            seeders: 61,
+            leechers: 4,
+            ageHours: 400,
+            approved: true,
+            fullSeason: true,
+            rejections: [],
+          },
+          {
+            guid: "sample-4",
+            indexerId: 1,
+            title: "Ghosts.US.2021.S02.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb",
+            indexer: "UsenetOne (Prowlarr)",
+            sizeGB: 42.6,
+            quality: "WEBDL-1080p",
+            protocol: "usenet",
+            ageHours: 380,
+            approved: true,
+            fullSeason: true,
+            rejections: [],
+          },
+        ]
+      : []),
   ];
   return { releases, found: releases.length, sample: true };
 }

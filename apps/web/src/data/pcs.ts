@@ -16,13 +16,23 @@ export interface PcInfo {
   joinedAt?: string;
   lastSeenAt?: string | null;
   canUninstall?: boolean;
+  /** Someone else's PC, joined for a setup job: handed over when the job is done. */
+  setupJob?: boolean;
 }
 
 export interface PcList {
   hub: PcInfo;
   pcs: PcInfo[];
   /** Set when this PC belongs to another Hearth. */
-  joinedTo: { name: string; url: string; online: boolean; pcId?: string } | null;
+  joinedTo: {
+    name: string;
+    url: string;
+    online: boolean;
+    pcId?: string;
+    ownAccount?: boolean;
+    /** This PC joined that Hearth for a setup job (it belongs to someone else). */
+    setupJob?: boolean;
+  } | null;
 }
 
 export function usePcs(opts: { watch?: boolean } = {}) {
@@ -93,13 +103,40 @@ export function useUninstallPc() {
 export interface JoinLinks {
   code: string;
   expiresAt: string;
+  /** A code for someone else's PC (a setup job). */
+  setupJob?: boolean;
   localOnly: boolean;
   links: (HearthAddress & { joinLink: string; commands: { linux: string; windows: string } })[];
 }
 
 /** Link another Hearth: a join link and the one command per system (needs a fresh "it's you"). */
 export function useJoinLinks() {
-  return useMutation({ mutationFn: () => api<JoinLinks>("POST", "/api/pcs/codes", {}) });
+  return useMutation({
+    mutationFn: (v?: { forSomeoneElse?: boolean }) =>
+      api<JoinLinks>("POST", "/api/pcs/codes", v?.forSomeoneElse ? { forSomeoneElse: true } : {}),
+  });
+}
+
+/** What your Hearth wrote while a setup job ran (offered for deleting after the hand-over). */
+export interface JobTraces {
+  since: string;
+  until: string;
+  conversations: { id: string; title: string; createdAt: string }[];
+  memories: { id: string; title: string; createdAt: string }[];
+}
+
+/** Hand over a setup-job PC to its owner (needs a fresh "it's you"). */
+export function useHandOverPc() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<{ ok: boolean; message: string; traces?: JobTraces }>(
+        "POST",
+        `/api/pcs/${id}/hand-over`,
+        {},
+      ),
+    onSettled: refresh,
+  });
 }
 
 /** Where a PC's icon picture is, and its name's color. */

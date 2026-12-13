@@ -24,6 +24,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../data/api";
 import { AddonSlot } from "../AddonSlot";
 import { Button, Section, Skeleton, cx } from "../ui";
+import { copyText } from "../../lib/clipboard";
 
 /**
  * Settings, Premium (docs/design/PREMIUM.md): the premium features and whether this Hearth
@@ -63,7 +64,7 @@ function Copy({ text, label }: { text: string; label: string }) {
       tone="quiet"
       aria-label={label}
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
+        void copyText(text).then(() => {
           setDone(true);
           window.setTimeout(() => setDone(false), 2000);
         });

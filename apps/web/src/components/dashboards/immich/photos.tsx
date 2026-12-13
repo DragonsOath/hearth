@@ -45,6 +45,7 @@ import {
   type EditState,
   type Selection,
 } from "./organize";
+import { copyText } from "../../../lib/clipboard";
 
 /**
  * Immich photos in Hearth: Recent photos on the Overview, every photo in the Photos tab, and a full
@@ -351,7 +352,9 @@ function FullView({
   const done = c.job?.status === "succeeded" ? c.job : undefined;
   const made =
     done && String(done.steps[0]?.params?.assetId ?? "")
-      ? /Send this link: (\S+)/.exec(done.steps.map((x) => x.result ?? "").join(" "))?.[1]
+      ? /Send this link: (\S+?)[.,;:!?)]*(?:\s|$)/.exec(
+          done.steps.map((x) => x.result ?? "").join(" "),
+        )?.[1]
       : undefined;
   const madeFor = String(done?.steps[0]?.params?.assetId ?? "");
   // Kept after the pop-up closes (which forgets the plan), so it can still be sent.
@@ -660,7 +663,7 @@ function FullView({
                 type="button"
                 className={action}
                 onClick={() =>
-                  void navigator.clipboard?.writeText(link).then(() => {
+                  void copyText(link).then(() => {
                     setCopied(true);
                     setTimeout(() => setCopied(false), 1500);
                   })

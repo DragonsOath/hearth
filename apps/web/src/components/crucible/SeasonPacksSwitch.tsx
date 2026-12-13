@@ -49,7 +49,7 @@ export function SeasonPacksSwitch({ once }: { once?: PackOnce }) {
       sonarrId={entry[0]}
       setup={entry[1]}
       href={href}
-      once={seasonPacksOf(entry[1]).choice === "prefer" ? undefined : oneTime}
+      once={["first", "prefer"].includes(seasonPacksOf(entry[1]).choice) ? undefined : oneTime}
     />
   );
 }
@@ -85,7 +85,7 @@ function Switch({
   const act = useApproveHere(sonarrId, "Changed from a request: season packs.");
   const qc = useQueryClient();
   const packs = seasonPacksOf(setup);
-  const on = packs.choice === "prefer";
+  const on = packs.choice === "first" || packs.choice === "prefer";
   // Saved: the switch (here and everywhere else) shows the new setting.
   const done = act.job?.status === "succeeded";
   useEffect(() => {
@@ -97,7 +97,7 @@ function Switch({
       {
         setup: JSON.stringify({
           ...setup,
-          seasonPacks: { ...packs, choice: on ? "neutral" : "prefer" },
+          seasonPacks: { ...packs, choice: on ? "neutral" : "first" },
         }),
         resort: false,
         hookBase: window.location.origin,

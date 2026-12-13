@@ -32,7 +32,7 @@ import { loadPty, ptyLoaded, Terminals } from "./terminal";
 import { Remotes, remoteTitle } from "./remote";
 import { CODE_ENTERED, type ChatLogin, LOGIN_COMMAND, signedOutHint } from "../agent/login-chat";
 import { LINK_HEADER, LINK_SECRET } from "../pcs/link";
-import { contentType, ProjectError, Projects } from "./projects";
+import { contentType, ProjectError, projectGitEnv, Projects } from "./projects";
 import {
   DEFAULT_ALLOWED_TOOLS,
   DEFAULT_RISKY,
@@ -472,6 +472,26 @@ export class Engine {
     this.broadcast({ type: "config", config: this.config() });
     this.onOllamaChange?.({ url, model });
     return { ...status, model };
+  }
+
+  /** Remembers whether the Ollama setting came from your Hearth over this PC's link. */
+  markOllamaFromHub(fromHub: boolean) {
+    this.store.setSetting("ollama_from_hub", fromHub);
+  }
+
+  /**
+   * This PC left your Hearth: an Ollama setting your Hearth passed down is cleared (one the
+   * owner set here stays). Returns whether there was one.
+   */
+  clearOllamaFromHub(): boolean {
+    if (!this.store.setting<boolean>("ollama_from_hub", false)) return false;
+    this.store.setSetting("ollama", null);
+    this.store.setSetting("ollama_from_hub", false);
+    this.engines.ollama!.enabled = false;
+    if (this.opts.fakeRunner) this.queue.useFake();
+    else this.queue.refreshRunners();
+    this.broadcast({ type: "config", config: this.config() });
+    return true;
   }
 
   /** Makes a copy of a model with a big enough memory window, and uses it. */
@@ -1006,7 +1026,11 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
     "/api/engine/ollama",
     async (r, reply) => {
       try {
-        return await engine.setOllama({ url: r.body?.url, model: r.body?.model });
+        const set = await engine.setOllama({ url: r.body?.url, model: r.body?.model });
+        // Set by your Hearth over this PC's link (Hearth Connected shares it): cleared when the PC
+        // leaves. Set here by the owner: theirs, and kept.
+        engine.markOllamaFromHub(r.session?.id === "hub-link");
+        return set;
       } catch (e) {
         return fail(reply, e);
       }
@@ -1138,7 +1162,7 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
         execFile(
           "git",
           ["-C", p.path, "remote", "get-url", "origin"],
-          { windowsHide: true, timeout: 10_000 },
+          { windowsHide: true, timeout: 10_000, env: projectGitEnv() },
           (err, out) => resolve(err ? "" : String(out)),
         ),
       );

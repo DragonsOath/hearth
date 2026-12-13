@@ -7,6 +7,7 @@ import { api } from "../../data/api";
 import type { CredentialStatus } from "@dragon-control/core";
 import { Button } from "../ui";
 import { ApprovalError } from "../jobs/ApprovalError";
+import { copyText } from "../../lib/clipboard";
 
 /**
  * A change made from an app's panel: Hearth plans it (you see exactly what it does), you
@@ -103,7 +104,7 @@ export function CopyLink({ url, label = "Copy link" }: { url: string; label?: st
       <button
         type="button"
         onClick={() =>
-          void navigator.clipboard?.writeText(url).then(() => {
+          void copyText(url).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
           })
@@ -152,7 +153,8 @@ export function ChangeCard({
       .join(" ") ||
     j?.summary ||
     "";
-  const link = /Send this link: (\S+)/.exec(result)?.[1];
+  // The link without the sentence's closing full stop ("... Send this link: wiz.example.com/j/AB12.").
+  const link = /Send this link: (\S+?)[.,;:!?)]*(?:\s|$)/.exec(result)?.[1];
   return (
     <div
       className="rounded-xl border border-gold/50 bg-gold/5 p-3 text-[0.84rem]"

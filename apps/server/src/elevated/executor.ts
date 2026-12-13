@@ -34,6 +34,7 @@ import { snapraidRun } from "./snapraid";
 import { spacesCreate, spacesGrow, spacesMember, spacesRepair } from "./spaces";
 import { storageRead } from "./storage-read";
 import { ancestors, windowsProblems } from "./windows";
+import { resolvesToItself } from "./links";
 import { InstallFailed, InstallRefused, dockerInstall, tailscaleInstall } from "./install-software";
 
 /**
@@ -359,7 +360,7 @@ async function targetOf(
     if (!st.isDirectory()) throw new Refused(`${cur} is not a folder.`);
   }
   const parent = path.dirname(p);
-  if ((await fs.realpath(parent)) !== parent)
+  if (!(await resolvesToItself(parent)))
     throw new Refused(`${parent} does not resolve to itself; the executor does not follow links.`);
   const st = await fs.lstat(p).catch(() => undefined);
   if (st?.isSymbolicLink())
@@ -460,7 +461,7 @@ async function verifyFile(
   const st = await fs.lstat(p).catch(() => undefined);
   if (!st) return `${p} is missing after writing.`;
   if (!st.isFile()) return `${p} is not a regular file after writing.`;
-  if ((await fs.realpath(p)) !== p) return `${p} does not resolve to itself after writing.`;
+  if (!(await resolvesToItself(p))) return `${p} does not resolve to itself after writing.`;
   if (sha256hex(await fs.readFile(p)) !== hash) return `${p} does not read back as intended.`;
   const now = metaOf(st);
   if (process.platform !== "win32" && now.mode !== meta.mode)

@@ -70,7 +70,66 @@ export const GLUETUN_PROVIDER: Record<VpnProvider, string> = {
   express: "expressvpn",
   windscribe: "windscribe",
   airvpn: "airvpn",
+  custom: "custom",
 };
+
+/**
+ * A WireGuard file (any provider's, or the owner's own server), as Gluetun's custom provider
+ * takes it. The endpoint may be a name; it is looked up when the VPN starts. A plain-words reason
+ * when something it needs is missing.
+ */
+export interface WireguardFile {
+  privateKey: string;
+  publicKey: string;
+  presharedKey?: string;
+  /** IPv4 addresses only: Gluetun's firewall blocks IPv6, which is what protection wants. */
+  addresses: string;
+  endpointHost: string;
+  endpointPort: number;
+}
+
+export function parseWireguard(conf: string): WireguardFile | string {
+  const get = (section: string, key: string) => {
+    const block =
+      new RegExp(`\\[${section}\\]([\\s\\S]*?)(?=\\n\\s*\\[|$)`, "i").exec(conf)?.[1] ?? "";
+    return new RegExp(`^\\s*${key}\\s*=\\s*(.+?)\\s*$`, "im").exec(block)?.[1];
+  };
+  const privateKey = get("Interface", "PrivateKey");
+  const address = get("Interface", "Address");
+  const publicKey = get("Peer", "PublicKey");
+  const endpoint = get("Peer", "Endpoint");
+  if (!/\[Interface\]/i.test(conf) || !/\[Peer\]/i.test(conf))
+    return "That isn't a WireGuard file: it needs an [Interface] and a [Peer] section.";
+  if (!privateKey) return "The WireGuard file has no PrivateKey under [Interface].";
+  if (!publicKey) return "The WireGuard file has no PublicKey under [Peer].";
+  if (!endpoint)
+    return "The WireGuard file has no Endpoint under [Peer] (the VPN server's address).";
+  const ep = /^\[?([^\]]+?)\]?:(\d{1,5})$/.exec(endpoint);
+  if (!ep) return `The WireGuard file's Endpoint (${endpoint}) isn't an address with a port.`;
+  const v4 = (address ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x) => /^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/.test(x));
+  if (!v4.length) return "The WireGuard file has no IPv4 Address under [Interface].";
+  const presharedKey = get("Peer", "PresharedKey");
+  return {
+    privateKey,
+    publicKey,
+    ...(presharedKey ? { presharedKey } : {}),
+    addresses: v4.map((x) => (x.includes("/") ? x : `${x}/32`)).join(","),
+    endpointHost: ep[1]!,
+    endpointPort: Number(ep[2]),
+  };
+}
+
+/** An OpenVPN file Gluetun can use: a plain reason when it isn't one. */
+export function checkOpenvpn(conf: string): { needsLogin: boolean } | string {
+  if (!/^\s*remote\s+\S+/m.test(conf))
+    return 'That isn\'t an OpenVPN file: it has no "remote" line (the VPN server).';
+  if (!/^\s*(client|tls-client|pull)\b/m.test(conf) && !/^\s*dev\s+tun/m.test(conf))
+    return "That OpenVPN file isn't a client configuration.";
+  return { needsLogin: /^\s*auth-user-pass\s*$/m.test(conf) };
+}
 
 /** Providers that need WireGuard in Gluetun (no username and password login). */
 export const WIREGUARD_ONLY: readonly VpnProvider[] = ["airvpn"];
@@ -236,13 +295,40 @@ ${network}`,
     secrets: (ctx) =>
       ctx.noVpnForTests
         ? []
-        : ctx.vpn?.type === "wireguard"
-          ? ["WIREGUARD_PRIVATE_KEY", "WIREGUARD_ADDRESSES"]
-          : ["OPENVPN_USER", "OPENVPN_PASSWORD"],
+        : ctx.vpn?.provider === "custom"
+          ? ctx.vpn.type === "wireguard"
+            ? ["WIREGUARD_CONF"]
+            : ["OPENVPN_CONF", "OPENVPN_USER", "OPENVPN_PASSWORD"]
+          : ctx.vpn?.type === "wireguard"
+            ? ["WIREGUARD_PRIVATE_KEY", "WIREGUARD_ADDRESSES"]
+            : ["OPENVPN_USER", "OPENVPN_PASSWORD"],
     compose: (ctx) => {
       if (ctx.noVpnForTests) return lsio(ctx, "qbittorrent", 8080, true, ['WEBUI_PORT: "8080"']);
       if (!ctx.vpn) throw new Error("qBittorrent needs your VPN first.");
       const wg = ctx.vpn.type === "wireguard";
+      const custom = ctx.vpn.provider === "custom";
+      // The owner's own VPN file (any provider): Gluetun's custom provider, from the .env and,
+      // for OpenVPN, the file Hearth writes beside this one from Secure Vault.
+      const vpnEnv = custom
+        ? wg
+          ? `      WIREGUARD_PRIVATE_KEY: \${WIREGUARD_PRIVATE_KEY}
+      WIREGUARD_PUBLIC_KEY: \${WIREGUARD_PUBLIC_KEY}
+      WIREGUARD_PRESHARED_KEY: \${WIREGUARD_PRESHARED_KEY:-}
+      WIREGUARD_ADDRESSES: \${WIREGUARD_ADDRESSES}
+      WIREGUARD_ENDPOINT_IP: \${WIREGUARD_ENDPOINT_IP}
+      WIREGUARD_ENDPOINT_PORT: \${WIREGUARD_ENDPOINT_PORT}
+`
+          : `      OPENVPN_CUSTOM_CONFIG: /gluetun/custom.conf
+      OPENVPN_USER: \${OPENVPN_USER:-}
+      OPENVPN_PASSWORD: \${OPENVPN_PASSWORD:-}
+`
+        : wg
+          ? `      WIREGUARD_PRIVATE_KEY: \${WIREGUARD_PRIVATE_KEY}
+      WIREGUARD_ADDRESSES: \${WIREGUARD_ADDRESSES:-}
+`
+          : `      OPENVPN_USER: \${OPENVPN_USER}
+      OPENVPN_PASSWORD: \${OPENVPN_PASSWORD}
+`;
       return `${header("qbittorrent")}services:
   # The VPN: every byte qBittorrent sends goes through it, and nothing goes out if it drops.
   gluetun:
@@ -256,16 +342,8 @@ ${network}`,
     environment:
       VPN_SERVICE_PROVIDER: ${q(GLUETUN_PROVIDER[ctx.vpn.provider])}
       VPN_TYPE: ${wg ? "wireguard" : "openvpn"}
-${
-  wg
-    ? `      WIREGUARD_PRIVATE_KEY: \${WIREGUARD_PRIVATE_KEY}
-      WIREGUARD_ADDRESSES: \${WIREGUARD_ADDRESSES:-}
-`
-    : `      OPENVPN_USER: \${OPENVPN_USER}
-      OPENVPN_PASSWORD: \${OPENVPN_PASSWORD}
-`
-}      TZ: ${q(ctx.tz)}
-    ports:
+${vpnEnv}      TZ: ${q(ctx.tz)}
+${custom && !wg ? "    volumes:\n      - ./vpn/custom.conf:/gluetun/custom.conf:ro\n" : ""}    ports:
       - "8080:8080"
   qbittorrent:
     image: ${IMAGES.qbittorrent}
@@ -295,4 +373,13 @@ ${network}`;
 export function internalHost(id: RecipeId, ctx: Pick<RecipeContext, "noVpnForTests">): string {
   if (id === "qbittorrent") return ctx.noVpnForTests ? "qbittorrent" : "gluetun";
   return id;
+}
+
+/**
+ * The no-VPN recipe (qBittorrent on its own) is for the test runner only: it is honored only
+ * under Vitest, never in a running Hearth, whatever its environment says (12-10). Even there, the
+ * torrent protection gate still refuses to send that qBittorrent anything.
+ */
+export function buildTestNoVpn(env: NodeJS.ProcessEnv): boolean {
+  return env.DC_BUILD_TEST_NO_VPN === "1" && env.VITEST === "true" && env.NODE_ENV !== "production";
 }

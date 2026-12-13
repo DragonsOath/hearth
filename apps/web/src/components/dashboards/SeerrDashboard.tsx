@@ -594,10 +594,39 @@ function ShowCard({
                       </span>
                     )}
                   </>
-                ) : sonarr.ended ? (
-                  "None, the show has ended"
+                ) : sonarr.ended ||
+                  m.outlook?.kind === "ended" ||
+                  m.outlook?.kind === "canceled" ? (
+                  "None"
                 ) : (
                   "Not announced"
+                )}
+              </dd>
+            </>
+          )}
+          {/* Coming back? Only when it is known (owner 12-04): canceled, finished, or a new season. */}
+          {m.outlook && (
+            <>
+              <dt className="text-faint">Coming back?</dt>
+              <dd data-testid="seerr-show-outlook">
+                {m.outlook.kind === "renewed" ? (
+                  <span className="text-live">
+                    Yes, season {m.outlook.season}
+                    {m.outlook.date ? ` starts ${airDate(m.outlook.date)}` : " is confirmed"}
+                  </span>
+                ) : (
+                  <>
+                    <span className="text-ink">
+                      {m.outlook.kind === "canceled"
+                        ? "No, it was canceled"
+                        : "No, the series has finished"}
+                    </span>
+                    {sonarr?.monitored && (
+                      <span className="block text-muted">
+                        Nothing more is coming, so you can stop tracking it.
+                      </span>
+                    )}
+                  </>
                 )}
               </dd>
             </>

@@ -38,10 +38,12 @@ test("a finished build congratulates them on any page, once", async ({ page }, t
   await page.screenshot({
     path: `test-results/screens/${testInfo.project.name}/build-finished.png`,
   });
-  await card.getByRole("button", { name: "Close" }).click();
+  // Esc closes it too, and like every way on it leads into "Make it yours" (12-06).
+  await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
+  await expect(page).toHaveURL(/\/welcome\?step=you$/);
   expect(closed).toBe(true);
-  await page.reload();
+  await page.goto("/");
   await expect(page.getByTestId("build-finished")).toHaveCount(0);
 });
 
@@ -73,6 +75,8 @@ test("after the congratulations, the next step is making Hearth yours", async ({
   await expect(card).toBeVisible({ timeout: 15_000 });
   const next = card.getByTestId("build-finished-yours");
   await expect(next).toBeFocused();
+  // Every way on leads into "Make it yours" (12-06): no Close that skips it.
+  await expect(card.getByTestId("build-finished-close")).toHaveCount(0);
   await next.click();
   await expect(page).toHaveURL(/\/welcome\?step=you$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Let's start with you");

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ShieldCheck, Wifi, WifiOff } from "lucide-react";
+import { ArrowDown, ArrowUp, Wifi, WifiOff } from "lucide-react";
 import type {
   DelugeDashboard,
   TransmissionDashboard,
@@ -152,27 +152,6 @@ export function Header({ d, at, sample }: { d: Data; at: string; sample?: boolea
       >
         <conn.Icon strokeWidth={1.5} className="h-3.5 w-3.5" /> {conn.text}
       </span>
-      {d.vpn && (
-        <span
-          className={cx(
-            "fit-pill inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1",
-            d.vpn.health === "healthy"
-              ? "border-live/40 text-live"
-              : d.vpn.health === "attention"
-                ? "border-amber/50 text-amber"
-                : "border-alert/50 text-alert",
-          )}
-          title={d.vpn.detail}
-          data-testid="qb-vpn"
-        >
-          <ShieldCheck strokeWidth={1.5} className="h-3.5 w-3.5" /> VPN ({d.vpn.name}):{" "}
-          {d.vpn.health === "healthy"
-            ? "healthy"
-            : d.vpn.health === "attention"
-              ? "needs attention"
-              : "down"}
-        </span>
-      )}
       <span className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-ink tabular">
         <ArrowDown strokeWidth={1.5} className="h-3.5 w-3.5 text-gold" /> {speed(d.downSpeed)}
         <ArrowUp strokeWidth={1.5} className="ml-2 h-3.5 w-3.5 text-live" /> {speed(d.upSpeed)}

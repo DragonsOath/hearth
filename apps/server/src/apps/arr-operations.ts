@@ -11,7 +11,7 @@ import { MAX_REPLACEMENTS } from "@dragon-control/core";
 import { episodeTitle, isFailedDownload } from "./arr-live";
 import { gb, type MediaLibrary } from "./media-library";
 import { grabChange, grabParams, grabRelease, type Call as SearchCall } from "./release-search";
-import { grabSeasonPacks, seasonPackChange, seasonPackParams } from "./season-pack";
+import { grabSeasonPacks, seasonPackChange, seasonPackParams, type PackCall } from "./season-pack";
 
 /**
  * Sonarr and Radarr operations on one item (feature request 7 and 18), as approved plan steps:
@@ -557,7 +557,7 @@ export class ArrOperations {
     if (step.kind === "app-sonarr-season-pack") {
       const sp = seasonPackParams(p as Record<string, unknown>);
       if (typeof sp === "string") return { ok: false, result: sp };
-      const call: SearchCall = (method, path, body) =>
+      const call: PackCall = (method, path, body) =>
         this.lib.arr(service, method, path, `try a season pack for ${sp.title} (approved plan)`, {
           ...(body !== undefined ? { body } : {}),
         });

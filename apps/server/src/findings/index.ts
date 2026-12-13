@@ -12,6 +12,10 @@ import { blueprintAnalyzer } from "./analyzers/blueprint";
 import { dockerAnalyzer } from "./analyzers/docker";
 import { backupAnalyzer, hostAnalyzer } from "./analyzers/host";
 import { incidentsAnalyzer } from "./analyzers/incidents";
+import { knownProblemsAnalyzer } from "./analyzers/known-problems";
+import { realRun } from "../admin/host";
+import { hostFiles, type HostFiles } from "../investigation/readings";
+import type { Run } from "../investigation/checks";
 import { securityAnalyzer } from "./analyzers/security";
 import { storageAnalyzer } from "./analyzers/storage";
 import { raidAnalyzer } from "./analyzers/raid";
@@ -34,6 +38,8 @@ export function createFindingsEngine(
     seeding?: Parameters<typeof seedingAnalyzer>[0];
     /** The Lab Blueprint failing or going stale (blueprint/service.ts). */
     blueprint?: Parameters<typeof blueprintAnalyzer>[0];
+    /** The machine Hearth runs on, for known hardware and driver faults (Linux, real installs). */
+    host?: { files: HostFiles; run: Run };
   },
 ): FindingsEngine {
   return new FindingsEngine(handle, new Findings(handle), [
@@ -45,6 +51,7 @@ export function createFindingsEngine(
     ...(deps.seeding ? [seedingAnalyzer(deps.seeding)] : []),
     releasesAnalyzer(),
     hostAnalyzer(),
+    knownProblemsAnalyzer(deps.host ?? { files: hostFiles(), run: realRun }),
     dockerAnalyzer(deps.probes),
     storageAnalyzer(deps.probes),
     ...(deps.raid ? [raidAnalyzer(deps.raid)] : []),

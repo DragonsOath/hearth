@@ -54,7 +54,7 @@ function clientIp(request: FastifyRequest): string {
   return clientAddress(hops(request)) ?? request.ip;
 }
 
-function signInContext(request: FastifyRequest, remember?: boolean): SignInContext {
+export function signInContext(request: FastifyRequest, remember?: boolean): SignInContext {
   return {
     userAgent: request.headers["user-agent"],
     ...(remember !== undefined ? { remember } : {}),
@@ -78,6 +78,7 @@ const PRIVATE_ONLY = new Set([
   "POST /api/pcs/setup-scan",
   "POST /api/pcs/setup-add",
   "POST /api/pcs/setup-projects-folder",
+  "POST /api/pcs/leave-hub",
   "POST /api/layout/share",
 ]);
 
@@ -146,6 +147,8 @@ export const PUBLIC_ROUTES = new Set([
   "POST /api/pcs/setup-scan",
   "POST /api/pcs/setup-add",
   "POST /api/pcs/setup-projects-folder",
+  // Leave this Hearth, on a joined PC: nobody signs in there; the route checks who it is.
+  "POST /api/pcs/leave-hub",
   // Another Hearth reading this one's layout, with this Hearth's API key (layout/copy.ts).
   "POST /api/layout/share",
   "POST /api/auth/recover",

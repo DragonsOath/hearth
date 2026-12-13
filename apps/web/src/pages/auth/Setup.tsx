@@ -93,7 +93,16 @@ export function SetupPage() {
             testId="setup-nas"
           />
         </div>
-        <p className="mt-5 text-[0.8rem] leading-relaxed text-faint">
+        <p
+          className="mt-5 rounded-xl border border-line p-3 text-[0.82rem] leading-relaxed text-muted"
+          data-testid="setup-for-someone-else"
+        >
+          <span className="text-ink">Setting this PC up for someone else?</span> Choose{" "}
+          <strong className="text-ink">Set up a new Hearth</strong> and let its owner make their own
+          password. Then join it to your Hearth from Settings, PCs and devices, Join another Hearth,
+          and hand it over when you&apos;re done. It stays theirs the whole time.
+        </p>
+        <p className="mt-3 text-[0.8rem] leading-relaxed text-faint">
           Nothing online is created: Hearth lives on your own computers.
         </p>
       </AuthFrame>

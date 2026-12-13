@@ -346,6 +346,17 @@ export class Voice {
     return this.builtin((pack) => pack.synthesize(words, STANDARD_VOICE));
   }
 
+  /**
+   * Text to a WAV file in one of the built-in voice's narrators (a Studio trailer's voiceover),
+   * whichever engine Ember speaks with: the trailer narrators are the built-in voice's own.
+   */
+  async narrate(text: string, voiceName: string, speed = 1): Promise<Buffer> {
+    if (!this.opts.pack) throw new InvalidRequestError("The built-in voice is not available here.");
+    const words = speakableText(text).slice(0, SPEAK_MAX);
+    if (!words) throw new InvalidRequestError("There is nothing to say.");
+    return wav(await this.builtin((pack) => pack.synthesize(words, voiceName, speed)));
+  }
+
   /** Text to a WAV file in the chosen profile's voice (or the active one). */
   async speak(text: string, profileId?: string): Promise<Buffer> {
     const c = await this.config();

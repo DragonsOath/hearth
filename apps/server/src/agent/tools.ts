@@ -44,6 +44,7 @@ import { GAP_LABEL, trend, type GapKind } from "@dragon-control/core";
 import { BrowserError, hostOf, isRefusal } from "../browser/manager";
 import { GapError } from "../admin/scope";
 import { DIAGNOSTICS } from "../admin/host";
+import { checkMySetup } from "../investigation/sweep";
 import { hearthHelp } from "./help";
 import { describeSettings } from "../admin/recyclarr";
 
@@ -357,7 +358,7 @@ const JOB_STEP = z.object({
         .boolean()
         .optional()
         .describe(
-          "For app-arr-queue-remove: Download Health's Fix it for a download that stalled, never started or failed (not a finished one that didn't import): removes it from the client too, blocklists that one release so it is never grabbed again, and the app searches for another. At most 2 replacements per movie or episode.",
+          "For app-arr-queue-remove: Download Health's Fix it for a download that stalled, never started, failed, or finished as a fake or incomplete release (no usable video, or fewer episodes than a pack claimed; not any other finished one that didn't import): removes it from the client too, blocklists that one release so it is never grabbed again, and the app searches for another. At most 2 replacements per movie or episode.",
         ),
       episodeFileId: z
         .number()
@@ -1648,6 +1649,11 @@ export interface AgentContext {
    * the keyboard; without it they are plan steps the owner approves.
    */
   full?: boolean;
+  /**
+   * Studio (12-10): a video the owner asked Ember to watch, set by the server. watch_video shows
+   * her its stills and what was heard in it; nothing else about the video reaches her.
+   */
+  video?: { about: string; stills: { atSec: number; jpeg: Buffer }[] };
 }
 
 /**
@@ -1880,6 +1886,8 @@ async function describeTool(
       };
     case "list_findings":
       return { running: "Reading what Hearth has found", done: "Read what Hearth has found" };
+    case "check_my_setup":
+      return { running: "Checking your setup", done: "Checked your setup" };
     case "get_finding":
       return { running: "Reading a finding", done: "Read a finding" };
     case "record_finding":
@@ -1906,6 +1914,8 @@ async function describeTool(
       };
     case "workspace_update":
       return { running: "Updating the workspace", done: "Updated the workspace" };
+    case "watch_video":
+      return { running: "Watching the video", done: "Watched the video" };
     case "view_attachment":
       return {
         running: "Looking at the image you attached",
@@ -3202,6 +3212,24 @@ export function registerTools(
   );
 
   server.registerTool(
+    "check_my_setup",
+    {
+      description:
+        "Check my setup: one read-only sweep, about a minute. Hearth looks at everything it watches again now (apps, containers, storage, backups, known faults), and, when host administration is on, this machine's own health: network cards (frozen send queues, errors, link speed), data being resent on the network (for this server and inside each container's own network, watched for 5 seconds), memory, disk and processor pressure, and the kernel log. Each result is judged in plain words with its evidence, worst first, and what could not be looked at is listed. Run it first when the owner says something is slow, stopping, buffering, or broken, before you form a theory; for something intermittent, run it while it is happening.",
+      inputSchema: {},
+    },
+    async () => {
+      if (!findingsEngine) return noFindings();
+      const r = await checkMySetup({
+        engine: findingsEngine,
+        ...(deps.cave?.admin ? { host: deps.cave.admin.host } : {}),
+      });
+      consulted({ label: "Check my setup", ref: "setup-check", kind: "record" });
+      return text(r);
+    },
+  );
+
+  server.registerTool(
     "get_finding",
     {
       description:
@@ -3821,6 +3849,31 @@ export function registerTools(
   );
 
   server.registerTool(
+    "watch_video",
+    {
+      description:
+        "Watch the video the owner asked you to look at in Studio: stills from its start to its end, in order, each after its time, and what was heard in it. Call it once, before answering.",
+    },
+    async () => {
+      const v = ctx.video;
+      if (!v) return text("There is no video to watch here.");
+      consulted({ label: "The video's stills", ref: "studio:video", kind: "record" });
+      return {
+        content: [
+          { type: "text" as const, text: v.about },
+          ...v.stills.flatMap((s) => [
+            {
+              type: "text" as const,
+              text: `At ${Math.floor(s.atSec / 60)}:${String(s.atSec % 60).padStart(2, "0")}:`,
+            },
+            { type: "image" as const, data: s.jpeg.toString("base64"), mimeType: "image/jpeg" },
+          ]),
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
     "suggest_preference",
     {
       description:
@@ -4275,7 +4328,7 @@ export function registerTools(
     "arr",
     {
       description:
-        "Sonarr's or Radarr's live state through the credential broker. view queue: every download with its progress and state, and for each stuck import (downloaded but not imported) its queueId, release, files, where the app would import each file, and the app's own reasons it stopped. view missing: wanted episodes (episodeId) or movies (movieId) the app has no file for. view releases (with episodeId or movieId): what the indexers offer for that one item right now, which the app would accept and why not; it searches the indexers but downloads nothing. view profiles: every quality profile (profileId, whether upgrades are allowed, what it upgrades until, how many titles use it). view naming: the naming settings Hearth can change (renaming on or off, file and folder formats), each with its current value; change one with the plan step app-arr-set-naming (params.setting, params.value), which applies to files imported from now on. Repairs are plan steps the owner approves: app-arr-import (params.queueId) imports one stuck download, app-arr-search (params.episodeId or params.movieId) searches for one item, app-arr-queue-remove (params.queueId) removes one item from the queue (kept in the download client unless params.removeFromClient is true, which the owner must ask for). A queue item with failed true failed in the download client (nothing usable was downloaded) and sits in the queue until removed; when the owner wants failed ones gone, plan one app-arr-queue-remove per item with removeFromClient true, which also clears it from the client's history. A stuck download that stalled, never started or failed is fixed with app-arr-queue-remove with params.recover true (removes it, blocklists only that release, searches again; Download Health's Fix it). Never blocklist anything else, delete library files, or change paths through these.",
+        "Sonarr's or Radarr's live state through the credential broker. view queue: every download with its progress and state, and for each stuck import (downloaded but not imported) its queueId, release, files, where the app would import each file, and the app's own reasons it stopped. view missing: wanted episodes (episodeId) or movies (movieId) the app has no file for. view releases (with episodeId or movieId): what the indexers offer for that one item right now, which the app would accept and why not; it searches the indexers but downloads nothing. view profiles: every quality profile (profileId, whether upgrades are allowed, what it upgrades until, how many titles use it). view naming: the naming settings Hearth can change (renaming on or off, file and folder formats), each with its current value; change one with the plan step app-arr-set-naming (params.setting, params.value), which applies to files imported from now on. Repairs are plan steps the owner approves: app-arr-import (params.queueId) imports one stuck download, app-arr-search (params.episodeId or params.movieId) searches for one item, app-arr-queue-remove (params.queueId) removes one item from the queue (kept in the download client unless params.removeFromClient is true, which the owner must ask for). A queue item with failed true failed in the download client (nothing usable was downloaded) and sits in the queue until removed; when the owner wants failed ones gone, plan one app-arr-queue-remove per item with removeFromClient true, which also clears it from the client's history. A stuck download that stalled, never started, failed, or turned out fake or incomplete (\"No files found are eligible for import\", or episodes missing from a pack) is fixed with app-arr-queue-remove with params.recover true (removes it, blocklists only that release, searches again; Download Health's Fix it). Never blocklist anything else, delete library files, or change paths through these.",
       inputSchema: {
         serviceId: z.string().describe("Sonarr's or Radarr's service id."),
         view: z.enum(["queue", "missing", "releases", "profiles", "naming"]),
@@ -5403,7 +5456,7 @@ export function registerTools(
     "homelab_build",
     {
       description:
-        "Build my plan: the owner's saved homelab plan, built one approved step at a time from Hearth's own recipes (Docker, Jellyfin or Plex, Seerr, Radarr, Sonarr, Prowlarr, qBittorrent through their VPN, connecting the apps, Tailscale). action status lists every step in order with what it needs (for Docker or Tailscale without the admin helper: the reason, and two ways, the helper's one command or the vendor's own install commands to run themselves; the VPN login; a Tailscale sign-in) and the next one; action propose makes the next step (or the named one) a plan the owner approves, with exactly what will be installed shown on its card. Propose one step at a time. When a step failed but status shows answering true (the app runs and answers), Hearth's own check may be what failed: say so plainly, ask the owner to open it (its url) and sign in, and if it works for them, action confirm (with step) proposes marking it done as they checked it, which they approve; the build then goes on. Never confirm without the owner saying it works. Hearth fills in every detail; never write a Compose file for these, and never suggest indexers or sources. Plex and Seerr-with-Plex ask the owner to sign in on the app's own page (status says so). The VPN rule: Hearth never sets up qBittorrent or any download app without a VPN that allows P2P, whatever the budget. status.downloads says whether downloading is set up and why not (from the saved plan). When the owner asks why they can't download, or asks you to download something without a download app, explain it from that in your own friendly words (no VPN means their internet provider sees every download; a VPN that allows it is usually about $2 to $5 a month; if they asked to keep it free, say this is the best setup within that), and offer to help pick a VPN. If they say yes, action add-downloads adds downloading to their plan; they add the VPN login on the plan page, then you propose the steps as usual.",
+        "Build my plan: the owner's saved homelab plan, built one approved step at a time from Hearth's own recipes (Docker, Jellyfin or Plex, Seerr, Radarr, Sonarr, Prowlarr, qBittorrent through their VPN, connecting the apps, Tailscale). action status lists every step in order with what it needs (for Docker or Tailscale without the admin helper: the reason, and two ways, the helper's one command or the vendor's own install commands to run themselves; the VPN login; a Tailscale sign-in) and the next one; action propose makes the next step (or the named one) a plan the owner approves, with exactly what will be installed shown on its card. Propose one step at a time. When a step failed but status shows answering true (the app runs and answers), Hearth's own check may be what failed: say so plainly, ask the owner to open it (its url) and sign in, and if it works for them, action confirm (with step) proposes marking it done as they checked it, which they approve; the build then goes on. Never confirm without the owner saying it works. Hearth fills in every detail; never write a Compose file for these, and never suggest indexers or sources. Plex and Seerr-with-Plex ask the owner to sign in on the app's own page (status says so). The VPN rule: Hearth never sets up qBittorrent or any download app without a VPN that allows P2P, whatever the budget. status.downloads says whether downloading is set up and why not (from the saved plan). When the owner asks why they can't download, or asks you to download something without a download app, explain it from that in your own friendly words (no VPN means their internet provider sees every download; a VPN that allows it is usually about $2 to $5 a month; if they asked to keep it free, say this is the best setup within that), and offer to help pick a VPN. Free VPNs won't do it (no P2P, or about 10 GB a month). Hearth recommends Proton: VPN Plus is about $4 to $5 a month, and Proton Unlimited (about $10 to $13 a month) adds a password manager, email aliases (handy for a separate account in Radarr, Sonarr and the rest), email at your own domain, a calendar and 500 GB of storage. For the cheapest that does the job, or when they asked to keep it free, recommend Private Internet Access, about $2 a month on its longest plan (no data cap, P2P, port forwarding). If they say yes, action add-downloads adds downloading to their plan; they add the VPN login on the plan page, then you propose the steps as usual.",
       inputSchema: {
         action: z.enum(["status", "propose", "confirm", "add-downloads"]),
         step: z

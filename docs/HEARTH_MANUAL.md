@@ -167,8 +167,29 @@ what this computer can run (**How much memory does this computer have?**) and bu
   you use to Prowlarr later. Hearth never names or suggests any site.
 - **The VPN rule**: Hearth never sets up downloading without a VPN that allows P2P. Without one,
   the plan says why and you pick **I'll get a VPN (about $2 to $5 a month)** or **Skip automatic
-  downloads for now (just play my own files, free)**. Nothing is assumed until you pick.
+  downloads for now (just play my own files, free)**. Nothing is assumed until you pick. Your media
+  server works without a VPN, but the request and download apps can't download anything, so they
+  wait until you have one. There's no good free VPN for this. Hearth recommends **Proton**
+  (Proton Unlimited also gives you a password manager, email aliases, email at your own domain, a
+  calendar and 500 GB of storage), and **Private Internet Access** as the cheapest that does the
+  job (about $2 a month on its longest plan, and the pick when you chose **Keep it free**).
   Hearth is free; you bring your own AI (Ollama is free) and, for downloads, your own VPN.
+  Already have a VPN from another provider? Choose **A different one**, then **Your own VPN** in
+  the VPN step, and add its WireGuard (.conf) or OpenVPN (.ovpn) file: any provider works.
+- **Torrent protection** (everywhere in Hearth, not only this plan): Hearth sends a torrent app
+  (qBittorrent, Transmission, Deluge or any other) nothing to download, and asks Radarr, Sonarr,
+  Lidarr, Chaptarr, Prowlarr and Seerr to search, grab or request nothing, until every torrent app
+  involved is **verified** behind a VPN. Hearth looks from inside the torrent app's own network:
+  its only way out must be the VPN tunnel, a firewall must stop traffic if the VPN drops (a kill
+  switch), DNS and IPv6 must stay inside, and the internet must see the VPN's address, not yours.
+  Which VPN doesn't matter: one Hearth sets up, your own WireGuard or OpenVPN file, or a VPN
+  container you already run. Each torrent app's overview, and Download Health, shows where it
+  stands: **Protected by VPN**, **Needs a VPN**, **Checking the VPN**, **Not protected: blocked**,
+  **VPN disconnected: paused** (the VPN is down and nothing leaks), or **Can't check: blocked**,
+  with why, what to do, each check, and **Check now**. Hearth checks every 10 minutes and alerts
+  you when one loses protection. A Compose install or edit that would give a torrent app a way to
+  the internet outside a VPN is refused, and one that leaves it unprotected is put back. Hearth
+  can only verify torrent apps running in Docker on the same computer as Hearth.
 - **Your app accounts**: the email, username and passwords Hearth gives each app it sets up.
 - **Start over** clears it.
 
@@ -327,6 +348,21 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
   is** (back if it changes) or **Dismiss**; for an incident, **Dismiss** (back if it changes, or
   if it recovers and happens again). An incident's timeline keeps one line for its repeated
   checks ("3:10 PM to 6:40 PM, 42 checks").
+<!-- feature: check-my-setup -->
+
+- **Check my setup** (beside the alert pills): when something feels wrong (a movie keeps
+  pausing, everything is slow) and you don't know where to look. Hearth looks at everything it
+  watches again, and, when Ember may administer this machine (Settings > Ember >
+  Administration), at the server itself: its network cards (a card that froze, errors, a slow
+  link), data being lost on the network (for the server and inside each container), memory,
+  disks and processor, and the system log. It changes nothing and takes up to a minute. The
+  answer comes worst first: **Needs fixing**, **Worth a look**, **Couldn't check** (what it
+  could not see is said, never counted as fine) and **Fine**. **What Hearth saw** shows the
+  evidence, **Details and fixes** opens the finding, and **Check again** looks once more. Telling
+  Ember "my movie keeps pausing" runs the same check first.
+- Hearth also watches for **known problems** on its own, every few minutes: for example a
+  network card whose send queue froze (videos stop with a loading circle while downloads look
+  fine). It appears as a finding with the plain fix and, if it keeps happening, the lasting one.
 - **At a glance**: CPU, memory, storage, containers, services and the last backup; each opens
   its page. With more than one PC, the numbers are for the PC you are at (a window opened from a
   joined PC shows that PC); **Stats for** switches to another PC or **All PCs**. A PC with no
@@ -1655,6 +1691,24 @@ Tabs: Overview, People, Servers, Settings (General and Wizard, as in Wizarr).
   - **Automatic Recovery** (a switch in the panel, off unless you turn it on): Hearth does Fix it
     by itself for each one that needs you, and the bell and **History** say what was done.
 
+<!-- feature: paid-indexers -->
+
+- **Paid indexers** (a tab in Download Health) puts the indexers you pay for (a Usenet indexer,
+  a paid tracker) side by side with your free ones, as facts for you to weigh, not a verdict.
+  Tick the indexers you pay for (until you do, Usenet ones count as paid), optionally the day to
+  count from, and **Start comparing**. Every download Radarr and Sonarr imported is looked up on
+  the other side through Prowlarr, at the same quality or better and with someone seeding: one
+  from a paid indexer on your free ones, one from a free indexer on your paid ones. **Came
+  through** shows how often the paid side delivered and whether free indexers had it too, got it
+  later or still don't; **Filled in** shows how often free indexers delivered instead, and
+  whether the paid side didn't have it yet, got it later, or had it but its download failed.
+  Waits are counted in days from the other copy's upload date, so each side's head start is
+  real. What the other side doesn't have is looked for again, daily for two weeks and then less
+  often, so the day it lands is caught. Each paid indexer gets a card, and if you enter **What
+  you pay a year**, the price per download your free indexers didn't have. It only searches (one
+  download every 30 seconds, so private trackers aren't flooded); nothing is downloaded or
+  changed.
+
 <!-- feature: audiobook-intake -->
 
 - Audiobookshelf's **Intake** tab brings finished audiobook downloads into your library.
@@ -2739,6 +2793,26 @@ kind is turned on later, and anything added more than two days earlier is not ne
 - **Preview with** a real title (with a test destination chosen, its tone is shown), **Send a
   test** (marked as a test), **Check now**, **Recent announcements** with **Try again**.
 
+<!-- feature: premieres -->
+
+### Studio
+
+Your own videos presented like films: each one gets a premiere. Its own panel in the Lair
+(**Studio**). **Add a folder**
+with your videos (weddings, games, recitals, trips: anything you filmed or had made); Hearth
+finds the video files a few folders deep and only ever reads them.
+
+Open a video to give it a premiere. **What kind of video** (Family, Wedding, Sports, Event,
+Business, Creator) changes the words (Wedding party, Team, Head coach) and the poster's light.
+Give it a **Title**, **Date**, **Tagline**, **The story** and who made it. Pick one of the stills
+Hearth pulls from the video for the poster; the poster shows the title, date, tagline and a
+credits block, and the picture itself is never altered. **Name someone from a still**: drag a box
+around their face and name them once. They join the cast with a role, and the **People** tab
+keeps them for every video after. Changes save as you go.
+
+Stills need ffmpeg on Hearth's computer. Trailers, Ember's help and publishing to Plex,
+Jellyfin and Emby come next.
+
 <!-- feature: movie-nights -->
 
 ### Movie nights
@@ -2940,6 +3014,29 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   can join later: on it, Settings, PCs and devices, **Join another Hearth** (confirm it's you,
   then the same steps). Everything on it stays (its projects, systems, memory and keys), a
   backup is made first, and if your Hearth ever removes it, it goes back to its own account.
+- **Leave** (on a joined PC's own page, under **Open your Hearth**): the PC leaves your Hearth by
+  itself, even when your Hearth is off or gone; when it can be reached, your Hearth is told and
+  drops the PC from its list. A PC that kept its own account leaves with that account's password
+  and keeps everything. A PC that joined fresh has no password anyone knows, so it leaves only
+  from Hearth on that computer itself (its own window, or a browser on it at localhost), and goes
+  back to its setup page with its vault emptied, as when it is removed. Leaving or being removed
+  also clears what your Hearth set up there for Ember (its Ollama setting); one set on the PC
+  itself stays.
+- **Setting a PC up for someone else** (a paid install, a friend's server; Premium): on your
+  Hearth, **Add a PC**, **Setting it up for someone else**. On their PC, **Set up a new Hearth**
+  first, and let its owner make their own password (the first screen says so). At **Connect your
+  AI**, **Skip: no AI on this Hearth**. Then, signed in there: Settings, PCs and devices, **Join
+  another Hearth**, with the code. A setup-job code only joins a PC with its owner's own
+  password; **Connect to my existing Hearth** refuses it. While it's joined it shows **Setup job**
+  in your PC list, and you build and check everything from your Hearth, but AI sign-ins (Claude
+  Code, connecting an AI service, the Ollama setting) and Ember's Browser are refused on it from
+  your Hearth, and your Ollama setting is never passed to it. When the job is done: **Hand over**
+  (on its card, while it's online; confirm it's you). The PC checks it has its owner's account,
+  clears what your Hearth set up and leaves, keeping everything that was built. Then your
+  Hearth lists the chats and memories it wrote while the job ran, ticked: **Delete** them, or
+  untick what wasn't about the job (memories go to the memory's trash first). **Remove** still
+  works for a setup-job PC and also keeps its owner's account; **Hand over** is refused for your
+  own PCs.
 - **Projects folder** (on each PC's card in Settings, PCs and devices): where War Room projects
   made on that PC are saved, each in its own folder with its files, notes and docs (by default
   Hearth Projects in your home folder). Type another folder (the whole path, on any drive) and

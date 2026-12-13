@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { SERVER_ROOT } from "../config";
-import { Projects } from "./projects";
+import { projectGitEnv, Projects } from "./projects";
 import { EngineStore } from "./store";
 
 // The engine's tables, as the homelab test reads them.
@@ -61,5 +61,37 @@ describe("the Projects folder", () => {
     mkdirSync(path.join(dir, "busy", path.basename(a.path)), { recursive: true });
     expect(() => projects.changeFolder(path.join(dir, "busy"), true)).toThrow(/nothing was moved/);
     expect(existsSync(a.path)).toBe(true);
+  });
+});
+
+/** A project's git never acts on another repository (12-10: run from a git hook). */
+describe("project git under a parent git", () => {
+  it("drops git's location settings and keeps the rest", () => {
+    const env = projectGitEnv({
+      GIT_DIR: "/elsewhere/.git",
+      GIT_WORK_TREE: "/elsewhere",
+      GIT_INDEX_FILE: "/elsewhere/.git/index",
+      GIT_SSH_COMMAND: "ssh",
+      PATH: "/usr/bin",
+    });
+    expect(env).toEqual({ GIT_SSH_COMMAND: "ssh", PATH: "/usr/bin" });
+  });
+
+  it("a new project gets its own repository even when GIT_DIR points somewhere else", () => {
+    const other = mkdtempSync(path.join(tmpdir(), "hearth-other-git-"));
+    const before = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(other, ".git");
+    try {
+      const db = new DatabaseSync(":memory:");
+      db.exec(SCHEMA);
+      const ws = mkdtempSync(path.join(tmpdir(), "hearth-ws-"));
+      const projects = new Projects(new EngineStore(db), ws);
+      const p = projects.create("Garden", "Plan the beds.");
+      expect(existsSync(path.join(p.path, ".git"))).toBe(true);
+      expect(existsSync(path.join(other, ".git"))).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = before;
+    }
   });
 });

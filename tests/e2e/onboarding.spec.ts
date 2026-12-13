@@ -358,8 +358,11 @@ test("walks all seven steps, saving each one as it goes", async () => {
   await shot("5-personality");
   await next.click();
 
-  // 6. Theme
-  await expect(progress).toHaveText("Step 7 of 7: Theme");
+  // 6. Theme and layout
+  await expect(progress).toHaveText("Step 7 of 7: Theme and layout");
+  await expect(
+    page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: /^Classic/ }),
+  ).toHaveAttribute("aria-checked", "true");
   await page
     .getByRole("radiogroup", { name: "Theme" })
     .getByRole("radio", { name: /^Dragonfire/ })

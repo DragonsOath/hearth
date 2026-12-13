@@ -6,6 +6,7 @@ import { ApiError, api } from "../../data/api";
 import { useRevealSecret } from "../../data/auth";
 import { ConfirmIdentity } from "../../pages/auth/ConfirmIdentity";
 import { FormError } from "../../pages/auth/AuthFrame";
+import { copyText } from "../../lib/clipboard";
 
 /**
  * The Hearth API key, fixed at the top of the Secure Vault: what a new PC's setup asks for to link
@@ -47,7 +48,7 @@ export function HearthKeyCard() {
     reveal.mutate(id, {
       onSuccess: (r) => {
         if (then === "copy") {
-          void navigator.clipboard?.writeText(r.value).then(() => {
+          void copyText(r.value).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
           });
@@ -104,9 +105,7 @@ export function HearthKeyCard() {
           )}
           <Button
             tone="quiet"
-            onClick={() =>
-              shown !== null ? void navigator.clipboard?.writeText(shown) : fetchValue("copy")
-            }
+            onClick={() => (shown !== null ? void copyText(shown) : fetchValue("copy"))}
             disabled={reveal.isPending}
             data-testid="hearth-key-copy"
           >

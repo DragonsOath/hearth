@@ -1251,6 +1251,8 @@ function SeasonPacks({
   const packs = seasonPacksOf(draft);
   const set = (p: Partial<typeof packs>) => setDraft({ ...draft, seasonPacks: { ...packs, ...p } });
   const help: Record<SeasonPackChoice, string> = {
+    first:
+      "A whole season in one download whenever one fits your size rules, even over single episodes from a better-named source (WEB-DL, Blu-ray) at the same resolution. Else episode by episode.",
     prefer: "A whole season in one download when one fits your rules; else episode by episode.",
     neutral: "Sonarr picks between packs and single episodes on quality alone.",
     avoid: "Episode by episode; a pack only when nothing else fits.",
@@ -1262,7 +1264,7 @@ function SeasonPacks({
     >
       <legend className="px-1 text-[0.86rem] text-ink">Season packs</legend>
       <div role="radiogroup" aria-label="Season packs" className="flex flex-wrap gap-2">
-        {(["prefer", "neutral", "avoid"] as const).map((c) => (
+        {(["first", "prefer", "neutral", "avoid"] as const).map((c) => (
           <label
             key={c}
             className={cx(

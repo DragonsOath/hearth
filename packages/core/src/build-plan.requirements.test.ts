@@ -728,6 +728,21 @@ describe("the planning assumptions are labelled as assumptions", () => {
 });
 
 describe("the VPN rule: downloading only ever through a VPN that allows P2P", () => {
+  it("a VPN they already have from any provider is used, never replaced by a purchase (12-10)", () => {
+    const plan = recommendBuild(
+      answers({ wants: ["watch", "request"], budget: "free", existingVpn: "other" }),
+      scan({ vpns: [] }),
+    );
+    expect(plan.choices.find((x) => x.id === "vpn-needed")).toBeUndefined();
+    const vpn = plan.choices.find((x) => x.id === "vpn")!;
+    expect(vpn.recommended).toBe("have-custom");
+    expect(vpn.options[0]).toMatchObject({
+      name: "The VPN you already have",
+      cost: "Nothing extra",
+    });
+    expect(vpn.why).toMatch(/your own VPN works with Hearth through its WireGuard or OpenVPN file/);
+  });
+
   const noVpn = answers({ wants: ["watch", "request"], budget: "free", existingVpn: "none" });
   const noScanVpn = scan({ vpns: [] });
   const starter = (plan: BuildPlan) =>
@@ -737,7 +752,11 @@ describe("the VPN rule: downloading only ever through a VPN that allows P2P", ()
     const plan = recommendBuild(noVpn, noScanVpn);
     const c = plan.choices.find((x) => x.id === "vpn-needed")!;
     expect(c.mustPick).toBe(true);
-    expect(c.notice!.join(" ")).toMatch(/Free VPNs almost never allow it/);
+    expect(c.notice!.join(" ")).toMatch(/free VPNs almost never allow P2P/);
+    expect(c.notice!.join(" ")).toMatch(/can't download anything/);
+    expect(c.notice!.join(" ")).toMatch(
+      /cheapest one Hearth recommends is Private Internet Access/,
+    );
     expect(c.notice!.join(" ")).toMatch(/Hearth will not set up downloading without a VPN/);
     expect(c.options.map((o) => o.name)).toEqual([
       "I'll get a VPN (about $2 to $5 a month)",
@@ -752,10 +771,11 @@ describe("the VPN rule: downloading only ever through a VPN that allows P2P", ()
     const skip = recommendBuild(noVpn, noScanVpn, { "vpn-needed": "skip" });
     expect(starter(skip)).not.toContain("qbittorrent");
     expect(req(skip, "want:request")!.reason).toMatch(/about \$2 to \$5 a month/);
-    // Only choosing to get a VPN brings the download tools, and never a free VPN.
+    // Only choosing to get a VPN brings the download tools, and never a free VPN. Keeping it free,
+    // the cheapest one that does the job is recommended.
     const get = recommendBuild(noVpn, noScanVpn, { "vpn-needed": "get" });
     expect(starter(get)).toContain("qbittorrent");
-    expect(get.choices.find((x) => x.id === "vpn")!.recommended).toBe("proton");
+    expect(get.choices.find((x) => x.id === "vpn")!.recommended).toBe("pia");
   });
 
   it("a budget for it still has to choose: getting a VPN is recommended, not assumed", () => {

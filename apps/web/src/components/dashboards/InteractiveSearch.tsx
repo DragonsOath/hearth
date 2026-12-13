@@ -51,6 +51,12 @@ export function ruleWords(x: ReleaseOption): { words: string; blocklisted: boole
   };
 }
 
+/** A pack's size per episode, as people say it ("620 MB", "1.2 GB"). */
+export const perEpisode = (gb: number, episodes: number) => {
+  const each = gb / Math.max(1, episodes);
+  return each < 1 ? `${Math.round(each * 1000)} MB` : `${Math.round(each * 10) / 10} GB`;
+};
+
 const age = (h?: number) =>
   h === undefined ? "" : h < 48 ? `${h} h old` : `${Math.round(h / 24)} days old`;
 
@@ -60,6 +66,8 @@ type Pick = {
   scope?: ReleaseScope;
   /** What the releases are for, in words ("Ghosts (US) season 2"). */
   label?: string;
+  /** A whole season: how many episodes it has (for the size per episode). */
+  episodes?: number;
 };
 
 export function InteractiveSearch({ serviceId, app }: { serviceId: string; app: SearchApp }) {
@@ -87,7 +95,9 @@ export function InteractiveSearch({ serviceId, app }: { serviceId: string; app: 
           <SeriesPicker
             serviceId={serviceId}
             series={pick.title}
-            onPick={(scope, label) => setPick({ ...pick, scope, label })}
+            onPick={(scope, label, episodes) =>
+              setPick({ ...pick, scope, label, ...(episodes ? { episodes } : {}) })
+            }
           />
         ) : (
           <Releases
@@ -95,6 +105,7 @@ export function InteractiveSearch({ serviceId, app }: { serviceId: string; app: 
             app={app}
             scope={pick.scope ?? scopeOf(app, pick.title)}
             label={pick.label ?? titleWords(pick.title)}
+            {...(pick.episodes ? { episodes: pick.episodes } : {})}
             onBack={app === "sonarr" ? () => setPick({ title: pick.title }) : undefined}
           />
         )}
@@ -215,7 +226,7 @@ function SeriesPicker({
 }: {
   serviceId: string;
   series: SearchTitle;
-  onPick: (scope: ReleaseScope, label: string) => void;
+  onPick: (scope: ReleaseScope, label: string, episodes?: number) => void;
 }) {
   const eps = useQuery({
     queryKey: ["search-episodes", serviceId, series.id],
@@ -245,7 +256,11 @@ function SeriesPicker({
               type="button"
               className={btn}
               onClick={() =>
-                onPick({ seriesId: series.id, seasonNumber: s }, `${series.title} season ${s}`)
+                onPick(
+                  { seriesId: series.id, seasonNumber: s },
+                  `${series.title} season ${s}`,
+                  (eps.data?.episodes ?? []).filter((e) => e.season === s).length,
+                )
               }
               data-testid="isearch-whole-season"
             >
@@ -289,16 +304,25 @@ export function Releases({
   app,
   scope,
   label,
+  episodes,
   onBack,
 }: {
   serviceId: string;
   app: SearchApp;
   scope: ReleaseScope;
   label: string;
+  /** A whole season: how many episodes it has, so a pack's size reads per episode too. */
+  episodes?: number;
   onBack?: () => void;
 }) {
   const [chosen, setChosen] = useState<string>();
   const [showRejected, setShowRejected] = useState(false);
+  // You decide (the owner, 12-08: "so I can make the decision myself if something's too big"):
+  // packs or single episodes, sorted by size, and a size you won't go over.
+  const season = "seasonNumber" in scope;
+  const [kind, setKind] = useState<"all" | "packs" | "episodes">("all");
+  const [sort, setSort] = useState<"best" | "small" | "large">("best");
+  const [maxGB, setMaxGB] = useState("");
   const c = useConfirmedChange(serviceId);
   const r = useQuery({
     queryKey: ["search-releases", serviceId, query(scope)],
@@ -312,7 +336,22 @@ export function Releases({
   });
   const list = r.data?.releases ?? [];
   const accepted = list.filter((x) => x.approved);
-  const shown = showRejected ? list : accepted.length ? accepted : list;
+  const base = showRejected ? list : accepted.length ? accepted : list;
+  const cap = Number(maxGB) > 0 ? Number(maxGB) : undefined;
+  const filtered = base.filter(
+    (x) =>
+      (kind === "all" || (kind === "packs" ? x.fullSeason : !x.fullSeason)) &&
+      (cap === undefined || (x.sizeGB ?? 0) <= cap),
+  );
+  const shown =
+    sort === "best"
+      ? filtered
+      : [...filtered].sort((a, b) =>
+          sort === "small"
+            ? (a.sizeGB ?? Infinity) - (b.sizeGB ?? Infinity)
+            : (b.sizeGB ?? 0) - (a.sizeGB ?? 0),
+        );
+  const packs = base.filter((x) => x.fullSeason).length;
   const download = (x: ReleaseOption) => {
     setChosen(x.guid);
     const params = {
@@ -405,6 +444,80 @@ export function Releases({
                 : `Show all ${list.length}, with why ${NAME[app]} would skip the rest`}
             </button>
           )}
+          {list.length > 0 && (
+            <div
+              className="flex flex-wrap items-end gap-x-4 gap-y-2 rounded-xl border border-line p-3"
+              data-testid="isearch-controls"
+            >
+              {season && (
+                <div role="radiogroup" aria-label="Show" className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["all", "Everything"],
+                      ["packs", `Season packs (${packs})`],
+                      ["episodes", "Single episodes"],
+                    ] as const
+                  ).map(([v, words]) => (
+                    <button
+                      key={v}
+                      type="button"
+                      role="radio"
+                      aria-checked={kind === v}
+                      onClick={() => setKind(v)}
+                      className={cx(
+                        "min-h-9 rounded-lg border px-2.5 text-[0.78rem]",
+                        kind === v
+                          ? "border-gold bg-gold/10 text-ink"
+                          : "border-line-strong text-muted hover:text-ink",
+                      )}
+                      data-testid={`isearch-kind-${v}`}
+                    >
+                      {words}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <label className="flex items-center gap-2 text-[0.78rem] text-muted">
+                Sort
+                <select
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as typeof sort)}
+                  className="min-h-9 rounded-lg border border-line-strong bg-bg px-2 text-ink"
+                  data-testid="isearch-sort"
+                >
+                  <option value="best">Best first ({NAME[app]}&apos;s order)</option>
+                  <option value="small">Smallest first</option>
+                  <option value="large">Largest first</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-[0.78rem] text-muted">
+                Up to
+                <input
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  inputMode="decimal"
+                  value={maxGB}
+                  onChange={(e) => setMaxGB(e.target.value)}
+                  placeholder="any"
+                  aria-label="Largest download to show, in GB"
+                  className="min-h-9 w-20 rounded-lg border border-line-strong bg-bg px-2 text-ink"
+                  data-testid="isearch-max"
+                />
+                GB
+              </label>
+              {shown.length < base.length && (
+                <span className="text-[0.74rem] text-faint">
+                  Showing {shown.length} of {base.length}
+                </span>
+              )}
+            </div>
+          )}
+          {list.length > 0 && shown.length === 0 && (
+            <p className="text-[0.84rem] text-muted">
+              Nothing matches. Try a bigger size or show everything.
+            </p>
+          )}
           <ul className="space-y-2">
             {shown.map((x) => (
               <li
@@ -415,7 +528,27 @@ export function Releases({
                 )}
                 data-testid="isearch-release"
               >
-                <p className="font-mono text-[0.76rem] break-all text-ink">{x.title}</p>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                  <p className="min-w-0 flex-1 font-mono text-[0.76rem] break-all text-ink">
+                    {x.title}
+                  </p>
+                  {x.sizeGB !== undefined && (
+                    <p className="text-right" data-testid="isearch-size">
+                      <span className="text-[0.95rem] font-medium text-ink tabular-nums">
+                        {x.sizeGB} GB
+                      </span>
+                      {season && (
+                        <span className="block text-[0.72rem] text-faint">
+                          {x.fullSeason
+                            ? episodes
+                              ? `whole season, about ${perEpisode(x.sizeGB, episodes)} an episode`
+                              : "whole season"
+                            : "one episode"}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                </div>
                 {x.hidden && (
                   <p className="mt-1 text-[0.72rem] text-muted" data-testid="isearch-hidden">
                     Hidden by {NAME[app]}: usually a collection or pack. Check the size before you
@@ -437,7 +570,6 @@ export function Releases({
                 <p className="mt-1 text-[0.76rem] text-faint">
                   {[
                     x.quality,
-                    x.sizeGB !== undefined ? `${x.sizeGB} GB` : "",
                     x.indexer,
                     x.protocol === "torrent"
                       ? `${x.seeders ?? 0} seeders`

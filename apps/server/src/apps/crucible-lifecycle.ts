@@ -564,6 +564,11 @@ export interface LifecycleDeps {
   watched: () => Promise<Watched>;
   /** Who asked for each movie in Seerr (undefined: no Seerr, or it couldn't be read). */
   requesters?: () => Promise<Map<number, string[]> | undefined>;
+  /**
+   * Torrent protection (12-10): why this Radarr may not grab now (a torrent client it sends to
+   * isn't verified behind a VPN), or undefined when it may.
+   */
+  mayGrab?: (serviceId: string) => Promise<string | undefined>;
   now?: () => number;
 }
 
@@ -959,6 +964,13 @@ export class LifecycleWatch {
         stage: "none",
         dueAt: new Date(this.now + 7 * DAY).toISOString(),
         note: `No ${stepWords(keep)} copy found yet${item.keepAudio === "atmos" ? " with Atmos" : item.keepAudio === "surround" ? " with surround sound" : ""}; looking again in a week. Your copy is untouched.`,
+      });
+    const held = await this.deps.mayGrab?.(item.serviceId);
+    if (held)
+      return this.stamp(item, {
+        stage: "none",
+        dueAt: new Date(this.now + DAY).toISOString(),
+        note: `Not grabbed: ${held} Trying again tomorrow. Your copy is untouched.`,
       });
     const g = await arr(
       "POST",

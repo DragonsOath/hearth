@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { PartyPopper } from "lucide-react";
 import { buildDoneText, type HomelabBuild } from "@dragon-control/core";
 import { api, useAiName } from "../../data/api";
@@ -11,7 +11,9 @@ import { CopyPassword } from "./CopyPassword";
 /**
  * The build is finished (11-22, the owner: "have Ember say congratulations, everything is built.
  * I got nothing, I built it"). On whatever page they are on, once: Ember's congratulations, what
- * was built, and the first thing to try. Ember says the same in the build's chat.
+ * was built, and the first thing to try. Ember says the same in the build's chat. Every way on
+ * from it leads into "Make it yours", as setup does for everyone (12-06, the owner: "after setup
+ * it should walk you through the customization regardless if you're a new builder or not").
  */
 
 /** A build finished in the last few days that they have not closed the card for. */
@@ -34,6 +36,11 @@ export function BuildFinished() {
   const navigate = useNavigate();
   const aiName = useAiName();
   const b = build.data;
+  /** On to "Make it yours" (the walkthrough itself can still be skipped). */
+  const toYours = () => {
+    close.mutate();
+    void navigate("/welcome?step=you");
+  };
   const show = showFinished(b) && !close.isPending && !close.isSuccess;
   const first = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -52,7 +59,7 @@ export function BuildFinished() {
         aria-modal="true"
         aria-labelledby="build-finished-title"
         className="w-full max-w-lg rounded-2xl border border-gold/50 bg-panel p-6 shadow-2xl"
-        onKeyDown={(e) => e.key === "Escape" && close.mutate()}
+        onKeyDown={(e) => e.key === "Escape" && toYours()}
       >
         <span className="grid h-12 w-12 place-items-center rounded-full bg-gold/15 text-gold">
           <PartyPopper className="h-6 w-6" aria-hidden />
@@ -83,16 +90,13 @@ export function BuildFinished() {
             a theme). The one orange button; opening the media app stays right beside it. */}
         <p className="mt-4 text-[0.9rem] text-ink" data-testid="build-finished-next">
           Next, make it yours: name this computer and pick its icon, add your picture, choose how{" "}
-          {aiName} looks, sounds and talks, and pick a theme.
+          {aiName} looks, sounds and talks, and pick a theme and layout.
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <button
             ref={first}
             type="button"
-            onClick={() => {
-              close.mutate();
-              void navigate("/welcome?step=you");
-            }}
+            onClick={toYours}
             className="inline-flex min-h-11 items-center rounded-lg bg-gold px-4 text-[0.92rem] font-semibold text-bg hover:bg-gold-bright"
             data-testid="build-finished-yours"
           >
@@ -101,9 +105,10 @@ export function BuildFinished() {
           {media?.url ? (
             <button
               type="button"
+              // Opens it in its own tab, and Hearth goes on to "Make it yours".
               onClick={() => {
                 openApp(media.url!, media.id);
-                close.mutate();
+                toYours();
               }}
               className="inline-flex min-h-11 items-center rounded-lg border border-line px-4 text-[0.92rem] font-semibold text-ink hover:border-gold/60"
               data-testid="build-finished-open"
@@ -111,22 +116,7 @@ export function BuildFinished() {
               Open {media.name}
             </button>
           ) : null}
-          <Link
-            to="/plan"
-            onClick={() => close.mutate()}
-            className="inline-flex min-h-11 items-center rounded-lg border border-line px-4 text-[0.92rem] font-semibold text-ink hover:border-gold/60"
-          >
-            See your homelab
-          </Link>
           {media && <CopyPassword app={media.id} />}
-          <button
-            type="button"
-            onClick={() => close.mutate()}
-            className="inline-flex min-h-11 items-center rounded-lg px-4 text-[0.92rem] font-semibold text-muted hover:text-ink"
-            data-testid="build-finished-close"
-          >
-            Close
-          </button>
         </div>
       </div>
     </div>

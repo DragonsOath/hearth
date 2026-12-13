@@ -54,6 +54,8 @@ const CHANGES = [
   // The Crucible's suggested rules (11-18): Ember translates the owner's own words into a rule
   // the panel shows; the owner adds or dismisses it, and Save is still an approved plan.
   /^\/api\/crucible\/suggestions(\/|$)/,
+  // Checking a torrent app's VPN protection again (12-10): it only looks, from inside its network.
+  /^\/api\/torrent-protection\/[^/]+\/check$/,
 ];
 
 export type HearthMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

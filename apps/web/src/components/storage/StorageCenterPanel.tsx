@@ -41,6 +41,7 @@ import { StoragePc, onPc, useStoragePc } from "./pc";
 import { useLiveQuery } from "../panels/lifecycle";
 import { ToolImage } from "../panels/ToolImage";
 import { EmberMark } from "../ember/EmberMark";
+import { copyText } from "../../lib/clipboard";
 
 /**
  * Storage & Files (docs/design/STORAGE_CENTER.md, from HEARTH_STORAGE_RAID_MANAGEMENT_SPEC): a
@@ -1567,7 +1568,7 @@ function RecentlyAdded({
                     items={[
                       {
                         label: "Copy path",
-                        run: () => void navigator.clipboard?.writeText(f.path),
+                        run: () => void copyText(f.path),
                       },
                       {
                         label: "Ask Ember about it",

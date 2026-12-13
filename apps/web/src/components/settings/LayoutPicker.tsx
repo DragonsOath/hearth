@@ -6,11 +6,12 @@ import { Section, cx } from "../ui";
  * Settings > Layout: where Ember's chat and the app panels sit. Every panel and action
  * is the same in each; only the arrangement changes. Kept in this browser.
  */
-export function LayoutPicker() {
+/** `bare`: without its Settings section (the welcome shows it under the theme). */
+export function LayoutPicker({ bare = false }: { bare?: boolean } = {}) {
   const look = useLabLook();
   const sideBySide = useSideBySide();
-  return (
-    <Section title="Layout" id="layout">
+  const content = (
+    <>
       <p className="mb-4 max-w-2xl text-[0.86rem] leading-relaxed text-muted">
         How the Lair is arranged. Every app panel and everything you can do in it stays the same.
         Kept on this device.
@@ -18,7 +19,10 @@ export function LayoutPicker() {
       <div
         role="radiogroup"
         aria-label="Layout"
-        className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5"
+        className={cx(
+          "grid gap-3",
+          bare ? "grid-cols-2 sm:grid-cols-3" : "sm:grid-cols-3 lg:grid-cols-5",
+        )}
         data-testid="layout-picker"
       >
         {LOOKS.map((o) => {
@@ -71,6 +75,16 @@ export function LayoutPicker() {
           <span className="text-[0.78rem] text-faint">More than that wait behind the arrows.</span>
         </div>
       )}
+    </>
+  );
+  return bare ? (
+    <div>
+      <p className="mb-2 text-[0.86rem] text-ink">Layout</p>
+      {content}
+    </div>
+  ) : (
+    <Section title="Layout" id="layout">
+      {content}
     </Section>
   );
 }

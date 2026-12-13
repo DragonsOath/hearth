@@ -16,6 +16,7 @@ import { useCave } from "../shell/cave-context";
 import { ToolImage } from "../panels/ToolImage";
 import { deskSearch, keyOf, TOOL_PANELS, type Panel } from "./layout";
 import { SettingsPage } from "../../pages/Settings";
+import { useTouring } from "../../data/show";
 import "./instrument.css";
 
 /**
@@ -376,9 +377,13 @@ export function InstrumentDesk({
   const openKeys = useMemo(() => new Set(panels.map(keyOf)), [panels]);
   // When something else brings a panel forward (Ember's "Open beside this", Show & Tell, search),
   // its tab is shown, so you see what was opened.
+  const touring = useTouring();
+  // The panel a walkthrough brought forward (only that one takes the dial's place).
+  const [tourKey, setTourKey] = useState<string>();
   const [lastFocus, setLastFocus] = useState(focus);
   if (lastFocus !== focus) {
     setLastFocus(focus);
+    if (touring && focus) setTourKey(focus);
     if (focus) {
       setEmberTab(false);
       setSettings(false);
@@ -414,9 +419,22 @@ export function InstrumentDesk({
     if (!nextFocus) setEmberTab(true);
     navigate({ search: deskSearch(params, rest, nextFocus ? keyOf(nextFocus) : undefined) });
   };
+  // Show & Tell (12-07, the owner: "for bezel it needs to work differently"): while Ember walks
+  // you through something, what she shows takes the dial's place and her chat stays on the right,
+  // so you see both. When the walkthrough ends the dial comes back and her answer stays in view.
+  const staged =
+    touring && !settings && tourKey ? panels.find((p) => keyOf(p) === tourKey) : undefined;
+  const [wasTouring, setWasTouring] = useState(touring);
+  if (wasTouring !== touring) {
+    setWasTouring(touring);
+    if (!touring) {
+      setTourKey(undefined);
+      setEmberTab(true);
+    }
+  }
   // The tabs above the side panel: Ember, every open panel, and Settings while it is open.
   const tabs = ["ember", ...panels.map(keyOf), ...(settings ? [SETTINGS] : [])];
-  const activeTab = settings ? SETTINGS : emberTab || !current ? "ember" : currentKey!;
+  const activeTab = settings ? SETTINGS : staged || emberTab || !current ? "ember" : currentKey!;
   const showTab = (key: string) => {
     if (key === "ember") {
       setSettings(false);
@@ -493,6 +511,18 @@ export function InstrumentDesk({
           onInner={pickInner}
         />
       </div>
+
+      {staged && (
+        <div
+          className="ins-stage"
+          key={keyOf(staged)}
+          data-testid="desk-panel"
+          data-panel={keyOf(staged)}
+          aria-label={nameOf(keyOf(staged))}
+        >
+          {renderBody(staged, {})}
+        </div>
+      )}
 
       <section className="ins-ember" aria-label={aiName}>
         <div className="ins-ember-head">
@@ -660,7 +690,14 @@ export function InstrumentDesk({
             </div>
           </div>
         ) : current ? (
-          <div className="ins-panel" key={currentKey}>
+          // Named like every layout's panels, so Show & Tell finds it on screen (12-07: in Bezel
+          // the tour opened a panel and then reported it was not showing).
+          <div
+            className="ins-panel"
+            key={currentKey}
+            data-testid="desk-panel"
+            data-panel={currentKey}
+          >
             {renderBody(current, {
               compact: !full,
               controls: (

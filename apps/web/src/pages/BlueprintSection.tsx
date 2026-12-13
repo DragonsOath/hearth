@@ -24,6 +24,7 @@ import {
 import { ago, bytes, dateTime } from "../lib/format";
 import { FormError } from "./auth/AuthFrame";
 import { ConfirmIdentity } from "./auth/ConfirmIdentity";
+import { copyText } from "../lib/clipboard";
 
 const INPUT =
   "min-h-11 w-full rounded-lg border border-line bg-panel px-3 text-[0.9rem] text-ink focus:border-gold/60 focus:outline-none";
@@ -286,10 +287,7 @@ function Setup({
             {key.recoveryKey}
           </code>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button
-              tone="quiet"
-              onClick={() => void navigator.clipboard?.writeText(key.recoveryKey)}
-            >
+            <Button tone="quiet" onClick={() => void copyText(key.recoveryKey)}>
               Copy
             </Button>
             <Button tone="quiet" onClick={() => saveSheet(sheet)}>

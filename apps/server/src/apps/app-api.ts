@@ -98,6 +98,20 @@ const SECRET_KEY =
   /^(api[_-]?key|apikey|password|passwd|pass|secret|client[_-]?secret|token|access[_-]?token|refresh[_-]?token|cookie|authorization|private[_-]?key|webhook(url)?)$/i;
 
 /** The answer with secrets masked: fields named like a secret, and the credential itself. */
+/**
+ * A web address that is itself a key (the owner, 12-08: Sonarr's Discord webhook showed in full):
+ * whoever has a Discord or Slack webhook, or a field named like one with a long token in it, can
+ * post as you. Treated like a password: shown only as set or not, never sent from a plan.
+ */
+export function isKeyUrl(name: unknown, value: unknown): boolean {
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value)) return false;
+  if (
+    /discord(app)?\.com\/api\/webhooks\/|hooks\.slack\.com\/|api\.telegram\.org\/bot/i.test(value)
+  )
+    return true;
+  return /webhook|hook ?url/i.test(String(name ?? "")) && /[A-Za-z0-9_-]{24,}/.test(value);
+}
+
 export function maskSecrets(value: unknown, credential?: string): unknown {
   if (typeof value === "string")
     return credential && credential.length >= 6 ? value.split(credential).join("[hidden]") : value;

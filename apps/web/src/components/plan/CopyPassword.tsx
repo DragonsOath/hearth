@@ -4,6 +4,7 @@ import { Check, Copy, Download } from "lucide-react";
 import { ApiError, api } from "../../data/api";
 import { ConfirmIdentity } from "../../pages/auth/ConfirmIdentity";
 import { Button } from "../ui";
+import { copyText } from "../../lib/clipboard";
 
 /** The logins Hearth made for the apps it set up (usernames and vault entries, no passwords). */
 interface BuildLogin {
@@ -25,7 +26,7 @@ function clearLater(value: string, ms = 30_000) {
   setTimeout(() => {
     void navigator.clipboard
       ?.readText?.()
-      .then((now) => (now === value ? navigator.clipboard.writeText("") : undefined))
+      .then((now) => (now === value ? copyText("") : undefined))
       .catch(() => undefined);
   }, ms);
 }
@@ -53,7 +54,7 @@ export function CopyPassword({ app, compact = false }: { app: string; compact?: 
         `/api/vault/secrets/${encodeURIComponent(login.secretId)}/reveal`,
         {},
       );
-      await navigator.clipboard.writeText(value);
+      await copyText(value);
       clearLater(value);
       setCopied(true);
       setTimeout(() => setCopied(false), 30_000);

@@ -549,6 +549,9 @@ export interface RequestedMovie {
   };
 }
 
+export type ShowOutlook =
+  { kind: "canceled" | "ended" } | { kind: "renewed"; season: number; date?: IsoTime };
+
 /** A show someone requested in Seerr, and whether Sonarr is still looking for it. */
 export interface RequestedShow {
   requestId: number;
@@ -562,6 +565,11 @@ export interface RequestedShow {
   network?: string;
   /** TMDB's word for where the show is ("Returning Series", "Ended"). */
   showStatus?: string;
+  /**
+   * Whether more is coming, only when that is known: canceled, finished, or a new season
+   * confirmed (with its first air date when announced). Left out when nobody knows yet.
+   */
+  outlook?: ShowOutlook;
   requestedAt: IsoTime;
   requestedBy: string;
   mine: boolean;

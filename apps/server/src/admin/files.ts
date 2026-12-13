@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { CONFIG_LIMITS, type ConfigEdit } from "@dragon-control/core";
+import { resolvesToItself } from "../elevated/links";
 import { redactTranscript } from "../memory/redact";
 
 /**
@@ -126,8 +127,7 @@ export async function readTarget(file: string): Promise<{
   gid: number;
   size: number;
 }> {
-  const real = await fs.realpath(file);
-  if (path.resolve(real) !== path.resolve(file))
+  if (!(await resolvesToItself(file)))
     throw new Error(`${file} now points somewhere else; it is not touched.`);
   const st = await fs.stat(file);
   if (!st.isFile()) throw new Error(`${file} is not a regular file.`);

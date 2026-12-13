@@ -20,13 +20,11 @@ const visionBinary = new URL(
   import.meta.url,
 ).href;
 ort.env.wasm.numThreads = 1;
+// onnxruntime-web 1.19+ ships one SIMD build; its JavaScript half is bundled into the
+// "onnxruntime-web/wasm" import, so only the .wasm file needs a served address.
 ort.env.wasm.wasmPaths = {
-  "ort-wasm.wasm": new URL(
-    "../../../node_modules/onnxruntime-web/dist/ort-wasm.wasm",
-    import.meta.url,
-  ).href,
-  "ort-wasm-simd.wasm": new URL(
-    "../../../node_modules/onnxruntime-web/dist/ort-wasm-simd.wasm",
+  wasm: new URL(
+    "../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm",
     import.meta.url,
   ).href,
 };

@@ -606,8 +606,8 @@ function GoogleAppGuide() {
       data-testid="google-guide"
     >
       <li>
-        {open("https://console.cloud.google.com/projectcreate", "Make a Google Cloud project")}
-        , named <Copy text="Hearth Home Assistant" />. Free; no card needed.
+        {open("https://console.cloud.google.com/projectcreate", "Make a Google Cloud project")},
+        named <Copy text="Hearth Home Assistant" />. Free; no card needed.
       </li>
       <li>
         {open(

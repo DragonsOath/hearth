@@ -7,6 +7,7 @@ import { keyPageHref } from "../../lib/keyPage";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import type { AppViewProps } from "../panels/registry";
 import { Skeleton, cx } from "../ui";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Komga from Hearth. The Overview answers "is the comics library up to date, and is anyone
@@ -90,7 +91,7 @@ export function KomgaDashboard({ serviceId, name, onGo }: AppViewProps) {
       aria-label={`${name}: reading`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <div className="stat-tile rounded-xl border border-line bg-bg/50 p-3">
           <p className={eyebrow}>Books</p>
@@ -278,7 +279,7 @@ export function KomgaBooks({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: books`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div data-hearth-target="books:unreadable">
         <p className={eyebrow}>Could not be read</p>
         {d.unreadable.length === 0 ? (

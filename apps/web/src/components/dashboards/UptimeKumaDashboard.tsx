@@ -11,6 +11,7 @@ import type { AppViewProps } from "../panels/registry";
 import { useCave } from "../shell/cave-context";
 import { Skeleton, cx } from "../ui";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Uptime Kuma from Hearth. The Overview answers "is everything up?": what is down, since when and
@@ -172,7 +173,7 @@ export function UptimeKumaDashboard({ serviceId, name, onGo }: AppViewProps) {
       aria-label={`${name}: reading`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <button
           type="button"
@@ -655,7 +656,7 @@ export function UptimeKumaMonitors({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: monitors`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="flex flex-wrap gap-2">
         <input
           value={find}

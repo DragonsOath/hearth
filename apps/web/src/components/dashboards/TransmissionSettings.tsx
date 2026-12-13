@@ -6,6 +6,7 @@ import { keyPageHref } from "../../lib/keyPage";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import type { AppViewProps } from "../panels/registry";
 import { Button, Skeleton, cx } from "../ui";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Transmission's Settings: its speed limits (and the alternative "turtle" limits), seeding (share
@@ -209,7 +210,7 @@ export function TransmissionSettings({ serviceId, name, onGo }: AppViewProps) {
             Undo my edits
           </Button>
         )}
-        {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+        <Refusal reason={act.error} />
       </div>
       <div className="rounded-xl border border-line p-3 text-[0.82rem]" data-testid="tr-labels">
         <p className="eyebrow mb-1">Labels and folders</p>

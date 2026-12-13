@@ -11,6 +11,7 @@ import type { AppViewProps } from "../panels/registry";
 import { useCave } from "../shell/cave-context";
 import { Button, Skeleton, cx } from "../ui";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Nginx Proxy Manager from Hearth. The Overview answers "is every site up, and is any certificate
@@ -395,7 +396,7 @@ export function NpmSites({ serviceId, name }: AppViewProps) {
   return (
     <section className="@container space-y-3" data-testid="npm-sites" aria-label={`${name}: sites`}>
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="flex flex-wrap items-center gap-2">
         <input
           value={find}
@@ -534,7 +535,7 @@ export function NpmCertificates({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: certificates`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <ul className="divide-y divide-line text-[0.84rem]">
         {d.certificates.map((c) => (
           <li

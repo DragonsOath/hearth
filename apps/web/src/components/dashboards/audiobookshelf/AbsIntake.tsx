@@ -6,6 +6,7 @@ import { api } from "../../../data/api";
 import { ApproveDialog, useApproveHere } from "../../jobs/ApproveHere";
 import type { AppViewProps } from "../../panels/registry";
 import { Button, Skeleton, Tag, cx } from "../../ui";
+import { Refusal } from "../../jobs/Refusal";
 
 /**
  * Audiobookshelf's Intake tab (the owner, 2026-11-07; his Audiobook Organizer, inside Hearth):
@@ -63,7 +64,7 @@ export function AbsIntake({ serviceId, name }: AppViewProps) {
       ) : (
         <p className="text-[0.86rem] text-amber">{v.error ?? "Could not plan intake yet."}</p>
       )}
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
     </section>
   );
 }

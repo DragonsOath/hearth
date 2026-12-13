@@ -8,6 +8,7 @@ import { keyPageHref } from "../../lib/keyPage";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import type { AppViewProps } from "../panels/registry";
 import { Skeleton, cx } from "../ui";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * wg-easy from Hearth. The Overview answers "who is connected to home right now, and is anything
@@ -113,7 +114,7 @@ export function WgEasyDashboard({ serviceId, name, onGo }: AppViewProps) {
       aria-label={`${name}: reading`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <button
           type="button"
@@ -364,7 +365,7 @@ export function WgEasyClients({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: clients`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="flex flex-wrap gap-2">
         <input
           value={find}

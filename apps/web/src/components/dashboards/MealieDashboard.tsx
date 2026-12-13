@@ -7,6 +7,7 @@ import { keyPageHref } from "../../lib/keyPage";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import type { AppViewProps } from "../panels/registry";
 import { Skeleton, cx } from "../ui";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Mealie from Hearth, a light panel. It answers "is Mealie healthy and backed up?": the version
@@ -66,7 +67,7 @@ export function MealieDashboard({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: health`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
 
       {d.defaultAdmin && (
         <div

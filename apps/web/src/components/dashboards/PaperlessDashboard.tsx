@@ -15,6 +15,7 @@ import type { AppViewProps } from "../panels/registry";
 import { useCave } from "../shell/cave-context";
 import { Skeleton, cx } from "../ui";
 import { EmberMark } from "../ember/EmberMark";
+import { Refusal } from "../jobs/Refusal";
 
 /**
  * Paperless-ngx from Hearth. The Overview answers "is anything waiting on me or stuck?": the inbox,
@@ -131,7 +132,7 @@ export function PaperlessDashboard({ serviceId, name, onGo }: AppViewProps) {
       aria-label={`${name}: reading`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <div className="grid grid-cols-2 gap-3 @md:grid-cols-4">
         <button
           type="button"
@@ -521,7 +522,7 @@ export function PaperlessInbox({ serviceId, name }: AppViewProps) {
       aria-label={`${name}: inbox`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       {d.inbox.length === 0 ? (
         <p className="text-[0.88rem] text-ok" data-testid="pl-inbox-empty">
           The inbox is empty: every new document is sorted.
@@ -639,7 +640,7 @@ export function PaperlessDocuments({ serviceId, name, sub }: AppViewProps) {
       aria-label={`${name}: documents`}
     >
       <ApproveDialog c={act} />
-      {act.error && <p className="text-[0.8rem] text-amber">{act.error}</p>}
+      <Refusal reason={act.error} />
       <form
         className="flex flex-wrap gap-2"
         onSubmit={(e) => {

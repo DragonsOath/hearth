@@ -360,6 +360,7 @@ export function TitleSheet({
   onClose,
   have,
   extra,
+  requestOnly,
 }: {
   serviceId: string;
   r: SearchResult;
@@ -369,7 +370,14 @@ export function TitleSheet({
   have?: boolean;
   /** More for this title, beside Request or Watch (Curator's Seen it, 11-24). */
   extra?: ReactNode;
+  /**
+   * Opened from a Request button (12-12, the owner: the poster opens the details, "clicking on
+   * the request button should just pull up the request part"): only the request, with a way to
+   * the whole window.
+   */
+  requestOnly?: boolean;
 }) {
+  const [only, setOnly] = useState(Boolean(requestOnly));
   const [r, setR] = useState(first);
   const q = useSeerrView<TitleView>(serviceId, "title", { type: r.mediaType, id: r.tmdbId });
   const like = useSeerrView<{ results: SearchResult[] }>(
@@ -382,7 +390,7 @@ export function TitleSheet({
   const t = q.data;
   const [save, setSave] = useState<SaveChoice>({});
   // The request's choices open under Request (like Ember's Tasterr panel), not before it's asked.
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(Boolean(requestOnly));
   // In your library (Radarr has it, Seerr forgot): Request only after "Request anyway" (11-19).
   const [anyway, setAnyway] = useState(false);
   // Upgrade quality (11-19, from Ember's Tasterr panel): opens its own box under the buttons.
@@ -419,7 +427,11 @@ export function TitleSheet({
       onClick={(e) => {
         if (e.target === ref.current) ref.current?.close();
       }}
-      className="m-auto max-h-[92vh] w-[min(56rem,calc(100vw-1.5rem))] max-w-none overflow-clip rounded-2xl border border-line-strong bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm"
+      className={cx(
+        "m-auto max-h-[92vh] max-w-none overflow-clip rounded-2xl border border-line-strong bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm",
+        only ? "w-[min(34rem,calc(100vw-1.5rem))]" : "w-[min(56rem,calc(100vw-1.5rem))]",
+      )}
+      data-only={only ? "request" : undefined}
       data-testid="discover-title"
     >
       {/* The X stays in the corner however far the window scrolls (the owner, 11-24): the
@@ -434,148 +446,183 @@ export function TitleSheet({
         <X className="h-4 w-4" />
       </button>
       <div className="max-h-[92vh] overflow-y-auto" data-testid="window-scroll">
-        <div ref={top} className="relative">
-          {backdrop && (
-            <img
-              src={backdrop}
-              alt=""
-              className="absolute inset-0 h-full max-h-80 w-full object-cover opacity-45"
-            />
-          )}
-          <div className="absolute inset-0 max-h-80 bg-gradient-to-t from-panel via-panel/70 to-transparent" />
-          <div className="relative flex flex-wrap items-end gap-5 px-6 pt-16 pb-4 sm:flex-nowrap">
+        {only ? (
+          <div ref={top} className="flex items-center gap-4 px-6 pt-6 pr-14">
             <Poster
               serviceId={serviceId}
               r={t ?? r}
-              className="h-52 w-36 shrink-0 border border-line shadow-xl"
+              className="h-24 w-16 shrink-0 border border-line"
             />
-            <div className="min-w-0 space-y-1.5">
+            <div className="min-w-0 space-y-1">
               <p className="eyebrow">{r.mediaType === "tv" ? "Show" : "Movie"}</p>
-              <h2 className="font-display text-[1.9rem] leading-tight">{t?.title ?? r.title}</h2>
-              {t?.tagline && <p className="text-[0.9rem] text-muted italic">{t.tagline}</p>}
-              <Facts t={t} r={r} />
-              <StatusTag status={owned && !HAVE.has(status) ? "in your library" : status} />
+              <h2 className="font-display text-[1.35rem] leading-tight">
+                {t?.title ?? r.title}
+                {r.year ? <span className="text-faint"> ({r.year})</span> : null}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setOnly(false)}
+                className="text-[0.8rem] text-gold hover:underline"
+                data-testid="discover-request-details"
+              >
+                Details, scores and trailer
+              </button>
             </div>
           </div>
-        </div>
-        <div className="space-y-5 px-6 pb-6">
-          <div className="flex flex-wrap gap-2">
-            <TrailerLink
-              serviceId={serviceId}
-              type={r.mediaType}
-              tmdbId={r.tmdbId}
-              title={r.title}
-              primary
-            />
-            {can && (
-              <Button
-                tone={asking ? "primary" : "outline"}
-                onClick={() => {
-                  setAsking(true);
-                  window.setTimeout(
-                    () =>
-                      requestBox.current?.scrollIntoView({ behavior: "smooth", block: "center" }),
-                    50,
-                  );
-                }}
-                data-testid="discover-request-open"
-                data-hearth-target={`discover:${r.tmdbId}:ask`}
-              >
-                <Plus className="h-4 w-4" aria-hidden /> Request
-              </Button>
+        ) : (
+          <div ref={top} className="relative">
+            {backdrop && (
+              <img
+                src={backdrop}
+                alt=""
+                className="absolute inset-0 h-full max-h-80 w-full object-cover opacity-45"
+              />
             )}
-            {/* Requested already (the Overview opens its requests here too, 11-24): said where
+            <div className="absolute inset-0 max-h-80 bg-gradient-to-t from-panel via-panel/70 to-transparent" />
+            <div className="relative flex flex-wrap items-end gap-5 px-6 pt-16 pb-4 sm:flex-nowrap">
+              <Poster
+                serviceId={serviceId}
+                r={t ?? r}
+                className="h-52 w-36 shrink-0 border border-line shadow-xl"
+              />
+              <div className="min-w-0 space-y-1.5">
+                <p className="eyebrow">{r.mediaType === "tv" ? "Show" : "Movie"}</p>
+                <h2 className="font-display text-[1.9rem] leading-tight">{t?.title ?? r.title}</h2>
+                {t?.tagline && <p className="text-[0.9rem] text-muted italic">{t.tagline}</p>}
+                <Facts t={t} r={r} />
+                <StatusTag status={owned && !HAVE.has(status) ? "in your library" : status} />
+              </div>
+            </div>
+          </div>
+        )}
+        <div className={cx("space-y-5 px-6 pb-6", only && "pt-5")}>
+          {!only && (
+            <>
+              <div className="flex flex-wrap gap-2">
+                <TrailerLink
+                  serviceId={serviceId}
+                  type={r.mediaType}
+                  tmdbId={r.tmdbId}
+                  title={r.title}
+                  primary
+                />
+                {can && (
+                  <Button
+                    tone={asking ? "primary" : "outline"}
+                    onClick={() => {
+                      setAsking(true);
+                      window.setTimeout(
+                        () =>
+                          requestBox.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "center",
+                          }),
+                        50,
+                      );
+                    }}
+                    data-testid="discover-request-open"
+                    data-hearth-target={`discover:${r.tmdbId}:ask`}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden /> Request
+                  </Button>
+                )}
+                {/* Requested already (the Overview opens its requests here too, 11-24): said where
               Request would be. */}
-            {/* Partly there counts too: watch what you have while asking for the rest (11-28). */}
-            {((owned && !can) || status === "partly available") && (
-              <WatchLinks
-                type={r.mediaType}
-                title={t?.title ?? r.title}
-                tmdbId={r.tmdbId}
-                {...((r.year ?? Number(t?.released?.slice(0, 4)))
-                  ? { year: r.year ?? Number(t!.released!.slice(0, 4)) }
-                  : {})}
-              />
-            )}
-            {!can && !owned && ["requested", "processing"].includes(status) && (
-              <Button tone="outline" disabled data-testid="discover-requested">
-                <Check className="h-4 w-4" aria-hidden /> Requested
-              </Button>
-            )}
-            {extra}
-            {t?.upgrade && (
-              <Button
-                tone={upgrading ? "primary" : "outline"}
-                onClick={() => {
-                  setUpgrading(true);
-                  window.setTimeout(
-                    () =>
-                      upgradeBox.current?.scrollIntoView({ behavior: "smooth", block: "center" }),
-                    50,
-                  );
-                }}
-                data-testid="discover-upgrade-open"
-                data-hearth-target={`discover:${r.tmdbId}:upgrade`}
-              >
-                <ArrowUp className="h-4 w-4" aria-hidden /> Upgrade quality
-              </Button>
-            )}
-          </div>
-          {upgrading && t?.upgrade && (
-            <div ref={upgradeBox}>
-              <Upgrade
-                key={`${r.mediaType}:${r.tmdbId}`}
-                up={t.upgrade}
-                title={t.title ?? r.title}
-                type={r.mediaType}
-                act={act}
-                onCancel={() => setUpgrading(false)}
-              />
-            </div>
-          )}
-          <Ratings serviceId={serviceId} r={r} t={t} />
-          {q.isLoading ? (
-            <Skeleton className="h-16" />
-          ) : (
-            <p className="text-[0.9rem] leading-relaxed text-ink/90">
-              {t?.overview || r.overview || "Seerr has no description for this one."}
-            </p>
-          )}
-          {(made || t?.released) && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1 text-[0.84rem]">
-              {made && (
-                <>
-                  <dt className="text-muted">{t?.director ? "Director" : "Created by"}</dt>
-                  <dd data-testid="discover-director">{made}</dd>
-                </>
+                {/* Partly there counts too: watch what you have while asking for the rest (11-28). */}
+                {((owned && !can) || status === "partly available") && (
+                  <WatchLinks
+                    type={r.mediaType}
+                    title={t?.title ?? r.title}
+                    tmdbId={r.tmdbId}
+                    {...((r.year ?? Number(t?.released?.slice(0, 4)))
+                      ? { year: r.year ?? Number(t!.released!.slice(0, 4)) }
+                      : {})}
+                  />
+                )}
+                {!can && !owned && ["requested", "processing"].includes(status) && (
+                  <Button tone="outline" disabled data-testid="discover-requested">
+                    <Check className="h-4 w-4" aria-hidden /> Requested
+                  </Button>
+                )}
+                {extra}
+                {t?.upgrade && (
+                  <Button
+                    tone={upgrading ? "primary" : "outline"}
+                    onClick={() => {
+                      setUpgrading(true);
+                      window.setTimeout(
+                        () =>
+                          upgradeBox.current?.scrollIntoView({
+                            behavior: "smooth",
+                            block: "center",
+                          }),
+                        50,
+                      );
+                    }}
+                    data-testid="discover-upgrade-open"
+                    data-hearth-target={`discover:${r.tmdbId}:upgrade`}
+                  >
+                    <ArrowUp className="h-4 w-4" aria-hidden /> Upgrade quality
+                  </Button>
+                )}
+              </div>
+              {upgrading && t?.upgrade && (
+                <div ref={upgradeBox}>
+                  <Upgrade
+                    key={`${r.mediaType}:${r.tmdbId}`}
+                    up={t.upgrade}
+                    title={t.title ?? r.title}
+                    type={r.mediaType}
+                    act={act}
+                    onCancel={() => setUpgrading(false)}
+                  />
+                </div>
               )}
-              {t?.released && (
-                <>
-                  <dt className="text-muted">
-                    {r.mediaType === "tv" ? "First aired" : "Released"}
-                  </dt>
-                  <dd>{longDate(t.released)}</dd>
-                </>
+              <Ratings serviceId={serviceId} r={r} t={t} />
+              {q.isLoading ? (
+                <Skeleton className="h-16" />
+              ) : (
+                <p className="text-[0.9rem] leading-relaxed text-ink/90">
+                  {t?.overview || r.overview || "Seerr has no description for this one."}
+                </p>
               )}
-            </dl>
-          )}
-          {!!t?.cast?.length && (
-            <section aria-label="Cast">
-              <h3 className="eyebrow mb-2">Cast</h3>
-              <Rail label="Cast" testId="discover-cast">
-                {t.cast.map((c) => (
-                  <li key={c.name} className="w-[5.5rem] shrink-0 snap-start text-center">
-                    <Face serviceId={serviceId} photo={c.photo} name={c.name} />
-                    <p className="mt-1 line-clamp-2 text-[0.72rem] leading-tight text-ink">
-                      {c.name}
-                    </p>
-                    {c.character && (
-                      <p className="line-clamp-1 text-[0.68rem] text-faint">{c.character}</p>
-                    )}
-                  </li>
-                ))}
-              </Rail>
-            </section>
+              {(made || t?.released) && (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-1 text-[0.84rem]">
+                  {made && (
+                    <>
+                      <dt className="text-muted">{t?.director ? "Director" : "Created by"}</dt>
+                      <dd data-testid="discover-director">{made}</dd>
+                    </>
+                  )}
+                  {t?.released && (
+                    <>
+                      <dt className="text-muted">
+                        {r.mediaType === "tv" ? "First aired" : "Released"}
+                      </dt>
+                      <dd>{longDate(t.released)}</dd>
+                    </>
+                  )}
+                </dl>
+              )}
+              {!!t?.cast?.length && (
+                <section aria-label="Cast">
+                  <h3 className="eyebrow mb-2">Cast</h3>
+                  <Rail label="Cast" testId="discover-cast">
+                    {t.cast.map((c) => (
+                      <li key={c.name} className="w-[5.5rem] shrink-0 snap-start text-center">
+                        <Face serviceId={serviceId} photo={c.photo} name={c.name} />
+                        <p className="mt-1 line-clamp-2 text-[0.72rem] leading-tight text-ink">
+                          {c.name}
+                        </p>
+                        {c.character && (
+                          <p className="line-clamp-1 text-[0.68rem] text-faint">{c.character}</p>
+                        )}
+                      </li>
+                    ))}
+                  </Rail>
+                </section>
+              )}
+            </>
           )}
           {(asking || !can) && (
             <div
@@ -670,7 +717,7 @@ export function TitleSheet({
               )}
             </div>
           )}
-          {!!like.data?.results.length && (
+          {!only && !!like.data?.results.length && (
             <section aria-label="More like this">
               <h3 className="eyebrow mb-2">More like this</h3>
               <Rail label="More like this" testId="discover-more-like">

@@ -35,6 +35,12 @@ export function SeerrDiscover({ serviceId, name, sub, onSub }: AppViewProps) {
   const act = useApproveHere(serviceId, "Requested from Seerr's Discover tab.");
   // Requesting opens the title's details, which ask where to save it (and a show's seasons).
   const [detail, setDetail] = useState<SearchResult>();
+  // Request opens only the request part; the poster, the title and Details open everything.
+  const [requestOnly, setRequestOnly] = useState(false);
+  const open = (r: SearchResult) => {
+    setRequestOnly(false);
+    setDetail(r);
+  };
   // Posters that could not load show the plain tile instead of a broken image.
   const [broken, setBroken] = useState<Set<string>>(() => new Set());
   return (
@@ -94,26 +100,42 @@ export function SeerrDiscover({ serviceId, name, sub, onSub }: AppViewProps) {
                 data-capture-item
                 data-capture-label={r.title}
               >
-                {src ? (
-                  <img
-                    src={src}
-                    alt=""
-                    loading="lazy"
-                    onError={() => setBroken((b) => new Set(b).add(key))}
-                    className="h-24 w-16 shrink-0 rounded-md object-cover"
-                  />
-                ) : (
-                  <div className="flex h-24 w-16 shrink-0 items-center justify-center rounded-md bg-raised text-faint">
-                    {r.mediaType === "tv" ? (
-                      <Tv className="h-5 w-5" />
-                    ) : (
-                      <Film className="h-5 w-5" />
-                    )}
-                  </div>
-                )}
+                {/* The poster and the title open the title's window, the same one Discover's rows
+                    open: scores, trailer, cast, and Request or Details (12-12, the owner). */}
+                <button
+                  type="button"
+                  onClick={() => open(r)}
+                  aria-label={`${r.title}: details, scores and trailer`}
+                  data-hearth-target={`discover:${r.tmdbId}:poster`}
+                  className="shrink-0 rounded-md transition-transform duration-200 hover:-translate-y-0.5"
+                >
+                  {src ? (
+                    <img
+                      src={src}
+                      alt=""
+                      loading="lazy"
+                      onError={() => setBroken((b) => new Set(b).add(key))}
+                      className="h-24 w-16 rounded-md object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-24 w-16 items-center justify-center rounded-md bg-raised text-faint">
+                      {r.mediaType === "tv" ? (
+                        <Tv className="h-5 w-5" />
+                      ) : (
+                        <Film className="h-5 w-5" />
+                      )}
+                    </div>
+                  )}
+                </button>
                 <div className="min-w-0 flex-1">
                   <p className="text-[0.88rem] text-ink">
-                    {r.title}
+                    <button
+                      type="button"
+                      onClick={() => open(r)}
+                      className="text-left hover:text-accent hover:underline"
+                    >
+                      {r.title}
+                    </button>
                     {r.year ? <span className="text-faint"> ({r.year})</span> : null}
                   </p>
                   <p className="text-[0.74rem] text-faint">
@@ -129,7 +151,10 @@ export function SeerrDiscover({ serviceId, name, sub, onSub }: AppViewProps) {
                       className="mt-2"
                       disabled={act.busy}
                       data-hearth-target={`discover:${r.tmdbId}:details`}
-                      onClick={() => setDetail(r)}
+                      onClick={() => {
+                        setRequestOnly(true);
+                        setDetail(r);
+                      }}
                     >
                       {r.mediaType === "tv" ? "Choose seasons" : "Request"}
                     </Button>
@@ -140,7 +165,7 @@ export function SeerrDiscover({ serviceId, name, sub, onSub }: AppViewProps) {
                       tone="outline"
                       className="mt-2"
                       data-hearth-target={`discover:${r.tmdbId}:details`}
-                      onClick={() => setDetail(r)}
+                      onClick={() => open(r)}
                     >
                       Details
                     </Button>
@@ -153,9 +178,11 @@ export function SeerrDiscover({ serviceId, name, sub, onSub }: AppViewProps) {
       )}
       {detail && (
         <TitleSheet
+          key={`${detail.mediaType}:${detail.tmdbId}:${requestOnly}`}
           serviceId={serviceId}
           r={detail}
           act={act}
+          requestOnly={requestOnly}
           onClose={() => setDetail(undefined)}
         />
       )}

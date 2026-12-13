@@ -17,6 +17,7 @@ export const PLEX_VIEWS = [
   "manage",
   "access",
   "next",
+  "home",
 ] as const;
 export type PlexView = (typeof PLEX_VIEWS)[number];
 
@@ -78,7 +79,46 @@ export interface RawItem {
   parentTitle?: string;
   librarySectionID?: number;
   Media?: RawMedia[];
+  /** For the Plezy panel (12-12): its backdrop, show artwork, words and where you are in it. */
+  art?: string;
+  grandparentArt?: string;
+  grandparentThumb?: string;
+  grandparentRatingKey?: string;
+  tagline?: string;
+  contentRating?: string;
+  /** Milliseconds. */
+  duration?: number;
+  viewOffset?: number;
+  audienceRating?: number;
+  /** Newer Plex lists a title's logo here (type "clearLogo"). */
+  Image?: { type?: string; url?: string }[];
 }
+
+/** A title as the Plezy panel shows it: poster, backdrop, logo and progress. */
+export const tile = (m: RawItem) => ({
+  id: m.ratingKey,
+  type: m.type,
+  title: m.title ?? "Untitled",
+  ...(m.grandparentTitle ? { show: m.grandparentTitle } : {}),
+  ...(m.grandparentRatingKey ? { showId: m.grandparentRatingKey } : {}),
+  ...(m.type === "episode" && m.parentIndex !== undefined ? { season: m.parentIndex } : {}),
+  ...(m.type === "episode" && m.index !== undefined ? { episode: m.index } : {}),
+  year: m.year,
+  // An episode's own picture is a still: its poster is the show's.
+  thumb: m.thumb,
+  poster: m.grandparentThumb ?? m.thumb,
+  art: m.art ?? m.grandparentArt,
+  logo: m.Image?.find((i) => i.type === "clearLogo")?.url,
+  rating: m.contentRating,
+  summary: m.summary,
+  tagline: m.tagline,
+  duration: m.duration,
+  offset: m.viewOffset,
+  audience: m.audienceRating,
+  watched: watchedOf(m),
+  episodes: m.leafCount,
+  episodesWatched: m.viewedLeafCount,
+});
 
 /** A library's rows (Plex's hubs) as Plex's Manage Libraries page lists them. */
 export interface RawHub {
@@ -195,6 +235,25 @@ export async function readPlexView(
       items: items.map(card),
     };
   }
+  // The Plezy panel's Home (12-12): what you're partway through, what's new, and a few of them
+  // with backdrops for the hero. Plex's own On Deck and Recently Added, read as they are.
+  if (view === "home") {
+    const list = async (path: string) =>
+      (await get<MC<{ Metadata?: RawItem[] }>>(read, path).catch(() => undefined))?.MediaContainer
+        ?.Metadata ?? [];
+    const [deck, recent] = await Promise.all([
+      list("/library/onDeck?X-Plex-Container-Start=0&X-Plex-Container-Size=20"),
+      list("/library/recentlyAdded?X-Plex-Container-Start=0&X-Plex-Container-Size=40"),
+    ]);
+    const continuing = deck.map(tile);
+    const added = recent.map(tile);
+    // The hero: one per show or film, only ones with a backdrop to show.
+    const seen = new Set<string>();
+    const hero = [...continuing, ...added]
+      .filter((t) => t.art && !seen.has(t.showId ?? t.id) && seen.add(t.showId ?? t.id))
+      .slice(0, 6);
+    return { hero, continuing, added };
+  }
   if (view === "item") {
     const id = q.id ?? "";
     if (!/^\d+$/.test(id)) throw new PlexReadError("Not a Plex item.");
@@ -232,6 +291,20 @@ export async function readPlexView(
         files: (v.Part ?? []).map((p) => ({ file: p.file, size: p.size })),
       })),
       children: children.map(card),
+      // For the Plezy panel's title page (12-12).
+      art: m.art ?? m.grandparentArt,
+      logo: m.Image?.find((i) => i.type === "clearLogo")?.url,
+      tagline: m.tagline,
+      rating: m.contentRating,
+      duration: m.duration,
+      offset: m.viewOffset,
+      audience: m.audienceRating,
+      episodes: m.leafCount,
+      episodesWatched: m.viewedLeafCount,
+      ...(m.parentIndex !== undefined ? { season: m.parentIndex } : {}),
+      ...(m.index !== undefined ? { index: m.index } : {}),
+      // Each season's or episode's still, words and progress, for the episode list.
+      childTiles: children.map(tile),
     };
   }
   // A show's episodes with your watch state, for Watch it to open where you left off.

@@ -24,6 +24,7 @@ export const TOOL_PANELS = {
   "movie-nights": "Movie nights",
   crucible: "The Crucible",
   premieres: "Studio",
+  plezy: "Plezy",
 } as const;
 
 export interface Panel {

@@ -76,7 +76,8 @@ export type FeatureOpen =
         | "curator"
         | "movie-nights"
         | "crucible"
-        | "premieres";
+        | "premieres"
+        | "plezy";
       tab?: string;
     }
   | { app: AppKind[]; tab?: string };

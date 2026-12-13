@@ -110,6 +110,44 @@ describe("the Plex panel's tabs", () => {
   it("refuses an item id that is not a number", async () => {
     await expect(readPlexView(read, "item", { id: "../prefs" })).rejects.toThrow(/Not a Plex item/);
   });
+
+  it("reads the Plezy panel's Home: continue watching, recently added and a hero (12-12)", async () => {
+    const home = (await readPlexView(read, "home", {})) as {
+      hero: { id: string; art?: string; showId?: string }[];
+      continuing: {
+        type?: string;
+        show?: string;
+        poster?: string;
+        offset?: number;
+        duration?: number;
+      }[];
+      added: { id: string }[];
+    };
+    // Partway through: an episode (its show's poster, not its still) and a film.
+    const ep = home.continuing.find((t) => t.type === "episode")!;
+    expect(ep.show).toBe("Signal Hill");
+    expect(ep.offset).toBeGreaterThan(0);
+    expect(ep.offset!).toBeLessThan(ep.duration!);
+    expect(home.continuing.some((t) => t.type === "movie")).toBe(true);
+    expect(home.added.length).toBeGreaterThan(0);
+    // The hero has backdrops, each show or film once.
+    expect(home.hero.length).toBeGreaterThan(0);
+    expect(home.hero.every((t) => t.art)).toBe(true);
+    const keys = home.hero.map((t) => t.showId ?? t.id);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it("gives a title page its backdrop, runtime and each episode's tile (12-12)", async () => {
+    const lib = (await readPlexView(read, "library", {})) as {
+      items: { id: string; type?: string }[];
+    };
+    const film = (await item(lib.items.find((x) => x.type === "movie")!.id)) as {
+      art?: string;
+      duration?: number;
+    };
+    expect(film.art).toMatch(/\/art\//);
+    expect(film.duration).toBeGreaterThan(0);
+  });
 });
 
 describe("the Plex panel's steps", () => {

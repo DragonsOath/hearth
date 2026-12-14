@@ -27,7 +27,7 @@ export const TOOL_IMAGES = {
   crucible: "/brand/ember-crucible.webp",
   // Ember the director in her studio coat, for the Studio (the owner's artwork, 2026-12-07).
   premieres: "/brand/ember-studio.webp",
-  // The Plezy panel (12-12): no Ember artwork yet, so it shows a play mark.
+  // The Screening Room (12-12): no Ember artwork yet, so it shows a play mark.
   plezy: "",
 } as const;
 

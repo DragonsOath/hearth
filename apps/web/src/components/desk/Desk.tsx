@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { DownloadHealthPanel } from "../downloads/DownloadHealthPanel";
 import { BrowserPanel } from "../browser/BrowserPanel";
 import { aiDisplayName } from "@dragon-control/core";
@@ -21,7 +22,7 @@ import {
   Pin,
   X,
 } from "lucide-react";
-import type { Workspace } from "@dragon-control/core";
+import type { Player, Workspace } from "@dragon-control/core";
 import { cx, Monogram } from "../ui";
 import { useDragScroll } from "../../lib/dragScroll";
 import { usePcMarks } from "../../data/pcs";
@@ -36,7 +37,7 @@ import {
   writeOrder,
 } from "../../lib/lairUsage";
 import { ArrangeSystems } from "./ArrangeSystems";
-import { useUpdateSettings } from "../../data/api";
+import { api, useUpdateSettings } from "../../data/api";
 import { isPhoneDevice } from "../../lib/media";
 import { usePanelToggle } from "./links";
 import { useProject } from "../../data/projects";
@@ -999,6 +1000,13 @@ export function LairSystems({
   const strip = useDragScroll<HTMLDivElement>();
   const [stripEl, setStripEl] = useState<HTMLDivElement | null>(null);
   const pcMark = usePcMarks();
+  // Settings > Players: the Screening Room is offered once Plezy is one of them.
+  const players = useQuery({
+    queryKey: ["players"],
+    queryFn: () => api<{ players: Player[] }>("GET", "/api/players"),
+    staleTime: 60_000,
+  });
+  const usesPlezy = Boolean(players.data?.players.some((p) => p.kind === "plezy"));
   // The order and the counts are kept on Hearth, so your phone and desktop show the systems the
   // same way (11-16, the owner: "the panels on mobile should be in the same order as the ones on
   // the desktop"). This browser's own copy is only the fallback.
@@ -1118,12 +1126,13 @@ export function LairSystems({
       image: undefined as string | undefined,
       pcId: undefined as string | undefined,
     },
-    // Plezy (12-12): your Plex the way Plezy shows it, once there is a Plex.
-    ...(ws.services.some((s) => appKindOf(s) === "plex")
+    // The Screening Room (12-12, renamed 12-14): only for people who use Plezy (added under
+    // Settings > Players) and have a Plex for it to show.
+    ...(usesPlezy && ws.services.some((s) => appKindOf(s) === "plex")
       ? [
           {
             key: "tool:plezy",
-            name: "Plezy",
+            name: "Screening Room",
             image: undefined as string | undefined,
             pcId: undefined as string | undefined,
           },

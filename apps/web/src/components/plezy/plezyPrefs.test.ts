@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_PLEZY, readPlezyPrefs, themeVars } from "./plezyPrefs";
 import { plezyPlay } from "./PlezyPanel";
 
-describe("the Plezy panel's settings", () => {
-  it("falls back to Plezy's defaults for anything missing, unknown or damaged", () => {
+describe("the Screening Room's settings", () => {
+  it("falls back to the defaults for anything missing, unknown or damaged", () => {
     expect(readPlezyPrefs(null)).toEqual(DEFAULT_PLEZY);
     expect(readPlezyPrefs("{not json")).toEqual(DEFAULT_PLEZY);
     const p = readPlezyPrefs(JSON.stringify({ theme: "neon", view: "list", hero: "yes" }));

@@ -1,7 +1,9 @@
-import { useState } from "react";
-import { BookAudio, DatabaseBackup, RefreshCw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BookAudio, DatabaseBackup, ExternalLink, RefreshCw, X } from "lucide-react";
 import type { AudiobookshelfBook, AudiobookshelfDashboard as Data } from "@dragon-control/core";
 import { useDashboard } from "../../data/dashboards";
+import { useWorkspace } from "../../data/api";
+import { keyPageHref } from "../../lib/keyPage";
 import { ago } from "../../lib/format";
 import { Button, Skeleton, cx } from "../ui";
 import { ChangeCard, useConfirmedChange } from "./ConfirmedChange";
@@ -53,16 +55,49 @@ function Cover({
   );
 }
 
-/** Everything Audiobookshelf says about one book. */
-function BookDetail({
+/** Where else to read about a book: by ISBN or ASIN when Audiobookshelf has them, else a search. */
+function bookLinks(b: AudiobookshelfBook): { label: string; href: string }[] {
+  const q = encodeURIComponent([b.name ?? b.title, b.author].filter(Boolean).join(" "));
+  return [
+    {
+      label: "Goodreads",
+      href: `https://www.goodreads.com/search?q=${b.isbn ?? q}`,
+    },
+    {
+      label: "Audible",
+      href: b.asin
+        ? `https://www.audible.com/pd/${b.asin}`
+        : `https://www.audible.com/search?keywords=${q}`,
+    },
+    {
+      label: "The StoryGraph",
+      href: `https://app.thestorygraph.com/browse?search_term=${b.isbn ?? q}`,
+    },
+    {
+      label: "Open Library",
+      href: b.isbn
+        ? `https://openlibrary.org/isbn/${b.isbn}`
+        : `https://openlibrary.org/search?q=${q}`,
+    },
+  ];
+}
+
+/**
+ * One book, front and center (12-13, the owner: "the same pop up as for the movies"): its cover
+ * over a blur of itself, who wrote and reads it, how far along you are, the publisher's blurb,
+ * where to read more (Goodreads, Audible, The StoryGraph, Open Library), and your lists.
+ */
+function BookWindow({
   serviceId,
   b,
+  progressPct,
   onClose,
   inList,
   inContinue,
 }: {
   serviceId: string;
   b: AudiobookshelfBook;
+  progressPct?: number;
   onClose: () => void;
   inList?: { id: string; kind: "playlist" | "collection" };
   /** It's on the Continue listening shelf, so it can be taken off (11-07). */
@@ -70,66 +105,162 @@ function BookDetail({
 }) {
   const name = b.name ?? b.title;
   const off = useConfirmedChange(serviceId);
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+  }, []);
+  const service = useWorkspace().data?.services.find((s) => s.id === serviceId);
+  const inAbs = b.id ? keyPageHref(service, `/item/${b.id}`) : undefined;
+  const coverSrc =
+    b.id && b.cover
+      ? `/api/services/${encodeURIComponent(serviceId)}/dashboard/abs-cover?item=${encodeURIComponent(b.id)}`
+      : undefined;
   const facts: [string, string | undefined][] = [
-    ["Author", b.author],
-    ["Narrator", b.narrator],
     ["Series", b.series],
+    ["Publisher", b.publisher],
     ["Published", b.year],
-    ["Length", b.hours ? `${b.hours.toLocaleString()} hours` : undefined],
     ["Genres", b.genres?.join(", ")],
     ["Added", b.at ? ago(b.at) : undefined],
+    ["ISBN", b.isbn],
   ];
+  const chips = [
+    b.year,
+    b.hours ? `${b.hours.toLocaleString()} hours` : undefined,
+    ...(b.genres ?? []).slice(0, 2),
+  ].filter(Boolean);
+  const link =
+    "inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line-strong px-3 text-[0.8rem] text-ink hover:border-gold/60 hover:text-gold";
   return (
-    <div
-      className="flex flex-col gap-3 rounded-xl border border-gold/40 bg-bg/70 p-3 @md:flex-row"
+    <dialog
+      ref={ref}
+      aria-label={name}
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === ref.current) ref.current?.close();
+      }}
+      className="m-auto max-h-[92vh] w-[min(46rem,calc(100vw-1.5rem))] max-w-none overflow-clip rounded-2xl border border-line-strong bg-panel p-0 text-ink shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm"
       data-testid="abs-book"
     >
-      <Cover serviceId={serviceId} id={b.id} has={b.cover} title={name} className="w-32 shrink-0" />
-      <div className="min-w-0 flex-1 space-y-2">
-        <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 text-[0.95rem] text-ink">{name}</p>
-          <button
-            type="button"
-            aria-label="Close book details"
-            className="text-muted hover:text-ink"
-            onClick={onClose}
-          >
-            <X className="h-4 w-4" />
-          </button>
+      <button
+        type="button"
+        aria-label="Close book details"
+        onClick={() => ref.current?.close()}
+        className="absolute top-3 right-3 z-30 grid h-9 w-9 place-items-center rounded-full bg-black/60 text-white shadow-lg hover:bg-gold hover:text-bg"
+        data-testid="abs-book-close"
+      >
+        <X className="h-4 w-4" />
+      </button>
+      <div className="max-h-[92vh] overflow-y-auto">
+        <div className="relative overflow-hidden">
+          {coverSrc && (
+            <img
+              src={coverSrc}
+              alt=""
+              aria-hidden
+              className="absolute inset-0 h-full w-full scale-125 object-cover opacity-40 blur-2xl"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-panel via-panel/60 to-transparent" />
+          <div className="relative flex flex-wrap items-end gap-5 px-6 pt-12 pb-4 sm:flex-nowrap">
+            <Cover
+              serviceId={serviceId}
+              id={b.id}
+              has={b.cover}
+              title={name}
+              className="w-40 shrink-0 shadow-xl"
+            />
+            <div className="min-w-0 space-y-1.5">
+              <p className="eyebrow">Audiobook</p>
+              <h2 className="font-display text-[1.7rem] leading-tight">{name}</h2>
+              {b.subtitle && <p className="text-[0.9rem] text-muted italic">{b.subtitle}</p>}
+              {(b.author || b.narrator) && (
+                <p className="text-[0.88rem] text-muted">
+                  {b.author && (
+                    <>
+                      by <span className="text-ink">{b.author}</span>
+                    </>
+                  )}
+                  {b.author && b.narrator && " · "}
+                  {b.narrator && (
+                    <>
+                      read by <span className="text-ink">{b.narrator}</span>
+                    </>
+                  )}
+                </p>
+              )}
+              {chips.length > 0 && (
+                <p className="flex flex-wrap gap-1.5" data-testid="abs-book-chips">
+                  {chips.map((c) => (
+                    <span
+                      key={c}
+                      className="rounded-full border border-line-strong bg-bg/50 px-2 py-0.5 text-[0.74rem] text-muted"
+                    >
+                      {c}
+                    </span>
+                  ))}
+                </p>
+              )}
+            </div>
+          </div>
         </div>
-        <dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-0.5 text-[0.8rem]">
-          {facts
-            .filter(([, v]) => v)
-            .map(([k, v]) => (
-              <div key={k} className="contents">
-                <dt className="text-faint">{k}</dt>
-                <dd className="text-ink">{v}</dd>
-              </div>
+        <div className="space-y-5 px-6 pb-6">
+          {progressPct !== undefined && (
+            <Bar pct={progressPct} label={`${progressPct}% listened`} />
+          )}
+          <div className="flex flex-wrap gap-2" data-testid="abs-book-links">
+            {inAbs && (
+              <a
+                href={inAbs}
+                target="_blank"
+                rel="noreferrer"
+                className={cx(link, "border-gold/60 text-gold")}
+              >
+                <BookAudio strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Open in
+                Audiobookshelf
+              </a>
+            )}
+            {bookLinks(b).map((l) => (
+              <a key={l.label} href={l.href} target="_blank" rel="noreferrer" className={link}>
+                {l.label}{" "}
+                <ExternalLink strokeWidth={1.5} className="h-3.5 w-3.5 text-faint" aria-hidden />
+              </a>
             ))}
-        </dl>
-        {b.description && (
-          <p className="text-[0.8rem] leading-relaxed text-muted">{b.description}</p>
-        )}
-        <BookListActions book={b} inList={inList} />
-        {inContinue && b.id && (
-          <button
-            type="button"
-            className={btn}
-            data-testid="abs-continue-remove"
-            onClick={() =>
-              void off.propose(
-                "app-audiobookshelf-control",
-                { op: "continue-remove", itemId: b.id! },
-                `Take ${name} out of Continue listening`,
-              )
-            }
-          >
-            <X strokeWidth={1.5} className="h-3.5 w-3.5" /> Remove from Continue listening
-          </button>
-        )}
-        <ChangeCard c={off} />
+          </div>
+          {b.description && (
+            <p className="text-[0.9rem] leading-relaxed text-ink/90">{b.description}</p>
+          )}
+          <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1 text-[0.84rem]">
+            {facts
+              .filter(([, v]) => v)
+              .map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-faint">{k}</dt>
+                  <dd className="text-ink">{v}</dd>
+                </div>
+              ))}
+          </dl>
+          <BookListActions book={b} inList={inList} />
+          {inContinue && b.id && (
+            <button
+              type="button"
+              className={btn}
+              data-testid="abs-continue-remove"
+              onClick={() =>
+                void off.propose(
+                  "app-audiobookshelf-control",
+                  { op: "continue-remove", itemId: b.id! },
+                  `Take ${name} out of Continue listening`,
+                )
+              }
+            >
+              <X strokeWidth={1.5} className="h-3.5 w-3.5" /> Remove from Continue listening
+            </button>
+          )}
+          <ChangeCard c={off} />
+        </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -320,9 +451,11 @@ function Shelf({
       </ul>
       {books.length === 0 && <p className="text-[0.8rem] text-faint">Nothing in it yet.</p>}
       {book && (
-        <BookDetail
+        <BookWindow
+          key={openId}
           serviceId={serviceId}
           b={book}
+          {...(book.progressPct !== undefined ? { progressPct: book.progressPct } : {})}
           inList={inList}
           inContinue={inContinue}
           onClose={() => setOpenId(undefined)}

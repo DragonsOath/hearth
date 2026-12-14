@@ -122,6 +122,9 @@ export function fakeAudiobookshelf(): FakeAudiobookshelf {
                     authorName: "Andy Weir",
                     narratorName: "Ray Porter",
                     publishedYear: "2021",
+                    publisher: "Audible Studios",
+                    isbn: "978-0-593-13520-4",
+                    asin: "B08G9PRS1K",
                     genres: ["Science Fiction"],
                     description:
                       "<p>Ryland Grace is the sole survivor on a desperate, last-chance mission.</p>",

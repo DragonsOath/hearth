@@ -27,7 +27,7 @@ import { HearthSelf } from "./agent/hearth-self";
 import { MemoryOperations } from "./monitor/memory-ops";
 import { realMemorySources } from "./monitor/memory";
 import { fakeMemory } from "./monitor/fake-memory";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { parseCaddyConfig, type CaddySite } from "./admin/caddy-panel";
 import { realSetupDeps, VoiceAssist } from "./voice/assist";
 import path from "node:path";
@@ -7799,7 +7799,15 @@ export async function buildApp({
       ...(fakeApps ? { plexEveryMs: 4_000 } : {}),
     });
     registerImporterRoutes(app, importer, {
-      resolveFolder: (rootId, rel) => fileManager.absolute(rootId, rel),
+      // The sample Hearth's songs are made up: whatever folder is picked, they go into a folder
+      // of the sample's own, never a real drive on this computer.
+      resolveFolder: fakeApps
+        ? async () => {
+            const dir = path.join(config.dataDir ?? config.keyDir ?? ".", "sample-music");
+            await mkdir(dir, { recursive: true });
+            return dir;
+          }
+        : (rootId, rel) => fileManager.absolute(rootId, rel),
     });
     // A pass every five seconds: due playlists read, songs started, Plex kept in step. It does
     // nothing until the importer is set up.

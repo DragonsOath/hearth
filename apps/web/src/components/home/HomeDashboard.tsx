@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { Link } from "react-router";
+import { ApiError } from "../../data/api";
 import { homePicture, useHome, useHomeAction, usePhotos, type HomeTap } from "../../data/home";
 import { lockDirection, ownsHorizontal, swipeStep, wrapIndex } from "../../lib/swipe";
 import { clockParts, digitalTime, timeInWords } from "../../lib/timeWords";
@@ -384,12 +385,33 @@ export function HomeDashboard({
   const step = (s: -1 | 1) => go(PAGES[wrapIndex(PAGES.indexOf(page), s, PAGES.length)]!);
 
   if (q.isLoading) return <Skeleton className="h-[720px]" />;
-  if (!d)
+  if (!d) {
+    // Nothing to show yet (no Home Assistant), or it is not answering: what this screen is for,
+    // how to fill it, and the way back, never a blank screen (12-13, the chaotic-user pass).
+    const missing = q.error instanceof ApiError && q.error.status === 404;
     return (
-      <p className="text-[0.95rem] text-amber" role="alert">
-        {q.error?.message ?? "Could not read Home Assistant."}
-      </p>
+      <div className="mx-auto max-w-xl space-y-4 p-6 sm:p-10" data-testid="home-empty">
+        <h1 className="font-display text-[1.8rem] leading-tight text-ink">Your home screen</h1>
+        <p className="text-[0.95rem] leading-relaxed text-muted">
+          This screen shows your home from Home Assistant: lights, doors, cameras, music and the
+          weather, big enough for a tablet on the wall.
+        </p>
+        <p className="text-[0.95rem] leading-relaxed text-ink" role={missing ? undefined : "alert"}>
+          {missing
+            ? "Connect Home Assistant first, and this screen fills in by itself."
+            : (q.error?.message ?? "Could not read Home Assistant. It may be restarting.")}
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          {missing && (
+            <Link to="/services?add=system" className="hd-pill" data-testid="home-empty-add">
+              Add Home Assistant
+            </Link>
+          )}
+          {exit}
+        </div>
+      </div>
     );
+  }
 
   const tap = (t: HomeTap) =>
     act.mutate(t, {

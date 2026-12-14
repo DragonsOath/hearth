@@ -16,6 +16,10 @@ setup("claim the installation", async ({ request, baseURL }) => {
   // fresh installations and tests (onboarding.spec.ts).
   const done = await request.patch("/api/settings", { data: { onboardingDone: true } });
   expect(done.status(), await done.text()).toBe(204);
+  // The owner kept their recovery key, so Home has no "never saved" reminder; chaos-first-screen
+  // tests the reminder on its own fresh installations.
+  const kept = await request.patch("/api/settings", { data: { recoveryKeySaved: true } });
+  expect(kept.status(), await kept.text()).toBe(204);
   // Hearth Premium for the main test Hearth, so the suites that link PCs or use Show & Tell run
   // as they always have: a test signing key (trusted only under DC_FAKE_APPS) and a grant for
   // this installation. premium.spec.ts tests the free side, revoking and reinstating it.

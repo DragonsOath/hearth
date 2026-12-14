@@ -80,6 +80,9 @@ export function useJobDecision() {
         fingerprint,
       }),
     onSuccess: refresh,
+    // Decided elsewhere already (another tab, a double click): show what is true now, not a page
+    // still offering Approve (12-13, the chaotic-user pass).
+    onError: refresh,
   });
 }
 

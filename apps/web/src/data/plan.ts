@@ -65,6 +65,8 @@ export function useSavePlan() {
       removed: string[];
       decisions?: Record<string, GoalChoice>;
       confirmed?: boolean;
+      /** The saved version this tab started from: a newer one elsewhere is not overwritten. */
+      basedOn?: string;
     }) => api<SavedPlan>("PUT", "/api/plan", plan),
     onSuccess: (saved) =>
       qc.setQueryData(["plan"], (old: { scan: HostScan | null } | undefined) => ({

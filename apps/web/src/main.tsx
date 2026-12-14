@@ -4,6 +4,7 @@ import { installExternalLinks } from "./lib/externalLinks";
 import { createRoot } from "react-dom/client";
 import { applyTheme, cachedTheme } from "./lib/theme";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiError } from "./data/api";
 import { createBrowserRouter, RouterProvider, Navigate, useLocation } from "react-router";
 import { AppShell } from "./components/AppShell";
 import { EmptyState } from "./components/ui";
@@ -188,9 +189,27 @@ window.addEventListener("vite:preloadError", (event) => {
 noteAppWindow();
 // In that window, other sites open in the PC's own browser, where the person is signed in.
 installExternalLinks();
+// A "not found" or "not allowed" answer is final: show it now instead of a blank page while it
+// is asked three more times (12-13, the chaotic-user pass: a bad link sat empty for seconds).
+// No answer at all (offline, restarting) and server errors are still retried.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: (failures, error) =>
+        !(
+          error instanceof ApiError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 408 &&
+          error.status !== 429
+        ) && failures < 3,
+    },
+  },
+});
+
 createRoot(root).render(
   <StrictMode>
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>
   </StrictMode>,

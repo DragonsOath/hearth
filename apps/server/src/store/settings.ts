@@ -270,6 +270,11 @@ export interface SettingValues {
   journey: "build" | "existing";
   /** The welcome step reached last ("ai", "voice"...), so a closed browser resumes there. */
   onboarding_step: string;
+  /**
+   * Set when the account is made, cleared once the owner says the recovery key is saved (or makes
+   * a new one): a refresh or closed tab on that screen would otherwise lose the only copy unseen.
+   */
+  recovery_key_unsaved: boolean;
   /** Getting started: items the owner dismissed, and whether they hid the whole list. */
   getting_started: import("@dragon-control/core").GettingStartedChoices;
   /** When the owner first met the AI (Meet Ember). */

@@ -43,10 +43,13 @@ export async function updateGeneralSettings(
     journey?: "build" | "existing";
     /** The welcome step reached last, so it resumes there. */
     onboardingStep?: string;
+    /** The owner ticked "I have saved my recovery key": stop reminding them. */
+    recoveryKeySaved?: true;
   },
 ): Promise<void> {
   await withTransaction(handle, async () => {
     const { db } = handle;
+    if (patch.recoveryKeySaved) await deleteSetting(db, "recovery_key_unsaved");
     if (patch.instanceName !== undefined) {
       const before = (await getSetting(db, "instance_name")) ?? SETTING_DEFAULTS.instance_name;
       if (before !== patch.instanceName) {

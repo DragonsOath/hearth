@@ -20,7 +20,8 @@ import {
   type HostScan,
   type LeaveOutEffect,
 } from "@dragon-control/core";
-import { useAiName } from "../data/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { ApiError, useAiName } from "../data/api";
 import { usePlan, useSavePlan, useScanComputer, useStartOver } from "../data/plan";
 import { Button, LinkButton, PageHeader, PageSkeleton, Tag, cx } from "../components/ui";
 import { FormError } from "./auth/AuthFrame";
@@ -786,6 +787,25 @@ export function PlanPage() {
   const [including, setIncluding] = useState<IncludeEffect | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [step]);
+  const qc = useQueryClient();
+  // Saves run one after another, each from the version the last one returned, so this tab's own
+  // quick changes never look like another tab's (12-13, the chaotic-user pass).
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const lastSaved = useRef<string | undefined>(undefined);
+  // The version this tab started from ("" for no plan yet), taken when the plan first loads.
+  const base = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (plan.data && base.current === undefined) base.current = plan.data.saved?.savedAt ?? "";
+  }, [plan.data]);
+  const autosave = useRef<() => void>(() => undefined);
+  const [replaced, setReplaced] = useState(false);
+  // What is picked is saved a moment after it is picked, not only on Next: a refresh, a closed
+  // tab or a jump to another step keeps it.
+  useEffect(() => {
+    if (answers === null && chosen === null && removed === null && decided === null) return;
+    const t = window.setTimeout(() => autosave.current(), 500);
+    return () => window.clearTimeout(t);
+  }, [answers, chosen, removed, decided]);
 
   if (!plan.data) return plan.error ? <FormError error={plan.error} /> : <PageSkeleton />;
   const saved = plan.data.saved;
@@ -801,11 +821,45 @@ export function PlanPage() {
   );
   const scan =
     plan.data.scan ?? (manual ? manualScan(MANUAL.find(([v]) => v === manual)![2]) : null);
-  const persist = (confirmed = false) =>
-    save.mutateAsync({ answers: a, chosen: picks, removed: off, decisions: choices, confirmed });
+  const persist = (confirmed = false) => {
+    const body = { answers: a, chosen: picks, removed: off, decisions: choices, confirmed };
+    const run = () =>
+      save
+        .mutateAsync({
+          ...body,
+          basedOn: lastSaved.current ?? base.current ?? saved?.savedAt ?? "",
+        })
+        .then((r) => {
+          lastSaved.current = r.savedAt;
+          setReplaced(false);
+          return r;
+        })
+        .catch((e: unknown) => {
+          // Changed in another tab or on another device: show that version, never overwrite it.
+          if (e instanceof ApiError && e.status === 409) {
+            lastSaved.current = undefined;
+            base.current = undefined;
+            setAnswers(null);
+            setChosen(null);
+            setRemoved(null);
+            setDecided(null);
+            setReplaced(true);
+            void qc.invalidateQueries({ queryKey: ["plan"] });
+            return undefined;
+          }
+          throw e;
+        });
+    const next = queue.current.then(run, run);
+    queue.current = next.catch(() => undefined);
+    return next;
+  };
+  // The timer set above calls the latest save; the page returns early until the plan loads, so
+  // this can't live in an effect up there.
+  // eslint-disable-next-line react-hooks/refs
+  autosave.current = () => void persist().catch(() => undefined);
   const go = (n: number) => {
     // Save as they go, so they can stop and pick up here later.
-    void persist();
+    void persist().catch(() => undefined);
     setParams({ step: String(n) });
   };
   const result = scan ? recommendBuild(a, scan, picks, off, decisions) : null;
@@ -910,6 +964,16 @@ export function PlanPage() {
             style={{ width: `${(step / HOMELAB_STEP) * 100}%` }}
           />
         </div>
+        {replaced && (
+          <p
+            role="status"
+            className="mb-4 rounded-xl border border-gold/40 bg-gold/5 p-3 text-[0.86rem] text-ink"
+            data-testid="plan-replaced"
+          >
+            Your plan was changed in another tab or on another device, so this shows that version.
+            Your last pick here was not saved; make it again if you still want it.
+          </p>
+        )}
         <section className="rounded-2xl border border-line bg-panel p-5 sm:p-8">
           <h2
             ref={heading}
@@ -1236,6 +1300,9 @@ export function PlanPage() {
                 disabled={startOver.isPending}
                 onClick={() =>
                   void startOver.mutateAsync().then(() => {
+                    // A clean start: no plan now, so the next save starts a new one.
+                    lastSaved.current = undefined;
+                    base.current = "";
                     setAnswers(null);
                     setChosen(null);
                     setRemoved(null);

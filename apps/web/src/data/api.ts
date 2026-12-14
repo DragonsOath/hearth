@@ -51,8 +51,10 @@ export async function api<T>(method: string, url: string, body?: unknown): Promi
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
+    setReachable(false);
     throw new ApiError("Hearth did not respond. It may be restarting or offline.", 0);
   }
+  setReachable(true);
   if (res.status === 401 && !url.startsWith("/api/auth/")) {
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   }
@@ -61,6 +63,27 @@ export async function api<T>(method: string, url: string, body?: unknown): Promi
     throw new ApiError(payload?.message ?? `The server responded ${res.status}.`, res.status);
   }
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+}
+
+/* ---------- Can this page reach Hearth? (12-13, the chaotic-user pass) ---------- */
+
+// A page that lost its connection kept showing "All systems online" as if nothing happened.
+// Every request says whether Hearth answered; the connection notice reads it.
+let reachable = true;
+const reachListeners = new Set<() => void>();
+function setReachable(v: boolean) {
+  if (v === reachable) return;
+  reachable = v;
+  reachListeners.forEach((l) => l());
+}
+export function useHearthReachable(): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      reachListeners.add(l);
+      return () => reachListeners.delete(l);
+    },
+    () => reachable,
+  );
 }
 
 /* ---------- Simulated outage (demo only, browser side) ---------- */
@@ -164,6 +187,8 @@ export const useUpdateSettings = () =>
       journey?: "build" | "existing";
       /** The welcome step reached last, so it resumes there. */
       onboardingStep?: string;
+      /** "I have saved my recovery key": the reminder stops. */
+      recoveryKeySaved?: true;
     }) => api("PATCH", "/api/settings", patch),
   );
 

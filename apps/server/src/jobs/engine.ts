@@ -352,7 +352,22 @@ export class Jobs {
     await withTransaction(this.handle, async () => {
       const { job, steps } = await this.rows(id);
       if (job.status !== "awaiting-approval") {
-        throw new ConflictError("This job is not waiting for a decision.");
+        // Said plainly, with what did happen: a second tab, a double click or a stale page lands
+        // here (12-13, the chaotic-user pass), and nothing more is done.
+        const was: Record<string, string> = {
+          // Declining (or replacing) a plan ends it as cancelled before anything ran.
+          cancelled: job.approvedAt
+            ? "This plan was already approved and then stopped, so it was not started again."
+            : job.summary?.startsWith("Replaced by a plan")
+              ? "This plan was replaced by a newer one, so nothing ran. Approve the new one instead."
+              : "This plan was already turned down, so nothing ran.",
+          expired: "This plan expired before it was approved, so nothing ran.",
+          refused: "This plan was not allowed, so nothing ran.",
+        };
+        throw new ConflictError(
+          was[job.status] ??
+            "This plan was already approved (perhaps in another tab), so it was not started again.",
+        );
       }
       if (decision === "approve") {
         if (!fingerprint) {

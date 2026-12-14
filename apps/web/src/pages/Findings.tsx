@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { ApiError } from "../data/api";
 import {
   FINDING_ACTIVE,
   FINDING_KIND_LABEL,
@@ -192,6 +193,16 @@ export function FindingDetailPage() {
   const [accepting, setAccepting] = useState(false);
   const [note, setNote] = useState("");
   if (q.isPending) return <PageSkeleton />;
+  // A link to a finding that no longer exists is not a lost connection (12-13).
+  if (q.isError && q.error instanceof ApiError && q.error.status === 404)
+    return (
+      <div className="mx-auto max-w-[900px]">
+        <BackLink to="/findings">Findings</BackLink>
+        <EmptyState title="Finding not found">
+          It may have been resolved and cleared, or the link is from another installation.
+        </EmptyState>
+      </div>
+    );
   if (q.isError) return <ErrorState message={q.error.message} onRetry={() => void q.refetch()} />;
   const f = q.data;
   const active = FINDING_ACTIVE.includes(f.status);

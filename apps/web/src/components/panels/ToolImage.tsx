@@ -29,8 +29,8 @@ export const TOOL_IMAGES = {
   premieres: "/brand/ember-studio.webp",
   // The Screening Room (12-12): no Ember artwork yet, so it shows a play mark.
   plezy: "",
-  // The Media Importer (12-14, sidelined until tested): no Ember artwork yet.
-  importer: "",
+  // Ember with headphones and a download, for the Media Importer (the owner's artwork, 2026-12-14).
+  importer: "/brand/ember-importer.webp",
 } as const;
 
 const FALLBACK_ICONS: Partial<Record<keyof typeof TOOL_IMAGES, typeof HeartPulse>> = {

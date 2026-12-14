@@ -4997,6 +4997,39 @@ export const FEATURES: Feature[] = [
     ],
   },
   {
+    id: "screening-room",
+    name: "Screening Room",
+    summary:
+      "For people who watch in Plezy: your Plex in a player app's style (Continue watching, libraries, collections, episodes), with buttons that open the Plezy app on this device.",
+    aliases: [
+      "plezy panel",
+      "plezy",
+      "screening room",
+      "browse my plex like an app",
+      "open plezy from hearth",
+      "plex collections",
+    ],
+    where: {
+      route: "/",
+      path: "The Lair: Screening Room (with your systems, once Plezy is in Settings, Players)",
+    },
+    open: { panel: "plezy" },
+    labels: ["Open player app", "Play on this device", "Back to the defaults"],
+    status: "working",
+    statusNote:
+      "Plex only. Its Settings are its own, kept on each device: the Plezy app keeps its settings in each copy and has no way for another app to change them. It never uses Plezy's name or logo (its maker's trademark) and says why at the bottom.",
+    evidence: [
+      {
+        file: E2E("plezy-panel.spec.ts"),
+        test: "is only offered to people who use Plezy",
+      },
+      {
+        file: E2E("plezy-panel.spec.ts"),
+        test: "never wears the Plezy name, and says why (edde746's trademark)",
+      },
+    ],
+  },
+  {
     id: "movie-nights",
     name: "Movie nights",
     summary:

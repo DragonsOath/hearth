@@ -68,7 +68,7 @@ test("Audiobookshelf panel: paste a key, see listening and libraries; make a bac
     const links = book.getByTestId("abs-book-links");
     await expect(links.getByRole("link", { name: /Goodreads/ })).toHaveAttribute(
       "href",
-      "https://www.goodreads.com/search?q=9780593135204",
+      "https://www.goodreads.com/search?q=Project%20Hail%20Mary%20Andy%20Weir",
     );
     await expect(links.getByRole("link", { name: /Audible/ })).toHaveAttribute(
       "href",
@@ -76,7 +76,7 @@ test("Audiobookshelf panel: paste a key, see listening and libraries; make a bac
     );
     await expect(links.getByRole("link", { name: /Open Library/ })).toHaveAttribute(
       "href",
-      "https://openlibrary.org/isbn/9780593135204",
+      "https://openlibrary.org/search?q=Project%20Hail%20Mary%20Andy%20Weir",
     );
 
     // Your lists: add a book to the TBR, move it to the top, take it out again.

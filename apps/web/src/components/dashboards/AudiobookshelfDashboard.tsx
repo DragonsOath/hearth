@@ -10,6 +10,7 @@ import { ChangeCard, useConfirmedChange } from "./ConfirmedChange";
 import { AbsLists, BookListActions, NewPlaylist } from "./AudiobookshelfLists";
 import { PasteKey } from "./PasteKey";
 import { ScanLibraries } from "./ScanLibraries";
+import { bookSearchQuery } from "./bookSearch";
 
 /**
  * Audiobookshelf from Hearth: who is listening and how far along, each library (books or
@@ -55,13 +56,16 @@ function Cover({
   );
 }
 
-/** Where else to read about a book: by ISBN or ASIN when Audiobookshelf has them, else a search. */
+/**
+ * Where else to read about a book: Audible by ASIN when Audiobookshelf has one, else a search of
+ * the clean title and author. Never the audiobook's ISBN: book sites list the print ones.
+ */
 function bookLinks(b: AudiobookshelfBook): { label: string; href: string }[] {
-  const q = encodeURIComponent([b.name ?? b.title, b.author].filter(Boolean).join(" "));
+  const q = encodeURIComponent(bookSearchQuery(b));
   return [
     {
       label: "Goodreads",
-      href: `https://www.goodreads.com/search?q=${b.isbn ?? q}`,
+      href: `https://www.goodreads.com/search?q=${q}`,
     },
     {
       label: "Audible",
@@ -71,13 +75,11 @@ function bookLinks(b: AudiobookshelfBook): { label: string; href: string }[] {
     },
     {
       label: "The StoryGraph",
-      href: `https://app.thestorygraph.com/browse?search_term=${b.isbn ?? q}`,
+      href: `https://app.thestorygraph.com/browse?search_term=${q}`,
     },
     {
       label: "Open Library",
-      href: b.isbn
-        ? `https://openlibrary.org/isbn/${b.isbn}`
-        : `https://openlibrary.org/search?q=${q}`,
+      href: `https://openlibrary.org/search?q=${q}`,
     },
   ];
 }

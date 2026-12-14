@@ -614,6 +614,8 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
               title: c.title,
               childCount: membersOf(c).length,
               smart: c.content ? true : undefined,
+              // Real Plex gives a collection a composite picture of its first posters.
+              thumb: membersOf(c)[0] ? `/library/metadata/${membersOf(c)[0]}/thumb/1` : undefined,
               type: "collection",
             })),
         },
@@ -648,6 +650,7 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       if (coll[2] === "children" && method === "GET")
         return reply(200, {
           MediaContainer: {
+            title1: c.title,
             Metadata: membersOf(c)
               .map((k) => items.find((x) => x.ratingKey === k))
               .filter((x): x is Item => Boolean(x))

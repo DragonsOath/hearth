@@ -18,6 +18,8 @@ export const PLEX_VIEWS = [
   "access",
   "next",
   "home",
+  "collections",
+  "collection",
 ] as const;
 export type PlexView = (typeof PLEX_VIEWS)[number];
 
@@ -84,6 +86,8 @@ export interface RawItem {
   grandparentArt?: string;
   grandparentThumb?: string;
   grandparentRatingKey?: string;
+  /** An episode's season poster. */
+  parentThumb?: string;
   tagline?: string;
   contentRating?: string;
   /** Milliseconds. */
@@ -107,6 +111,7 @@ export const tile = (m: RawItem) => ({
   // An episode's own picture is a still: its poster is the show's.
   thumb: m.thumb,
   poster: m.grandparentThumb ?? m.thumb,
+  ...(m.type === "episode" && m.parentThumb ? { seasonPoster: m.parentThumb } : {}),
   art: m.art ?? m.grandparentArt,
   logo: m.Image?.find((i) => i.type === "clearLogo")?.url,
   rating: m.contentRating,
@@ -143,6 +148,13 @@ export async function readHubs(read: ServarrGet, section: string) {
     `/hubs/sections/${encodeURIComponent(section)}/manage`,
   );
   return (r.MediaContainer?.Hub ?? []).filter((h) => h.identifier).map(hubOf);
+}
+
+/** Plex's machine identifier, or nothing when Plex doesn't say. */
+async function serverIdOf(read: ServarrGet): Promise<string | undefined> {
+  const r = await get<MC<{ machineIdentifier?: string }>>(read, "/identity").catch(() => undefined);
+  const id = r?.MediaContainer?.machineIdentifier;
+  return id && /^[\w-]{1,80}$/.test(id) ? id : undefined;
 }
 
 const at = (s?: number) => (s ? new Date(s * 1000).toISOString() : undefined);
@@ -238,6 +250,7 @@ export async function readPlexView(
   // The Plezy panel's Home (12-12): what you're partway through, what's new, and a few of them
   // with backdrops for the hero. Plex's own On Deck and Recently Added, read as they are.
   if (view === "home") {
+    const server = await serverIdOf(read);
     const list = async (path: string) =>
       (await get<MC<{ Metadata?: RawItem[] }>>(read, path).catch(() => undefined))?.MediaContainer
         ?.Metadata ?? [];
@@ -252,12 +265,76 @@ export async function readPlexView(
     const hero = [...continuing, ...added]
       .filter((t) => t.art && !seen.has(t.showId ?? t.id) && seen.add(t.showId ?? t.id))
       .slice(0, 6);
-    return { hero, continuing, added };
+    return { hero, continuing, added, ...(server ? { server } : {}) };
+  }
+  // The Plezy panel's Collections (12-13, the owner: "make sure collections show"): each
+  // library's collections as Plex keeps them, and one collection's titles.
+  if (view === "collections") {
+    const s = await get<MC<{ Directory?: { key: string; title?: string; type?: string }[] }>>(
+      read,
+      "/library/sections",
+    );
+    const sections = (s.MediaContainer?.Directory ?? [])
+      .filter((d) => d.type === "movie" || d.type === "show")
+      .map((d) => ({ id: String(d.key), title: d.title ?? `Library ${d.key}`, type: d.type }));
+    const section = sections.find((x) => x.id === q.section) ?? sections[0];
+    if (!section) return { sections, items: [] };
+    const r = await get<
+      MC<{
+        Metadata?: {
+          ratingKey: string;
+          title?: string;
+          thumb?: string;
+          art?: string;
+          childCount?: number;
+          summary?: string;
+          smart?: boolean | string | number;
+        }[];
+      }>
+    >(read, `/library/sections/${encodeURIComponent(section.id)}/collections`);
+    return {
+      sections,
+      section: section.id,
+      items: (r.MediaContainer?.Metadata ?? []).map((c) => ({
+        id: c.ratingKey,
+        type: "collection",
+        title: c.title ?? "A collection",
+        thumb: c.thumb,
+        art: c.art,
+        count: c.childCount ?? 0,
+        summary: c.summary,
+        smart: Boolean(c.smart && c.smart !== "0"),
+      })),
+    };
+  }
+  if (view === "collection") {
+    const id = q.id ?? "";
+    if (!/^\d+$/.test(id)) throw new PlexReadError("Not a Plex collection.");
+    const [meta, kids, server] = await Promise.all([
+      get<MC<{ Metadata?: RawItem[] }>>(read, `/library/metadata/${id}`).catch(() => undefined),
+      get<MC<{ title1?: string; Metadata?: RawItem[] }>>(
+        read,
+        `/library/collections/${id}/children`,
+      ),
+      serverIdOf(read),
+    ]);
+    const m = meta?.MediaContainer?.Metadata?.[0];
+    return {
+      id,
+      title: m?.title ?? kids.MediaContainer?.title1 ?? "Collection",
+      summary: m?.summary,
+      art: m?.art,
+      items: (kids.MediaContainer?.Metadata ?? []).map(tile),
+      ...(server ? { server } : {}),
+    };
   }
   if (view === "item") {
     const id = q.id ?? "";
     if (!/^\d+$/.test(id)) throw new PlexReadError("Not a Plex item.");
-    const r = await get<MC<{ Metadata?: RawItem[] }>>(read, `/library/metadata/${id}`);
+    const [r, server] = await Promise.all([
+      get<MC<{ Metadata?: RawItem[] }>>(read, `/library/metadata/${id}`),
+      serverIdOf(read),
+    ]);
     const m = r.MediaContainer?.Metadata?.[0];
     if (!m) throw new PlexReadError("Plex does not have that item any more.");
     // A show has seasons, a season has episodes.
@@ -305,6 +382,8 @@ export async function readPlexView(
       ...(m.index !== undefined ? { index: m.index } : {}),
       // Each season's or episode's still, words and progress, for the episode list.
       childTiles: children.map(tile),
+      // Plex's machine id: Plezy's own links name a server by it (plezy://play?server=&id=).
+      ...(server ? { server } : {}),
     };
   }
   // A show's episodes with your watch state, for Watch it to open where you left off.

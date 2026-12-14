@@ -625,6 +625,21 @@ export function EmptyState({
 }
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  // It tries again by itself, every few seconds and the moment this device is back online, so a
+  // dropped network or a restarting Hearth recovers without anyone finding the button (12-13).
+  const retry = useRef(onRetry);
+  useEffect(() => {
+    retry.current = onRetry;
+  });
+  useEffect(() => {
+    const again = () => retry.current();
+    const t = window.setInterval(again, 8000);
+    window.addEventListener("online", again);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener("online", again);
+    };
+  }, []);
   return (
     <div
       role="alert"

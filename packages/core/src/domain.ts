@@ -364,6 +364,8 @@ export interface Workspace {
   journey?: "build" | "existing";
   /** The welcome step reached last, so closing the browser resumes there ("ai", "voice"...). */
   onboardingStep?: string;
+  /** The recovery key made with the account was never confirmed as saved (a refresh lost it). */
+  recoveryKeyUnsaved?: boolean;
   /**
    * Take the owner to the welcome: a newly claimed installation that has not finished or skipped
    * it, with none of the owner's own choices saved yet. Never true for an existing install.

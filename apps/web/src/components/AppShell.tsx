@@ -12,6 +12,7 @@ import { cx, StatusDot, BrandMark } from "./ui";
 import { mobilePrimaryNav, moreNav } from "./nav";
 import { Sidebar } from "./shell/Sidebar";
 import { TopBar, useOverall } from "./shell/TopBar";
+import { ConnectionNotice } from "./ConnectionNotice";
 import { PageHelp } from "./help/FeatureHelp";
 import { CaveProvider, useCave } from "./shell/cave-context";
 import { AddonSlot } from "./AddonSlot";
@@ -247,6 +248,7 @@ function Shell() {
       </a>
       {!instrument && <Sidebar />}
       <div className="flex min-w-0 flex-1 flex-col md:min-h-0">
+        <ConnectionNotice />
         <TopBar lead={instrument ? <InstrumentNav /> : undefined} />
         <MobileTopBar />
         <PhoneDock />

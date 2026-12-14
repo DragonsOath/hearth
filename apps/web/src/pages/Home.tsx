@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { GettingStartedList } from "../components/GettingStarted";
+import { RecoveryReminder } from "../components/RecoveryReminder";
 import { useBriefing } from "../data/memory";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import {
@@ -980,6 +981,7 @@ function RecentActivity({ ws, onBriefing }: { ws: Workspace; onBriefing: () => v
 function FreshHome() {
   return (
     <>
+      <RecoveryReminder className="mb-6" />
       <GettingStartedList />
       <header className="mb-12">
         <p className="eyebrow mb-3">Welcome</p>
@@ -1096,6 +1098,7 @@ function Dashboard({ ws }: { ws: Workspace }) {
         <ScopePicker scope={scope} onScope={setScope} />
       </header>
 
+      <RecoveryReminder className="mb-4 shrink-0" />
       {/* While setup is unfinished; on a desktop it scrolls inside its own box, never the page. */}
       <div className="shrink-0 empty:hidden lg:max-h-[20vh] lg:overflow-y-auto [&>section]:mb-0">
         <GettingStartedList />

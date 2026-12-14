@@ -148,6 +148,13 @@ A new Hearth opens with setup, one step at a time (you can stop and pick up late
 
 Run it again any time: Settings, General, **First-run setup**, **Run the setup again**.
 
+Refreshing, pressing Back, or closing the tab never loses your place: setup reopens on the step
+you were on, on this device or another one you sign in from. A refresh on **Save your recovery
+key** keeps the same key on screen. If the key was never confirmed as saved (the tab was closed),
+Home and setup show **Your recovery key was never saved** with **Make a new one now** until you
+make a new one (Settings, Security). Finished setup in another tab? This one says **Setup is
+already finished** with **Go to Hearth**.
+
 <!-- feature: plan-first-homelab -->
 
 ### Plan my first homelab
@@ -192,6 +199,10 @@ what this computer can run (**How much memory does this computer have?**) and bu
   can only verify torrent apps running in Docker on the same computer as Hearth.
 - **Your app accounts**: the email, username and passwords Hearth gives each app it sets up.
 - **Start over** clears it.
+- What you pick is saved a moment later, without pressing **Next**, so a refresh or a closed tab
+  keeps it. If the plan was changed in another tab or on another device, this one shows that
+  version and says **Your plan was changed in another tab or on another device**, instead of
+  overwriting it.
 
 <!-- feature: build-homelab -->
 
@@ -202,6 +213,13 @@ and builds it with you one step at a time. Nothing happens until you approve eac
 same way as every other plan. **Building your homelab** on the plan page shows every step:
 **Done**, **Under way**, **Waiting for your OK**, **Needs you**, **Next** or **Later**. No AI
 connected? **Next step** there proposes the next step for you to approve yourself.
+
+Pressing a build button twice makes one plan, not two. If Hearth restarts (or the computer
+reboots) while a step runs, that step shows **Hearth restarted while this job was running** and is
+never resumed on its own; plan it again to finish it, and it is set up once. If your device loses
+its network, a bar says **This device is offline** while the build keeps going on your server, and
+the page catches up when you are back. Approving a plan that was already approved or turned down
+(another tab, a double click) does nothing more and says what happened.
 
 In the chat, every app goes the same way: its approval card appears, you approve it, and when it
 is up Ember names it with an **Open** button (it opens in its own window) and says how to sign in

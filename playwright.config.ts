@@ -96,6 +96,13 @@ export default defineConfig({
   },
   projects: [
     { name: "claim", testMatch: /claim\.setup\.ts/ },
+    {
+      // The chaotic-user tests (12-13): each starts brand new Hearths of its own
+      // (fixtures/fresh-hearth.ts), so it needs no shared owner.
+      name: "chaos",
+      testMatch: /chaos-[a-z-]+\.spec\.ts/,
+      use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } },
+    },
     // The Premium add-on's own browser tests (DC_E2E_PREMIUM_SPECS: its tests/e2e folder).
     ...(process.env.DC_E2E_PREMIUM_SPECS
       ? [

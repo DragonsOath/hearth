@@ -15,7 +15,7 @@ import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { withTransaction } from "../db/tx";
 import { recordAudit } from "../store/audit";
-import { getSetting } from "../store/settings";
+import { deleteSetting, getSetting, setSetting } from "../store/settings";
 import { fingerprint } from "../pcs/hearth-key";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
 import {
@@ -282,6 +282,8 @@ export class Auth {
         prfSalt: newSalt(),
       });
       token = await this.createSession("setup");
+      // Until the owner says it is saved, Hearth keeps reminding them (a refresh loses it).
+      await setSetting(this.db, "recovery_key_unsaved", true);
       await recordAudit(this.db, {
         actor: "you",
         action: "Secured this installation",
@@ -882,6 +884,8 @@ export class Auth {
         .update(t.vaultKeys)
         .set({ privateByRecovery: seal(kek, privateKey, "private-key"), recoveryKdfSalt: salt })
         .where(eq(t.vaultKeys.id, 1));
+      // A new key is shown to save there and then, so the old reminder is no longer true.
+      await deleteSetting(this.db, "recovery_key_unsaved");
       await recordAudit(this.db, {
         actor: "you",
         action: "Replaced the recovery key",

@@ -139,6 +139,11 @@ export interface HomelabBuildDeps {
    * after it starts, before it is marked done, and before Radarr or Sonarr are given it.
    */
   protection?: ProjectProtection;
+  /**
+   * Tests only (DC_FAKE_BUILD=1, 12-13): each step waits this long and is recorded as done,
+   * installing nothing, so a restart or a dropped network mid-build can be tested safely.
+   */
+  standIn?: { ms: number };
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -682,14 +687,31 @@ export class HomelabBuilder {
   }
 
   /** Proposes one step as a plan the owner approves (the next one unless another is named). */
-  async propose(
+  /**
+   * One proposal at a time (12-13, the chaotic-user pass): a double click on Build sent two at
+   * once, both saw the step ready, and two plans to install the same app were made.
+   */
+  private proposing: Promise<unknown> = Promise.resolve();
+  propose(
+    id: HomelabStepId | undefined,
+    opts: { requestedBy: Requester; conversationId?: string },
+  ) {
+    const run = () => this.proposeNow(id, opts);
+    const next = this.proposing.then(run, run);
+    this.proposing = next.catch(() => undefined);
+    return next;
+  }
+
+  private async proposeNow(
     id: HomelabStepId | undefined,
     opts: { requestedBy: Requester; conversationId?: string },
   ) {
     const jobs = this.d.jobs();
     if (!jobs) throw new SetupError("Plans are not available here.");
     const st = await this.status();
-    const want = id ?? st.next;
+    // "The next step" while one already waits for approval is that one: a second click on Build
+    // gets the same plan back, not an error (12-13).
+    const want = id ?? st.steps.find((s) => s.status === "awaiting-approval")?.id ?? st.next;
     const step = st.steps.find((s) => s.id === want);
     if (!step)
       throw new SetupError(
@@ -1230,6 +1252,7 @@ export class HomelabBuilder {
   }
 
   async runStep(step: StepRun): Promise<StepOutcome> {
+    if (this.d.standIn) return this.runStandIn(step);
     try {
       if (step.kind === "build-docker") return await this.runDocker(step);
       if (step.kind === "build-tailscale") return await this.runTailscale(step);
@@ -1240,6 +1263,20 @@ export class HomelabBuilder {
     } catch (error) {
       return { ok: false, result: error instanceof Error ? error.message : String(error) };
     }
+  }
+
+  /** Tests only: the step takes a while, then counts as done; nothing is installed. */
+  private async runStandIn(step: StepRun): Promise<StepOutcome> {
+    await (this.d.wait ?? ((ms: number) => new Promise((r) => setTimeout(r, ms))))(
+      this.d.standIn!.ms,
+    );
+    const app = (typeof step.params?.app === "string" ? step.params.app : undefined) as
+      HomelabStepId | undefined;
+    if (step.kind === "build-app" && app)
+      await this.save((l) => {
+        l.steps[app] = { ...(l.steps[app] ?? {}), done: new Date().toISOString() };
+      });
+    return { ok: true, result: "Done (test stand-in: nothing was installed)." };
   }
 
   private async runDocker(step: StepRun): Promise<StepOutcome> {

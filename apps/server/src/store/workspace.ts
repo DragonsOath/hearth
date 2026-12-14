@@ -249,6 +249,7 @@ export async function loadWorkspace(db: Database, opts: { demo: boolean }): Prom
     onboardingDoneAt: (await getSetting(db, "onboarding_done_at")) || undefined,
     journey: (await getSetting(db, "journey")) || undefined,
     onboardingStep: (await getSetting(db, "onboarding_step")) || undefined,
+    recoveryKeyUnsaved: (await getSetting(db, "recovery_key_unsaved")) || undefined,
     onboardingNeeded: await onboardingNeeded(db),
     rules: {
       doNotTouch: (await getSetting(db, "do_not_touch")) ?? [],

@@ -113,7 +113,10 @@ describe("jobs", () => {
       .run(job.id);
 
     await jobs.decide(job.id, "approve", fp);
-    await expect(jobs.decide(job.id, "approve", fp)).rejects.toThrow(/not waiting/);
+    // Approving twice runs it once, and says so plainly.
+    await expect(jobs.decide(job.id, "approve", fp)).rejects.toThrow(
+      "This plan was already approved (perhaps in another tab), so it was not started again.",
+    );
     await jobs.idle();
 
     const late = await jobs.create({ title: "Late", steps: steps("a"), requestedBy: "you" });
@@ -126,7 +129,9 @@ describe("jobs", () => {
     const expired = await jobs.get(late.id);
     expect(expired).toMatchObject({ status: "expired", approval: undefined });
     expect(expired.steps[0]!.status).toBe("skipped");
-    await expect(jobs.decide(late.id, "approve", lateFp)).rejects.toThrow(/not waiting/);
+    await expect(jobs.decide(late.id, "approve", lateFp)).rejects.toThrow(
+      "This plan expired before it was approved, so nothing ran.",
+    );
   });
 
   it("declining revokes a waiting plan; nothing runs", async () => {

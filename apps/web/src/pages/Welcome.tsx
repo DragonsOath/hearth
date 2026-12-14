@@ -18,6 +18,7 @@ import {
   type VoiceStatus,
 } from "@dragon-control/core";
 import { useUpdateSettings, useWorkspace } from "../data/api";
+import { RecoveryReminder } from "../components/RecoveryReminder";
 import {
   speaker,
   useChooseAiLook,
@@ -503,7 +504,12 @@ export function WelcomePage() {
 
   // Until a name is typed, the AI is called Ember, whichever voice or look is chosen.
   const placeholder = DEFAULT_AI_NAME;
-  const go = (next: StepId | "done") => setParams({ step: next });
+  // A double click asks for the same step twice: going there once keeps the browser's Back working
+  // (12-13, the chaotic-user pass: the second copy made Back look stuck).
+  const go = (next: StepId | "done") => {
+    if (new URLSearchParams(window.location.search).get("step") === next) return;
+    setParams({ step: next });
+  };
   const nextOf = (from: number): StepId | "done" => STEPS[from + 1]?.id ?? "done";
 
   const next = async () => {
@@ -555,6 +561,20 @@ export function WelcomePage() {
           )}
         </div>
 
+        <RecoveryReminder className="mb-6" />
+        {finished && !done && (
+          // Finished already (another tab, or earlier): say so, so this never reads as half-done.
+          <p
+            role="status"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3 text-[0.86rem] text-muted"
+            data-testid="welcome-already-done"
+          >
+            <span>Setup is already finished. Anything you change here still saves.</span>
+            <Button tone="outline" onClick={() => navigate("/", { replace: true })}>
+              Go to Hearth
+            </Button>
+          </p>
+        )}
         <OnboardingStages current={stage} className="mb-6" />
         <p className="eyebrow mb-2">
           {stage === "lab"

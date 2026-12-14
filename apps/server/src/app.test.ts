@@ -5155,7 +5155,9 @@ describe("library repairs: a Radarr movie and its Plex versions (re-grabs, upgra
     expect((await jobs.get(j1.id)).summary).toContain(
       "Replaced by a plan for your revised decisions",
     );
-    await expect(jobs.decide(j1.id, "approve", fp1)).rejects.toThrow(/not waiting/);
+    await expect(jobs.decide(j1.id, "approve", fp1)).rejects.toThrow(
+      "This plan was replaced by a newer one, so nothing ran. Approve the new one instead.",
+    );
 
     // Radarr's file changes before it runs: that item is skipped, the other still done.
     lib.files[7]![0]!.size = 31 * 1024 ** 3;
@@ -15543,5 +15545,76 @@ describe("security headers", () => {
         "frame-ancestors 'self'",
       );
     }
+  });
+});
+
+describe("the chaotic user (12-13)", () => {
+  it("an unsaved recovery key is remembered until the owner says it is saved", async () => {
+    const app = await makeApp({ signedIn: false });
+    const setup = await app.send("POST", "/api/auth/setup", {
+      code: (await app.auth.setupCode())!,
+      password: TEST_PASSWORD,
+    });
+    expect(setup.statusCode, setup.body).toBe(200);
+    const mine = app.cookieOf(setup)!;
+    const ws = async () =>
+      (await app.send("GET", "/api/workspace", undefined, mine)).json<Workspace>();
+    // A refresh or a closed tab on that screen: Hearth keeps saying so.
+    expect((await ws()).recoveryKeyUnsaved).toBe(true);
+    const saved = await app.send("PATCH", "/api/settings", { recoveryKeySaved: true }, mine);
+    expect(saved.statusCode, saved.body).toBe(204);
+    expect((await ws()).recoveryKeyUnsaved).toBeUndefined();
+  });
+
+  it("a tab left open cannot overwrite newer plan answers", async () => {
+    const app = await makeApp();
+    const first = await app.call("PUT", "/api/plan", {
+      answers: { wants: ["watch"], devices: [] },
+      basedOn: "",
+    });
+    expect(first.statusCode, first.body).toBe(200);
+    const { savedAt } = first.json<{ savedAt: string }>();
+    // Another tab that started before any plan existed.
+    const stale = await app.call("PUT", "/api/plan", {
+      answers: { wants: ["request"], devices: [] },
+      basedOn: "",
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json<{ message: string }>().message).toBe(
+      "Your plan was changed in another tab or on another device. Here is the latest version.",
+    );
+    const kept = (await app.call("GET", "/api/plan")).json<{
+      saved: { answers: { wants: string[] } };
+    }>();
+    expect(kept.saved.answers.wants).toEqual(["watch"]);
+    // The same tab carries on from the version it saved.
+    const next = await app.call("PUT", "/api/plan", {
+      answers: { wants: ["watch", "request"], devices: [] },
+      basedOn: savedAt,
+    });
+    expect(next.statusCode, next.body).toBe(200);
+  });
+
+  it("a second decision on a plan says what happened, in plain words, and changes nothing", async () => {
+    const { call } = await makeApp({ scenario: "calm" });
+    const job = (
+      await call("POST", "/api/jobs", {
+        title: "Refresh Jellyfin",
+        steps: [{ kind: "run-check", serviceId: "jellyfin" }],
+      })
+    ).json<Job>();
+    expect(job.status).toBe("awaiting-approval");
+    expect(
+      (await call("POST", `/api/jobs/${job.id}/decision`, { decision: "decline" })).statusCode,
+    ).toBe(200);
+    const late = await call("POST", `/api/jobs/${job.id}/decision`, {
+      decision: "approve",
+      fingerprint: job.approval!.fingerprint,
+    });
+    expect(late.statusCode).toBe(409);
+    expect(late.json<{ message: string }>().message).toBe(
+      "This plan was already turned down, so nothing ran.",
+    );
+    expect((await call("GET", `/api/jobs/${job.id}`)).json<Job>().status).toBe("cancelled");
   });
 });

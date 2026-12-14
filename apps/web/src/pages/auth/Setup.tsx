@@ -9,11 +9,34 @@ import {
   useJoinHub,
   useSetup,
 } from "../../data/auth";
+import { useUpdateSettings } from "../../data/api";
 import { AuthFrame, FormError, TextField } from "./AuthFrame";
 import { RecoveryKeyPanel } from "./RecoveryKey";
 import { LinkPc } from "./LinkPc";
 
 type Step = "secure" | "recovery" | "passkey";
+type Mode = "ask" | "new" | "link" | "join";
+
+/**
+ * The recovery key, kept in this tab only until "I have saved my recovery key" (12-13, the
+ * chaotic-user pass): a refresh on that screen used to lose the only copy without a word.
+ */
+const KEPT = "hearth-setup-recovery";
+const keptKey = () => {
+  try {
+    return sessionStorage.getItem(KEPT) ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+const keep = (v: string | null) => {
+  try {
+    if (v) sessionStorage.setItem(KEPT, v);
+    else sessionStorage.removeItem(KEPT);
+  } catch {
+    /* a private window: the reminder on Home and the welcome still covers it */
+  }
+};
 
 /** After the account: the welcome, starting with connecting Ember's AI. */
 const NEXT_NEW = "/welcome?step=where";
@@ -29,23 +52,41 @@ export function defaultPasskeyName(): string {
 }
 
 export function SetupPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const status = useAuthStatus();
   const setup = useSetup();
+  const saved = useUpdateSettings();
   const addPasskey = useAddPasskey();
-  const [step, setStep] = useState<Step>("secure");
+  const [kept] = useState(keptKey);
+  const [step, setStep] = useState<Step>(kept ? "recovery" : "secure");
+  const recoveryKey = setup.data?.recoveryKey ?? kept;
   const [code, setCode] = useState(params.get("code") ?? "");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [mismatch, setMismatch] = useState(false);
   // A new Hearth, or this PC joins one you already have (docs/design/ONE_ACCOUNT.md).
   // First: "Already have a Hearth account?" Linking needs only the Hearth API key.
-  const [mode, setMode] = useState<"ask" | "new" | "link" | "join">(
-    params.get("join") ? "join" : "ask",
-  );
+  // The choice is in the address, so the browser's Back returns to "What are you setting up?"
+  // instead of leaving Hearth (12-13).
+  const asked = params.get("mode");
+  const mode: Mode =
+    asked === "new" || asked === "nas"
+      ? "new"
+      : asked === "link"
+        ? "link"
+        : params.get("join")
+          ? "join"
+          : "ask";
+  const setMode = (m: Mode | "nas") =>
+    setParams((p) => {
+      const n = new URLSearchParams(p);
+      if (m === "ask") n.delete("mode");
+      else n.set("mode", m);
+      return n;
+    });
   // "Set up a NAS": the next step opens with the NAS picked.
-  const [nasFirst, setNasFirst] = useState(false);
+  const nasFirst = asked === "nas";
   const next = nasFirst ? `${NEXT_NEW}&where=nas` : NEXT_NEW;
   const [joinLink, setJoinLink] = useState(params.get("join") ?? "");
   const join = useJoinHub();
@@ -86,10 +127,7 @@ export function SetupPage() {
           <FirstChoice
             title="Set up a NAS"
             line="Hearth runs here and looks after your NAS (Synology, TrueNAS, Unraid and the like)."
-            onClick={() => {
-              setNasFirst(true);
-              setMode("new");
-            }}
+            onClick={() => setMode("nas")}
             testId="setup-nas"
           />
         </div>
@@ -168,14 +206,17 @@ export function SetupPage() {
     return <Navigate to={status.data.signedIn ? "/" : "/login"} replace />;
   }
 
-  if (step === "recovery" && setup.data) {
+  if (step === "recovery" && recoveryKey) {
     return (
       <AuthFrame eyebrow="Step 2 of 3" title="Save your recovery key" wide stage="account">
         <RecoveryKeyPanel
-          recoveryKey={setup.data.recoveryKey}
-          onDone={() =>
-            passkeysSupported() ? setStep("passkey") : navigate(next, { replace: true })
-          }
+          recoveryKey={recoveryKey}
+          onDone={() => {
+            keep(null);
+            saved.mutate({ recoveryKeySaved: true });
+            if (passkeysSupported()) setStep("passkey");
+            else navigate(next, { replace: true });
+          }}
           doneLabel={passkeysSupported() ? "Continue" : "Next: Your homelab"}
         />
       </AuthFrame>
@@ -244,7 +285,15 @@ export function SetupPage() {
             return;
           }
           setMismatch(false);
-          setup.mutate({ code, password }, { onSuccess: () => setStep("recovery") });
+          setup.mutate(
+            { code, password },
+            {
+              onSuccess: (r) => {
+                keep(r.recoveryKey);
+                setStep("recovery");
+              },
+            },
+          );
         }}
       >
         <TextField

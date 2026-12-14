@@ -482,6 +482,8 @@ const schemas = {
       onboardingDone: z.boolean().optional(),
       // The welcome's first choice: help building a first homelab, or an existing one.
       journey: z.enum(["build", "existing"]).optional(),
+      // "I have saved my recovery key" (the setup screen, or the reminder after a refresh).
+      recoveryKeySaved: z.literal(true).optional(),
       // The welcome step reached last, so a closed browser resumes there.
       onboardingStep: z
         .string()
@@ -1754,11 +1756,26 @@ export async function buildApp({
     })
     .strict();
   /* ---------- Build my plan: the saved plan, built one approved step at a time ---------- */
+  // Tests only (DC_FAKE_BUILD=1, 12-13): a build that installs nothing. Docker reads as present,
+  // the admin helper as set up, and each step just takes a while, so a restart or a dropped
+  // network in the middle of a build can be tested on any machine.
+  const standInBuild = process.env.DC_FAKE_BUILD === "1";
   const homelab = new HomelabBuilder({
     handle,
     vault,
-    elevation: admin.elevation,
-    run: realRun,
+    elevation: standInBuild
+      ? Object.assign(Object.create(admin.elevation) as typeof admin.elevation, {
+          covers: async () => ({ ok: true }) as const,
+        })
+      : admin.elevation,
+    run: standInBuild ? async () => ({ code: 0, out: "" }) : realRun,
+    ...(standInBuild
+      ? {
+          standIn: { ms: Number(process.env.DC_FAKE_BUILD_MS ?? 4000) },
+          // Building runs on Linux; the stand-in behaves the same on a Windows test machine.
+          platform: "linux" as const,
+        }
+      : {}),
     jobs: () => jobs,
     protection: torrentProtection,
     appsRoot: defaultAppsRoot(),
@@ -2021,10 +2038,17 @@ export async function buildApp({
           .refine((d) => Object.keys(d).length <= 40)
           .default({}),
         confirmed: z.boolean().default(false),
+        // The version this tab started from (its savedAt). A tab left open elsewhere must not
+        // quietly overwrite newer answers (12-13, the chaotic-user pass).
+        basedOn: z.string().max(40).optional(),
       })
       .strict()
       .parse(request.body);
     const before = await getSetting(db, "homelab_plan");
+    if (body.basedOn !== undefined && before?.savedAt && body.basedOn !== before.savedAt)
+      throw new ConflictError(
+        "Your plan was changed in another tab or on another device. Here is the latest version.",
+      );
     const now = new Date().toISOString();
     const decisions = Object.fromEntries(
       Object.entries(body.decisions).map(([goal, choice]) => {

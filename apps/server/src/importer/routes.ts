@@ -2,13 +2,21 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { IMPORT_FORMATS, SYNC_INTERVALS, splitLinks, type TrackStatus } from "@dragon-control/core";
 import { ForbiddenAuthError } from "../auth/service";
+import { InvalidRequestError } from "../store/errors";
 import type { MediaImporter } from "./importer";
 
 /**
  * The Media Importer's API (sidelined until the owner has tested it). The owner only: never a
  * home tablet, since it installs a container and writes into the music folder.
  */
-export function registerImporterRoutes(app: FastifyInstance, importer: MediaImporter) {
+export function registerImporterRoutes(
+  app: FastifyInstance,
+  importer: MediaImporter,
+  opts: {
+    /** A folder picked in Hearth's folder picker (one of its file roots), as a full path here. */
+    resolveFolder?: (rootId: string, rel: string) => Promise<string>;
+  } = {},
+) {
   const owner = (request: { session?: { method?: string } | null }) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     if (request.session.method === "home")
@@ -74,12 +82,18 @@ export function registerImporterRoutes(app: FastifyInstance, importer: MediaImpo
     owner(request);
     const b = z
       .object({
-        library: z.string().min(1).max(1000),
+        library: z.string().min(1).max(1000).optional(),
+        folder: z.object({ rootId: z.string().min(1), path: z.string().max(1000) }).optional(),
         plex: z.object({ serviceId: z.string(), section: z.string() }).optional(),
       })
       .strict()
       .parse(request.body);
-    return importer.setup(b);
+    const library =
+      b.folder && opts.resolveFolder
+        ? await opts.resolveFolder(b.folder.rootId, b.folder.path)
+        : b.library;
+    if (!library) throw new InvalidRequestError("Pick the music folder.");
+    return importer.setup({ library, ...(b.plex ? { plex: b.plex } : {}) });
   });
 
   app.post("/api/importer/ytdlp/update", async (request) => {

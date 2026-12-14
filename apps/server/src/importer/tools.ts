@@ -496,6 +496,7 @@ export function ffmpegTags(t: TrackTags): [string, string][] {
   if (t.recordingId) out.push(["MUSICBRAINZ_TRACKID", t.recordingId]);
   if (t.releaseId) out.push(["MUSICBRAINZ_ALBUMID", t.releaseId]);
   // No line breaks or control characters in a tag.
+  // eslint-disable-next-line no-control-regex
   return out.map(([k, v]) => [k, v.replace(/[\u0000-\u001f\u007f]/g, " ").trim()]);
 }
 

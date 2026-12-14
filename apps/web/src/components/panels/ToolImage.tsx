@@ -1,4 +1,4 @@
-import { HeartPulse, PlayCircle } from "lucide-react";
+import { HeartPulse, ListMusic, PlayCircle } from "lucide-react";
 
 /**
  * The pictures of Hearth's own panels (the owner's Ember mascot artwork, 2026-11-02): Ember at the
@@ -29,10 +29,13 @@ export const TOOL_IMAGES = {
   premieres: "/brand/ember-studio.webp",
   // The Screening Room (12-12): no Ember artwork yet, so it shows a play mark.
   plezy: "",
+  // The Media Importer (12-14, sidelined until tested): no Ember artwork yet.
+  importer: "",
 } as const;
 
 const FALLBACK_ICONS: Partial<Record<keyof typeof TOOL_IMAGES, typeof HeartPulse>> = {
   plezy: PlayCircle,
+  importer: ListMusic,
 };
 
 export function ToolImage({

@@ -77,7 +77,8 @@ export type FeatureOpen =
         | "movie-nights"
         | "crucible"
         | "premieres"
-        | "plezy";
+        | "plezy"
+        | "importer";
       tab?: string;
     }
   | { app: AppKind[]; tab?: string };
@@ -5026,6 +5027,33 @@ export const FEATURES: Feature[] = [
       {
         file: E2E("plezy-panel.spec.ts"),
         test: "never wears the Plezy name, and says why (edde746's trademark)",
+      },
+    ],
+  },
+  {
+    id: "media-importer",
+    name: "Media Importer",
+    summary:
+      "Paste links to songs or whole playlists you're allowed to download: Hearth downloads them, finds each song's artist, album and track number, files it as Artist/Album/01 - Title, and makes the playlists in Plex for Plexamp. Subscribed playlists bring in new songs on their own.",
+    aliases: [
+      "import a playlist",
+      "download my playlists",
+      "music importer",
+      "playlist sync",
+      "import songs into plex",
+      "plexamp playlists",
+      "songs that failed to import",
+    ],
+    where: { route: "/", path: "The Lair: Media Importer" },
+    open: { panel: "importer" },
+    labels: ["Start import", "File it with these details", "Sync now", "Update yt-dlp"],
+    status: "preview",
+    statusNote:
+      "Plex playlists only so far (Navidrome and Jellyfin later). Needs Docker on the Hearth computer. Songs Hearth isn't sure of wait in Needs a look; nothing in the library is ever deleted.",
+    evidence: [
+      {
+        file: E2E("media-importer.spec.ts"),
+        test: "Media Importer: playlists in, unsure songs reviewed, playlists made in Plex",
       },
     ],
   },

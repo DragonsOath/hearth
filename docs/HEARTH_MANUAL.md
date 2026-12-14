@@ -1467,6 +1467,24 @@ open the Plezy app on this device. **Settings** holds its own General and Appear
 kept on this device. It has its own name and a plain icon because the Plezy name and logo belong
 to Plezy's maker; the panel says so at the bottom, and it is not made or endorsed by them.
 
+<!-- feature: media-importer -->
+
+### Media Importer
+
+Paste links to songs or whole playlists you're allowed to download (your own recordings, free
+and Creative Commons music, artists who allow downloads, podcasts) in the **Media Importer**'s
+**Import** tab and press **Start import**. Setting it up once picks your music folder and your
+Plex music library, and installs a small importer in Docker that only sees a hidden folder of its
+own inside the music folder. Each song is downloaded, matched on MusicBrainz, tagged, and filed as
+Artist / Album / 01 - Title; a song in several playlists is downloaded once. Songs Hearth isn't
+sure of (a live take, a cover, one MusicBrainz doesn't know) wait in **Needs a look**: pick the
+right match or fix the details and press **File it with these details**. The playlists are made in
+Plex in the same order, so they play in Plexamp. Playlists you keep in step are checked on a
+schedule (hourly to weekly) and only new songs come in; **Sync now** checks at once. Songs that
+leave a playlist, and playlists you remove, keep their files: the importer never deletes or
+replaces anything in your library. If songs start failing because a site changed, **Update
+yt-dlp** in Settings.
+
 <!-- feature: curator -->
 
 ### Curator

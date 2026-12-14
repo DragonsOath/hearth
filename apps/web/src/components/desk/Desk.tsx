@@ -53,6 +53,7 @@ import { StorageCenterPanel } from "../storage/StorageCenterPanel";
 import { HomeRowsPanel } from "../homeRows/HomeRowsPanel";
 import { PremieresPanel } from "../premieres/PremieresPanel";
 import { PlezyPanel } from "../plezy/PlezyPanel";
+import { MediaImporterPanel } from "../importer/MediaImporterPanel";
 import { CuratorPanel } from "../curator/CuratorPanel";
 import { MovieNightsPanel } from "../notify/MovieNightsPanel";
 import { CruciblePanel } from "../crucible/CruciblePanel";
@@ -481,6 +482,8 @@ export function Desk({ ws }: { ws: Workspace }) {
             <PremieresPanel onClose={() => close(keyOf(p))} />
           ) : p.kind === "tool" && p.id === "plezy" ? (
             <PlezyPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "importer" ? (
+            <MediaImporterPanel onClose={() => close(keyOf(p))} />
           ) : p.kind === "tool" && p.id === "home-rows" ? (
             <HomeRowsPanel
               tab={p.tab ?? null}
@@ -1126,6 +1129,13 @@ export function LairSystems({
       image: undefined as string | undefined,
       pcId: undefined as string | undefined,
     },
+    // The Media Importer (12-14; sidelined on its own branch until the owner has tested it).
+    {
+      key: "tool:importer",
+      name: "Media Importer",
+      image: undefined as string | undefined,
+      pcId: undefined as string | undefined,
+    },
     // The Screening Room (12-12, renamed 12-14): only for people who use Plezy (added under
     // Settings > Players) and have a Plex for it to show.
     ...(usesPlezy && ws.services.some((s) => appKindOf(s) === "plex")
@@ -1167,7 +1177,9 @@ export function LairSystems({
                       ? "premieres"
                       : key === "tool:plezy"
                         ? "plezy"
-                        : undefined;
+                        : key === "tool:importer"
+                          ? "importer"
+                          : undefined;
   if (!ws.services.length) return null;
   const chip = (e: (typeof entries)[number]) => {
     const t = toggle(e.key);

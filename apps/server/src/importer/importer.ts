@@ -68,6 +68,8 @@ export interface ImporterDeps {
   /** Free bytes on the music folder's drive (tests stand in). */
   free?: (dir: string) => Promise<number>;
   log?: (msg: string, err?: unknown) => void;
+  /** How often Plex is kept in step (a minute; the sample Hearth goes faster). */
+  plexEveryMs?: number;
 }
 
 /** Waits before another try: a minute, five, half an hour. After the fourth try it has failed. */
@@ -620,7 +622,7 @@ export class MediaImporter {
       }
       await this.syncDue(s);
       await this.startSongs(s);
-      if (this.now() - this.lastPlex > 60_000) {
+      if (this.now() - this.lastPlex > (this.d.plexEveryMs ?? 60_000)) {
         this.lastPlex = this.now();
         await this.plexPass(s).catch((e) => this.d.log?.("importer: plex pass failed", e));
       }
@@ -840,7 +842,7 @@ export class MediaImporter {
       duration: got.info.duration ?? r.duration,
     });
     const q = queryOf(got.info);
-    let cands: MatchCandidate[] = [];
+    let cands: MatchCandidate[];
     try {
       cands = await this.d.mb.search(q);
     } catch (e) {
@@ -1131,6 +1133,7 @@ export function cleanTags(x: Partial<TrackTags>): TrackTags {
   const str = (v: unknown, max = 200) =>
     typeof v === "string"
       ? v
+          // eslint-disable-next-line no-control-regex
           .replace(/[\u0000-\u001f\u007f]/g, " ")
           .trim()
           .slice(0, max)

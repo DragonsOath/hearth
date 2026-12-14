@@ -25,6 +25,7 @@ export const TOOL_PANELS = {
   crucible: "The Crucible",
   premieres: "Studio",
   plezy: "Screening Room",
+  importer: "Media Importer",
 } as const;
 
 export interface Panel {

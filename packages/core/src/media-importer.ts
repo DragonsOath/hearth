@@ -435,6 +435,7 @@ const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
 export function safeName(s: string, max = 120): string {
   let out = s
     .normalize("NFC")
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .replace(/[\\/:*?"<>|]/g, "_")
     .replace(/\s+/g, " ")

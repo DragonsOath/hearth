@@ -7765,7 +7765,10 @@ export async function buildApp({
       ? fakeImporterPlex(async () =>
           (await db.select().from(tables.importerTracks).all())
             .filter((r) => r.status === "done" && r.path)
-            .map((r) => ({ path: r.path!, title: (r.tags as { title?: string } | null)?.title ?? "" })),
+            .map((r) => ({
+              path: r.path!,
+              title: (r.tags as { title?: string } | null)?.title ?? "",
+            })),
         )
       : undefined;
     const importer = new MediaImporter({
@@ -7779,7 +7782,9 @@ export async function buildApp({
           }),
       mb: fakeApps
         ? fakeMusicBrainz()
-        : new MusicBrainz({ userAgent: "Hearth-MediaImporter/1.0 ( https://github.com/DragonsOath/hearth )" }),
+        : new MusicBrainz({
+            userAgent: "Hearth-MediaImporter/1.0 ( https://github.com/DragonsOath/hearth )",
+          }),
       plex: samplePlex
         ? new ImporterPlex(samplePlex.withPlex, samplePlex.servers)
         : new ImporterPlex(
@@ -7791,12 +7796,18 @@ export async function buildApp({
                 .map((m) => ({ serviceId: m.serviceId, name: m.name })),
           ),
       log: (msg, err) => app.log.warn({ err }, msg),
+      ...(fakeApps ? { plexEveryMs: 4_000 } : {}),
     });
-    registerImporterRoutes(app, importer);
+    registerImporterRoutes(app, importer, {
+      resolveFolder: (rootId, rel) => fileManager.absolute(rootId, rel),
+    });
     // A pass every five seconds: due playlists read, songs started, Plex kept in step. It does
     // nothing until the importer is set up.
     const importerTimer = setInterval(
-      () => void importer.tick().catch((e: unknown) => app.log.error({ err: e }, "media importer failed")),
+      () =>
+        void importer
+          .tick()
+          .catch((e: unknown) => app.log.error({ err: e }, "media importer failed")),
       5_000,
     );
     importerTimer.unref?.();

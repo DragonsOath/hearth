@@ -1456,6 +1456,8 @@ shares.
 
 Emby, row schedules and rows that keep themselves up to date come later.
 
+<!-- feature: screening-room -->
+
 ### Screening Room
 
 For people who watch in Plezy: once Plezy is added in **Settings, Players** and there is a Plex,

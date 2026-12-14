@@ -53,6 +53,7 @@ panels.
   The owner's rules: Settings, Ember, Homelab rules, **Your own rules**.
 - **Curator** (panel): mood + filters, Think outside the box; Request (Save to), Watch trailer,
   Seen it. For You: What should I watch?, More like this, Not in your library.
+- **Screening Room** (panel, Plezy users): Plex in an app's style; buttons open Plezy.
 - **Projects**: each keeps its own conversation. Right-click one to edit or delete it.
 - **AI tabs** (top): **Claude Code**, **Codex**, and **Ollama**. Ollama is free AI on the
   owner's own hardware: Hearth runs the same Claude Code with an Ollama model as its brain, so it

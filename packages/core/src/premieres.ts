@@ -6,7 +6,17 @@
  */
 
 /** How a video is presented: what its people and its maker are called, and the poster's mood. */
-export type PremiereProfile = "family" | "wedding" | "sports" | "business" | "creator" | "event";
+export const PREMIERE_PROFILE_IDS = [
+  "family",
+  "wedding",
+  "sports",
+  "event",
+  "business",
+  "creator",
+  "gameplay",
+  "adventure",
+] as const;
+export type PremiereProfile = (typeof PREMIERE_PROFILE_IDS)[number];
 
 export interface PremiereProfileInfo {
   id: PremiereProfile;
@@ -70,6 +80,23 @@ export const PREMIERE_PROFILES: PremiereProfileInfo[] = [
     cast: "Hosts and guests",
     roles: ["Host", "Co-host", "Guest"],
     maker: "Created by",
+  },
+  // 12-13, the owner: "people who record their gaming sessions would like that".
+  {
+    id: "gameplay",
+    name: "Gameplay",
+    cast: "Players",
+    roles: ["Player", "Squad", "Co-op partner", "Rival", "Commentator"],
+    maker: "Played by",
+  },
+  // 12-13, the owner: "anyone who records their motorcycle rides, their hikes in national parks
+  // or whatever they are doing".
+  {
+    id: "adventure",
+    name: "Adventure",
+    cast: "Crew",
+    roles: ["Rider", "Hiker", "Driver", "Guide", "Travel buddy"],
+    maker: "Filmed by",
   },
 ];
 

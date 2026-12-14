@@ -2821,7 +2821,9 @@ with your videos (weddings, games, recitals, trips: anything you filmed or had m
 finds the video files a few folders deep and only ever reads them.
 
 Open a video to give it a premiere. **What kind of video** (Family, Wedding, Sports, Event,
-Business, Creator) changes the words (Wedding party, Team, Head coach) and the poster's light.
+Business, Creator, Gameplay, Adventure) changes the words (Wedding party, Team, Head coach,
+Players, Crew) and the poster's light. Gameplay is for recorded gaming sessions; Adventure for
+rides, hikes and trips.
 Give it a **Title**, **Date**, **Tagline**, **The story** and who made it. Pick one of the stills
 Hearth pulls from the video for the poster; the poster shows the title, date, tagline and a
 credits block, and the picture itself is never altered. **Name someone from a still**: drag a box

@@ -48,7 +48,8 @@ import { Trailer } from "./Trailer";
  * videos are in, pick one, and give it a premiere: a poster from one of its stills, the details,
  * and the people in it (named once from a face, then offered in every video). Not an editor: the
  * video is only read. Every kind of video works the same way; a profile (family, wedding, sports,
- * event, business, creator) changes the words and the poster's light, not the tool.
+ * event, business, creator, gameplay, adventure) changes the words and the poster's light, not the
+ * tool.
  */
 
 type Tab = "videos" | "people";

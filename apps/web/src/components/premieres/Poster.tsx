@@ -21,6 +21,9 @@ const MOOD: Record<PremiereProfile, { tint: string; glow: string }> = {
   event: { tint: "rgba(150,90,255,0.20)", glow: "rgba(170,110,255,0.5)" },
   business: { tint: "rgba(110,150,200,0.22)", glow: "rgba(140,180,230,0.45)" },
   creator: { tint: "rgba(40,200,190,0.20)", glow: "rgba(60,220,200,0.45)" },
+  // A screen's glow for a game; late-day sun for a ride or a trail.
+  gameplay: { tint: "rgba(120,60,255,0.22)", glow: "rgba(60,255,170,0.45)" },
+  adventure: { tint: "rgba(120,170,90,0.20)", glow: "rgba(255,180,90,0.5)" },
 };
 
 export function longDate(iso?: string): string | undefined {

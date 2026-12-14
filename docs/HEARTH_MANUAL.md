@@ -1456,6 +1456,15 @@ shares.
 
 Emby, row schedules and rows that keep themselves up to date come later.
 
+### Screening Room
+
+For people who watch in Plezy: once Plezy is added in **Settings, Players** and there is a Plex,
+the **Screening Room** shows with your systems. It is your Plex in a player app's style: Home
+(Continue watching, Recently added), Libraries, Collections and title pages, with buttons that
+open the Plezy app on this device. **Settings** holds its own General and Appearance choices,
+kept on this device. It has its own name and a plain icon because the Plezy name and logo belong
+to Plezy's maker; the panel says so at the bottom, and it is not made or endorsed by them.
+
 <!-- feature: curator -->
 
 ### Curator

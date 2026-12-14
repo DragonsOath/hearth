@@ -289,6 +289,16 @@ export function PlezyPanel({ onClose }: { onClose: () => void }) {
             onClose={() => setWin(undefined)}
           />
         )}
+        {/* Why it has its own name (12-14, the owner): Plezy's name and logo are its maker's
+            trademark, so the panel never wears them; naming the app here only explains that. */}
+        <p
+          className="mt-6 border-t border-[var(--pz-line)] pt-3 text-[0.72rem] leading-relaxed text-[var(--pz-muted)]"
+          data-testid="screening-disclosure"
+        >
+          This panel shows up because Plezy is one of your players. The Plezy name and logo belong
+          to its maker, edde746, so this panel has its own. It is separate from Plezy and not made
+          or endorsed by its maker. Its buttons open the Plezy app installed on this device.
+        </p>
       </div>
     </WorkspaceFrame>
   );

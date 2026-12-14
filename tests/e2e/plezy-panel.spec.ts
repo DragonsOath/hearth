@@ -33,7 +33,11 @@ async function addPlex(request: APIRequestContext, run: string) {
   return id;
 }
 
-async function openPlezy(page: Page, id: string) {
+async function openPlezy(page: Page, id: string, prefs?: Record<string, unknown>) {
+  // The panel's own settings live on this device (plezyPrefs.ts), like Plezy's.
+  await page.addInitScript((p) => {
+    if (p) window.localStorage.setItem("hearth.plezy.prefs", JSON.stringify(p));
+  }, prefs ?? null);
   await page.goto(`/?panels=${encodeURIComponent("tool:plezy")}`);
   const panel = page.getByTestId("plezy-panel").first();
   await expect(panel).toBeVisible({ timeout: 20_000 });
@@ -65,7 +69,8 @@ test.describe("the Plezy panel", () => {
 
   test("a show opens on its episodes, and a film can be marked watched", async ({ page }) => {
     test.setTimeout(90_000);
-    const panel = await openPlezy(page, id);
+    // A film opens its page here; with Seerr in Hearth it can open the poster window instead.
+    const panel = await openPlezy(page, id, { movieOpens: "page" });
     // Continue watching's episode opens its show, with seasons and episodes.
     await panel.getByTestId("plezy-continue").getByRole("button").first().click();
     const title = panel.getByTestId("plezy-title");
@@ -84,5 +89,82 @@ test.describe("the Plezy panel", () => {
     await expect(pop).toContainText(/Mark .+ (watched|unwatched)/);
     await pop.getByTestId("approve-here-approve").click();
     await expect(pop).toContainText(/Done/, { timeout: 20_000 });
+  });
+
+  test("the Plezy app opens from the icon, and a title plays in it", async ({ page }) => {
+    test.setTimeout(90_000);
+    const panel = await openPlezy(page, id, { movieOpens: "page" });
+    await expect(panel.getByTestId("plezy-launch")).toHaveAttribute("href", "plezy://open");
+    await expect(panel.getByTestId("plezy-launch-icon")).toHaveAttribute("href", "plezy://open");
+    await panel.getByRole("tab", { name: "Libraries" }).click();
+    await panel.getByTestId("plezy-poster").first().click();
+    const play = panel.getByTestId("plezy-play");
+    await expect(play).toBeVisible({ timeout: 20_000 });
+    // Plezy's own link names the Plex server by its machine id (deep_link.dart).
+    await expect(play).toHaveAttribute(
+      "href",
+      /^plezy:\/\/play\?server=sample-plex-machine&id=\d+$/,
+    );
+  });
+
+  test("Collections: each library's collections and what is in one", async ({ page }) => {
+    test.setTimeout(90_000);
+    const panel = await openPlezy(page, id);
+    await panel.getByRole("tab", { name: "Collections" }).click();
+    const list = panel.getByTestId("plezy-collections");
+    const harbor = list.getByTestId("plezy-poster").filter({ hasText: "Harbor Classics" });
+    await expect(harbor).toBeVisible({ timeout: 20_000 });
+    await expect(harbor).toContainText("2");
+    await harbor.click();
+    const one = panel.getByTestId("plezy-collection");
+    await expect(one.getByRole("heading", { name: "Harbor Classics" })).toBeVisible();
+    await expect(one.getByTestId("plezy-poster")).toHaveCount(2);
+    await page.screenshot({ path: test.info().outputPath("plezy-collection.png") });
+  });
+
+  test("Settings: Plezy's General and Appearance, kept on this device", async ({ page }) => {
+    test.setTimeout(90_000);
+    const panel = await openPlezy(page, id);
+    await panel.getByRole("tab", { name: "Settings" }).click();
+    const settings = panel.getByTestId("plezy-settings");
+    await expect(settings.getByRole("region", { name: "General" })).toBeVisible();
+    await expect(settings.getByRole("region", { name: "Appearance" })).toBeVisible();
+    await settings.getByTestId("plezy-theme-oled").click();
+    await expect(panel.getByTestId("plezy")).toHaveAttribute("data-theme", "oled");
+    await settings
+      .getByRole("radiogroup", { name: "Startup section" })
+      .getByRole("radio", { name: "Collections" })
+      .click();
+    await settings
+      .getByRole("radiogroup", { name: "View mode" })
+      .getByRole("radio", { name: "List" })
+      .click();
+    await settings.getByRole("switch", { name: "Show hero section" }).click();
+    await page.screenshot({ path: test.info().outputPath("plezy-settings.png") });
+    // Opened again: OLED, on Collections, as a list.
+    await page.reload();
+    const again = page.getByTestId("plezy-panel").first();
+    await expect(again.getByTestId("plezy")).toHaveAttribute("data-theme", "oled", {
+      timeout: 20_000,
+    });
+    await expect(again.getByTestId("plezy-collections")).toBeVisible({ timeout: 20_000 });
+    await again.getByRole("tab", { name: "Home" }).click();
+    await expect(again.getByTestId("plezy-continue")).toBeVisible({ timeout: 20_000 });
+    await expect(again.getByTestId("plezy-hero")).toHaveCount(0);
+    // Back to Plezy's defaults.
+    await again.getByRole("tab", { name: "Settings" }).click();
+    await again.getByTestId("plezy-settings-reset").click();
+    await expect(again.getByTestId("plezy")).toHaveAttribute("data-theme", "dark");
+  });
+
+  test("Plezy sits with your systems, not Ember's own panels", async ({ page }, info) => {
+    // A phone picks panels from a list instead of the desk's rows.
+    test.skip(info.project.name === "mobile", "no desk rows on a phone");
+    test.setTimeout(90_000);
+    await openPlezy(page, id);
+    await expect(page.getByTestId("lair-systems").getByTestId("lair-plezy")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("lair-tools").getByTestId("lair-plezy")).toHaveCount(0);
   });
 });

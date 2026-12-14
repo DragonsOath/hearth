@@ -1193,7 +1193,10 @@ export function LairSystems({
       </button>
     );
   };
-  const tools = entries.filter((e) => toolOf(e.key));
+  // Ember's own panels get a row; Plezy is an app like your systems, so it sits with them (12-13,
+  // the owner: "Plezy should be with the other systems, not on the row with the Crucible").
+  const ownRow = (key: string) => Boolean(toolOf(key)) && key !== "tool:plezy";
+  const tools = entries.filter((e) => ownRow(e.key));
   return (
     <div className="mb-2 space-y-1.5">
       {/* Ember's own panels on a row of their own, above your systems (11-07). */}
@@ -1250,7 +1253,7 @@ export function LairSystems({
             aria-label="Systems in the Lair"
             data-testid="lair-systems"
           >
-            {entries.filter((e) => !toolOf(e.key)).map(chip)}
+            {entries.filter((e) => !ownRow(e.key)).map(chip)}
           </div>
         ) : (
           <>
@@ -1265,7 +1268,7 @@ export function LairSystems({
               aria-label="Systems in the Lair"
               data-testid="lair-systems"
             >
-              {entries.filter((e) => !toolOf(e.key)).map(chip)}
+              {entries.filter((e) => !ownRow(e.key)).map(chip)}
             </div>
             <StripArrow el={stripEl} dir={1} />
           </>

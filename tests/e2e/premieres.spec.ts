@@ -80,6 +80,14 @@ test("Studio: add a folder, open a video, and give it a poster, a story and a ca
     await expect(poster).toContainText("One season. One shot.");
     await expect(poster.getByTestId("premiere-poster-credits")).toContainText("Head coach");
     await expect(ws.getByTestId("premiere-saved")).toHaveText("Saved", { timeout: 10_000 });
+    // Gameplay and Adventure (12-13): their own words on the poster, then back to Sports.
+    await ws.getByRole("radio", { name: "Gameplay" }).click();
+    await expect(poster.getByTestId("premiere-poster-credits")).toContainText("Played by");
+    await ws.getByRole("radio", { name: "Adventure" }).click();
+    await expect(poster.getByTestId("premiere-poster-credits")).toContainText("Filmed by");
+    await ws.getByRole("radio", { name: "Sports" }).click();
+    await expect(poster.getByTestId("premiere-poster-credits")).toContainText("Head coach");
+    await expect(ws.getByTestId("premiere-saved")).toHaveText("Saved", { timeout: 10_000 });
 
     if (hasFfmpeg) {
       const stills = ws.getByTestId("premiere-stills");

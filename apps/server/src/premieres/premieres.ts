@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
   POSTER_STYLE_IDS,
+  PREMIERE_PROFILE_IDS,
   PREMIERE_VIDEO_EXTENSIONS,
   TRAILER_LENGTHS,
   TRAILER_NARRATORS,
@@ -2069,7 +2070,7 @@ const Details = z
       .optional(),
     tagline: z.string().max(200).optional(),
     description: z.string().max(4000).optional(),
-    profile: z.enum(["family", "wedding", "sports", "business", "creator", "event"]),
+    profile: z.enum(PREMIERE_PROFILE_IDS),
     posterFrame: z
       .number()
       .int()

@@ -1330,6 +1330,11 @@ export interface AudiobookshelfBook {
   /** The publisher's description, plain text, shortened. */
   description?: string;
   cover?: boolean;
+  subtitle?: string;
+  publisher?: string;
+  /** For the book window's links out (Goodreads, Open Library by ISBN; Audible by ASIN). */
+  isbn?: string;
+  asin?: string;
 }
 
 /** A domain allowed or blocked by name, or a pattern (regex) that matches many. */

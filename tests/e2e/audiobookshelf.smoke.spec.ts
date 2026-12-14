@@ -61,6 +61,23 @@ test("Audiobookshelf panel: paste a key, see listening and libraries; make a bac
     await expect(book).toContainText("16.2 hours");
     await expect(book).toContainText("sole survivor");
     await expect(book).not.toContainText("<p>");
+    // The book window (12-13): front and center like a movie's, with where to read more.
+    await expect(book).toHaveJSProperty("open", true);
+    await expect(book.getByRole("heading", { name: "Project Hail Mary" })).toBeVisible();
+    await expect(book).toContainText("read by Ray Porter");
+    const links = book.getByTestId("abs-book-links");
+    await expect(links.getByRole("link", { name: /Goodreads/ })).toHaveAttribute(
+      "href",
+      "https://www.goodreads.com/search?q=9780593135204",
+    );
+    await expect(links.getByRole("link", { name: /Audible/ })).toHaveAttribute(
+      "href",
+      "https://www.audible.com/pd/B08G9PRS1K",
+    );
+    await expect(links.getByRole("link", { name: /Open Library/ })).toHaveAttribute(
+      "href",
+      "https://openlibrary.org/isbn/9780593135204",
+    );
 
     // Your lists: add a book to the TBR, move it to the top, take it out again.
     await expect(panel.getByTestId("abs-lists")).toContainText("Road trip");
@@ -70,6 +87,9 @@ test("Audiobookshelf panel: paste a key, see listening and libraries; make a bac
     await step.getByTestId("panel-confirm").click();
     const tbr = panel.getByTestId("abs-tbr-shelf");
     await expect(tbr).toContainText("Project Hail Mary", { timeout: 30_000 });
+    // The window covers the panel like a movie's does: closed before opening another book.
+    await book.getByTestId("abs-book-close").click();
+    await expect(book).toHaveCount(0);
     await tbr.getByTestId("abs-tbr").filter({ hasText: "Project Hail Mary" }).click();
     const inTbr = tbr.getByTestId("abs-book");
     await expect(inTbr.getByTestId("abs-in-list")).toContainText("2 of 2");
@@ -80,6 +100,8 @@ test("Audiobookshelf panel: paste a key, see listening and libraries; make a bac
     await inTbr.getByTestId("abs-take-out").click();
     await inTbr.getByTestId("panel-change").getByTestId("panel-confirm").click();
     await expect(tbr).not.toContainText("Project Hail Mary", { timeout: 30_000 });
+    // Taken out of the list, its window there closes with it.
+    await expect(panel.getByTestId("abs-book")).toHaveCount(0);
     await expect(panel.getByTestId("abs-session").getByTestId("abs-cover")).toBeVisible();
     await expect(panel.getByTestId("abs-backup-age")).toHaveText(/days? ago/);
 

@@ -142,6 +142,22 @@ describe("bookOf", () => {
     expect(bookOf({}).cover).toBeUndefined();
     expect(ABS_ITEM.test("../etc")).toBe(false);
   });
+
+  it("keeps a real ISBN and ASIN for the book window's links, and drops ones that aren't", () => {
+    const meta = (m: Record<string, string>) =>
+      bookOf({ media: { metadata: { title: "T", ...m } } });
+    expect(
+      meta({ isbn: "978-0-593-13520-4", asin: "b08g9prs1k", publisher: " Audible " }),
+    ).toMatchObject({
+      isbn: "9780593135204",
+      asin: "B08G9PRS1K",
+      publisher: "Audible",
+    });
+    expect(meta({ isbn: "0-441-17271-7" }).isbn).toBe("044117271" + "7");
+    const junk = meta({ isbn: "not an isbn", asin: "../x" });
+    expect(junk.isbn).toBeUndefined();
+    expect(junk.asin).toBeUndefined();
+  });
 });
 
 describe("now listening and shelves", () => {

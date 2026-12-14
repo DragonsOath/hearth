@@ -104,6 +104,10 @@ interface RawItem {
       publishedYear?: string;
       genres?: string[];
       description?: string;
+      subtitle?: string;
+      publisher?: string;
+      isbn?: string;
+      asin?: string;
     };
   };
 }
@@ -123,6 +127,12 @@ function plain(html: string | undefined, max = 320): string | undefined {
   return text.length > max ? `${text.slice(0, max).replace(/\s+\S*$/, "")}…` : text;
 }
 
+/** An ISBN-10 or ISBN-13 with its dashes and spaces taken out, or nothing if it isn't one. */
+function isbn(v: string | undefined): string | undefined {
+  const d = v?.replace(/[\s-]/g, "").toUpperCase();
+  return d && /^(\d{9}[\dX]|\d{13})$/.test(d) ? d : undefined;
+}
+
 /** One book in plain fields, from an item Audiobookshelf listed. */
 export function bookOf(r: RawItem): AudiobookshelfBook {
   const m = r.media?.metadata ?? {};
@@ -138,8 +148,13 @@ export function bookOf(r: RawItem): AudiobookshelfBook {
     ...(m.publishedYear ? { year: m.publishedYear } : {}),
     ...(hrs ? { hours: hrs } : {}),
     ...(m.genres?.length ? { genres: m.genres.slice(0, 4) } : {}),
-    ...(plain(m.description) ? { description: plain(m.description) } : {}),
+    // Long enough for the book window to read like a blurb, not a teaser (12-13).
+    ...(plain(m.description, 900) ? { description: plain(m.description, 900) } : {}),
     ...(r.media?.coverPath ? { cover: true } : {}),
+    ...(m.subtitle?.trim() ? { subtitle: m.subtitle.trim() } : {}),
+    ...(m.publisher?.trim() ? { publisher: m.publisher.trim() } : {}),
+    ...(isbn(m.isbn) ? { isbn: isbn(m.isbn)! } : {}),
+    ...(/^[A-Z0-9]{10}$/i.test(m.asin?.trim() ?? "") ? { asin: m.asin!.trim().toUpperCase() } : {}),
   };
 }
 

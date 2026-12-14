@@ -1118,12 +1118,12 @@ export function LairSystems({
       image: undefined as string | undefined,
       pcId: undefined as string | undefined,
     },
-    // Plezy (12-12): your Plex the way Plezy shows it, once there is a Plex.
+    // The Screening Room (12-12, renamed 12-14): your Plex, once there is a Plex.
     ...(ws.services.some((s) => appKindOf(s) === "plex")
       ? [
           {
             key: "tool:plezy",
-            name: "Plezy",
+            name: "Screening Room",
             image: undefined as string | undefined,
             pcId: undefined as string | undefined,
           },

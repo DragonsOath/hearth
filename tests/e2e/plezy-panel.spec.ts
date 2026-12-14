@@ -46,12 +46,12 @@ async function openPlezy(page: Page, id: string, prefs?: Record<string, unknown>
   return panel;
 }
 
-test.describe("the Plezy panel", () => {
+test.describe("the Screening Room", () => {
   test.describe.configure({ mode: "serial" });
   let id = "";
   test.beforeAll(async ({ request }, info) => {
     await request.post("/api/test/fake-apps", { data: { reset: true } });
-    id = await addPlex(request, `plezy-${info.project.name}${Date.now() % 100000}`);
+    id = await addPlex(request, `screening-${info.project.name}${Date.now() % 100000}`);
   });
 
   test("Home: a hero, Continue watching with time left, and Recently added", async ({ page }) => {
@@ -91,7 +91,7 @@ test.describe("the Plezy panel", () => {
     await expect(pop).toContainText(/Done/, { timeout: 20_000 });
   });
 
-  test("the Plezy app opens from the icon, and a title plays in it", async ({ page }) => {
+  test("the player app opens from the icon, and a title plays in it", async ({ page }) => {
     test.setTimeout(90_000);
     const panel = await openPlezy(page, id, { movieOpens: "page" });
     await expect(panel.getByTestId("plezy-launch")).toHaveAttribute("href", "plezy://open");
@@ -122,7 +122,7 @@ test.describe("the Plezy panel", () => {
     await page.screenshot({ path: test.info().outputPath("plezy-collection.png") });
   });
 
-  test("Settings: Plezy's General and Appearance, kept on this device", async ({ page }) => {
+  test("Settings: General and Appearance, kept on this device", async ({ page }) => {
     test.setTimeout(90_000);
     const panel = await openPlezy(page, id);
     await panel.getByRole("tab", { name: "Settings" }).click();
@@ -157,7 +157,9 @@ test.describe("the Plezy panel", () => {
     await expect(again.getByTestId("plezy")).toHaveAttribute("data-theme", "dark");
   });
 
-  test("Plezy sits with your systems, not Ember's own panels", async ({ page }, info) => {
+  test("the Screening Room sits with your systems, not Ember's own panels", async ({
+    page,
+  }, info) => {
     // A phone picks panels from a list instead of the desk's rows.
     test.skip(info.project.name === "mobile", "no desk rows on a phone");
     test.setTimeout(90_000);
@@ -166,5 +168,23 @@ test.describe("the Plezy panel", () => {
       timeout: 20_000,
     });
     await expect(page.getByTestId("lair-tools").getByTestId("lair-plezy")).toHaveCount(0);
+  });
+
+  test("never shows the Plezy name (edde746's trademark)", async ({ page }) => {
+    test.setTimeout(90_000);
+    const panel = await openPlezy(page, id, { movieOpens: "page" });
+    await expect(panel).toContainText("Screening Room");
+    await panel.getByTestId("plezy-poster").first().click();
+    await expect(panel.getByTestId("plezy-play")).toBeVisible({ timeout: 20_000 });
+    await expect(panel).not.toContainText(/plezy/i);
+    await panel.getByRole("tab", { name: "Settings" }).click();
+    await expect(panel.getByTestId("plezy-settings")).toBeVisible();
+    await expect(panel).not.toContainText(/plezy/i);
+    const labels = await panel
+      .locator("[aria-label],[title]")
+      .evaluateAll((els) =>
+        els.map((e) => `${e.getAttribute("aria-label") ?? ""} ${e.getAttribute("title") ?? ""}`),
+      );
+    expect(labels.filter((l) => /plezy/i.test(l))).toEqual([]);
   });
 });

@@ -1,10 +1,9 @@
 import { useCallback, useState } from "react";
 
 /**
- * The Plezy panel's own settings (12-13, the owner: "I need access to the settings that Plezy
- * has... especially the stuff in General and Appearance"). Plezy keeps its settings on each
- * device and has no way for another app to change them, so the panel has the same ones for
- * itself, kept on this device like Plezy's: the section it opens on, what Continue watching does,
+ * The Screening Room's own settings (12-13; the owner wanted the player app's General and
+ * Appearance settings). The app keeps its settings on each device and has no way for another
+ * app to change them, so the panel has the same ones for itself, kept on this device: the section it opens on, what Continue watching does,
  * the theme, card size and spacing, grid or list, episode pictures, badges, spoilers and motion.
  */
 
@@ -72,7 +71,7 @@ const oneOf = <T extends string>(v: unknown, all: readonly T[], d: T): T =>
   all.includes(v as T) ? (v as T) : d;
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
 
-/** Whatever was saved, made safe: anything unknown falls back to Plezy's default. */
+/** Whatever was saved, made safe: anything unknown falls back to the default. */
 export function readPlezyPrefs(raw: string | null): PlezyPrefs {
   let v: Partial<Record<keyof PlezyPrefs, unknown>> = {};
   try {

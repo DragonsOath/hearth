@@ -26,12 +26,12 @@ import { Skeleton, cx } from "../ui";
 import { THEMES, themeVars, usePlezyPrefs, type PlezyPrefs, type ThemeId } from "./plezyPrefs";
 
 /**
- * The Plezy panel (12-12, the owner: "make it look like Plezy inside the panel and less like Plex,
- * so I can control stuff from the Plezy panel"). Your Plex the way Plezy shows it: a backdrop hero,
+ * The Screening Room (12-12, renamed 12-14: the Plezy name and logo are edde746's trademark, so
+ * Hearth shows neither). Your Plex as a player app shows it: a backdrop hero,
  * Continue watching with progress, Recently added, the libraries and their collections as posters,
  * and a title page with its seasons and episodes. 12-13: a film opens the same window as a poster
- * on Plex's Home (banner, trailer, cast); Play in Plezy and the panel's icon open the Plezy app
- * itself (plezy://); and Settings holds the panel's own General and Appearance, as Plezy has them.
+ * on Plex's Home (banner, trailer, cast); Play and the panel's icon open the player app
+ * itself (plezy://); and Settings holds the panel's own General and Appearance.
  * Reads Plex through Hearth (plex-panel.ts); a change, like marking a title watched, is a plan you
  * approve, as everywhere in Hearth.
  */
@@ -121,7 +121,7 @@ const progress = (t: Pick<Tile, "duration" | "offset">) =>
 const epLabel = (t: Pick<Tile, "season" | "episode">) =>
   t.season !== undefined && t.episode !== undefined ? `S${t.season} E${t.episode}` : undefined;
 
-/** Plezy's own link to play one title on this device (lib/services/deep_links/deep_link.dart). */
+/** The player app's own link to play one title on this device (lib/services/deep_links/deep_link.dart). */
 export function plezyPlay(server: string | undefined, id: string, next = false) {
   if (!server) return undefined;
   const q = new URLSearchParams({ server, id, ...(next ? { mode: "next" } : {}) });
@@ -188,27 +188,27 @@ export function PlezyPanel({ onClose }: { onClose: () => void }) {
   const suffix = prefs.serverNames && plex ? ` · ${plex.name}` : "";
   return (
     <WorkspaceFrame
-      label="Plezy"
+      label="Screening Room"
       testId="plezy-panel"
       icon={
         <a
           href={PLEZY_OPEN}
-          title="Open the Plezy app"
-          aria-label="Open the Plezy app"
+          title="Open the player app"
+          aria-label="Open the player app"
           data-testid="plezy-launch-icon"
         >
           <ToolImage id="plezy" />
         </a>
       }
-      title="Plezy"
-      subtitle="Your Plex the way Plezy shows it: what to watch next, every library and collection, every episode."
+      title="Screening Room"
+      subtitle="Your Plex, ready to watch: what to watch next, every library and collection, every episode."
       actions={
         <a
           href={PLEZY_OPEN}
           className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line px-3 text-[0.78rem] text-muted transition-colors hover:border-gold/50 hover:text-ink"
           data-testid="plezy-launch"
         >
-          <ExternalLink className="h-3.5 w-3.5" /> Open Plezy
+          <ExternalLink className="h-3.5 w-3.5" /> Open player app
         </a>
       }
       tabs={tabs}
@@ -219,9 +219,9 @@ export function PlezyPanel({ onClose }: { onClose: () => void }) {
         setCollection(undefined);
       }}
       onClose={onClose}
-      capture={{ panel: "Plezy", tab }}
+      capture={{ panel: "Screening Room", tab }}
     >
-      {/* Plezy's own look inside the panel, in the theme picked in Settings. */}
+      {/* The panel's own look, in the theme picked in Settings. */}
       <div
         className="-m-1 rounded-xl bg-[var(--pz-bg)] p-3 text-[var(--pz-text)] sm:p-4"
         style={themeVars(prefs.theme, light) as CSSProperties}
@@ -253,7 +253,8 @@ export function PlezyPanel({ onClose }: { onClose: () => void }) {
           <Settings prefs={prefs} set={setPrefs} hasSeerr={Boolean(seerr)} />
         ) : !plex ? (
           <p className="p-6 text-center text-[0.9rem] text-[var(--pz-muted)]">
-            Add Plex to Hearth first (Settings, Discover): Plezy shows what your Plex has.
+            Add Plex to Hearth first (Settings, Discover): the Screening Room shows what your Plex
+            has.
           </p>
         ) : open ? (
           <TitlePage serviceId={plex.id} id={open} look={look} onBack={() => setOpen(undefined)} />
@@ -345,7 +346,7 @@ function SectionTitle({ icon, children }: { icon: ReactNode; children: ReactNode
   );
 }
 
-/** Plezy's white pill (the theme's accent), as a button or a link. */
+/** The white pill (the theme's accent), as a button or a link. */
 const pill =
   "inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-[0.88rem] font-semibold transition-transform active:scale-[0.97]";
 const pillPrimary = "bg-[var(--pz-accent)] text-[var(--pz-on-accent)]";
@@ -438,7 +439,7 @@ function Home({
 
 /**
  * One Continue watching card: a still, or the show's or season's poster (Settings, Episode
- * picture), with how far along you are. Opens the title, or plays it in Plezy (Settings,
+ * picture), with how far along you are. Opens the title, or plays it in the player app (Settings,
  * Continue watching).
  */
 function ContinueCard({
@@ -500,7 +501,7 @@ function ContinueCard({
     <a
       href={play}
       className="group block"
-      aria-label={`Play ${t.show ?? t.title} in Plezy`}
+      aria-label={`Play ${t.show ?? t.title} on this device`}
       data-testid="plezy-continue-play"
     >
       {body}
@@ -512,7 +513,7 @@ function ContinueCard({
   );
 }
 
-/** Plezy's hero: a backdrop, the title's logo or name, its facts and a pill button. */
+/** The hero: a backdrop, the title's logo or name, its facts and a pill button. */
 function Hero({
   serviceId,
   items,
@@ -653,7 +654,7 @@ function Badge({ t, look }: { t: Tile; look: Look }) {
   return null;
 }
 
-/** Posters that wrap (no sideways scrolling), or a list (Settings, View), with Plezy's badges. */
+/** Posters that wrap (no sideways scrolling), or a list (Settings, View), with unwatched and watched badges. */
 function PosterGrid({
   serviceId,
   items,
@@ -948,7 +949,7 @@ function TitlePage({
 }) {
   const { prefs } = look;
   const q = usePlex<ItemView>(serviceId, "item", { id });
-  const act = useApproveHere(serviceId, "From the Plezy panel.");
+  const act = useApproveHere(serviceId, "From the Screening Room.");
   const t = q.data;
   const seasons = t?.type === "show" ? t.childTiles.filter((c) => c.type === "season") : [];
   const [season, setSeason] = useState<string>();
@@ -1019,7 +1020,7 @@ function TitlePage({
         {play && (
           <a href={play} className={cx(pill, pillPrimary)} data-testid="plezy-play">
             <Play className="h-4 w-4 fill-current" />
-            {t.offset ? `Resume in Plezy · ${left(t)} min left` : "Play in Plezy"}
+            {t.offset ? `Resume · ${left(t)} min left` : "Play on this device"}
           </a>
         )}
         <button
@@ -1102,7 +1103,7 @@ function TitlePage({
           ) : (
             <ul className="space-y-3">
               {(episodes.data?.childTiles ?? []).map((e) => {
-                // Plezy blurs what hasn't been watched yet, when asked to (Settings).
+                // Blurs what hasn't been watched yet, when asked to (Settings).
                 const hidden = prefs.hideSpoilers && !e.watched && progress(e) === 0;
                 const playEp = plezyPlay(t.server, e.id);
                 return (
@@ -1133,7 +1134,7 @@ function TitlePage({
                       {playEp && (
                         <a
                           href={playEp}
-                          aria-label={`Play ${e.title} in Plezy`}
+                          aria-label={`Play ${e.title} on this device`}
                           className="absolute inset-0 grid place-items-center opacity-0 transition-opacity hover:bg-black/35 hover:opacity-100 focus-visible:opacity-100"
                           data-testid="plezy-episode-play"
                         >
@@ -1286,7 +1287,7 @@ function Switch({
 const THEME_IDS: ThemeId[] = [...(Object.keys(THEMES) as ThemeId[]), "system"];
 
 /**
- * Plezy's General and Appearance settings, for this panel on this device (Plezy keeps its own
+ * General and Appearance settings, for this panel on this device (the player app keeps its own
  * settings in each copy of the app, and no other app can change them).
  */
 function Settings({
@@ -1306,10 +1307,10 @@ function Settings({
   return (
     <div className="space-y-6" data-testid="plezy-settings">
       <p className="text-[0.82rem] text-[var(--pz-muted)]">
-        Plezy&apos;s General and Appearance settings for this panel, kept on this device. The Plezy
-        app keeps its own settings in each copy:{" "}
+        General and Appearance settings for this panel, kept on this device. The player app keeps
+        its own settings in each copy:{" "}
         <a href={PLEZY_OPEN} className="underline underline-offset-2">
-          open Plezy
+          open the app
         </a>{" "}
         to change them there.
       </p>
@@ -1328,7 +1329,7 @@ function Settings({
         </Row>
         <Row
           label="Continue watching action"
-          hint="Play starts it in the Plezy app on this device."
+          hint="Play starts it in the player app on this device."
         >
           <Choice
             label="Continue watching action"
@@ -1476,7 +1477,7 @@ function Settings({
         className="min-h-9 rounded-full border border-[var(--pz-line)] px-4 text-[0.8rem] text-[var(--pz-muted)] hover:text-[var(--pz-text)]"
         data-testid="plezy-settings-reset"
       >
-        Back to Plezy&apos;s defaults
+        Back to the defaults
       </button>
     </div>
   );

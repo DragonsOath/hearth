@@ -6,7 +6,7 @@ import { InvalidRequestError } from "../store/errors";
 import type { MediaImporter } from "./importer";
 
 /**
- * The Media Importer's API (sidelined until the owner has tested it). The owner only: never a
+ * The Media Importer's API. The owner only: never a
  * home tablet, since it installs a container and writes into the music folder.
  */
 export function registerImporterRoutes(

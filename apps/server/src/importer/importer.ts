@@ -37,8 +37,7 @@ import {
 } from "./tools";
 
 /**
- * The Media Importer (the owner's spec, 12-14; SIDELINED on its own branch until he has tested
- * it). See core's media-importer.ts for the rules and tools.ts for the container.
+ * The Media Importer (the owner's spec, 12-14). See core's media-importer.ts for the rules and tools.ts for the container.
  *
  * Everything runs mechanically, without Ember: a pass every few seconds (index.ts) checks the
  * playlists that are due, starts songs up to the concurrency, and keeps Plex in step. Each song:

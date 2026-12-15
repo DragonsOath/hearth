@@ -7758,8 +7758,7 @@ export async function buildApp({
       },
     }),
   );
-  // Media Importer (12-14; SIDELINED on its own branch until the owner has tested it): songs and
-  // playlists into the music folder, then Plex playlists. The sample Hearth uses stand-ins.
+  // Media Importer (12-14): songs and playlists into the music folder, then Plex playlists. The sample Hearth uses stand-ins.
   {
     const samplePlex = fakeApps
       ? fakeImporterPlex(async () =>

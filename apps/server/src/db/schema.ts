@@ -1885,7 +1885,7 @@ export const panelAgreements = sqliteTable("panel_agreements", {
 });
 
 /**
- * Media Importer (12-14, sidelined until the owner has tested it): what was asked for (a playlist,
+ * Media Importer (12-14): what was asked for (a playlist,
  * or one song's link), each song once however many playlists hold it, and each playlist's songs
  * in their order. Files are filed under the music folder; rows here never delete them.
  */

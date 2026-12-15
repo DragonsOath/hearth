@@ -4,8 +4,7 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
-// The Media Importer (the owner's spec, 12-14; sidelined on its own branch until he has tested
-// it). The sample Hearth stands in for the importer container, MusicBrainz and a Plex music
+// The Media Importer (the owner's spec, 12-14). The sample Hearth stands in for the importer container, MusicBrainz and a Plex music
 // library: two playlists of made-up songs go in, unsure songs wait for a look, and the playlists
 // are made in Plex in order. The importer's settings are one per Hearth, so this runs on desktop.
 

@@ -6,7 +6,7 @@ import { settings } from "../db/schema";
 export interface SettingValues {
   /** Speaker names the owner gave in Hearth (11-13), by Home Assistant entity. */
   speaker_names?: Record<string, string>;
-  /** Media Importer (12-14, sidelined until the owner has tested it): its settings. */
+  /** Media Importer (12-14): its settings. */
   media_importer?: import("@dragon-control/core").ImporterSettings;
   /** "Turn on persona": Ember talks as her chosen picture (Ember Personas design, 11-07). */
   look_persona: import("@dragon-control/core").LookPersonaSetting;

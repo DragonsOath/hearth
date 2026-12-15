@@ -1129,7 +1129,7 @@ export function LairSystems({
       image: undefined as string | undefined,
       pcId: undefined as string | undefined,
     },
-    // The Media Importer (12-14; sidelined on its own branch until the owner has tested it).
+    // The Media Importer (12-14).
     {
       key: "tool:importer",
       name: "Media Importer",

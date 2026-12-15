@@ -1,6 +1,5 @@
 /**
- * Media Importer (the owner's spec, 2026-12-14; SIDELINED: on its own branch until he has tested
- * it). Songs from links and whole playlists the person is allowed to download are fetched by an
+ * Media Importer (the owner's spec, 2026-12-14). Songs from links and whole playlists the person is allowed to download are fetched by an
  * importer container Hearth installs (yt-dlp, FFmpeg), identified against MusicBrainz, tagged,
  * filed as Artist/Album/01 - Title, and the playlists made again in Plex for Plexamp. Subscribed
  * playlists are checked on a schedule and only new songs are fetched. Nothing in the library is

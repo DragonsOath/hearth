@@ -25,8 +25,7 @@ import { FolderPicker } from "../storage/CollectionCatalog";
 import { Button, EmptyState, Figure, Meter, Segmented, Skeleton, Switch, Tag, cx } from "../ui";
 
 /**
- * The Media Importer (the owner's spec, 12-14; SIDELINED on its own branch until he has tested
- * it): songs and whole playlists the person is allowed to download, into their music folder,
+ * The Media Importer (the owner's spec, 12-14): songs and whole playlists the person is allowed to download, into their music folder,
  * tagged and filed, then made into Plex playlists for Plexamp. Subscribed playlists are checked on
  * a schedule. Configure once, import in bulk, sync on its own, listen anywhere.
  */

@@ -9,7 +9,7 @@ import type {
 } from "@dragon-control/core";
 import { api } from "./api";
 
-/** The Media Importer (12-14, sidelined until the owner has tested it). */
+/** The Media Importer (12-14). */
 export function useImporter() {
   return useQuery({
     queryKey: ["importer"],

@@ -1883,3 +1883,77 @@ export const panelAgreements = sqliteTable("panel_agreements", {
   termsVersion: integer("terms_version").notNull(),
   acceptedAt: text("accepted_at").notNull(),
 });
+
+/**
+ * Media Importer (12-14): what was asked for (a playlist,
+ * or one song's link), each song once however many playlists hold it, and each playlist's songs
+ * in their order. Files are filed under the music folder; rows here never delete them.
+ */
+export const importerSources = sqliteTable("importer_sources", {
+  id: text("id").primaryKey(),
+  url: text("url").notNull(),
+  title: text("title").notNull(),
+  kind: text("kind", { enum: ["playlist", "single"] }).notNull(),
+  subscribed: integer("subscribed", { mode: "boolean" }).notNull().default(false),
+  interval: text("interval").notNull().default("1d"),
+  paused: integer("paused", { mode: "boolean" }).notNull().default(false),
+  lastSync: text("last_sync"),
+  nextSync: text("next_sync"),
+  /** The Plex playlist made from it (Plex's ratingKey), on the Plex in the settings. */
+  plexPlaylist: text("plex_playlist"),
+  /** The songs (track ids, in order) the Plex playlist was last made with. */
+  plexSynced: text("plex_synced", { mode: "json" }),
+  error: text("error"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const importerTracks = sqliteTable(
+  "importer_tracks",
+  {
+    id: text("id").primaryKey(),
+    /** The source's own id for the song ("youtube:dQw4w9WgXcQ"): one row per song. */
+    sourceKey: text("source_key").notNull(),
+    sourceUrl: text("source_url").notNull(),
+    sourceTitle: text("source_title").notNull(),
+    channel: text("channel"),
+    duration: integer("duration"),
+    status: text("status").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextTry: text("next_try"),
+    error: text("error"),
+    /** Details as filed (TrackTags), the confidence, and why it waits for review. */
+    tags: text("tags", { mode: "json" }),
+    confidence: integer("confidence"),
+    review: text("review"),
+    candidates: text("candidates", { mode: "json" }),
+    /** The downloaded file waiting in the importer's own folder (review, or before filing). */
+    staged: text("staged"),
+    /** Where it was filed, relative to the music folder; its size and SHA-256. */
+    path: text("path"),
+    bytes: integer("bytes"),
+    sha256: text("sha256"),
+    /** Plex's ratingKey for it, once Plex has scanned it in. */
+    plexKey: text("plex_key"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (x) => [
+    uniqueIndex("importer_tracks_source_key").on(x.sourceKey),
+    index("importer_tracks_status").on(x.status),
+  ],
+);
+
+export const importerEntries = sqliteTable(
+  "importer_entries",
+  {
+    sourceId: text("source_id").notNull(),
+    trackId: text("track_id").notNull(),
+    position: integer("position").notNull(),
+    /** When it left the source playlist (its file stays). */
+    removedAt: text("removed_at"),
+  },
+  (x) => [
+    primaryKey({ columns: [x.sourceId, x.trackId] }),
+    index("importer_entries_track").on(x.trackId),
+  ],
+);

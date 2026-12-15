@@ -27,7 +27,7 @@ import { HearthSelf } from "./agent/hearth-self";
 import { MemoryOperations } from "./monitor/memory-ops";
 import { realMemorySources } from "./monitor/memory";
 import { fakeMemory } from "./monitor/fake-memory";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { parseCaddyConfig, type CaddySite } from "./admin/caddy-panel";
 import { realSetupDeps, VoiceAssist } from "./voice/assist";
 import path from "node:path";
@@ -222,6 +222,12 @@ import { Workspaces } from "./workspaces/service";
 import { Attachments, registerAttachmentRoutes } from "./cave/attachments";
 import { ElevenLabs, registerElevenLabsRoutes } from "./premieres/elevenlabs";
 import { Premieres, registerPremiereRoutes } from "./premieres/premieres";
+import { fakeImporterPlex, fakeImporterTools, fakeMusicBrainz } from "./importer/fake";
+import { MediaImporter } from "./importer/importer";
+import { MusicBrainz } from "./importer/musicbrainz";
+import { ImporterPlex } from "./importer/plex";
+import { registerImporterRoutes } from "./importer/routes";
+import { DockerTools } from "./importer/tools";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
 import { WorkspacePlans } from "./workspaces/plans";
 import { registerWorkspaceRoutes } from "./workspaces/routes";
@@ -7752,6 +7758,71 @@ export async function buildApp({
       },
     }),
   );
+  // Media Importer (12-14): songs and playlists into the music folder, then Plex playlists. The sample Hearth uses stand-ins.
+  {
+    const samplePlex = fakeApps
+      ? fakeImporterPlex(async () =>
+          (await db.select().from(tables.importerTracks).all())
+            .filter((r) => r.status === "done" && r.path)
+            .map((r) => ({
+              path: r.path!,
+              title: (r.tags as { title?: string } | null)?.title ?? "",
+            })),
+        )
+      : undefined;
+    const importer = new MediaImporter({
+      db,
+      tools: fakeApps
+        ? fakeImporterTools()
+        : new DockerTools({
+            appsRoot: defaultAppsRoot(),
+            uid: process.getuid?.() ?? 1000,
+            gid: process.getgid?.() ?? 1000,
+          }),
+      mb: fakeApps
+        ? fakeMusicBrainz()
+        : new MusicBrainz({
+            userAgent: "Hearth-MediaImporter/1.0 ( https://github.com/DragonsOath/hearth )",
+          }),
+      plex: samplePlex
+        ? new ImporterPlex(samplePlex.withPlex, samplePlex.servers)
+        : new ImporterPlex(
+            (serviceId, purpose, work) =>
+              apps.plexChange(serviceId, purpose, (call) => work((method, p) => call(method, p))),
+            async () =>
+              (await apps.mediaServers())
+                .filter((m) => m.server === "plex")
+                .map((m) => ({ serviceId: m.serviceId, name: m.name })),
+          ),
+      log: (msg, err) => app.log.warn({ err }, msg),
+      ...(fakeApps ? { plexEveryMs: 4_000 } : {}),
+    });
+    registerImporterRoutes(app, importer, {
+      // The sample Hearth's songs are made up: whatever folder is picked, they go into a folder
+      // of the sample's own, never a real drive on this computer.
+      resolveFolder: fakeApps
+        ? async () => {
+            const dir = path.join(config.dataDir ?? config.keyDir ?? ".", "sample-music");
+            await mkdir(dir, { recursive: true });
+            return dir;
+          }
+        : (rootId, rel) => fileManager.absolute(rootId, rel),
+    });
+    // A pass every five seconds: due playlists read, songs started, Plex kept in step. It does
+    // nothing until the importer is set up.
+    const importerTimer = setInterval(
+      () =>
+        void importer
+          .tick()
+          .catch((e: unknown) => app.log.error({ err: e }, "media importer failed")),
+      5_000,
+    );
+    importerTimer.unref?.();
+    app.addHook("onClose", async () => {
+      clearInterval(importerTimer);
+      importer.stop();
+    });
+  }
   // Your names for drives ("Film" for /mnt/f): display only, the mounts are never changed.
   app.put<{ Body: { mount?: string; name?: string | null } }>(
     "/api/storage-center/names",

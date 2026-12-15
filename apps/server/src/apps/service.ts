@@ -2796,7 +2796,7 @@ export class AppWatcher {
     serviceId: string,
     purpose: string,
     work: (
-      call: <R>(method: "GET" | "PUT" | "POST", path: string) => Promise<R>,
+      call: <R>(method: "GET" | "PUT" | "POST" | "DELETE", path: string) => Promise<R>,
       upload: (path: string, jpeg: Buffer) => Promise<void>,
     ) => Promise<T>,
   ): Promise<T> {
@@ -2805,7 +2805,7 @@ export class AppWatcher {
     const { service } = target;
     const run = (f: Fetch, base: string, token: string) =>
       work(
-        async <R>(method: "GET" | "PUT" | "POST", path: string) => {
+        async <R>(method: "GET" | "PUT" | "POST" | "DELETE", path: string) => {
           const r = await f(joinUrl(base, path), {
             method,
             headers: { Accept: "application/json", "X-Plex-Token": token },

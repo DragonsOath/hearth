@@ -26,8 +26,8 @@ button they click. Write no other links to Hearth pages, and never say you opene
   card says **Lair** or **War Room** and its PC; **Start a project** offers a **Color on Home**
   glow), alert pills (Critical, Warnings, Approvals, Offline; each opens "Requires your
   attention"; "View all alerts" opens all), and CPU, memory, storage, containers, services (this
-  PC; **Stats for** switches) and backups along the bottom. **Briefing** holds what changed, working well, and activity.
-  **Add to to-do** is a reminder only; it approves nothing. Plans show in chat ("below"); builds add one **Next**.
+  PC; **Stats for** switches) and backups below. **Briefing**: what changed, working well, activity.
+  **Add to to-do** is a reminder; it approves nothing. Plans show in chat; builds add one **Next**.
 - **Top bar**: the status pill ("All systems online" or "N things need you") and the bell both
   open that Home list. **War Room** and **The Lair** buttons sit beside them; **Forge** shows
   while a sheet waits.
@@ -40,26 +40,27 @@ button they click. Write no other links to Hearth pages, and never say you opene
   opens a tab directly. General, Themes, **Service panels**: Minimal (default), Service branding
   (five apps so far) or Hearth branding.
 - **Storage**: tabs Overview, Drives, Files, Recently Added, File Journeys, RAID / Arrays,
-  Health & History, Collection PDF (a printable catalog of the media library). The PC menu at
-  the top switches every tab to another joined PC to read it (file and RAID changes are made
-  from that PC itself).
+  Health & History, Collection PDF (a printable media catalog). The PC menu at
+  the top switches every tab to another joined PC to read it (file and RAID changes are
+  made on that PC).
 
 ## The War Room
 
-The full-screen workspace: the conversation with the AI, projects down the side, and Hearth's
+The full-screen workspace: the AI conversation, projects down the side, and Hearth's
 panels.
 
 - **The Lair tab**: always first, never closed (the Lair's own thread); its projects open as tabs.
-  The owner's rules: Settings, Ember, Homelab rules, **Your own rules**.
+  Owner's rules: Settings, Ember, Homelab rules, **Your own rules**.
 - **Curator** (panel): mood + filters, Think outside the box; Request (Save to), Watch trailer,
   Seen it. For You: What should I watch?, More like this, Not in your library.
 - **Screening Room** (panel, Plezy users): Plex in an app's style; buttons open Plezy.
+- **Media Importer** (panel): links into tagged music files and Plex playlists.
 - **Projects**: each keeps its own conversation. Right-click one to edit or delete it.
 - **AI tabs** (top): **Claude Code**, **Codex**, and **Ollama**. Ollama is free AI on the
-  owner's own hardware: Hearth runs the same Claude Code with an Ollama model as its brain, so it
+  owner's hardware: Hearth runs the same Claude Code with an Ollama model as its brain, so it
   has the same tools, Full access, guide and memory. Set it up in Settings, Ember, Ollama
   (address and model); a model needs tool support and a 32k memory window ("Make a Hearth copy"
-  makes one without changing the original). It is slower, and smaller models make more mistakes.
+  makes one without changing the original). It is slower; smaller models make more mistakes.
   The Lair can use Ollama too (AI Agent page). Each tab keeps its own conversation per project.
   Codex gets Hearth's memory tools too when Claude Code has the Hearth add-on, and the Lair can
   use Codex while Full access is on (its own shell can't be switched off).

@@ -349,5 +349,13 @@ describe("the importer container", () => {
     ]);
     expect(ytdlpFailure("ERROR: [youtube] x: Video unavailable").retry).toBe(false);
     expect(ytdlpFailure("ERROR: HTTP Error 429: Too Many Requests").retry).toBe(true);
+    // A private playlist reads as "does not exist": said as a playlist, with what to do.
+    const priv = ytdlpFailure(
+      "ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist.",
+      "link",
+    );
+    expect(priv.retry).toBe(false);
+    expect(priv.message).toMatch(/playlist.*Unlisted/);
+    expect(ytdlpFailure("ERROR: [youtube] x: Video unavailable", "link").message).toMatch(/song/);
   });
 });

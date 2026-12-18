@@ -593,6 +593,8 @@ function TrackRow({ t }: { t: ImporterTrack }) {
 
 function Review() {
   const q = useImporterTracks(["review"]);
+  const a = useImporterActions();
+  const asked = (a.retryReview.data as { retried: number } | undefined)?.retried;
   if (q.isLoading) return <Skeleton className="h-40" />;
   if (!q.data?.tracks.length)
     return (
@@ -602,10 +604,25 @@ function Review() {
     );
   return (
     <div className="space-y-4" data-testid="importer-review">
-      <p className="text-[0.88rem] text-muted">
-        Hearth wasn&rsquo;t sure about these, so they wait here instead of going into your library.
-        Pick the right match, or fix the details and file it.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="min-w-0 flex-1 text-[0.88rem] text-muted">
+          Hearth wasn&rsquo;t sure about these, so they wait here instead of going into your
+          library. Pick the right match, or fix the details and file it.
+        </p>
+        <Button
+          type="button"
+          disabled={a.retryReview.isPending}
+          onClick={() => a.retryReview.mutate(undefined)}
+        >
+          <RotateCcw className="h-4 w-4" /> Ask MusicBrainz again for all
+        </Button>
+      </div>
+      {asked !== undefined && (
+        <p className="text-[0.85rem] text-muted" role="status">
+          Asking again about {asked} song{asked === 1 ? "" : "s"}. The ones it recognizes go into
+          your library; the rest come back here.
+        </p>
+      )}
       {q.data.tracks.map((t) => (
         <ReviewCard key={t.id} t={t} />
       ))}

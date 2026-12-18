@@ -521,8 +521,10 @@ export function infoOf(j: Record<string, unknown>, entry: Entry): SourceInfo {
       : /^\d{4}/.test(String(j.release_date ?? ""))
         ? Number(String(j.release_date).slice(0, 4))
         : undefined;
+  // The main artist: YouTube Music's "artist" joins everyone it credits (songwriters too), so
+  // the first of its "artists" list comes first.
   const artist =
-    s(j.artist) ?? (Array.isArray(j.artists) ? s(j.artists[0]) : undefined) ?? s(j.creator);
+    (Array.isArray(j.artists) ? s(j.artists[0]) : undefined) ?? s(j.artist) ?? s(j.creator);
   const channel = s(j.channel) ?? s(j.uploader) ?? entry.channel;
   const duration = typeof j.duration === "number" ? Math.round(j.duration) : entry.duration;
   return {

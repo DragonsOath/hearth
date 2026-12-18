@@ -167,6 +167,16 @@ export function registerImporterRoutes(
     return importer.retryFailed(b.source);
   });
 
+  // Asks MusicBrainz again about every song in Needs a look (one playlist's, or all).
+  app.post("/api/importer/retry-review", async (request) => {
+    owner(request);
+    const b = z
+      .object({ source: z.string().optional() })
+      .strict()
+      .parse(request.body ?? {});
+    return importer.retryReview(b.source);
+  });
+
   app.patch<{ Params: { id: string } }>("/api/importer/sources/:id", async (request) => {
     owner(request);
     const b = z

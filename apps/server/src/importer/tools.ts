@@ -251,8 +251,21 @@ export function listingOf(raw: unknown, url: string): Listing {
 }
 
 /** A failure yt-dlp reports, in plain words, and whether trying again could help. */
-export function ytdlpFailure(err: string): { message: string; retry: boolean } {
+export function ytdlpFailure(
+  err: string,
+  what: "song" | "link" = "song",
+): { message: string; retry: boolean } {
   const e = err.toLowerCase();
+  // Reading a link (usually a playlist): YouTube answers "does not exist" for a private one too.
+  if (
+    what === "link" &&
+    /playlist does not exist|this playlist is private|playlist is unavailable/.test(e)
+  )
+    return {
+      message:
+        "The source says this playlist doesn't exist. If it's yours, it's probably Private: set it to Unlisted or Public, then paste its Share link again.",
+      retry: false,
+    };
   if (
     /private video|video unavailable|has been removed|account .* terminated|not available in your country|members-only|join this channel|copyright|this video is no longer available|does not exist/.test(
       e,
@@ -379,7 +392,7 @@ export class DockerTools implements ImporterTools {
       ...(signal ? { signal } : {}),
     });
     if (r.code !== 0) {
-      const f = ytdlpFailure(r.err);
+      const f = ytdlpFailure(r.err, "link");
       throw f.retry ? new Error(f.message) : new Unavailable(f.message);
     }
     return listingOf(JSON.parse(r.out), url);
@@ -508,8 +521,10 @@ export function infoOf(j: Record<string, unknown>, entry: Entry): SourceInfo {
       : /^\d{4}/.test(String(j.release_date ?? ""))
         ? Number(String(j.release_date).slice(0, 4))
         : undefined;
+  // The main artist: YouTube Music's "artist" joins everyone it credits (songwriters too), so
+  // the first of its "artists" list comes first.
   const artist =
-    s(j.artist) ?? (Array.isArray(j.artists) ? s(j.artists[0]) : undefined) ?? s(j.creator);
+    (Array.isArray(j.artists) ? s(j.artists[0]) : undefined) ?? s(j.artist) ?? s(j.creator);
   const channel = s(j.channel) ?? s(j.uploader) ?? entry.channel;
   const duration = typeof j.duration === "number" ? Math.round(j.duration) : entry.duration;
   return {

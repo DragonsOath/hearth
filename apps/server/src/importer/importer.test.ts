@@ -15,6 +15,7 @@ import * as t from "../db/schema";
 import { SERVER_ROOT } from "../config";
 import { fakeImporterPlex, fakeImporterTools, fakeMusicBrainz, SAMPLE_PLAYLISTS } from "./fake";
 import { MediaImporter, place } from "./importer";
+import { MusicBrainz, MusicBrainzBusy, type Get } from "./musicbrainz";
 import { ImporterPlex } from "./plex";
 import { WORK_DIR, importerCompose, inContainer, listingOf, ytdlpFailure } from "./tools";
 
@@ -253,6 +254,171 @@ describe("Media Importer", () => {
     ).not.toBe("cancelled");
   });
 
+  it("waits for a busy MusicBrainz and asks again, instead of sending songs for a look", async () => {
+    const x = await setup();
+    await x.importer.setup({ library: x.library });
+    let busy = true;
+    const search = x.mb.search.bind(x.mb);
+    x.mb.search = async (q) => {
+      if (busy) throw new MusicBrainzBusy("MusicBrainz is busy (503); Hearth will try again.");
+      return search(q);
+    };
+    await x.importer.submit([KITCHEN]);
+    await x.importer.idle();
+    let rows = await x.tracks();
+    const waiting = rows.filter((r) => r.status === "identifying");
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(rows.filter((r) => r.status === "review")).toHaveLength(0);
+    for (const r of waiting) {
+      expect(r.staged && existsSync(r.staged)).toBeTruthy();
+      expect(r.error).toMatch(/MusicBrainz is busy/);
+    }
+    // Still busy at the first turn: it waits longer, never re-downloads.
+    const downloads = x.tools.calls.filter((c) => c.startsWith("download")).length;
+    x.advance(2 * 60_000);
+    await x.importer.idle();
+    await x.importer.idle();
+    expect((await x.tracks()).filter((r) => r.status === "identifying")).toHaveLength(
+      waiting.length,
+    );
+    expect((await x.tracks()).find((r) => r.id === waiting[0]!.id)!.attempts).toBe(2);
+    // MusicBrainz answers again: at the next turn they're filed.
+    busy = false;
+    x.advance(10 * 60_000);
+    await x.importer.idle();
+    await x.importer.idle();
+    rows = await x.tracks();
+    expect(rows.filter((r) => r.status === "identifying")).toHaveLength(0);
+    for (const w of waiting)
+      expect(["done", "review"]).toContain(rows.find((r) => r.id === w.id)!.status);
+    expect(rows.filter((r) => r.status === "done").length).toBeGreaterThan(0);
+    expect(x.tools.calls.filter((c) => c.startsWith("download")).length).toBe(downloads);
+  });
+
+  it("asks again about songs an older Hearth left for a look when MusicBrainz was busy", async () => {
+    const x = await setup();
+    await x.importer.setup({ library: x.library });
+    let busy = true;
+    const search = x.mb.search.bind(x.mb);
+    x.mb.search = async (q) => {
+      if (busy) throw new Error("MusicBrainz is busy; Hearth will try again.");
+      return search(q);
+    };
+    await x.importer.submit([KITCHEN]);
+    await x.importer.idle();
+    // What the old Hearth did: straight to Needs a look, with nothing to pick from.
+    const ids = (await x.tracks()).filter((r) => r.status === "identifying").map((r) => r.id);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids)
+      await x.handle.db
+        .update(t.importerTracks)
+        .set({
+          status: "review",
+          nextTry: null,
+          review:
+            "MusicBrainz couldn't be asked (MusicBrainz is busy; Hearth will try again.). Check the details, or try again later.",
+          candidates: [],
+        })
+        .where(eq(t.importerTracks.id, id));
+    busy = false;
+    x.importer.stop();
+    const again = new MediaImporter({
+      db: x.handle.db,
+      tools: x.tools,
+      mb: x.mb,
+      free: async () => 1e12,
+    });
+    await again.idle();
+    await again.idle();
+    const rows = await x.tracks();
+    for (const id of ids) {
+      const r = rows.find((y) => y.id === id)!;
+      expect(r.review ?? "").not.toMatch(/couldn't be asked/);
+      expect(["done", "review"]).toContain(r.status);
+    }
+    expect(rows.filter((r) => ids.includes(r.id) && r.status === "done").length).toBeGreaterThan(0);
+  });
+
+  it("gives up on a busy MusicBrainz after most of a day, and Ask again brings them all back", async () => {
+    const x = await setup();
+    await x.importer.setup({ library: x.library });
+    let busy = true;
+    const search = x.mb.search.bind(x.mb);
+    x.mb.search = async (q) => {
+      if (busy) throw new MusicBrainzBusy("MusicBrainz is busy (503); Hearth will try again.");
+      return search(q);
+    };
+    await x.importer.submit([KITCHEN]);
+    await x.importer.idle();
+    for (const wait of [2, 10, 30, 120, 360, 360]) {
+      x.advance(wait * 60_000);
+      await x.importer.idle();
+      await x.importer.idle();
+    }
+    let review = (await x.tracks()).filter((r) => r.status === "review");
+    const stuck = review.filter((r) => /after several tries/.test(r.review ?? ""));
+    expect(stuck.length).toBeGreaterThan(0);
+    expect((await x.tracks()).filter((r) => r.status === "identifying")).toHaveLength(0);
+    busy = false;
+    const { retried } = await x.importer.retryReview();
+    expect(retried).toBe(review.length);
+    await x.importer.idle();
+    await x.importer.idle();
+    const rows = await x.tracks();
+    for (const s of stuck) expect(rows.find((r) => r.id === s.id)!.status).not.toBe("identifying");
+    review = rows.filter((r) => r.status === "review");
+    expect(review.every((r) => !/after several tries/.test(r.review ?? ""))).toBe(true);
+  });
+
+  it("asks MusicBrainz for the first artist when the source credits everyone", async () => {
+    const x = await setup();
+    await x.importer.setup({ library: x.library });
+    const search = x.mb.search.bind(x.mb);
+    const asked: (string | undefined)[] = [];
+    x.mb.search = async (q) => {
+      asked.push(q.artist);
+      return q.artist?.includes(", ") ? [] : search(q);
+    };
+    x.tools.info.set("sample:a2", {
+      artist: "The Lanterns, A Songwriter, A Producer",
+      track: "Paper Boats",
+    });
+    await x.importer.submit([KITCHEN]);
+    await x.importer.idle();
+    expect(asked).toContain("The Lanterns, A Songwriter, A Producer");
+    expect(asked).toContain("The Lanterns");
+    const a2 = await x.byKey("sample:a2");
+    expect(a2.status).toBe("done");
+    expect((a2.tags as { artist: string }).artist).toBe("The Lanterns");
+  });
+
+  it("MusicBrainz: waits and asks again when busy, then says it's busy", async () => {
+    let answers = [503, 503, 200];
+    const calls: string[] = [];
+    const get: Get = async (url) => {
+      calls.push(url);
+      const status = answers.shift() ?? 503;
+      return {
+        ok: status === 200,
+        status,
+        json: async () => ({ recordings: [] }),
+        arrayBuffer: async () => new ArrayBuffer(0),
+        headers: { get: () => null },
+      };
+    };
+    const mb = new MusicBrainz({ get, userAgent: "Hearth/test", gapMs: 0, busyWaitMs: [0, 0] });
+    await expect(mb.search({ title: "Song", artist: "Band", flags: [] })).resolves.toEqual([]);
+    expect(calls).toHaveLength(3);
+    answers = [503, 429, 502];
+    await expect(mb.search({ title: "Other", artist: "Band", flags: [] })).rejects.toBeInstanceOf(
+      MusicBrainzBusy,
+    );
+    answers = [400];
+    await expect(mb.search({ title: "Third", artist: "Band", flags: [] })).rejects.toThrow(
+      /answered 400/,
+    );
+  });
+
   it("refuses links to this computer or the home network, and bad layouts", async () => {
     const x = await setup();
     await x.importer.setup({ library: x.library });
@@ -349,5 +515,13 @@ describe("the importer container", () => {
     ]);
     expect(ytdlpFailure("ERROR: [youtube] x: Video unavailable").retry).toBe(false);
     expect(ytdlpFailure("ERROR: HTTP Error 429: Too Many Requests").retry).toBe(true);
+    // A private playlist reads as "does not exist": said as a playlist, with what to do.
+    const priv = ytdlpFailure(
+      "ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist.",
+      "link",
+    );
+    expect(priv.retry).toBe(false);
+    expect(priv.message).toMatch(/playlist.*Unlisted/);
+    expect(ytdlpFailure("ERROR: [youtube] x: Video unavailable", "link").message).toMatch(/song/);
   });
 });

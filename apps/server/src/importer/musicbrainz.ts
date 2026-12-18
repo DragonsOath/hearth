@@ -12,6 +12,14 @@ import { scoreCandidate, type MatchCandidate, type MatchQuery } from "@dragon-co
  */
 
 const API = "https://musicbrainz.org/ws/2";
+/** Waits before asking a busy MusicBrainz again, inside one lookup: 5 s, then 20 s. */
+const BUSY_WAIT_MS = [5_000, 20_000];
+
+/**
+ * MusicBrainz couldn't answer right now (busy, rate-limited, or unreachable). The song keeps its
+ * download and Hearth asks again later; it is never a reason to send a song for review.
+ */
+export class MusicBrainzBusy extends Error {}
 const CAA = "https://coverartarchive.org";
 const DAY = 24 * 60 * 60_000;
 
@@ -131,8 +139,10 @@ export class MusicBrainz {
       get?: Get;
       /** "Hearth/0.113.0 ( https://github.com/DragonsOath/hearth )". */
       userAgent: string;
-      /** Milliseconds between requests (1000; tests set 0). */
+      /** Milliseconds between requests (1100: a little under its limit; tests set 0). */
       gapMs?: number;
+      /** Waits before asking again when busy, inside one lookup (tests set [0]). */
+      busyWaitMs?: number[];
       now?: () => number;
     },
   ) {}
@@ -141,9 +151,9 @@ export class MusicBrainz {
     return this.d.get ?? (globalThis.fetch as unknown as Get);
   }
 
-  /** One request at a time, a second apart. */
+  /** One request at a time, a little over a second apart. */
   private turn<T>(work: () => Promise<T>): Promise<T> {
-    const gap = this.d.gapMs ?? 1000;
+    const gap = this.d.gapMs ?? 1100;
     const next = this.chain.then(async () => {
       const wait = this.last + gap - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -158,15 +168,34 @@ export class MusicBrainz {
     const now = this.d.now?.() ?? Date.now();
     const hit = this.cache.get(url);
     if (hit && now - hit.at < DAY) return hit.value;
-    const value = await this.turn(async () => {
-      const r = await this.get(url, {
-        headers: { Accept: "application/json", "User-Agent": this.d.userAgent },
-        signal: AbortSignal.timeout(20_000),
+    const waits = this.d.busyWaitMs ?? BUSY_WAIT_MS;
+    let value: unknown;
+    for (let i = 0; ; i++) {
+      const r = await this.turn(async () => {
+        try {
+          const res = await this.get(url, {
+            headers: { Accept: "application/json", "User-Agent": this.d.userAgent },
+            signal: AbortSignal.timeout(20_000),
+          });
+          // 503 is MusicBrainz's "slow down"; 429 and 5xx are busy too.
+          if (res.status === 503 || res.status === 429 || res.status >= 500)
+            return { busy: `MusicBrainz is busy (${res.status})`, after: retryAfter(res) };
+          if (!res.ok) throw new Error(`MusicBrainz answered ${res.status}.`);
+          return { value: await res.json() };
+        } catch (e) {
+          if (e instanceof Error && /^MusicBrainz answered/.test(e.message)) throw e;
+          return { busy: "MusicBrainz couldn't be reached" };
+        }
       });
-      if (r.status === 503) throw new Error("MusicBrainz is busy; Hearth will try again.");
-      if (!r.ok) throw new Error(`MusicBrainz answered ${r.status}.`);
-      return r.json();
-    });
+      if ("value" in r) {
+        value = r.value;
+        break;
+      }
+      if (i >= waits.length) throw new MusicBrainzBusy(`${r.busy}; Hearth will try again.`);
+      // Its own Retry-After when it gives one (up to a minute), else ours.
+      const wait = Math.min(60_000, Math.max(waits[i]!, r.after ?? 0));
+      await new Promise((ok) => setTimeout(ok, wait));
+    }
     this.cache.set(url, { at: now, value });
     if (this.cache.size > 5000) this.cache.delete(this.cache.keys().next().value!);
     return value;
@@ -198,4 +227,14 @@ export class MusicBrainz {
     }
     return undefined;
   }
+}
+
+/** Retry-After in milliseconds (seconds or an HTTP date), when the answer has one. */
+function retryAfter(r: { headers: { get(name: string): string | null } }): number | undefined {
+  const v = r.headers.get("retry-after");
+  if (!v) return undefined;
+  const n = Number(v);
+  if (Number.isFinite(n)) return n * 1000;
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
 }

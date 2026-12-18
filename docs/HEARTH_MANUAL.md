@@ -1478,7 +1478,9 @@ Plex music library, and installs a small importer in Docker that only sees a hid
 own inside the music folder. Each song is downloaded, matched on MusicBrainz, tagged, and filed as
 Artist / Album / 01 - Title; a song in several playlists is downloaded once. Songs Hearth isn't
 sure of (a live take, a cover, one MusicBrainz doesn't know) wait in **Needs a look**: pick the
-right match or fix the details and press **File it with these details**. The playlists are made in
+right match or fix the details and press **File it with these details**. When MusicBrainz is busy,
+songs keep their download and Hearth asks again on its own (for up to about a day); **Ask
+MusicBrainz again for all** in Needs a look asks about every song there. The playlists are made in
 Plex in the same order, so they play in Plexamp. Playlists you keep in step are checked on a
 schedule (hourly to weekly) and only new songs come in; **Sync now** checks at once. Songs that
 leave a playlist, and playlists you remove, keep their files: the importer never deletes or

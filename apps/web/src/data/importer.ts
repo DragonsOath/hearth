@@ -52,6 +52,9 @@ export function useImporterActions() {
     cancel: useM((id: string) => api("POST", `/api/importer/tracks/${encodeURIComponent(id)}/cancel`)),
     retry: useM((id: string) => api("POST", `/api/importer/tracks/${encodeURIComponent(id)}/retry`)),
     retryFailed: useM((source?: string) => api("POST", "/api/importer/retry-failed", source ? { source } : {})),
+    retryReview: useM((source?: string) =>
+      api<{ retried: number }>("POST", "/api/importer/retry-review", source ? { source } : {}),
+    ),
     accept: useM((b: { id: string; candidate?: number; tags?: Partial<TrackTags> }) =>
       api("POST", `/api/importer/tracks/${encodeURIComponent(b.id)}/accept`, {
         ...(b.candidate !== undefined ? { candidate: b.candidate } : {}),

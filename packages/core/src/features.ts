@@ -5046,7 +5046,13 @@ export const FEATURES: Feature[] = [
     ],
     where: { route: "/", path: "The Lair: Media Importer" },
     open: { panel: "importer" },
-    labels: ["Start import", "File it with these details", "Sync now", "Update yt-dlp"],
+    labels: [
+      "Start import",
+      "File it with these details",
+      "Ask MusicBrainz again for all",
+      "Sync now",
+      "Update yt-dlp",
+    ],
     status: "preview",
     statusNote:
       "Plex playlists only so far (Navidrome and Jellyfin later). Needs Docker on the Hearth computer. Songs Hearth isn't sure of wait in Needs a look; nothing in the library is ever deleted.",

@@ -74,6 +74,14 @@ export interface ImporterDeps {
 /** Waits before another try: a minute, five, half an hour. After the fourth try it has failed. */
 const BACKOFF_MS = [60_000, 5 * 60_000, 30 * 60_000];
 const MAX_TRIES = 4;
+/**
+ * When MusicBrainz is busy, a downloaded song keeps its file and Hearth asks again: in 2 minutes,
+ * 10, half an hour, 2 hours, then 6. After that it waits in Needs a look, saying so.
+ */
+const MB_WAIT_MS = [2 * 60_000, 10 * 60_000, 30 * 60_000, 2 * 3_600_000, 6 * 3_600_000];
+const BUSY_NOTE = "MusicBrainz is busy; Hearth will ask again soon.";
+/** Reviews written by older Hearths when MusicBrainz was busy: these songs are asked again. */
+const OLD_BUSY_REVIEW = "MusicBrainz couldn't be asked%";
 /** Below this much free space, new downloads wait. */
 const MIN_FREE = 1024 ** 3;
 
@@ -560,6 +568,31 @@ export class MediaImporter {
     return { retried: rows.length };
   }
 
+  /** Asks MusicBrainz again about every song in Needs a look (in a playlist, or everywhere). */
+  async retryReview(sourceId?: string) {
+    const rows = await this.d.db
+      .select({ id: t.importerTracks.id })
+      .from(t.importerTracks)
+      .where(
+        and(
+          eq(t.importerTracks.status, "review"),
+          sourceId
+            ? inArray(
+                t.importerTracks.id,
+                this.d.db
+                  .select({ id: t.importerEntries.trackId })
+                  .from(t.importerEntries)
+                  .where(eq(t.importerEntries.sourceId, sourceId)),
+              )
+            : undefined,
+        ),
+      )
+      .all();
+    const retried = await this.askAgain(rows.map((r) => r.id));
+    void this.tick();
+    return { retried };
+  }
+
   /**
    * Files a song that waited for review, with one of its guesses or details the person typed.
    */
@@ -594,17 +627,71 @@ export class MediaImporter {
 
   /* ---------- The pass ---------- */
 
-  /** Songs that were being fetched when Hearth stopped start again; their half files go. */
+  /**
+   * Songs that were being fetched when Hearth stopped start again; their half files go. A song
+   * already downloaded and waiting to be identified keeps its file and is asked about again.
+   * Songs an older Hearth sent for review only because MusicBrainz was busy are asked again too.
+   */
   private async recover() {
     const stuck = await this.d.db
-      .select({ id: t.importerTracks.id })
+      .select({
+        id: t.importerTracks.id,
+        status: t.importerTracks.status,
+        staged: t.importerTracks.staged,
+      })
       .from(t.importerTracks)
       .where(inArray(t.importerTracks.status, ["downloading", "identifying"]))
       .all();
     for (const s of stuck) {
-      await this.set(s.id, { status: "queued", nextTry: null });
+      if (s.status === "identifying" && s.staged && (await exists(s.staged))) {
+        await this.set(s.id, { nextTry: this.iso() });
+        continue;
+      }
+      await this.set(s.id, { status: "queued", nextTry: null, staged: null });
       await this.clean(s.id);
     }
+    const busy = await this.d.db
+      .select({ id: t.importerTracks.id })
+      .from(t.importerTracks)
+      .where(
+        and(
+          eq(t.importerTracks.status, "review"),
+          sql`${t.importerTracks.review} like ${OLD_BUSY_REVIEW}`,
+        ),
+      )
+      .all();
+    if (busy.length) await this.askAgain(busy.map((b) => b.id));
+  }
+
+  /**
+   * Songs waiting for a look are identified again: those with their download still here are
+   * asked about at once; a song whose file is gone is downloaded again.
+   */
+  private async askAgain(ids: string[]) {
+    let n = 0;
+    for (const id of ids) {
+      const r = await this.track(id).catch(() => undefined);
+      if (!r || r.status !== "review" || this.active.has(id)) continue;
+      if (r.staged && (await exists(r.staged)))
+        await this.set(id, {
+          status: "identifying",
+          attempts: 0,
+          nextTry: this.iso(),
+          review: null,
+          error: null,
+        });
+      else
+        await this.set(id, {
+          status: "queued",
+          attempts: 0,
+          nextTry: null,
+          review: null,
+          error: null,
+          staged: null,
+        });
+      n++;
+    }
+    return n;
   }
 
   /** One pass: due playlists read, songs started, Plex kept in step. Safe to call often. */
@@ -620,6 +707,7 @@ export class MediaImporter {
         await this.recover();
       }
       await this.syncDue(s);
+      await this.identifyDue(s);
       await this.startSongs(s);
       if (this.now() - this.lastPlex > (this.d.plexEveryMs ?? 60_000)) {
         this.lastPlex = this.now();
@@ -787,11 +875,47 @@ export class MediaImporter {
     }
   }
 
+  /** Downloaded songs whose turn to ask MusicBrainz again has come. */
+  private async identifyDue(s: ImporterSettings) {
+    const rows = await this.d.db
+      .select()
+      .from(t.importerTracks)
+      .where(
+        and(
+          eq(t.importerTracks.status, "identifying"),
+          sql`${t.importerTracks.nextTry} is not null and ${t.importerTracks.nextTry} <= ${this.iso()}`,
+        ),
+      )
+      .orderBy(asc(t.importerTracks.nextTry))
+      .limit(Math.max(1, s.concurrency))
+      .all();
+    for (const r of rows) {
+      if (this.active.has(r.id)) continue;
+      const ctl = new AbortController();
+      this.active.set(r.id, ctl);
+      void (async () => {
+        if (!r.staged || !(await exists(r.staged))) {
+          // The download went missing: fetch it again.
+          await this.set(r.id, { status: "queued", nextTry: null, staged: null, attempts: 0 });
+          return;
+        }
+        await this.set(r.id, { nextTry: null });
+        await this.identify(r, r.staged, infoFromRow(r), s, ctl.signal);
+      })()
+        .catch((e) => this.d.log?.("importer: identify failed", e))
+        .finally(() => {
+          this.active.delete(r.id);
+          void this.tick();
+        });
+    }
+  }
+
   /** Waits for the songs being fetched right now (tests). */
   async idle() {
     for (let i = 0; i < 200; i++) {
       await this.tick();
-      if (!this.active.size) return;
+      // Done when nothing is being fetched and no other pass is still running.
+      if (!this.active.size && !this.ticking) return;
       await new Promise((r) => setTimeout(r, 5));
     }
   }
@@ -835,21 +959,65 @@ export class MediaImporter {
       return;
     }
     if (signal.aborted) return;
+    const q = queryOf(got.info);
     await this.set(r.id, {
       status: "identifying",
       staged: got.file,
       duration: got.info.duration ?? r.duration,
+      // Its first guess, kept so a later try can ask about it without the download's details.
+      tags: guessTags(q, got.info),
+      attempts: 0,
+      nextTry: null,
+      error: null,
     });
-    const q = queryOf(got.info);
+    await this.identify(r, got.file, got.info, s, signal);
+  }
+
+  /**
+   * Asks MusicBrainz what a downloaded song is, then files it or leaves it for review. When
+   * MusicBrainz is busy the song keeps its file and waits for its next turn; it isn't sent for
+   * review for that.
+   */
+  private async identify(
+    r: TrackRow,
+    staged: string,
+    info: SourceInfo,
+    s: ImporterSettings,
+    signal: AbortSignal,
+  ) {
+    const q = queryOf(info);
     let cands: MatchCandidate[];
     try {
       cands = await this.d.mb.search(q);
+      // "Artist, Writer, Producer": the source credited everyone. Ask for the first name too.
+      const first = q.artist?.split(", ")[0];
+      if ((cands[0]?.confidence ?? 0) < s.sureAt && first && first !== q.artist) {
+        const more = await this.d.mb.search({ ...q, artist: first });
+        const seen = new Set(cands.map((c) => c.recordingId));
+        cands = [...cands, ...more.filter((c) => !seen.has(c.recordingId))]
+          .sort((a, b) => b.confidence - a.confidence)
+          .slice(0, 5);
+      }
     } catch (e) {
-      // MusicBrainz down: wait for review rather than file with guesses.
+      if (signal.aborted) return;
+      const now = await this.track(r.id).catch(() => undefined);
+      if (!now || now.status !== "identifying") return;
+      const tries = now.attempts + 1;
+      if (tries <= MB_WAIT_MS.length) {
+        await this.set(r.id, {
+          attempts: tries,
+          nextTry: this.iso(this.now() + MB_WAIT_MS[tries - 1]!),
+          error: BUSY_NOTE,
+        });
+        return;
+      }
+      // Busy for most of a day: wait for a look rather than file with guesses.
       await this.set(r.id, {
         status: "review",
-        review: `MusicBrainz couldn't be asked (${message(e)}). Check the details, or try again later.`,
-        tags: guessTags(q, got.info),
+        nextTry: null,
+        error: null,
+        review: `MusicBrainz couldn't be asked after several tries (${message(e)}). Check the details and file it, or ask again later.`,
+        tags: guessTags(q, info),
         candidates: [],
       });
       return;
@@ -863,12 +1031,13 @@ export class MediaImporter {
         review: best
           ? `Not sure it's ${best.artist} - ${best.title}: ${best.reasons.join(", ")}.`
           : "MusicBrainz doesn't know this song. Check the details before it's filed.",
-        tags: best ? tagsOf(best) : guessTags(q, got.info),
+        tags: best ? tagsOf(best) : guessTags(q, info),
         candidates: cands,
+        error: null,
       });
       return;
     }
-    await this.file(r, got.file, tagsOf(best), best.confidence, cands);
+    await this.file(r, staged, tagsOf(best), best.confidence, cands);
   }
 
   /**
@@ -1085,6 +1254,23 @@ function entryOf(r: TrackRow): Entry {
     title: r.sourceTitle,
     ...(r.channel ? { channel: r.channel } : {}),
     ...(r.duration ? { duration: r.duration } : {}),
+  };
+}
+
+/**
+ * A downloaded song's details rebuilt from its row (its first guess and the source's title),
+ * for asking MusicBrainz again after Hearth restarted or MusicBrainz was busy.
+ */
+export function infoFromRow(r: TrackRow): SourceInfo {
+  const g = (r.tags as Partial<TrackTags> | null) ?? {};
+  return {
+    title: r.sourceTitle,
+    ...(r.channel ? { channel: r.channel } : {}),
+    ...(r.duration ? { duration: r.duration } : {}),
+    ...(g.artist ? { artist: g.artist } : {}),
+    ...(g.title ? { track: g.title } : {}),
+    ...(g.album ? { album: g.album } : {}),
+    ...(g.year ? { year: g.year } : {}),
   };
 }
 

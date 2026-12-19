@@ -183,6 +183,10 @@ async function main() {
     },
     // The live snapshot of the machines, for the Lair (refreshed every two minutes below).
     homelabSnapshot: () => engineRef.current?.projects.homelabNotes ?? "",
+    ollamaDirect: () => {
+      const c = engineRef.current?.ollamaConfig();
+      return c?.url && c.model ? { url: c.url, model: c.model } : null;
+    },
     lairFolder: () => {
       try {
         return engineRef.current?.projects.lairFolder();
@@ -360,6 +364,8 @@ async function main() {
   engine.chatLogin = agents.login;
   // The War Room gets the Lair's tools (app_api, the homelab's state, plans), per run.
   engine.hearthTools = (name) => agents.toolSession(name);
+  // Quick answers for voice: the same setting for the War Room as for the Lair (12-19).
+  engine.voiceQuick = () => agents.voiceQuick();
 
   // Freeing memory on this machine (the stand-in machine in tests).
   const memoryOps = memoryOperations(handle);

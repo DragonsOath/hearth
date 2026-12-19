@@ -11,7 +11,8 @@ const WORKLET = `
   registerProcessor("ember-tap", Tap);`;
 
 const SPEECH = 0.02;
-const SILENCE_MS = 1300;
+// How long a pause ends what you said (12-19: 1.3 s felt slow; 0.7 s is the owner's target).
+const SILENCE_MS = 700;
 const MAX_MS = 30000;
 const NO_SPEECH_MS = 7000;
 

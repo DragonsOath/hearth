@@ -1,5 +1,6 @@
 import { ASK_LEVEL_TEXT, type AskLevel } from "../../data/fullAccess";
-import type { ProjectColor } from "@dragon-control/core";
+import { SentenceStream, type ProjectColor } from "@dragon-control/core";
+import { deviceVoiceSetting, speakOnDevice, stopDeviceVoice } from "../../lib/device-voice";
 import { EditProjectDialog, type EditTarget } from "../command/EditProject";
 import { ProjectColorPicker } from "../command/ProjectColorPicker";
 import {
@@ -697,6 +698,13 @@ export function EmberRoom({
   const attTarget = useRef<"msg" | "task">("msg");
   const termRef = useRef<TerminalHandle>(null);
   const speakGen = useRef(0);
+  // Replies being spoken while they are written: the sentence cutter and the speech, per task.
+  const streams = useRef(
+    new Map<
+      number,
+      { cut: SentenceStream; speech: { push(s: string): void; end(): Promise<boolean> } }
+    >(),
+  );
   const voiceWarned = useRef(0);
   const awaitReply = useRef(false);
   const hfQuiet = useRef(0);
@@ -862,7 +870,9 @@ export function EmberRoom({
             ];
         return base.map((i) => {
           if (i.k !== "live" || i.taskId !== t.id) return i;
-          if (e.kind === "text") return { ...i, running: true, text: e.text };
+          // Words already streaming in (drafts) are shown as they come; a whole message otherwise.
+          if (e.kind === "text")
+            return { ...i, running: true, text: drafts.current.has(t.id) ? i.text : e.text };
           if (e.kind === "tool" || e.kind === "error")
             return {
               ...i,
@@ -878,8 +888,40 @@ export function EmberRoom({
   );
 
   const finishLive = useCallback((taskId: number) => {
+    drafts.current.delete(taskId);
     setItems((list) => list.filter((i) => !(i.k === "live" && i.taskId === taskId)));
   }, []);
+
+  // The reply so far, per task, as its words arrive (12-19): shown in its live bubble.
+  const drafts = useRef(new Map<number, string>());
+  const liveDelta = useCallback(
+    (t: EmberTask, piece: string) => {
+      const text = (drafts.current.get(t.id) ?? "") + piece;
+      drafts.current.set(t.id, text);
+      setItems((list) => {
+        const has = list.some((i) => i.k === "live" && i.taskId === t.id);
+        const base: Item[] = has
+          ? list
+          : [
+              ...list,
+              {
+                id: id(),
+                k: "live",
+                taskId: t.id,
+                engine: t.engine,
+                steps: [],
+                text: "",
+                running: true,
+              },
+            ];
+        return base.map((i) =>
+          i.k === "live" && i.taskId === t.id ? { ...i, running: true, text: text.trim() } : i,
+        );
+      });
+      scrollEnd(false);
+    },
+    [scrollEnd],
+  );
 
   /* ---------- voice out ---------- */
 
@@ -896,81 +938,79 @@ export function EmberRoom({
   const stopSpeaking = useCallback(() => {
     speakGen.current++;
     voice.stopPlayback();
-    try {
-      speechSynthesis.cancel();
-    } catch {
-      /* no browser voice */
-    }
+    stopDeviceVoice();
   }, [voice]);
 
-  const speakBrowser = (t: string) =>
-    new Promise<void>((resolve) => {
-      try {
-        const u = new SpeechSynthesisUtterance(t);
-        const vs = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
-        u.voice =
-          vs.find(
-            (v) => /natural|online/i.test(v.name) && /ava|aria|jenny|emma|female/i.test(v.name),
-          ) ??
-          vs.find((v) => /natural|online/i.test(v.name)) ??
-          vs.find((v) => /zira|female|samantha/i.test(v.name)) ??
-          vs[0] ??
-          null;
-        u.rate = 1.15;
-        u.onend = u.onerror = () => resolve();
-        speechSynthesis.speak(u);
-      } catch {
-        resolve();
-      }
-    });
+  /** This browser's or phone's own voice (Device voice, or when Hearth's voice is unavailable). */
+  const speakBrowser = (t: string) => speakOnDevice(t);
 
-  /** Speaks a reply a sentence at a time (the next is made while this one plays). */
-  const speak = useCallback(
-    async (t?: string | null) => {
-      if (!(r.current.speakOn || r.current.voiceChat) || !t) return true;
-      if (r.current.handsfree && voice.recording) {
-        voice.abort();
-        setMicLive(false);
-        awaitReply.current = true;
-      }
-      const gen = ++speakGen.current;
-      let parts = [t];
-      try {
-        parts = (await ember<{ sentences?: string[] }>("voice/sentences", { body: { text: t } }))
-          .sentences ?? [t];
-      } catch {
-        /* one piece */
-      }
-      const make = (s: string) =>
-        emberFetch("voice/tts", { body: { text: s, voice: r.current.voiceId || undefined } })
-          .then(async (res) => {
-            setHealth("piper", res.ok);
-            if (!res.ok)
-              voiceProblem(
-                ((await res.json().catch(() => ({}))) as { error?: string; message?: string })
-                  .error ?? `the voice server answered ${res.status}`,
-              );
-            return res.ok && res.status !== 204 ? res.blob() : null;
-          })
-          .catch((e: Error) => {
-            voiceProblem(e.message);
-            return null;
+  /**
+   * A spoken reply, fed a sentence at a time as the AI writes it (12-19): the first sentence plays
+   * while the rest is still being written, and each next one is made while this one plays.
+   * end() says no more is coming and resolves when the last sentence has played (false when a
+   * newer reply or the owner cut it off).
+   */
+  const openSpeech = useCallback(() => {
+    if (r.current.handsfree && voice.recording) {
+      voice.abort();
+      setMicLive(false);
+      awaitReply.current = true;
+    }
+    const gen = ++speakGen.current;
+    const parts: string[] = [];
+    let ended = false;
+    let wake: (() => void) | null = null;
+    const nudge = () => {
+      const w = wake;
+      wake = null;
+      w?.();
+    };
+    const alive = () => gen === speakGen.current && (r.current.speakOn || r.current.voiceChat);
+    const make = (s: string) =>
+      emberFetch("voice/tts", { body: { text: s, voice: r.current.voiceId || undefined } })
+        .then(async (res) => {
+          setHealth("piper", res.ok);
+          if (!res.ok)
+            voiceProblem(
+              ((await res.json().catch(() => ({}))) as { error?: string; message?: string })
+                .error ?? `the voice server answered ${res.status}`,
+            );
+          return res.ok && res.status !== 204 ? res.blob() : null;
+        })
+        .catch((e: Error) => {
+          voiceProblem(e.message);
+          return null;
+        });
+    const AHEAD = 3;
+    const made: (Promise<Blob | null> | undefined)[] = [];
+    // Device voice: this browser or phone speaks, nothing is made on Hearth (12-19).
+    const device = () => deviceVoiceSetting().source === "device";
+    const fill = (from: number) => {
+      if (device()) return;
+      for (let j = from; j < Math.min(parts.length, from + AHEAD); j++)
+        made[j] ??= make(parts[j] ?? "");
+    };
+    const done = (async () => {
+      for (let i = 0; ; i++) {
+        // Waits for the next sentence; looks again every half second in case it was stopped.
+        while (i >= parts.length && !ended && alive())
+          await new Promise<void>((res) => {
+            wake = res;
+            window.setTimeout(res, 500);
           });
-      const AHEAD = 3;
-      const made: (Promise<Blob | null> | undefined)[] = [];
-      const fill = (from: number) => {
-        for (let j = from; j < Math.min(parts.length, from + AHEAD); j++)
-          made[j] ??= make(parts[j] ?? "");
-      };
-      for (let i = 0; i < parts.length; i++) {
+        if (i >= parts.length || !alive()) break;
+        if (device()) {
+          orb.current?.set("speaking");
+          await speakBrowser(parts[i] ?? "");
+          continue;
+        }
         fill(i);
         const blob = await made[i];
-        if (gen !== speakGen.current || !(r.current.speakOn || r.current.voiceChat)) break;
+        if (!alive()) break;
         fill(i + 1);
         if (!blob) {
           orb.current?.set("speaking");
           await speakBrowser(parts[i] ?? "");
-          if (gen !== speakGen.current) break;
           continue;
         }
         const p = voice.play(blob, (l) => {
@@ -989,12 +1029,34 @@ export function EmberRoom({
               : (e as Error).message,
           );
         }
-        if (gen !== speakGen.current) break;
       }
       refreshOrb();
       return gen === speakGen.current;
+    })();
+    return {
+      push(sentence: string) {
+        if (!sentence.trim() || ended) return;
+        parts.push(sentence);
+        nudge();
+      },
+      end() {
+        ended = true;
+        nudge();
+        return done;
+      },
+    };
+  }, [voice, refreshOrb, setHealth, voiceProblem]);
+
+  /** Speaks a whole reply (one already complete) a sentence at a time. */
+  const speak = useCallback(
+    async (t?: string | null) => {
+      if (!(r.current.speakOn || r.current.voiceChat) || !t) return true;
+      const s = openSpeech();
+      const cut = new SentenceStream();
+      for (const part of [...cut.push(t), ...cut.end()]) s.push(part);
+      return s.end();
     },
-    [voice, refreshOrb, setHealth, voiceProblem],
+    [openSpeech],
   );
 
   /* ---------- sending ---------- */
@@ -1551,6 +1613,9 @@ export function EmberRoom({
     task?: EmberTask;
     entry?: LogEntry;
     state?: string;
+    /** "delta": a piece of the reply being written for this task (never stored). */
+    task_id?: number;
+    text?: string;
   };
   const onEvent = useRef<(ev: Ev) => void>(() => undefined);
   useLayoutEffect(() => {
@@ -1582,13 +1647,34 @@ export function EmberRoom({
                 : c,
             );
           break;
+        case "delta": {
+          // The reply as it is written: on screen at once, and spoken a sentence at a time.
+          const t = ev.task_id ? cur.tasks[ev.task_id] : undefined;
+          if (!t?.conversation || t.project !== cur.project || !ev.text) return;
+          liveDelta(t, ev.text);
+          if (!(cur.speakOn || cur.voiceChat)) return;
+          let s = streams.current.get(t.id);
+          if (!s) {
+            s = { cut: new SentenceStream(), speech: openSpeech() };
+            streams.current.set(t.id, s);
+          }
+          for (const part of s.cut.push(ev.text)) s.speech.push(part);
+          break;
+        }
         case "message": {
           const m = ev.message;
           if (!m || m.project !== cur.project) return;
           if (m.role === "ember" && m.task_id) {
             finishLive(m.task_id);
             say("ember", m.text, m.meta ?? "");
-            void speak(m.text).then((done) => done && awaitReply.current && listenAfterReply());
+            const s = streams.current.get(m.task_id);
+            streams.current.delete(m.task_id);
+            // Already being spoken as it was written: say what is left, not the whole reply again.
+            if (s) {
+              for (const part of s.cut.end()) s.speech.push(part);
+              void s.speech.end().then((done) => done && awaitReply.current && listenAfterReply());
+            } else
+              void speak(m.text).then((done) => done && awaitReply.current && listenAfterReply());
           } else if (m.role === "ember") {
             say("ember", m.text, m.meta ?? "");
             if (!/Remote Control$/.test(m.meta ?? ""))
@@ -1648,7 +1734,12 @@ export function EmberRoom({
           upsertTask(t);
           if (t.project === cur.project) window.setTimeout(() => void loadFiles(cur.project), 800);
           const first = (t.result || t.error || "").split(/(?<=[.!?])\s/)[0]?.slice(0, 220) ?? "";
-          if (t.conversation && t.state !== "succeeded") finishLive(t.id);
+          if (t.conversation && t.state !== "succeeded") {
+            finishLive(t.id);
+            const s = streams.current.get(t.id);
+            streams.current.delete(t.id);
+            if (s) void s.speech.end();
+          }
           if (t.project !== cur.project)
             say(
               "sys",

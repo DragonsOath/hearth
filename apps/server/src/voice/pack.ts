@@ -216,9 +216,11 @@ export class VoicePack implements VoicePackApi {
       else w.reject(new Error(m.error ?? "The voice helper failed."));
     });
     child.on("exit", () => {
-      for (const w of this.waiting.values()) w.reject(new Error("The voice helper stopped."));
-      this.waiting.clear();
-      if (this.child === child) this.child = undefined;
+      // A helper stopped on purpose (close()) may exit after a new one has started: its exit must
+      // not cancel the new helper's requests (12-19: "free memory", then speaking at once, failed).
+      if (this.child !== child) return;
+      this.child = undefined;
+      this.failWaiting();
     });
     this.child = child;
     return child;
@@ -274,6 +276,13 @@ export class VoicePack implements VoicePackApi {
     clearTimeout(this.idle);
     this.child?.kill();
     this.child = undefined;
+    // What the stopped helper was still doing will never answer.
+    this.failWaiting();
+  }
+
+  private failWaiting() {
+    for (const w of this.waiting.values()) w.reject(new Error("The voice helper stopped."));
+    this.waiting.clear();
   }
 }
 

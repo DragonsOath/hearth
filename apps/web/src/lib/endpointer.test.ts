@@ -17,10 +17,11 @@ describe("conversation mode end-of-speech detection", () => {
     const e = new Endpointer();
     expect(feed(e, 0.003, 1000)).toEqual([]);
     expect(feed(e, 0.08, 1500)).toEqual(["start"]);
-    // A pause between words (up to about 1.7 s) does not end it.
+    // A short pause between words does not end it.
     expect(feed(e, 0.003, 500)).toEqual([]);
     expect(feed(e, 0.07, 800)).toEqual([]);
-    expect(feed(e, 0.003, 1900)).toEqual(["end"]);
+    // About 0.7 s of quiet does (12-19: it used to wait 1.7 s, which felt slow).
+    expect(feed(e, 0.003, 800)).toEqual(["end"]);
     expect(e.speaking).toBe(false);
   });
 

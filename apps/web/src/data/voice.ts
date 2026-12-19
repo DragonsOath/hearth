@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import { ARCHETYPES, type LookPersonaSetting } from "@dragon-control/core";
+import { ARCHETYPES, SentenceStream, type LookPersonaSetting } from "@dragon-control/core";
+import { deviceVoiceSetting, speakOnDevice, stopDeviceVoice } from "../lib/device-voice";
 import type {
   SpeechFound,
   VoiceConfig,
@@ -145,6 +146,8 @@ type SpeakerState = { status: "idle" | "loading" | "playing"; error?: string; ke
 let state: SpeakerState = { status: "idle" };
 const listeners = new Set<() => void>();
 let audio: HTMLAudioElement | undefined;
+/** Ends the line being played now (it was stopped). */
+let cutShort: (() => void) | undefined;
 let url: string | undefined;
 let run = 0;
 /** Lines waiting their turn (speaker.queue); stopping clears them. */
@@ -157,39 +160,86 @@ function set(next: SpeakerState) {
 }
 
 export const speaker = {
+  /**
+   * Reads a line aloud a sentence at a time (12-19): the first sentence plays while the next is
+   * made. With Device voice (the default in a browser or the phone app) this device speaks it and
+   * Hearth makes no audio; otherwise Hearth's own voice. Resolves when it has been read.
+   */
   async say(text: string, profile?: string, key?: string) {
+    const s = speaker.stream(key, profile);
+    const cut = new SentenceStream();
+    for (const part of [...cut.push(text), ...cut.end()]) s.push(part);
+    await s.end();
+  },
+  /**
+   * A reply spoken while it is still being written (12-19): push() each sentence as it is
+   * complete, end() when the reply is. Stopping, or a newer line, cuts it off.
+   */
+  stream(key?: string, profile?: string) {
     const mine = ++run;
     speaker.stop(false);
     set({ status: "loading", key });
-    try {
-      const res = await fetch("/api/voice/speak", {
+    const device = deviceVoiceSetting().source === "device";
+    let chain: Promise<void> = Promise.resolve();
+    const make = (part: string) =>
+      fetch("/api/voice/speak", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, ...(profile ? { profile } : {}) }),
-      });
-      if (!res.ok) await failure(res);
-      const blob = await res.blob();
+        body: JSON.stringify({ text: part, ...(profile ? { profile } : {}) }),
+      }).then(async (res) => (res.ok ? res.blob() : failure(res)));
+    const play = (made: Promise<Blob>) => async () => {
       if (mine !== run) return;
+      const blob = await made;
+      if (mine !== run) return;
+      if (url) URL.revokeObjectURL(url);
       url = URL.createObjectURL(blob);
-      audio = new Audio(url);
-      // A line that ends is not a Stop: lines waiting their turn still play.
-      audio.onended = () => mine === run && speaker.stop(false);
+      const a = new Audio(url);
+      audio = a;
       set({ status: "playing", key });
-      await audio.play();
-    } catch (e) {
-      if (mine !== run) return;
-      speaker.stop(false);
-      set({
-        status: "idle",
-        key,
-        error:
-          e instanceof DOMException && e.name === "NotAllowedError"
-            ? "The browser blocked playback; tap the speaker once to allow it."
-            : e instanceof Error
-              ? e.message
-              : "Could not speak.",
+      await new Promise<void>((resolve, reject) => {
+        a.onended = () => resolve();
+        a.onerror = () => resolve();
+        // Stopped (speaker.stop): this line is over, whether or not the element says so.
+        cutShort = () => resolve();
+        a.play().catch(reject);
       });
-    }
+    };
+    return {
+      push(sentence: string) {
+        if (!sentence.trim() || mine !== run) return;
+        if (device)
+          chain = chain.then(async () => {
+            if (mine !== run) return;
+            set({ status: "playing", key });
+            await speakOnDevice(sentence);
+          });
+        else {
+          // Made now, while the sentences before it play.
+          const made = make(sentence);
+          made.catch(() => undefined);
+          chain = chain.then(play(made));
+        }
+      },
+      async end() {
+        try {
+          await chain;
+          if (mine === run) speaker.stop(false);
+        } catch (e) {
+          if (mine !== run) return;
+          speaker.stop(false);
+          set({
+            status: "idle",
+            key,
+            error:
+              e instanceof DOMException && e.name === "NotAllowedError"
+                ? "The browser blocked playback; tap the speaker once to allow it."
+                : e instanceof Error
+                  ? e.message
+                  : "Could not speak.",
+          });
+        }
+      },
+    };
   },
   /** Reads a line and resolves once it has been read all the way (or failed, or was stopped). */
   async through(text: string, cap = 60_000) {
@@ -213,7 +263,11 @@ export const speaker = {
       run++;
       flushes++;
     }
+    if (reset) stopDeviceVoice();
     audio?.pause();
+    const cut = cutShort;
+    cutShort = undefined;
+    cut?.();
     audio = undefined;
     if (url) URL.revokeObjectURL(url);
     url = undefined;

@@ -93,6 +93,7 @@ import {
   REPORTED_WORK_STATUSES,
   isClockTime,
   voiceLevel,
+  suggestOllamaVoiceModel,
   BUILD_QUESTIONS,
   HOMELAB_STEP_IDS,
   VPN_PROVIDERS,
@@ -2199,6 +2200,45 @@ export async function buildApp({
     voiceOwner(request);
     const on = z.object({ on: z.boolean() }).parse(request.body).on;
     return voiceShare.set(on);
+  });
+  // Quick answers for voice (12-19): spoken questions go to the AI's fastest model first, with
+  // read-only lookups; real work is handed to the main model. Ollama's small model is suggested
+  // from this computer's graphics card.
+  app.get("/api/voice/quick", async (request) => {
+    voiceOwner(request);
+    const facts = await machineFacts(config.dataDir ?? config.keyDir);
+    const gpuGb = facts.nvidiaMemoryBytes ? facts.nvidiaMemoryBytes / 1024 ** 3 : null;
+    return { ...(await agents.voiceQuick()), suggestedOllama: suggestOllamaVoiceModel(gpuGb) };
+  });
+  app.put("/api/voice/quick", async (request) => {
+    voiceOwner(request);
+    const body = z
+      .object({
+        on: z.boolean(),
+        ollamaModel: z
+          .string()
+          .trim()
+          .max(120)
+          .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/)
+          .optional()
+          .or(z.literal("")),
+      })
+      .strict()
+      .parse(request.body);
+    const before = await agents.voiceQuick();
+    await setSetting(db, "voice_quick", {
+      on: body.on,
+      ...(body.ollamaModel ? { ollamaModel: body.ollamaModel } : {}),
+    });
+    if (before.on !== body.on || (before.ollamaModel ?? "") !== (body.ollamaModel ?? ""))
+      await recordAudit(db, {
+        actor: "you",
+        action: body.on
+          ? `Quick answers for voice on${body.ollamaModel ? ` (Ollama: ${body.ollamaModel})` : ""}`
+          : "Quick answers for voice off: spoken questions use the main model",
+        target: "voice",
+      });
+    return agents.voiceQuick();
   });
   app.get("/api/voice", async (request) => {
     voiceOwner(request);
@@ -5703,6 +5743,40 @@ export async function buildApp({
   });
   app.get<{ Params: { id: string } }>("/api/agent/conversations/:id", async (request) =>
     agents.conversation(request.params.id),
+  );
+  // The answer as it is written (12-19): the Lair page shows and speaks it before it is complete.
+  // Server-sent events: "text" pieces, "reset" (a new run replaces the words), then "done".
+  app.get<{ Params: { id: string } }>(
+    "/api/agent/conversations/:id/live",
+    async (request, reply) => {
+      if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+      const id = request.params.id.slice(0, 80);
+      reply.hijack();
+      const res = reply.raw;
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-store",
+        connection: "keep-alive",
+        "x-accel-buffering": "no",
+      });
+      res.write(": live\n\n");
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(ping);
+        unfollow();
+        res.end();
+      };
+      const unfollow = agents.liveText.follow(id, (ev) => {
+        if (closed) return;
+        res.write(`data: ${JSON.stringify(ev)}\n\n`);
+        if (ev.type === "done") close();
+      });
+      // Keeps proxies from closing a quiet connection while the AI thinks.
+      const ping = setInterval(() => res.write(": ping\n\n"), 15_000);
+      request.raw.on("close", close);
+    },
   );
   app.patch<{ Params: { id: string } }>("/api/agent/conversations/:id", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");

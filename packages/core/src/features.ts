@@ -696,9 +696,14 @@ export const FEATURES: Feature[] = [
     id: "voice",
     name: "Voice",
     summary:
-      "Dictation, voice chat, the Standard voice, Advanced character voices, and Home Assistant.",
+      "Dictation, voice chat that answers as it is written, Device voice, quick spoken answers, the Standard voice, Advanced character voices, and Home Assistant.",
     aliases: [
       "voice",
+      "device voice",
+      "this device's voice",
+      "quick answers",
+      "faster voice",
+      "voice is slow",
       "change ember's voice",
       "talk to ember",
       "speak replies",
@@ -711,7 +716,15 @@ export const FEATURES: Feature[] = [
       route: "/settings#cave",
       path: "Settings, Ember, voice; the mic and waveform buttons",
     },
-    labels: ["Free up voice memory", "Use this voice in Home Assistant", "Hear a sample"],
+    labels: [
+      "Free up voice memory",
+      "Use this voice in Home Assistant",
+      "Hear a sample",
+      "Who speaks on this device",
+      "This device's voice",
+      "Hearth's voice",
+      "Answer spoken questions with the fastest model",
+    ],
     status: "working",
     evidence: [
       {
@@ -721,6 +734,14 @@ export const FEATURES: Feature[] = [
       {
         file: SMOKE,
         test: "voice: speak to the AI, check the words, hear the answer; voice profiles change name and voice",
+      },
+      {
+        file: "apps/server/src/engine/speed.test.ts",
+        test: "gives the first word within a second of the AI run directly, and sooner when warm",
+      },
+      {
+        file: "packages/core/src/speech-stream.test.ts",
+        test: "gives each sentence as soon as the next one starts",
       },
     ],
     ember: {

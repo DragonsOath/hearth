@@ -372,6 +372,12 @@ export interface SettingValues {
   media_announce: Partial<import("@dragon-control/core").MediaAnnounceSettings>;
   /** Hearth's Standard voice offered to Home Assistant over Wyoming (Settings, Voice). */
   voice_share: { on: boolean };
+  /**
+   * Quick answers for voice (12-19): a spoken question goes to the chosen AI's fastest model with
+   * read-only lookups, and real work is handed to the main model. Off: every spoken question
+   * uses the main model. Unset means on. `ollamaModel`: the small Ollama model voice uses.
+   */
+  voice_quick: { on: boolean; ollamaModel?: string };
   voice_config: import("@dragon-control/core").VoiceConfig & {
     /** Built-in profiles the owner removed, so they are not added back. */
     removedBuiltIns?: string[];

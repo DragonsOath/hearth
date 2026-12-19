@@ -119,10 +119,8 @@ Link a place: `/?panels=service:<id>@overview/missing`.
   Scholar, the Companion) on a speech machine running Piper and Whisper. For experienced users
   and stronger PCs.
 - Switch between them in Settings, Ember, voice.
-- **Use this voice in Home Assistant** (Settings, Ember, voice; off by default): Hearth offers the
-  Standard voice over Wyoming on port 10210. In Home Assistant: add the Wyoming Protocol
-  integration with this PC's address and that port, then choose Hearth as an assistant's
-  text-to-speech.
+- **Who speaks on this device**: this device's voice (default; Online or Natural voices send the
+  words out) or Hearth's voice. Quick spoken answers use the fastest model, read-only.
 
 ## Memory questions
 
@@ -132,8 +130,9 @@ What usually uses Hearth's memory, and what to tell the owner:
   long spoken replies and levels off. It stops by itself after 10 minutes unused, or right away
   with the **Free up voice memory** button in the War Room.
 - **The Hearth window**: the app itself. A reload (Ctrl+R) brings it back down if it has grown.
-- **Claude or Codex sessions**: a message starts the AI and closes it after the reply. Only a
-  **Terminal** view and a live **/rc** session keep running (a few hundred MB each).
+- **Claude or Codex sessions**: a Claude Code or Ollama conversation stays running ten minutes
+  after its last message (a few hundred MB each, at most four); Codex closes after each reply. A
+  **Terminal** view and a live **/rc** session keep running too.
 - **The Hearth server**: normally under 1 GB; far above that is worth a look.
 
 ## Building a plan, and the VPN rule

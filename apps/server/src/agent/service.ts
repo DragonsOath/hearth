@@ -17,7 +17,12 @@ import { randomUUID } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { and, asc, desc, eq, gte, inArray, like, ne, sql } from "drizzle-orm";
-import { lookThreadName, threadLook } from "@dragon-control/core";
+import {
+  lookThreadName,
+  QUICK_CLAUDE_MODEL,
+  threadLook,
+  VOICE_TURN_NOTE,
+} from "@dragon-control/core";
 
 /**
  * The words around a search match (conversation search): up to about 160 characters centred on
@@ -61,6 +66,8 @@ import { ConflictError, InvalidRequestError, NotFoundError } from "../store/erro
 import { deleteSetting, getSetting, setSetting, SETTING_DEFAULTS } from "../store/settings";
 import { gatherContext } from "../cave/context";
 import { jurisdictionText, type Jurisdiction } from "../cave/jurisdiction";
+import { LiveText } from "./live-text";
+import { hearthReader, ollamaChat } from "../engine/ollama-chat";
 import type { AiUsage } from "../cave/usage";
 import type { Jobs } from "../jobs/engine";
 import type { Imports } from "../memory/imports";
@@ -348,7 +355,7 @@ ${o.ownerRules.trim()}
         : modeText(o.intent),
     o.todo?.size ? todoModeText(o.todo) : "",
     o.voice
-      ? "Your answer is read aloud: plain spoken sentences, no markdown, symbols, or ids. Give the whole answer the owner asked for (a full list when they ask for one), said naturally."
+      ? VOICE_TURN_NOTE
       : "Plain text, no headings. Short paragraphs, or a few dashes when a list genuinely helps.",
     o.sample
       ? "This installation is showing SAMPLE DATA, not the owner's real systems. Mention that when it matters."
@@ -430,6 +437,8 @@ export interface AgentDeps {
   fullAccess?: () => { on: boolean; cwd?: string; ask?: AskLevel };
   /** The live snapshot of the homelab's machines, apps and drives (Markdown), for the Lair. */
   homelabSnapshot?: () => string;
+  /** Ollama's address and model, for questions it answers directly (12-19); null without Ollama. */
+  ollamaDirect?: () => { url: string; model: string } | null;
   /** The Lair's own folder (Remote Control works there when Full access has none). */
   lairFolder?: () => string | undefined;
 }
@@ -626,6 +635,9 @@ export class Agents {
     this.activity = new Activity(handle);
   }
 
+  /** Each conversation's answer as it is written (12-19): the Lair page follows it live. */
+  readonly liveText = new LiveText(NEEDS_FULL_MODE);
+
   /** Whether the owner chose Free (ask only before serious steps): Ember's browser then saves directly. */
   fullAccessOn(): boolean {
     const f = this.full();
@@ -648,6 +660,27 @@ export class Agents {
     } catch {
       return undefined;
     }
+  }
+
+  /** Quick answers for voice (Settings, Ember, Voice): on unless the owner turned it off. */
+  async voiceQuick(): Promise<{ on: boolean; ollamaModel?: string }> {
+    const saved = await getSetting(this.db, "voice_quick");
+    return {
+      on: saved?.on !== false,
+      ...(saved?.ollamaModel ? { ollamaModel: saved.ollamaModel } : {}),
+    };
+  }
+
+  /** The fastest model of the AI in use, for a quick spoken answer. */
+  private async quickModel(): Promise<{ model?: string; localModel?: string }> {
+    const id = (await this.operator())?.id;
+    if (id === "claude-code") return { model: QUICK_CLAUDE_MODEL };
+    if (id === "ollama") {
+      const m = (await this.voiceQuick()).ollamaModel;
+      return m ? { localModel: m } : {};
+    }
+    // Codex: the owner's model with the least thinking (effort low, set with the light run).
+    return {};
   }
 
   /** How Ember talks, as the owner set it in Settings. */
@@ -1297,6 +1330,8 @@ export class Agents {
       signal?: AbortSignal;
       /** An everyday how-to question, answered light (11-13). */
       lean?: boolean;
+      /** The owner's own words, when the prompt carries Hearth's context too. */
+      question?: string;
     } = {},
   ): Promise<{ reply: AgentReply; ctx: AgentContext }> {
     const provider = await this.operator();
@@ -1306,6 +1341,86 @@ export class Agents {
       );
     const instance = (await getSetting(this.db, "instance_name")) ?? SETTING_DEFAULTS.instance_name;
     const sample = (await getSetting(this.db, "environment")) === "demo";
+    // Ollama, on a question it can answer without tools (12-19): Hearth asks Ollama itself, with
+    // the live state it gathered in the message, instead of through Claude Code's long
+    // instructions (first word 0.45 s instead of 11 to 15 s on Dragons-Forge). Anything needing
+    // real work comes back as NEEDS_FULL_MODE and runs the full way.
+    const direct = provider.id === "ollama" && opts.lean ? this.deps.ollamaDirect?.() : null;
+    if (direct && ctx.quiet !== "look") {
+      const model = opts.limits?.localModel ?? direct.model;
+      const convo = ctx.progress?.turn.conversationId;
+      if (convo) this.liveText.start(convo);
+      const voiceTurn = Boolean(opts.system?.includes(VOICE_TURN_NOTE));
+      const personality = personalityText(await this.personality());
+      // Read-only lookups (the hearth_api tool, GET only) through a short-lived agent key.
+      const lookupSession = randomUUID();
+      const lookup = await this.keys.issueAgentKey(`Ollama direct ${lookupSession.slice(0, 8)}`);
+      // Hearth's tools answer a key only within its conversation's context (read only here).
+      this.contexts.set(lookup.id, {
+        ...ctx,
+        sessionId: lookupSession,
+        provider: provider.id,
+        steps: [],
+        consulted: [],
+        full: false,
+        premium: (await this.cave?.premium?.()) ?? { show: true, panelBuilder: true },
+      });
+      const reader = await hearthReader(this.deps.mcpUrl(), lookup.key).catch(() => null);
+      const r = await ollamaChat({
+        reader,
+        ...(ctx.progress
+          ? {
+              onLookup: (p: string) =>
+                void this.activity
+                  .start(ctx.progress!.turn, "tool", `Reading Hearth: ${p.split("?")[0]}`)
+                  .then((id) => this.activity.finish(id, "done")),
+            }
+          : {}),
+        url: direct.url,
+        model,
+        system: [
+          `You are ${(await getSetting(this.db, "ai_name")) || DEFAULT_AI_NAME}, the operator of Hearth, the control plane for the homelab "${instance}". You work for its owner.`,
+          personality,
+          sample
+            ? "This installation is showing SAMPLE DATA, not the owner's real systems. Mention that when it matters."
+            : "These are the owner's real systems.",
+          voiceTurn ? VOICE_TURN_NOTE : "Plain text, no headings. Short paragraphs.",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        prompt,
+        ...(opts.question ? { question: opts.question } : {}),
+        ...(convo ? { onText: (piece: string) => this.liveText.push(convo, piece) } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        timeoutMs: LOCAL_MODEL_TIMEOUT_MS,
+      }).finally(async () => {
+        await reader?.close().catch(() => undefined);
+        this.contexts.delete(lookup.id);
+        await this.keys.expire(lookup.id);
+      });
+      const reply: AgentReply = r.needsFull
+        ? { text: NEEDS_FULL_MODE, durationMs: r.durationMs }
+        : {
+            text: r.text,
+            durationMs: r.durationMs,
+            costUsd: 0,
+            usage: { model, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+          };
+      await this.cave?.usage.record({
+        kind: opts.kind ?? "incident",
+        provider: provider.id,
+        model,
+        costUsd: 0,
+        durationMs: r.durationMs,
+        outcome: r.needsFull ? "failed" : "answered",
+        conversationId: ctx.conversationId,
+        incidentId: ctx.incidentId,
+      });
+      return {
+        reply,
+        ctx: { ...ctx, sessionId: randomUUID(), provider: provider.id, steps: [], consulted: [] },
+      };
+    }
     const sessionId = randomUUID();
     const { key, id: keyId } = await this.keys.issueAgentKey(
       `Agent session ${sessionId.slice(0, 8)}`,
@@ -1332,6 +1447,7 @@ export class Agents {
         if (opts.signal?.aborted) done();
         opts.signal?.addEventListener("abort", done, { once: true });
       });
+      if (ctx.progress) this.liveText.start(ctx.progress.turn.conversationId);
       const reply = await Promise.race([
         stopped,
         provider.run({
@@ -1359,6 +1475,12 @@ export class Agents {
           ...(lean ? { lean: true } : {}),
           ...(opts.signal ? { signal: opts.signal } : {}),
           ...(ctx.progress ? { onStep: liveSteps(ctx.progress) } : {}),
+          ...(ctx.progress
+            ? {
+                onText: (piece: string) =>
+                  this.liveText.push(ctx.progress!.turn.conversationId, piece),
+              }
+            : {}),
         }),
       ]);
       // Every run is counted, answered or not.
@@ -2168,6 +2290,8 @@ export class Agents {
           });
         }
       });
+      // The page following the answer live now reads the saved one.
+      this.liveText.done(conversationId);
       return stored;
     };
 
@@ -2374,6 +2498,13 @@ export class Agents {
         let result: { reply: AgentReply; ctx: AgentContext } | undefined;
         // An everyday how-to question runs light, on the same model (11-13, the owner); when it
         // turns into real work the agent says so and the same message runs again in full mode.
+        // A spoken question (12-19) takes the quick path too: the AI's fastest model with its
+        // reading tools and Hearth's, and real work goes round again on the main model.
+        const spokenTurn = input.source === "voice" || Boolean(input.spoken);
+        const quick = spokenTurn && (await this.voiceQuick()).on;
+        const quickLimits = quick ? await this.quickModel() : {};
+        // Ollama answers any question it can without tools directly (12-19); work goes the full way.
+        const ollamaAsks = (await this.operator())?.id === "ollama" && !asksToDo(words);
         let lean =
           !input.meet &&
           !input.build &&
@@ -2381,8 +2512,9 @@ export class Agents {
           !input.carryOn &&
           !input.followUp &&
           !images.length &&
-          (workIntent === "question" || workIntent === "chat") &&
-          isEverydayQuestion(words);
+          (quick || ollamaAsks
+            ? workIntent === "question" || workIntent === "chat" || workIntent === "look"
+            : (workIntent === "question" || workIntent === "chat") && isEverydayQuestion(words));
         const leanSystem = `${system}\n\n${LEAN_RULE}`;
         let asking = await this.activity.start(turn, "ai", "Asking the AI to look into it");
         let started = Date.now();
@@ -2410,6 +2542,8 @@ export class Agents {
               // Real work (build, fix, plan) keeps the agent's own default.
               limits: {
                 ...limits,
+                // The quick spoken answer: the fastest model of the chosen AI (main model after).
+                ...(lean && quick ? quickLimits : {}),
                 ...(lean
                   ? { effort: "low" as const }
                   : (workIntent === "question" || workIntent === "chat" || workIntent === "look") &&
@@ -2420,6 +2554,7 @@ export class Agents {
               kind: "question",
               signal: stopper.signal,
               ...(lean ? { lean: true } : {}),
+              question: words,
             },
           );
         // A failed run is tried once more; a run stopped at its limit is not (it would stop again).

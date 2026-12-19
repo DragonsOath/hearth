@@ -1,4 +1,13 @@
 import {
+  asksFullMode,
+  asksToDo,
+  NEEDS_FULL_MODE,
+  QUICK_CLAUDE_MODEL,
+  VOICE_TURN_NOTE,
+} from "@dragon-control/core";
+import { WARM_IDLE_MS } from "./warm";
+import { hearthReader, ollamaChat } from "./ollama-chat";
+import {
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -56,11 +65,16 @@ export interface QueueConfig {
   /** The Hearth memory program from Claude Code's add-on, given to Codex too; null without it. */
   companion?: () => string | null;
   /** Hearth's tools for a run (the Lair's tools), when Hearth's agent service is running. */
-  hearth?: (
-    engine: string,
-  ) => Promise<{ url: string; key: string; release: () => Promise<void> } | null>;
+  hearth?: (engine: string) => Promise<{
+    url: string;
+    key: string;
+    release: () => Promise<void>;
+    renew?: () => Promise<void>;
+  } | null>;
   /** "Turn on persona": the chosen picture's persona for every run (none when off). */
   persona?: () => Promise<string | undefined>;
+  /** Quick answers for voice (Settings, Ember, Voice; 12-19). Missing: off. */
+  voiceQuick?: () => Promise<{ on: boolean; ollamaModel?: string }>;
   /** Folder where held uploads wait until they are given to a task. */
   uploads: string;
   timeoutMinutes: number;
@@ -122,6 +136,20 @@ export class EngineQueue {
   onRateLimit?: (info: Record<string, unknown>) => void;
   /** Runs before each task: the project's memory files are brought up to date. */
   beforeRun?: (project: string) => void;
+  /** Hearth's tools kept for a conversation that stays warm (per project and AI; 12-19). */
+  private keptTools = new Map<
+    string,
+    {
+      tools: {
+        url: string;
+        key: string;
+        release: () => Promise<void>;
+        renew?: () => Promise<void>;
+      };
+      hearth: NonNullable<RunOptions["hearth"]>;
+      timer: NodeJS.Timeout;
+    }
+  >();
 
   constructor(
     private readonly store: EngineStore,
@@ -512,10 +540,24 @@ export class EngineQueue {
     );
     let res: ExecResult;
     const attachments = task.attachments ? (JSON.parse(task.attachments) as string[]) : [];
-    // Hearth's tools, the same as the Lair's, for this run only (never fatal when missing).
-    const tools = runner ? await this.cfg.hearth?.(task.engine).catch(() => null) : null;
-    let hearth: RunOptions["hearth"];
-    if (tools) {
+    // Hearth's tools, the same as the Lair's (never fatal when missing). A Claude Code or Ollama
+    // conversation kept warm between messages (warm.ts) keeps its tools for as long as it runs;
+    // otherwise they are for this run only.
+    const keepTools = runner instanceof ClaudeCode && process.env.DC_WARM !== "off";
+    const toolsKey = `${task.project}:${task.engine}`;
+    const kept = keepTools ? this.keptTools.get(toolsKey) : undefined;
+    if (kept) {
+      clearTimeout(kept.timer);
+      // A kept key is renewed for this run, like a fresh one would be issued.
+      await kept.tools.renew?.().catch(() => undefined);
+    }
+    const tools = kept
+      ? kept.tools
+      : runner
+        ? await this.cfg.hearth?.(task.engine).catch(() => null)
+        : null;
+    let hearth: RunOptions["hearth"] = kept?.hearth;
+    if (tools && !hearth) {
       const dir = mkdtempSync(path.join(tmpdir(), "hearth-tools-"));
       const config = path.join(dir, "mcp.json");
       writeFileSync(
@@ -534,19 +576,50 @@ export class EngineQueue {
       hearth = { url: tools.url, key: tools.key, config };
     }
     const persona = await this.cfg.persona?.().catch(() => undefined);
+    // Quick answers for voice (12-19): a spoken question goes to the AI's fastest model first;
+    // a turn that needs real work is handed to the main model at once.
+    const quickSet =
+      task.source === "voice" && !task.model
+        ? await this.cfg.voiceQuick?.().catch(() => undefined)
+        : undefined;
+    let quick = Boolean(quickSet?.on);
+    // The hand-over word is never shown or spoken: the main model's words follow it.
+    let held = "";
+    let passed = false;
+    const delta = (text: string) => {
+      if (quick && !passed) {
+        held += text;
+        const t = held.trimStart();
+        if (NEEDS_FULL_MODE.startsWith(t) || t.startsWith(NEEDS_FULL_MODE)) return;
+        passed = true;
+        text = held;
+      }
+      this.broadcast({ type: "delta", task_id: id, text });
+    };
     const runOnce = (from: string | null) =>
       runner!.run({
         ...(hearth ? { hearth } : {}),
         ...(persona ? { persona } : {}),
-        prompt: task.conversation ? this.withHandoff(task, Boolean(from), onLine) : task.prompt,
+        prompt: spokenTurn(
+          task.source,
+          (quick ? `${QUICK_RULE}\n\n` : "") +
+            (task.conversation ? this.withHandoff(task, Boolean(from), onLine) : task.prompt),
+        ),
         cwd: settings.path,
-        model: task.model,
+        model: quick && task.engine === "claude-code" ? QUICK_CLAUDE_MODEL : task.model,
+        // Ollama keeps its chosen model except for a quick spoken answer's small one.
+        ...(quick && task.engine === "ollama" && quickSet?.ollamaModel
+          ? { localModel: quickSet.ollamaModel }
+          : {}),
+        ...(quick ? { effort: "low" as const } : {}),
         project: settings,
         resume: from,
         attachments,
         timeoutMs: this.cfg.timeoutMinutes * 60_000,
         signal: ctl.signal,
         onLine,
+        // The reply's words as they arrive, for the screen and the voice (never stored).
+        onDelta: delta,
         onStart: (pid) => this.store.update(id, { pid }),
         onSession: (sid) => this.store.update(id, { session_id: sid }),
         onRateLimit: (info) => {
@@ -562,7 +635,23 @@ export class EngineQueue {
           error: `${label} isn't installed on this computer`,
         };
       } else {
-        res = await runOnce(resume);
+        // Ollama on a question it can answer without tools: asked directly (null: the full way).
+        const direct = await this.ollamaDirect(
+          task,
+          quick,
+          quickSet?.ollamaModel,
+          delta,
+          ctl.signal,
+          onLine,
+          tools,
+        );
+        if (direct) res = direct;
+        else {
+          // Ollama's small voice model can't drive the full tools well: the full way uses the
+          // main model.
+          if (task.engine === "ollama") quick = false;
+          res = await runOnce(resume);
+        }
         if (
           resume &&
           task.conversation &&
@@ -577,6 +666,14 @@ export class EngineQueue {
         }
         if (task.conversation && res.sessionId && res.sawResult)
           this.store.setSetting(convoKey, res.sessionId);
+        // The quick answer said this needs real work: the main model takes the same message.
+        if (quick && asksFullMode(res.result) && !res.errorKind) {
+          onLine("system", "this needs real work: handing it to the main model");
+          quick = false;
+          res = await runOnce(task.conversation ? (res.sessionId ?? resume) : null);
+          if (task.conversation && res.sessionId && res.sawResult)
+            this.store.setSetting(convoKey, res.sessionId);
+        }
       }
     } catch (e) {
       res = {
@@ -586,10 +683,96 @@ export class EngineQueue {
       };
     } finally {
       clearInterval(beat);
-      if (hearth) rmSync(path.dirname(hearth.config), { recursive: true, force: true });
-      await tools?.release().catch(() => undefined);
+      const drop = async () => {
+        if (hearth) rmSync(path.dirname(hearth.config), { recursive: true, force: true });
+        await tools?.release().catch(() => undefined);
+      };
+      if (keepTools && tools && hearth) {
+        // Kept a little longer than the warm process itself (10 idle minutes), then let go.
+        const timer = setTimeout(() => {
+          this.keptTools.delete(toolsKey);
+          void drop();
+        }, WARM_IDLE_MS + 60_000);
+        timer.unref?.();
+        this.keptTools.set(toolsKey, { tools, hearth, timer });
+      } else await drop();
     }
     this.finish(id, res, onLine);
+  }
+
+  /**
+   * Ollama on a question (12-19): asked directly and streamed, with read-only lookups (live state
+   * is always looked up, never guessed) and the conversation so far, instead of through Claude
+   * Code's long instructions. Any message that isn't a request to do something; real work comes
+   * back as NEEDS_FULL_MODE and runs the full way. Null: not answered here.
+   */
+  private async ollamaDirect(
+    task: Task,
+    quick: boolean,
+    voiceModel: string | undefined,
+    delta: (text: string) => void,
+    signal: AbortSignal,
+    onLine: (kind: string, text: string) => void,
+    tools: { url: string; key: string } | null | undefined,
+  ): Promise<ExecResult | null> {
+    if (task.engine !== "ollama" || !task.conversation || task.attachments) return null;
+    const cfg = this.cfg.ollama?.();
+    if (!cfg?.url || !cfg.model) return null;
+    // Any question (not a request to do something): it looks live state up, or hands over.
+    const eligible = !asksToDo(task.prompt);
+    if (!eligible) return null;
+    const model = quick && voiceModel ? voiceModel : cfg.model;
+    const list = this.store
+      .messages(task.project, 13)
+      .filter((m) => m.role === "you" || m.role === "ember");
+    // The newest owner message is this one: it goes as the prompt.
+    if (list.at(-1)?.role === "you") list.pop();
+    onLine("system", `asking Ollama (${model}) directly`);
+    // Read-only lookups through Hearth's tools (the hearth_api tool, GET only).
+    const reader = tools ? await hearthReader(tools.url, tools.key).catch(() => null) : null;
+    const r = await ollamaChat({
+      reader,
+      onLookup: (p) => onLine("tool", `hearth_read: ${p}`),
+      url: cfg.url,
+      model,
+      system: [
+        "You are Ember, the AI in Hearth's War Room, working for the homelab's owner.",
+        this.projects.homelabNotes
+          ? `What Hearth knows about the homelab now:\n${this.projects.homelabNotes}`
+          : "",
+        task.source === "voice" ? VOICE_TURN_NOTE : "Plain text. Short paragraphs.",
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      history: list.map((m) => ({
+        role: m.role === "you" ? ("user" as const) : ("assistant" as const),
+        content: m.text,
+      })),
+      prompt: task.prompt,
+      onText: delta,
+      signal,
+      timeoutMs: this.cfg.timeoutMinutes * 60_000,
+    }).finally(() => void reader?.close().catch(() => undefined));
+    if (r.needsFull) {
+      onLine(
+        "system",
+        r.error
+          ? `Ollama directly: ${r.error}`
+          : r.why === "unchecked"
+            ? "answered without looking it up: asking the full way instead"
+            : "this needs real work: the full way",
+      );
+      return null;
+    }
+    onLine("text", r.text);
+    return {
+      ...emptyResult(),
+      sawResult: true,
+      result: r.text,
+      costUsd: 0,
+      turns: 1,
+      exitCode: 0,
+    };
   }
 
   /**
@@ -743,3 +926,14 @@ function sameFile(a: string, b: string) {
 export function publicTask(t: Task) {
   return { ...t, conversation: Boolean(t.conversation) };
 }
+
+/**
+ * A spoken War Room message (source "voice"): the AI is told its answer is heard as it is written
+ * (VOICE_TURN_NOTE), the same words every AI gets in the Lair.
+ */
+export function spokenTurn(source: string | null | undefined, prompt: string): string {
+  return source === "voice" ? `${VOICE_TURN_NOTE}\n\n${prompt}` : prompt;
+}
+
+/** What the quick spoken answer is told about handing real work to the main model. */
+export const QUICK_RULE = `This spoken question is answered quickly, on a fast model, with read-only lookups. Answer it directly. If answering it properly needs a plan, a change, or several steps, do not start: reply with only ${NEEDS_FULL_MODE} and nothing else, and Hearth gives the same message to the main model at once.`;

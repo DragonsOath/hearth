@@ -739,8 +739,24 @@ Everything it changes is in the audit log as Ember's.
 ### Voice
 
 - **Mic** (dictation): your words appear in the box; sending turns the mic off.
-- **Voice chat** (the waveform button): talk back and forth; replies are spoken. The **ear**
-  button mutes listening (it still speaks). Listening pauses after a long silence; tap the ear.
+- **Voice chat** (the waveform button): talk back and forth; replies are spoken as they are
+  written (the first sentence plays while the rest is still coming). It hears that you finished
+  after about 0.7 seconds of quiet. The **ear** button mutes listening (it still speaks).
+  Listening pauses after a long silence; tap the ear.
+- **Who speaks on this device** (each device keeps its own choice): **This device's voice** (the
+  default in a browser and the phone app) speaks with the browser's or phone's own voices: no
+  work for your Hearth computer, free. Choose a voice and **Hear a sample**. Voices marked online
+  ("Online" or "Natural") are made by your browser maker's servers, so the words of the replies
+  leave this device; the others are made on it. **Hearth's voice** is Ember's own one voice,
+  made by your Hearth computer (Standard or Advanced, below); speakers and Home Assistant always
+  use it.
+- **Answer spoken questions with the fastest model** (on by default): what you ask out loud goes
+  to your AI's quickest model (Haiku for Claude Code, less thinking for Codex, a small model for
+  Ollama) with read-only lookups. Anything that needs a plan or a change goes to your main model
+  at once, and changes still wait for your OK. **Small Ollama model for voice**: the suggested one
+  fits your graphics card (or runs on the processor alone); your big model stays for real work.
+- On a basic laptop: choose This device's voice and a cloud AI (Claude Code or Codex). A large
+  local Ollama model is too slow there for talking.
 - **Standard voice** (default): one built-in voice, downloaded once (about 500 MB), runs on the
   processor, works on any computer.
 - **Advanced**: the five character voices (the Guardian, the Operator, the Enchantress, the

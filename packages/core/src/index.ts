@@ -60,6 +60,7 @@ export * from "./workspaces";
 export * from "./admin";
 export * from "./watches";
 export * from "./voice";
+export * from "./speech-stream";
 export * from "./voice-machine";
 export * from "./build-plan";
 export * from "./homelab-build";

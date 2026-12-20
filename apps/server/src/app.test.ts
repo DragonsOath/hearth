@@ -8408,6 +8408,62 @@ describe("sign-in, sessions, and the vault", () => {
     }
   });
 
+  it("security checklist: a body carrying __proto__ or constructor.prototype is refused by every route", async () => {
+    const { app, send, cookie } = await makeApp({ scenario: "calm" });
+    const changing = app.apiRoutes.filter(
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !/^(GET|HEAD|OPTIONS) /.test(r),
+    );
+    const bodies = [
+      '{"__proto__":{"polluted":"yes"}}',
+      '{"a":{"__proto__":{"polluted":"yes"}}}',
+      '{"constructor":{"prototype":{"polluted":"yes"}}}',
+    ];
+    for (const route of changing) {
+      const [method, url] = route.split(" ") as [Method, string];
+      for (const body of bodies) {
+        const res = await send(method, url.replace(/:[a-z]+/gi, "x"), body, cookie(), {
+          "content-type": "application/json",
+        });
+        expect(res.statusCode, `${route} ${body}`).toBe(400);
+      }
+    }
+    expect(({} as { polluted?: string }).polluted).toBeUndefined();
+  });
+
+  it("security checklist: an extra field is refused on the vault and access keys", async () => {
+    const { call } = await makeApp({ scenario: "calm" });
+    const secret = { name: "Sonarr", kind: "api-key", tier: "automation", serviceId: "sonarr" };
+    const extra = await call("POST", "/api/vault/secrets", {
+      ...secret,
+      value: "abc123",
+      tier2: "protected",
+    });
+    expect(extra.statusCode).toBe(400);
+    const key = await call("POST", "/api/keys", {
+      name: "companion",
+      scopes: ["read"],
+      admin: true,
+    });
+    expect(key.statusCode).toBe(400);
+    // The same bodies without the extra field are accepted.
+    expect(
+      (await call("POST", "/api/vault/secrets", { ...secret, value: "abc123" })).statusCode,
+    ).toBe(200);
+    expect(
+      (await call("POST", "/api/keys", { name: "companion", scopes: ["read"] })).statusCode,
+    ).toBe(200);
+  });
+
+  it("security checklist: a body over the size limit is refused before any route reads it", async () => {
+    const { send, cookie } = await makeApp({ scenario: "calm" });
+    const big = JSON.stringify({ name: "x".repeat(1024 * 1024 + 10) });
+    for (const route of ["POST /api/monitor/run", "POST /api/vault/secrets", "POST /api/keys"]) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const res = await send(method, url, big, cookie(), { "content-type": "application/json" });
+      expect(res.statusCode, route).toBe(413);
+    }
+  });
+
   it("can only be claimed with the setup code, once, and slows down guessing", async () => {
     const { send, auth } = await makeApp({ signedIn: false });
     expect((await send("GET", "/api/auth/status")).json<Status>()).toEqual({

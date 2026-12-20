@@ -131,6 +131,8 @@ export interface FakeApps {
     absArrival?: string;
     /** The stand-in Immich gets this many albums (Album 1 is the oldest). */
     immichAlbums?: number;
+    /** Shared Vault: Sam and Jordan share photos and videos into the album with this name. */
+    immichVault?: string;
     /** The stand-in Home Assistant: its weather, the sun, or not answering. */
     home?: {
       condition?: string;
@@ -767,6 +769,7 @@ export function fakeApps(): FakeApps {
       if (c.media) media.control(c.media);
       if (c.zoneminder) zoneminder.control(c.zoneminder);
       if (c.immichAlbums) immich.seedAlbums(c.immichAlbums);
+      if (c.immichVault) immich.seedVault(new Date(), c.immichVault);
       if (c.manualTorrents) qbt.addManual();
       if (c.absArrival) abs.arrive(c.absArrival);
       if (c.home) ha.home(c.home);

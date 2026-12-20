@@ -54,6 +54,7 @@ import { HomeRowsPanel } from "../homeRows/HomeRowsPanel";
 import { PremieresPanel } from "../premieres/PremieresPanel";
 import { PlezyPanel } from "../plezy/PlezyPanel";
 import { MediaImporterPanel } from "../importer/MediaImporterPanel";
+import { SharedVaultPanel } from "../vault/SharedVaultPanel";
 import { CuratorPanel } from "../curator/CuratorPanel";
 import { MovieNightsPanel } from "../notify/MovieNightsPanel";
 import { CruciblePanel } from "../crucible/CruciblePanel";
@@ -484,6 +485,8 @@ export function Desk({ ws }: { ws: Workspace }) {
             <PlezyPanel onClose={() => close(keyOf(p))} />
           ) : p.kind === "tool" && p.id === "importer" ? (
             <MediaImporterPanel onClose={() => close(keyOf(p))} />
+          ) : p.kind === "tool" && p.id === "shared-vault" ? (
+            <SharedVaultPanel onClose={() => close(keyOf(p))} />
           ) : p.kind === "tool" && p.id === "home-rows" ? (
             <HomeRowsPanel
               tab={p.tab ?? null}
@@ -1136,6 +1139,17 @@ export function LairSystems({
       image: undefined as string | undefined,
       pcId: undefined as string | undefined,
     },
+    // Shared Vault (12-20), once there is an Immich to keep the photos in.
+    ...(ws.services.some((s) => appKindOf(s) === "immich")
+      ? [
+          {
+            key: "tool:shared-vault",
+            name: "Shared Vault",
+            image: undefined as string | undefined,
+            pcId: undefined as string | undefined,
+          },
+        ]
+      : []),
     // The Screening Room (12-12, renamed 12-14): only for people who use Plezy (added under
     // Settings > Players) and have a Plex for it to show.
     ...(usesPlezy && ws.services.some((s) => appKindOf(s) === "plex")
@@ -1179,7 +1193,9 @@ export function LairSystems({
                         ? "plezy"
                         : key === "tool:importer"
                           ? "importer"
-                          : undefined;
+                          : key === "tool:shared-vault"
+                            ? "shared-vault"
+                            : undefined;
   if (!ws.services.length) return null;
   const chip = (e: (typeof entries)[number]) => {
     const t = toggle(e.key);

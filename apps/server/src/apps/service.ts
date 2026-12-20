@@ -801,8 +801,12 @@ export class AppWatcher {
 
   /** The Immich apps Hearth watches (Shared Vault keeps photos in the first one). */
   async immichServices(): Promise<{ id: string; name: string }[]> {
+    // A real Immich first: the sample data's stand-in only when there is nothing else.
+    const sample = (x: { service: { checkTarget?: string | null } }) =>
+      Boolean(x.service.checkTarget?.startsWith("demo:"));
     return (await this.targets())
       .filter((x) => x.app === "immich")
+      .sort((a, b) => Number(sample(a)) - Number(sample(b)))
       .map((x) => ({ id: x.service.id, name: x.service.name }));
   }
 

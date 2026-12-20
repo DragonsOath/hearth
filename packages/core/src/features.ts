@@ -75,6 +75,7 @@ export type FeatureOpen =
         | "downloads"
         | "curator"
         | "movie-nights"
+        | "shared-vault"
         | "crucible"
         | "premieres"
         | "plezy"
@@ -5102,6 +5103,52 @@ export const FEATURES: Feature[] = [
       {
         file: E2E("media-importer.spec.ts"),
         test: "Media Importer: playlists in, unsure songs reviewed, playlists made in Plex",
+      },
+    ],
+  },
+  {
+    id: "shared-vault",
+    name: "Shared Vault",
+    summary:
+      "Friends and family photo sharing in your own Immich. Each folder is a shared album: invite people with a personal link, see who added what, mark an event done when it is over, and manage everyone's space. Nothing is hosted by anyone but you.",
+    aliases: [
+      "share photos with family",
+      "family photo sharing",
+      "invite someone to share photos",
+      "shared album",
+      "who hasn't joined",
+      "photo folder for an event",
+      "drop it in the vault",
+    ],
+    where: { route: "/", path: "The Lair: Shared Vault (once Immich is connected)" },
+    open: { panel: "shared-vault" },
+    labels: ["Send Invite", "New Folder", "Manage People", "Mark done", "Download original"],
+    needs: [{ anyApp: ["immich"], why: "Shared Vault keeps the photos in your own Immich." }],
+    ownerOnly:
+      "Making invites: the owner makes each personal link in the panel, so a link is never made without them.",
+    ember: {
+      prepare: {
+        what: "Read the folders, who is in them, who hasn't joined yet and pending invites (hearth_api GET /api/shared-vault)",
+        tools: ["hearth_api"],
+        approval: "none",
+      },
+      execute: {
+        what: "Make, rename or delete folders, add or take out people, and change someone's space: app-immich-control vault-* plans the owner approves",
+        tools: ["hearth_api", "propose_job"],
+        approval: "plan",
+      },
+    },
+    status: "preview",
+    statusNote:
+      "The host side only so far: folders, people, invites and the viewer. Invite links start working once outside access (the invite page through a Cloudflare tunnel) is built; the Hearth Camera app for Android and the iPhone setup come after that.",
+    evidence: [
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "makes a folder as a shared album, records it, and shows it on the panel",
+      },
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "keeps only the token's hash, and the link works once outside access is set up",
       },
     ],
   },

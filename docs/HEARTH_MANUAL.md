@@ -1503,6 +1503,30 @@ leave a playlist, and playlists you remove, keep their files: the importer never
 replaces anything in your library. If songs start failing because a site changed, **Update
 yt-dlp** in Settings.
 
+<!-- feature: shared-vault -->
+
+### Shared Vault
+
+Share photos and videos with friends and family, kept in your own Immich (nothing is hosted by
+anyone else). Open **Shared Vault** in the Lair once Immich is connected with its administrator
+key. Each folder is one Immich shared album: an everyday one for family photos, or one per event
+(a wedding, a trip) in its own colour. Press **New Folder**, name it, and approve the plan; press
+**Send Invite**, type the person's name and pick the folder, and Hearth makes a personal link for
+them that works once and stops working after 7 days, with a ready-made message to **Copy** or
+**Share** and a QR code to scan. Hearth keeps only a fingerprint of each link, never the link
+itself. Each folder's card shows its cover, who is in it, how many photos and videos it holds and
+the latest activity ("Sam added 12 photos, 2 hours ago"). Inside a folder, photos are grouped by
+day; show one person's or **Videos only**, open one full screen to see who shared it and when,
+**Download original**, or **Set as folder cover**. When an event is over, **Mark done** from the
+folder's menu: it moves to Finished (Reopen brings it back). **Manage People** lists everyone,
+their folders, how much they have shared and their space (50 GB each unless you change it), with
+**Resend** and **Cancel** for invites nobody has used yet, and **Remove person**. Every change to
+Immich is a plan you approve, and each is read back from Immich before it counts as done.
+
+Still to come: the invite page your family opens, reached from outside through your own free
+Cloudflare tunnel (until then invites are made and kept, but have no link to send), the Hearth
+Camera app for Android, and the setup for iPhones.
+
 <!-- feature: curator -->
 
 ### Curator

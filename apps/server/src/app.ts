@@ -1743,6 +1743,7 @@ export async function buildApp({
           /** For You starts over: no hidden titles, no kept lists (desktop and phone runs share it). */
           forYouReset: z.boolean().optional(),
           immichAlbums: z.number().int().min(1).max(30).optional(),
+          immichVault: z.string().min(1).max(60).optional(),
           manualTorrents: z.boolean().optional(),
           plexNewReleases: z.boolean().optional(),
           plexKidsTv: z.boolean().optional(),

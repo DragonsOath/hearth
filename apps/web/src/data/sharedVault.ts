@@ -1,0 +1,69 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  SharedVaultView,
+  VaultColor,
+  VaultInviteMade,
+  VaultItemPage,
+} from "@dragon-control/core";
+import { api } from "./api";
+
+/** Shared Vault (12-20): friends and family photo sharing in the owner's Immich. */
+export function useSharedVault() {
+  return useQuery({
+    queryKey: ["shared-vault"],
+    queryFn: () => api<SharedVaultView>("GET", "/api/shared-vault"),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useVaultItems(folderId: string, filter: { userId?: string; videos?: boolean }) {
+  return useInfiniteQuery({
+    queryKey: ["shared-vault", "items", folderId, filter.userId ?? "", filter.videos ? 1 : 0],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      api<VaultItemPage>(
+        "GET",
+        `/api/shared-vault/folders/${encodeURIComponent(folderId)}/items?page=${pageParam}${filter.userId ? `&user=${encodeURIComponent(filter.userId)}` : ""}${filter.videos ? "&videos=1" : ""}`,
+      ),
+    getNextPageParam: (last) => last.next,
+  });
+}
+
+export function useVaultActions() {
+  const qc = useQueryClient();
+  const done = () => void qc.invalidateQueries({ queryKey: ["shared-vault"] });
+  return {
+    setDone: useMutation({
+      mutationFn: (b: { folderId: string; done: boolean }) =>
+        api("PUT", `/api/shared-vault/folders/${encodeURIComponent(b.folderId)}/done`, {
+          done: b.done,
+        }),
+      onSuccess: done,
+    }),
+    setColor: useMutation({
+      mutationFn: (b: { folderId: string; color: VaultColor }) =>
+        api("PUT", `/api/shared-vault/folders/${encodeURIComponent(b.folderId)}/color`, {
+          color: b.color,
+        }),
+      onSuccess: done,
+    }),
+    invite: useMutation({
+      mutationFn: (b: { folderId: string; name?: string; personId?: string }) =>
+        api<VaultInviteMade>("POST", "/api/shared-vault/invites", b),
+      onSuccess: done,
+    }),
+    cancelInvite: useMutation({
+      mutationFn: (id: string) =>
+        api("DELETE", `/api/shared-vault/invites/${encodeURIComponent(id)}`),
+      onSuccess: done,
+    }),
+  };
+}
+
+/** A picture from the folder's Immich, through Hearth (Immich's key stays on the server). */
+export const vaultThumb = (serviceId: string, assetId: string, size?: "preview") =>
+  `/api/services/${encodeURIComponent(serviceId)}/dashboard/immich-thumb?asset=${encodeURIComponent(assetId)}${size ? `&size=${size}` : ""}`;
+export const vaultVideo = (folderId: string, assetId: string) =>
+  `/api/shared-vault/folders/${encodeURIComponent(folderId)}/video/${encodeURIComponent(assetId)}`;
+export const vaultOriginal = (folderId: string, assetId: string) =>
+  `/api/shared-vault/folders/${encodeURIComponent(folderId)}/original/${encodeURIComponent(assetId)}`;

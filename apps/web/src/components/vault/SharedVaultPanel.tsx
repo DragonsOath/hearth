@@ -1,0 +1,1237 @@
+import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  ArrowLeft,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  FolderPlus,
+  Image as ImageIcon,
+  MoreHorizontal,
+  Play,
+  Send,
+  Share2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  VAULT_COLORS,
+  VAULT_NAME_MAX,
+  vaultActivityWords,
+  type SharedVaultView,
+  type VaultColor,
+  type VaultFolder,
+  type VaultInviteMade,
+  type VaultItem,
+  type VaultPerson,
+} from "@dragon-control/core";
+import {
+  useSharedVault,
+  useVaultActions,
+  useVaultItems,
+  vaultOriginal,
+  vaultThumb,
+  vaultVideo,
+} from "../../data/sharedVault";
+import { ago } from "../../lib/format";
+import { WorkspaceFrame, type TabDef } from "../command/WorkspaceFrame";
+import { QrCode } from "../devices/QrCode";
+import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
+import { ToolImage } from "../panels/ToolImage";
+import { Button, EmptyState, Monogram, Segmented, Skeleton, Tag, cx } from "../ui";
+
+/**
+ * Shared Vault (12-20): friends and family photo sharing in the owner's own Immich. Folders are
+ * Immich shared albums; every change to Immich (a new folder, people in or out, a cover, someone's
+ * space) is a plan approved right here. Finishing an event and invites are Hearth's own records.
+ */
+
+type Tab = "folders" | "people";
+
+/** Each folder colour as a ring and a soft wash (event folders are coloured, the everyday one plain). */
+const TINT: Record<VaultColor, { ring: string; dot: string; label: string }> = {
+  plain: { ring: "border-line", dot: "bg-muted", label: "Plain" },
+  ember: { ring: "border-[#ff7a1a]/70", dot: "bg-[#ff7a1a]", label: "Ember" },
+  gold: { ring: "border-gold/70", dot: "bg-gold", label: "Gold" },
+  rose: { ring: "border-[#f06292]/70", dot: "bg-[#f06292]", label: "Rose" },
+  sky: { ring: "border-[#4fa3ff]/70", dot: "bg-[#4fa3ff]", label: "Sky" },
+  leaf: { ring: "border-[#3ddc97]/70", dot: "bg-[#3ddc97]", label: "Leaf" },
+  violet: { ring: "border-[#b39ddb]/70", dot: "bg-[#b39ddb]", label: "Violet" },
+};
+
+const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+const bytes = (b?: number) =>
+  b === undefined
+    ? ""
+    : b >= 1024 ** 3
+      ? `${(b / 1024 ** 3).toFixed(1)} GB`
+      : `${Math.round(b / 1024 ** 2)} MB`;
+
+export function SharedVaultPanel({ onClose }: { onClose: () => void }) {
+  const q = useSharedVault();
+  const [tab, setTab] = useState<Tab>("folders");
+  const [open, setOpen] = useState<string>();
+  const v = q.data;
+  const tabs: TabDef<Tab>[] = [
+    { id: "folders", label: "Folders" },
+    { id: "people", label: "Manage People" },
+  ];
+  const folder = v?.folders.find((f) => f.id === open);
+  return (
+    <WorkspaceFrame
+      label="Shared Vault"
+      testId="shared-vault-panel"
+      icon={<ToolImage id="shared-vault" />}
+      title="Shared Vault"
+      subtitle="Photos and videos with friends and family, kept in your own Immich."
+      tabs={tabs}
+      tab={tab}
+      onTab={(t) => {
+        setTab(t);
+        setOpen(undefined);
+      }}
+      onClose={onClose}
+      capture={{ panel: "Shared Vault", tab }}
+    >
+      {q.isLoading || !v ? (
+        <div className="space-y-3">
+          <Skeleton className="h-24" />
+          <Skeleton className="h-48" />
+        </div>
+      ) : !v.immich ? (
+        <EmptyState title="Shared Vault keeps photos in Immich">
+          Add Immich to Hearth, with its administrator key, and Shared Vault opens here. Ask Ember
+          to set it up if you don't have it yet.
+        </EmptyState>
+      ) : tab === "people" ? (
+        <People view={v} />
+      ) : folder ? (
+        <FolderView view={v} folder={folder} onBack={() => setOpen(undefined)} />
+      ) : (
+        <Folders view={v} onOpen={setOpen} onPeople={() => setTab("people")} />
+      )}
+    </WorkspaceFrame>
+  );
+}
+
+/* ---------- Main view ---------- */
+
+function Folders({
+  view,
+  onOpen,
+  onPeople,
+}: {
+  view: SharedVaultView;
+  onOpen: (id: string) => void;
+  onPeople: () => void;
+}) {
+  const [inviting, setInviting] = useState<string | true>();
+  const [making, setMaking] = useState(false);
+  const active = view.folders.filter((f) => f.status === "active");
+  const done = view.folders.filter((f) => f.status === "done");
+  return (
+    <div className="@container space-y-5">
+      {view.problem && (
+        <p className="rounded-xl border border-warn/40 p-3 text-[0.84rem] text-warn" role="alert">
+          Immich did not answer just now: {view.problem}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          tone="primary"
+          className="min-h-12 gap-2 px-5 text-[1rem]"
+          onClick={() => setInviting(true)}
+          disabled={!active.length}
+          data-testid="vault-send-invite"
+        >
+          <Send strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Send Invite
+        </Button>
+        <Button
+          className="min-h-12 gap-2 px-5 text-[1rem]"
+          onClick={() => setMaking(true)}
+          data-testid="vault-new-folder"
+        >
+          <FolderPlus strokeWidth={1.5} className="h-4 w-4" aria-hidden /> New Folder
+        </Button>
+        <button
+          type="button"
+          onClick={onPeople}
+          className="ml-auto inline-flex min-h-10 items-center gap-1.5 px-2 text-[0.86rem] text-muted hover:text-ink"
+          data-testid="vault-manage-people"
+        >
+          <Users strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Manage People
+        </button>
+      </div>
+      {!view.inviteBase && (
+        <p className="text-[0.8rem] text-muted" data-testid="vault-no-outside">
+          Invites are made and kept, but their links start working once outside access is set up
+          (coming next: the invite page, reached through your own free Cloudflare tunnel).
+        </p>
+      )}
+
+      {!view.folders.length ? (
+        <EmptyState
+          title="No folders yet"
+          action={
+            <Button tone="primary" onClick={() => setMaking(true)}>
+              Make the first folder
+            </Button>
+          }
+        >
+          A folder is one shared album: an everyday one for family photos, or one per event (a
+          wedding, a trip) that you mark done when it is over.
+        </EmptyState>
+      ) : (
+        <ul className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3" aria-label="Active folders">
+          {active.map((f) => (
+            <FolderCard key={f.id} view={view} folder={f} onOpen={() => onOpen(f.id)} />
+          ))}
+        </ul>
+      )}
+      {done.length > 0 && (
+        <section aria-labelledby="vault-finished" className="space-y-2">
+          <h3 id="vault-finished" className="eyebrow text-muted">
+            Finished
+          </h3>
+          <ul className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3" aria-label="Finished folders">
+            {done.map((f) => (
+              <FolderCard key={f.id} view={view} folder={f} onOpen={() => onOpen(f.id)} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {inviting && (
+        <InviteDialog
+          view={view}
+          folderId={typeof inviting === "string" ? inviting : undefined}
+          onClose={() => setInviting(undefined)}
+        />
+      )}
+      {making && <NewFolderDialog view={view} onClose={() => setMaking(false)} />}
+    </div>
+  );
+}
+
+function Faces({ members }: { members: VaultFolder["members"] }) {
+  const shown = members.slice(0, 5);
+  return (
+    <span className="flex -space-x-2" aria-label={members.map((m) => m.name).join(", ")}>
+      {shown.map((m) => (
+        <Monogram
+          key={m.userId}
+          name={m.name}
+          className="h-7 w-7 border-2 border-panel text-[0.66rem]"
+        />
+      ))}
+      {members.length > shown.length && (
+        <span className="grid h-7 w-7 place-items-center rounded-full border-2 border-panel bg-raised text-[0.66rem] text-muted">
+          +{members.length - shown.length}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function FolderCard({
+  view,
+  folder: f,
+  onOpen,
+}: {
+  view: SharedVaultView;
+  folder: VaultFolder;
+  onOpen: () => void;
+}) {
+  const tint = TINT[f.color];
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        className={cx(
+          "group block w-full overflow-hidden rounded-2xl border-2 bg-panel text-left transition-colors hover:border-gold/60",
+          tint.ring,
+          f.status === "done" && "opacity-80",
+        )}
+        data-testid="vault-folder"
+        data-name={f.name}
+      >
+        <div className="relative aspect-[16/9] bg-raised">
+          {f.coverId ? (
+            <img
+              src={vaultThumb(view.immich!.serviceId, f.coverId, "preview")}
+              alt=""
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <span className="grid h-full place-items-center text-muted">
+              <ImageIcon strokeWidth={1.2} className="h-8 w-8" aria-hidden />
+            </span>
+          )}
+          <span className="absolute top-2 left-2 flex gap-1.5">
+            {f.isDefault && <Tag>Everyday</Tag>}
+            {f.status === "done" && <Tag>Done</Tag>}
+          </span>
+        </div>
+        <div className="space-y-2 p-3">
+          <div className="flex items-center gap-2">
+            <span className={cx("h-2.5 w-2.5 shrink-0 rounded-full", tint.dot)} aria-hidden />
+            <p className="min-w-0 flex-1 truncate text-[1rem] text-ink">{f.name}</p>
+            <Faces members={f.members} />
+          </div>
+          <p className="text-[0.8rem] text-muted">
+            {count(f.photos, "photo")} · {count(f.videos, "video")}
+          </p>
+          <p className="text-[0.8rem] text-ink/90" data-testid="vault-activity">
+            {f.latest
+              ? `${vaultActivityWords(f.latest)}, ${ago(f.latest.at).toLowerCase()}`
+              : "Nothing shared yet"}
+          </p>
+        </div>
+      </button>
+    </li>
+  );
+}
+
+/* ---------- Inside a folder ---------- */
+
+function FolderView({
+  view,
+  folder,
+  onBack,
+}: {
+  view: SharedVaultView;
+  folder: VaultFolder;
+  onBack: () => void;
+}) {
+  const [who, setWho] = useState("");
+  const [kind, setKind] = useState<"all" | "videos">("all");
+  const [viewing, setViewing] = useState<number>();
+  const [menu, setMenu] = useState(false);
+  const [members, setMembers] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const items = useVaultItems(folder.id, {
+    ...(who ? { userId: who } : {}),
+    videos: kind === "videos",
+  });
+  const list = useMemo(() => items.data?.pages.flatMap((p) => p.items) ?? [], [items.data]);
+  const act = useVaultActions();
+  const c = useApproveHere(view.immich!.serviceId, "From Shared Vault in Hearth.");
+  const serviceId = view.immich!.serviceId;
+
+  // Grouped by the day it was taken.
+  const days = useMemo(() => {
+    const out: { day: string; items: { item: VaultItem; index: number }[] }[] = [];
+    list.forEach((item, index) => {
+      const day = item.takenAt
+        ? new Date(item.takenAt).toLocaleDateString(undefined, {
+            weekday: "short",
+            day: "numeric",
+            month: "long",
+            year: "numeric",
+          })
+        : "No date";
+      const last = out.at(-1);
+      if (last?.day === day) last.items.push({ item, index });
+      else out.push({ day, items: [{ item, index }] });
+    });
+    return out;
+  }, [list]);
+
+  return (
+    <div className="@container space-y-4" data-testid="vault-folder-view">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex min-h-10 items-center gap-1 pr-2 text-[0.86rem] text-muted hover:text-ink"
+        >
+          <ArrowLeft strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Folders
+        </button>
+        <h3 className="min-w-0 flex-1 truncate text-[1.1rem] text-ink">
+          <span
+            className={cx("mr-2 inline-block h-2.5 w-2.5 rounded-full", TINT[folder.color].dot)}
+            aria-hidden
+          />
+          {folder.name}
+        </h3>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          tone="primary"
+          className="gap-1.5"
+          disabled={folder.status === "done"}
+          title={folder.status === "done" ? "Reopen it to invite someone" : undefined}
+          onClick={() => setInviting(true)}
+          data-testid="vault-folder-invite"
+        >
+          <Send strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Send Invite
+        </Button>
+        <Button className="gap-1.5" onClick={() => setMembers(true)} data-testid="vault-members">
+          <Users strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Members
+        </Button>
+        <div className="relative">
+          <Button
+            aria-label="More for this folder"
+            aria-expanded={menu}
+            onClick={() => setMenu(!menu)}
+            data-testid="vault-folder-menu"
+          >
+            <MoreHorizontal strokeWidth={1.5} className="h-4 w-4" aria-hidden />
+          </Button>
+          {menu && (
+            <div
+              role="menu"
+              className="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-line-strong bg-panel p-1 shadow-xl"
+            >
+              {[
+                { label: "Rename", run: () => setRenaming(true) },
+                {
+                  label: folder.status === "done" ? "Reopen" : "Mark done",
+                  run: () =>
+                    act.setDone.mutate({ folderId: folder.id, done: folder.status !== "done" }),
+                },
+                {
+                  label: "Delete folder",
+                  run: () =>
+                    void c.propose(
+                      "app-immich-control",
+                      { op: "vault-folder-delete", albumId: folder.albumId },
+                      `Delete the folder "${folder.name}"`,
+                    ),
+                },
+              ].map((m) => (
+                <button
+                  key={m.label}
+                  type="button"
+                  role="menuitem"
+                  className="block w-full rounded-lg px-3 py-2 text-left text-[0.86rem] text-ink hover:bg-raised"
+                  onClick={() => {
+                    setMenu(false);
+                    m.run();
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
+              <div className="flex flex-wrap gap-1.5 px-3 py-2" role="group" aria-label="Colour">
+                {VAULT_COLORS.map((col) => (
+                  <button
+                    key={col}
+                    type="button"
+                    aria-label={TINT[col].label}
+                    aria-pressed={folder.color === col}
+                    onClick={() => act.setColor.mutate({ folderId: folder.id, color: col })}
+                    className={cx(
+                      "h-6 w-6 rounded-full border-2",
+                      TINT[col].dot,
+                      folder.color === col ? "border-ink" : "border-transparent",
+                    )}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 text-[0.84rem] text-muted">
+          Shared by
+          <select
+            value={who}
+            onChange={(e) => setWho(e.target.value)}
+            className="min-h-10 rounded-lg border border-line bg-panel px-2 text-ink"
+            data-testid="vault-filter-person"
+          >
+            <option value="">Everyone</option>
+            {folder.members.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.owner ? `${m.name} (you)` : m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Segmented
+          label="Show"
+          value={kind}
+          options={[
+            { value: "all", label: "Everything" },
+            { value: "videos", label: "Videos only" },
+          ]}
+          onChange={setKind}
+        />
+      </div>
+
+      {items.isLoading ? (
+        <Skeleton className="h-64" />
+      ) : !list.length ? (
+        <EmptyState title="Nothing here yet">
+          {who || kind === "videos"
+            ? "Nothing matches. Try Everyone, or Everything."
+            : "When people add photos or videos to this folder, they show up here."}
+        </EmptyState>
+      ) : (
+        <div className="space-y-4">
+          {days.map((d) => (
+            <section key={d.day} aria-label={d.day}>
+              <h4 className="mb-1.5 text-[0.8rem] text-muted">{d.day}</h4>
+              <ul className="grid grid-cols-3 gap-1 @md:grid-cols-4 @2xl:grid-cols-6 @5xl:grid-cols-8">
+                {d.items.map(({ item, index }) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => setViewing(index)}
+                      className="relative block aspect-square w-full overflow-hidden rounded-md bg-raised"
+                      aria-label={`${item.type === "video" ? "Video" : "Photo"} from ${item.by ?? "someone"}`}
+                      data-testid="vault-item"
+                    >
+                      <img
+                        src={vaultThumb(serviceId, item.id)}
+                        alt=""
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                      {item.type === "video" && (
+                        <span className="absolute right-1 bottom-1 rounded-full bg-black/60 p-1 text-white">
+                          <Play strokeWidth={2} className="h-3 w-3" aria-hidden />
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+          {items.hasNextPage && (
+            <Button onClick={() => void items.fetchNextPage()} disabled={items.isFetchingNextPage}>
+              {items.isFetchingNextPage ? "Loading..." : "Show more"}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {viewing !== undefined && list[viewing] && (
+        <Viewer
+          serviceId={serviceId}
+          folder={folder}
+          items={list}
+          index={viewing}
+          onIndex={setViewing}
+          onCover={(id) =>
+            void c.propose(
+              "app-immich-control",
+              { op: "vault-folder-cover", albumId: folder.albumId, assetId: id },
+              `Use a new cover photo for "${folder.name}"`,
+            )
+          }
+          onClose={() => setViewing(undefined)}
+        />
+      )}
+      {members && <MembersDialog view={view} folder={folder} onClose={() => setMembers(false)} />}
+      {inviting && (
+        <InviteDialog view={view} folderId={folder.id} onClose={() => setInviting(false)} />
+      )}
+      {renaming && (
+        <NameDialog
+          title={`Rename "${folder.name}"`}
+          initial={folder.name}
+          action="Rename"
+          onClose={() => setRenaming(false)}
+          onSave={(name) => {
+            setRenaming(false);
+            void c.propose(
+              "app-immich-control",
+              { op: "vault-folder-rename", albumId: folder.albumId, name },
+              `Rename "${folder.name}" to "${name}"`,
+            );
+          }}
+        />
+      )}
+      <ApproveDialog c={c} />
+    </div>
+  );
+}
+
+/* ---------- Viewer ---------- */
+
+function Viewer({
+  serviceId,
+  folder,
+  items,
+  index,
+  onIndex,
+  onCover,
+  onClose,
+}: {
+  serviceId: string;
+  folder: VaultFolder;
+  items: VaultItem[];
+  index: number;
+  onIndex: (i: number) => void;
+  onCover: (assetId: string) => void;
+  onClose: () => void;
+}) {
+  const item = items[index]!;
+  const prev = () => index > 0 && onIndex(index - 1);
+  const next = () => index < items.length - 1 && onIndex(index + 1);
+  const [touch, setTouch] = useState<number>();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft") prev();
+      if (e.key === "ArrowRight") next();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const when = item.addedAt ? ago(item.addedAt).toLowerCase() : "";
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={item.name}
+      className="fixed inset-0 z-[78] flex flex-col bg-black"
+      data-testid="vault-viewer"
+      onTouchStart={(e) => setTouch(e.touches[0]?.clientX)}
+      onTouchEnd={(e) => {
+        const end = e.changedTouches[0]?.clientX;
+        if (touch === undefined || end === undefined) return;
+        if (end - touch > 60) prev();
+        if (touch - end > 60) next();
+        setTouch(undefined);
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2 p-3 text-white">
+        <Monogram name={item.by ?? "?"} className="h-8 w-8 text-[0.7rem]" />
+        <p className="min-w-0 flex-1 text-[0.9rem]" data-testid="vault-viewer-who">
+          Shared by {item.by ?? "someone"}
+          {when ? `, ${when}` : ""}
+        </p>
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="rounded-md p-2 hover:bg-white/10"
+        >
+          <X strokeWidth={1.5} className="h-5 w-5" />
+        </button>
+      </div>
+      <div className="relative flex min-h-0 flex-1 items-center justify-center">
+        {item.type === "video" ? (
+          <video
+            key={item.id}
+            src={vaultVideo(folder.id, item.id)}
+            controls
+            autoPlay
+            playsInline
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          <img
+            key={item.id}
+            src={vaultThumb(serviceId, item.id, "preview")}
+            alt={item.name}
+            className="h-full w-full object-contain"
+          />
+        )}
+        {index > 0 && (
+          <button
+            type="button"
+            aria-label="Previous"
+            onClick={prev}
+            className="absolute left-2 rounded-full bg-black/50 p-2 text-white hover:bg-black/70"
+          >
+            <ChevronLeft className="h-6 w-6" />
+          </button>
+        )}
+        {index < items.length - 1 && (
+          <button
+            type="button"
+            aria-label="Next"
+            onClick={next}
+            className="absolute right-2 rounded-full bg-black/50 p-2 text-white hover:bg-black/70"
+          >
+            <ChevronRight className="h-6 w-6" />
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-1 p-2 text-white">
+        <Button
+          tone="quiet"
+          className="gap-1.5 text-white"
+          title="Coming with the Studio link: make a poster, add it to a trailer"
+          disabled
+        >
+          <Share2 strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Send to Studio
+        </Button>
+        <a
+          href={vaultOriginal(folder.id, item.id)}
+          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-[0.86rem] hover:bg-white/10"
+          data-testid="vault-download"
+        >
+          <Download strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Download original
+        </a>
+        {item.type === "photo" && (
+          <Button
+            tone="quiet"
+            className="gap-1.5 text-white"
+            onClick={() => onCover(item.id)}
+            disabled={folder.coverId === item.id}
+            data-testid="vault-set-cover"
+          >
+            <Check strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Set as folder cover
+          </Button>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/* ---------- Dialogs ---------- */
+
+function Dialog({
+  title,
+  onClose,
+  children,
+  testId,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+  testId: string;
+}) {
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="max-h-[92vh] w-full max-w-lg overflow-auto rounded-t-2xl border border-line-strong bg-panel p-4 shadow-2xl sm:rounded-2xl"
+        data-testid={testId}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <h2 className="text-[1.05rem] text-ink">{title}</h2>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="rounded-md p-1 text-muted hover:text-ink"
+          >
+            <X strokeWidth={1.5} className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="mt-3">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function NameDialog({
+  title,
+  initial = "",
+  action,
+  onSave,
+  onClose,
+}: {
+  title: string;
+  initial?: string;
+  action: string;
+  onSave: (name: string) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  const clean = name.trim().replace(/\s+/g, " ");
+  return (
+    <Dialog title={title} onClose={onClose} testId="vault-name-dialog">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (clean) onSave(clean);
+        }}
+        className="space-y-3"
+      >
+        <input
+          autoFocus
+          value={name}
+          maxLength={VAULT_NAME_MAX}
+          onChange={(e) => setName(e.target.value)}
+          className="min-h-11 w-full rounded-lg border border-line bg-raised px-3 text-ink"
+          aria-label="Name"
+        />
+        <div className="flex justify-end gap-2">
+          <Button tone="quiet" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button tone="primary" type="submit" disabled={!clean}>
+            {action}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function NewFolderDialog({ view, onClose }: { view: SharedVaultView; onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [color, setColor] = useState<VaultColor>("ember");
+  const [everyday, setEveryday] = useState(!view.folders.some((f) => f.isDefault));
+  const people = view.people.filter((p) => p.status === "active" && p.userId);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const c = useApproveHere(view.immich!.serviceId, "From Shared Vault in Hearth: a new folder.");
+  const clean = name.trim().replace(/\s+/g, " ");
+  if (c.job?.status === "succeeded" && !c.open) onClose();
+  return (
+    <Dialog title="New Folder" onClose={onClose} testId="vault-new-folder-dialog">
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!clean) return;
+          void c.propose(
+            "app-immich-control",
+            {
+              op: "vault-folder-create",
+              name: clean,
+              color: everyday ? "plain" : color,
+              body: [...chosen].join(","),
+              ...(everyday ? { isDefault: true } : {}),
+            },
+            `Make the Shared Vault folder "${clean}"`,
+          );
+        }}
+      >
+        <label className="block space-y-1 text-[0.84rem] text-muted">
+          Name
+          <input
+            autoFocus
+            value={name}
+            maxLength={VAULT_NAME_MAX}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Beach weekend"
+            className="min-h-11 w-full rounded-lg border border-line bg-raised px-3 text-ink"
+            data-testid="vault-folder-name"
+          />
+        </label>
+        <label className="flex items-center gap-2 text-[0.86rem] text-ink">
+          <input
+            type="checkbox"
+            checked={everyday}
+            onChange={(e) => setEveryday(e.target.checked)}
+          />
+          The everyday folder (photos go here when no event is on)
+        </label>
+        {!everyday && (
+          <div role="group" aria-label="Colour" className="flex flex-wrap gap-2">
+            {VAULT_COLORS.filter((x) => x !== "plain").map((col) => (
+              <button
+                key={col}
+                type="button"
+                aria-label={TINT[col].label}
+                aria-pressed={color === col}
+                onClick={() => setColor(col)}
+                className={cx(
+                  "h-8 w-8 rounded-full border-2",
+                  TINT[col].dot,
+                  color === col ? "border-ink" : "border-transparent",
+                )}
+              />
+            ))}
+          </div>
+        )}
+        {people.length > 0 && (
+          <fieldset className="space-y-1.5">
+            <legend className="text-[0.84rem] text-muted">Share it with</legend>
+            {people.map((p) => (
+              <label key={p.id} className="flex items-center gap-2 text-[0.88rem] text-ink">
+                <input
+                  type="checkbox"
+                  checked={chosen.has(p.userId!)}
+                  onChange={(e) => {
+                    const next = new Set(chosen);
+                    if (e.target.checked) next.add(p.userId!);
+                    else next.delete(p.userId!);
+                    setChosen(next);
+                  }}
+                />
+                {p.name}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        <p className="text-[0.8rem] text-muted">
+          You approve it in the next step. New people join with an invite.
+        </p>
+        {c.error && <p className="text-[0.84rem] text-amber">{c.error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button tone="quiet" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            tone="primary"
+            type="submit"
+            disabled={!clean || c.busy}
+            data-testid="vault-folder-make"
+          >
+            Make it
+          </Button>
+        </div>
+      </form>
+      <ApproveDialog c={c} />
+    </Dialog>
+  );
+}
+
+function InviteDialog({
+  view,
+  folderId,
+  personId,
+  onClose,
+}: {
+  view: SharedVaultView;
+  folderId?: string;
+  personId?: string;
+  onClose: () => void;
+}) {
+  const active = view.folders.filter((f) => f.status === "active");
+  const [folder, setFolder] = useState(folderId ?? active[0]?.id ?? "");
+  const [name, setName] = useState("");
+  const [made, setMade] = useState<VaultInviteMade>();
+  const [copied, setCopied] = useState(false);
+  const act = useVaultActions();
+  const person = view.people.find((p) => p.id === personId);
+  const clean = name.trim().replace(/\s+/g, " ");
+  const canShare = typeof navigator !== "undefined" && "share" in navigator;
+  return (
+    <Dialog
+      title={
+        made
+          ? `Invite for ${made.person.name}`
+          : person
+            ? `Invite ${person.name} again`
+            : "Send Invite"
+      }
+      onClose={onClose}
+      testId="vault-invite-dialog"
+    >
+      {!made ? (
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!folder || (!person && !clean)) return;
+            act.invite.mutate(
+              { folderId: folder, ...(person ? { personId: person.id } : { name: clean }) },
+              { onSuccess: setMade },
+            );
+          }}
+        >
+          {!person && (
+            <label className="block space-y-1 text-[0.84rem] text-muted">
+              Their name
+              <input
+                autoFocus
+                value={name}
+                maxLength={VAULT_NAME_MAX}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Mindy"
+                className="min-h-11 w-full rounded-lg border border-line bg-raised px-3 text-ink"
+                data-testid="vault-invite-name"
+              />
+            </label>
+          )}
+          <label className="block space-y-1 text-[0.84rem] text-muted">
+            To the folder
+            <select
+              value={folder}
+              onChange={(e) => setFolder(e.target.value)}
+              className="min-h-11 w-full rounded-lg border border-line bg-raised px-2 text-ink"
+            >
+              {active.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="text-[0.8rem] text-muted">
+            The link is for this one person, works once, and stops working after 7 days.
+          </p>
+          {act.invite.error && (
+            <p className="text-[0.84rem] text-amber">{act.invite.error.message}</p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button tone="quiet" type="button" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              tone="primary"
+              type="submit"
+              disabled={(!person && !clean) || !folder || act.invite.isPending}
+              data-testid="vault-invite-make"
+            >
+              <UserPlus strokeWidth={1.5} className="mr-1.5 h-4 w-4" aria-hidden /> Make the invite
+            </Button>
+          </div>
+        </form>
+      ) : made.link && made.message ? (
+        <div className="space-y-3" data-testid="vault-invite-ready">
+          <p
+            className="rounded-xl border border-line bg-raised p-3 text-[0.9rem] text-ink"
+            data-testid="vault-invite-message"
+          >
+            {made.message}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              tone="primary"
+              className="gap-1.5"
+              onClick={() => {
+                void navigator.clipboard?.writeText(made.message!).then(() => setCopied(true));
+              }}
+              data-testid="vault-invite-copy"
+            >
+              <Copy strokeWidth={1.5} className="h-4 w-4" aria-hidden />{" "}
+              {copied ? "Copied" : "Copy"}
+            </Button>
+            {canShare && (
+              <Button
+                className="gap-1.5"
+                onClick={() => void navigator.share({ text: made.message! }).catch(() => undefined)}
+              >
+                <Share2 strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Share
+              </Button>
+            )}
+          </div>
+          <div className="flex flex-col items-center gap-1 pt-2">
+            <QrCode text={made.link} size={200} label={`Invite link for ${made.person.name}`} />
+            <p className="text-[0.78rem] text-muted">
+              Or they scan this with their phone's camera.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2" data-testid="vault-invite-waiting">
+          <p className="text-[0.9rem] text-ink">
+            {made.person.name}'s invite is made and kept for 7 days.
+          </p>
+          <p className="text-[0.84rem] text-muted">
+            Its link appears here once outside access is set up, so they can open it from their own
+            phone. Until then there is nothing to send.
+          </p>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function MembersDialog({
+  view,
+  folder,
+  onClose,
+}: {
+  view: SharedVaultView;
+  folder: VaultFolder;
+  onClose: () => void;
+}) {
+  const c = useApproveHere(
+    view.immich!.serviceId,
+    "From Shared Vault in Hearth: who is in a folder.",
+  );
+  const inIt = new Set(folder.members.map((m) => m.userId));
+  const others = view.people.filter(
+    (p) => p.status === "active" && p.userId && !inIt.has(p.userId),
+  );
+  const pending = view.invites.filter((i) => i.folderId === folder.id && i.status === "pending");
+  return (
+    <Dialog title={`Members of "${folder.name}"`} onClose={onClose} testId="vault-members-dialog">
+      <ul className="space-y-1.5">
+        {folder.members.map((m) => (
+          <li key={m.userId} className="flex items-center gap-2 text-[0.9rem] text-ink">
+            <Monogram name={m.name} className="h-8 w-8 text-[0.7rem]" />
+            <span className="flex-1">
+              {m.name}
+              {m.owner && <span className="text-muted"> (you)</span>}
+            </span>
+            {!m.owner && (
+              <Button
+                tone="quiet"
+                onClick={() =>
+                  void c.propose(
+                    "app-immich-control",
+                    { op: "vault-member-remove", albumId: folder.albumId, userId: m.userId },
+                    `Take ${m.name} out of "${folder.name}"`,
+                  )
+                }
+              >
+                Remove from folder
+              </Button>
+            )}
+          </li>
+        ))}
+        {pending.map((i) => (
+          <li key={i.id} className="flex items-center gap-2 text-[0.9rem] text-muted">
+            <Monogram
+              name={view.people.find((p) => p.id === i.personId)?.name ?? "?"}
+              className="h-8 w-8 text-[0.7rem] opacity-60"
+            />
+            <span className="flex-1">
+              {view.people.find((p) => p.id === i.personId)?.name ?? "Someone"}: invited, not joined
+              yet
+            </span>
+          </li>
+        ))}
+      </ul>
+      {others.length > 0 && (
+        <div className="mt-4 space-y-1.5">
+          <p className="text-[0.84rem] text-muted">Add someone who already joined</p>
+          {others.map((p) => (
+            <Button
+              key={p.id}
+              className="mr-2 gap-1.5"
+              onClick={() =>
+                void c.propose(
+                  "app-immich-control",
+                  { op: "vault-member-add", albumId: folder.albumId, userId: p.userId! },
+                  `Add ${p.name} to "${folder.name}"`,
+                )
+              }
+            >
+              <UserPlus strokeWidth={1.5} className="h-4 w-4" aria-hidden /> {p.name}
+            </Button>
+          ))}
+        </div>
+      )}
+      <ApproveDialog c={c} />
+    </Dialog>
+  );
+}
+
+/* ---------- Manage People ---------- */
+
+function People({ view }: { view: SharedVaultView }) {
+  const act = useVaultActions();
+  const c = useApproveHere(
+    view.immich!.serviceId,
+    "From Shared Vault in Hearth: someone's account.",
+  );
+  const [resend, setResend] = useState<VaultPerson>();
+  const [quota, setQuota] = useState<VaultPerson>();
+  const people = view.people.filter((p) => p.status !== "removed");
+  const folderName = (id: string) => view.folders.find((f) => f.id === id)?.name;
+  if (!people.length)
+    return (
+      <EmptyState title="Nobody invited yet">
+        Send an invite from a folder, and everyone you invite shows up here.
+      </EmptyState>
+    );
+  return (
+    <div className="space-y-2">
+      <ul className="space-y-2" aria-label="People">
+        {people.map((p) => {
+          const pending = view.invites.find((i) => i.personId === p.id && i.status === "pending");
+          const expired =
+            !pending && p.status === "invited"
+              ? view.invites.find((i) => i.personId === p.id && i.status === "expired")
+              : undefined;
+          return (
+            <li
+              key={p.id}
+              className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-3"
+              data-testid="vault-person"
+              data-name={p.name}
+            >
+              <Monogram name={p.name} className="h-10 w-10 text-[0.8rem]" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[0.95rem] text-ink">
+                  {p.name}{" "}
+                  {p.status === "invited" && (
+                    <Tag tone="gold">{expired ? "Invite ran out" : "Invited, not joined yet"}</Tag>
+                  )}
+                </p>
+                <p className="text-[0.8rem] text-muted">
+                  {p.folderIds.map(folderName).filter(Boolean).join(", ") || "No folders"}
+                  {p.usedBytes !== undefined && ` · ${bytes(p.usedBytes)} of ${p.quotaGB} GB`}
+                  {p.lastActiveAt && ` · last shared ${ago(p.lastActiveAt).toLowerCase()}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {p.status === "invited" ? (
+                  <>
+                    <Button onClick={() => setResend(p)} data-testid="vault-resend">
+                      Resend
+                    </Button>
+                    {pending && (
+                      <Button
+                        tone="quiet"
+                        onClick={() => act.cancelInvite.mutate(pending.id)}
+                        data-testid="vault-cancel-invite"
+                      >
+                        Cancel
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Button tone="quiet" onClick={() => setQuota(p)}>
+                      Space
+                    </Button>
+                    <Button
+                      tone="quiet"
+                      onClick={() =>
+                        void c.propose(
+                          "app-immich-control",
+                          { op: "vault-person-remove", userId: p.userId! },
+                          `Remove ${p.name} from Shared Vault`,
+                        )
+                      }
+                      data-testid="vault-remove-person"
+                    >
+                      Remove person
+                    </Button>
+                  </>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {resend && (
+        <InviteDialog
+          view={view}
+          personId={resend.id}
+          folderId={view.invites.find((i) => i.personId === resend.id)?.folderId}
+          onClose={() => setResend(undefined)}
+        />
+      )}
+      {quota && (
+        <NameDialog
+          title={`Space for ${quota.name}, in GB`}
+          initial={String(quota.quotaGB)}
+          action="Change it"
+          onClose={() => setQuota(undefined)}
+          onSave={(v) => {
+            setQuota(undefined);
+            const gb = Math.trunc(Number(v));
+            if (gb > 0)
+              void c.propose(
+                "app-immich-control",
+                { op: "vault-quota", userId: quota.userId!, quotaGB: gb },
+                `Give ${quota.name} ${gb} GB`,
+              );
+          }}
+        />
+      )}
+      <ApproveDialog c={c} />
+    </div>
+  );
+}

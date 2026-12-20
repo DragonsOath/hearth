@@ -17,7 +17,7 @@ export interface FakeImmich {
    * Shared Vault's sample: a shared album "Beach weekend" (Sam added 12 photos and 2 videos two
    * hours ago), with Sam and Jordan in it. Returns the album's id.
    */
-  seedVault(now?: Date): string;
+  seedVault(now?: Date, name?: string): string;
 }
 
 /** The stand-in's other people (Shared Vault): Sam and Jordan, as Immich users. */
@@ -507,9 +507,11 @@ export function fakeImmich(): FakeImmich {
         });
       }
     },
-    seedVault: (now = new Date()) => {
-      albumSeq += 1;
-      const id = `22222222-0000-4000-8000-${String(albumSeq).padStart(12, "0")}`;
+    seedVault: (now = new Date(), name = "Beach weekend") => {
+      // An album with that name already (made through Shared Vault): its photos arrive in it.
+      const existing = albums.find((a) => a.albumName === name);
+      if (!existing) albumSeq += 1;
+      const id = existing?.id ?? `22222222-0000-4000-8000-${String(albumSeq).padStart(12, "0")}`;
       const sams = FAKE_PHOTOS.slice(60, 74);
       const jordans = FAKE_PHOTOS.slice(74, 77);
       sams.forEach((a, i) =>
@@ -525,10 +527,16 @@ export function fakeImmich(): FakeImmich {
           createdAt: new Date(now.getTime() - 3 * 86_400_000 - i * 60_000).toISOString(),
         }),
       );
+      const ids = [...sams, ...jordans].map((a) => a.id);
+      if (existing) {
+        for (const x of ids) existing.ids.add(x);
+        (existing.users ??= new Map()).set(FAKE_SAM, "editor").set(FAKE_JORDAN, "editor");
+        return id;
+      }
       albums.push({
         id,
-        albumName: "Beach weekend",
-        ids: new Set([...sams, ...jordans].map((a) => a.id)),
+        albumName: name,
+        ids: new Set(ids),
         updatedAt: now.toISOString(),
         users: new Map([
           [FAKE_SAM, "editor"],

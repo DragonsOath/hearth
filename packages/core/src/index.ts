@@ -101,3 +101,4 @@ export * from "./crucible";
 export * from "./players";
 export * from "./paid-indexers";
 export * from "./media-importer";
+export * from "./shared-vault";

@@ -1,0 +1,161 @@
+/**
+ * Shared Vault: friends and family photo sharing, kept in the owner's own Immich. Each folder is
+ * an Immich shared album; each person Hearth invites gets their own Immich account when they
+ * accept. Hearth keeps the folders' extras (colour, finished or not) and the invites; Immich keeps
+ * the photos, the albums and who is in them.
+ */
+
+/** Folder colours: event folders are coloured, the everyday folder is plain. */
+export const VAULT_COLORS = ["plain", "ember", "gold", "rose", "sky", "leaf", "violet"] as const;
+export type VaultColor = (typeof VAULT_COLORS)[number];
+
+/** How much each new person may upload, in GB, unless the owner changes it. */
+export const VAULT_DEFAULT_QUOTA_GB = 50;
+/** How long an invite link works. */
+export const VAULT_INVITE_DAYS = 7;
+/** Longest folder or person name. */
+export const VAULT_NAME_MAX = 60;
+
+export interface VaultMember {
+  /** The person's Immich user id. */
+  userId: string;
+  name: string;
+  /** The owner's own Immich account (the folder's owner in Immich). */
+  owner?: boolean;
+  /** Hearth's person, when Hearth invited them. */
+  personId?: string;
+}
+
+export interface VaultActivity {
+  /** Who added them (their name), or undefined when Immich does not say. */
+  who?: string;
+  photos: number;
+  videos: number;
+  /** When the newest of them was added (ISO). */
+  at: string;
+}
+
+export interface VaultFolder {
+  /** Hearth's id for the folder. */
+  id: string;
+  /** The Immich shared album behind it. */
+  albumId: string;
+  name: string;
+  color: VaultColor;
+  status: "active" | "done";
+  /** The everyday folder people save to when no event is on. */
+  isDefault?: boolean;
+  /** The cover photo's Immich id. */
+  coverId?: string;
+  photos: number;
+  videos: number;
+  members: VaultMember[];
+  latest?: VaultActivity;
+  createdAt: string;
+  doneAt?: string;
+  /** When anything was last added (ISO), for ordering. */
+  lastAddedAt?: string;
+}
+
+export interface VaultInvite {
+  id: string;
+  personId: string;
+  folderId: string;
+  folderName: string;
+  createdAt: string;
+  expiresAt: string;
+  status: "pending" | "used" | "expired" | "cancelled";
+}
+
+export interface VaultPerson {
+  id: string;
+  name: string;
+  status: "invited" | "active" | "removed";
+  /** Their Immich user id once they joined. */
+  userId?: string;
+  quotaGB: number;
+  /** What they have uploaded, in bytes (Immich's count). */
+  usedBytes?: number;
+  /** The folders they are in (Hearth folder ids). */
+  folderIds: string[];
+  /** When they last added something (ISO). */
+  lastActiveAt?: string;
+  createdAt: string;
+}
+
+export interface SharedVaultView {
+  /** The Immich Shared Vault keeps photos in; undefined until there is one with a key. */
+  immich?: { serviceId: string; name: string };
+  /** Why Immich could not be read just now (shown, never a crash). */
+  problem?: string;
+  /** The address invite links open; undefined until outside access is set up. */
+  inviteBase?: string;
+  folders: VaultFolder[];
+  people: VaultPerson[];
+  invites: VaultInvite[];
+}
+
+export interface VaultItem {
+  id: string;
+  type: "photo" | "video";
+  name: string;
+  takenAt?: string;
+  addedAt?: string;
+  /** Who shared it (their name). */
+  by?: string;
+  byUserId?: string;
+}
+
+export interface VaultItemPage {
+  items: VaultItem[];
+  next?: number;
+}
+
+/** A new invite: the link is shown once, Hearth keeps only a hash of its token. */
+export interface VaultInviteMade {
+  invite: VaultInvite;
+  person: VaultPerson;
+  /** The link to send, or undefined while outside access is not set up. */
+  link?: string;
+  /** The ready-made message with the link. */
+  message?: string;
+}
+
+/** Immich operations Shared Vault plans (app-immich-control). */
+export const VAULT_OPS = [
+  "vault-folder-create",
+  "vault-folder-rename",
+  "vault-folder-cover",
+  "vault-folder-delete",
+  "vault-member-add",
+  "vault-member-remove",
+  "vault-person-remove",
+  "vault-quota",
+] as const;
+export type VaultOp = (typeof VAULT_OPS)[number];
+
+/** The message sent with an invite. */
+export function vaultInviteMessage(owner: string, folder: string, link: string): string {
+  return `${owner} invited you to ${folder}. Tap to join: ${link}`;
+}
+
+/** "Mindy added 12 photos, 2 hours ago" without the time part (the panel adds it). */
+export function vaultActivityWords(a: Pick<VaultActivity, "who" | "photos" | "videos">): string {
+  const parts = [
+    a.photos ? `${a.photos} photo${a.photos === 1 ? "" : "s"}` : "",
+    a.videos ? `${a.videos} video${a.videos === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+  return `${a.who ?? "Someone"} added ${parts.join(" and ") || "nothing"}`;
+}
+
+/** Active folders first (newest activity first), then finished ones (most recently finished first). */
+export function sortVaultFolders(list: VaultFolder[]): VaultFolder[] {
+  const time = (f: VaultFolder) => Date.parse(f.lastAddedAt ?? f.createdAt) || 0;
+  return [...list].sort((a, b) => {
+    if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+    if (a.status === "done")
+      return (Date.parse(b.doneAt ?? "") || 0) - (Date.parse(a.doneAt ?? "") || 0);
+    if (a.isDefault !== b.isDefault) return a.isDefault ? 1 : -1;
+    return time(b) - time(a);
+  });
+}

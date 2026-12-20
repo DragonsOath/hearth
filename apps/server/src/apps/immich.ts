@@ -28,6 +28,8 @@ import {
   runStorage,
   undoStorage,
 } from "./immich-files";
+import { VAULT_OPS } from "@dragon-control/core";
+import { isVaultOp, planVault, runVault } from "../vault/ops";
 
 /**
  * Immich (v3 API), with an API key an administrator creates in Immich and pastes once: Immich
@@ -370,6 +372,7 @@ export const IMMICH_OPS = [
   ...ALBUM_OPS,
   ...EDIT_OPS,
   ...FILE_OPS,
+  ...VAULT_OPS,
 ] as const;
 /** How long a shared link works, in days; 0 = until it is removed in Immich. */
 export const SHARE_DAYS = [1, 7, 30, 0];
@@ -402,6 +405,16 @@ export class ImmichOperations {
     const op = String(params?.op ?? "") as Op;
     if (!IMMICH_OPS.includes(op)) throw new Error(`Say what to do: ${IMMICH_OPS.join(", ")}.`);
     if (op === "share-link") return this.planShare(service, params, base);
+    if (isVaultOp(op))
+      return this.use(service, "plan a Shared Vault change in Immich", "read", (key) =>
+        planVault(
+          { fetchImpl: this.fetchImpl, base: service.localUrl, key, service },
+          this.handle,
+          op,
+          params,
+          base,
+        ),
+      );
     if ((FILE_OPS as readonly string[]).includes(op))
       return this.use(service, "plan Immich's files and folders", "read", (key) => {
         const c = { fetchImpl: this.fetchImpl, base: service.localUrl, key, service };
@@ -578,6 +591,18 @@ export class ImmichOperations {
     const p = step.params ?? {};
     const op = String(p.op) as Op;
     if (op === "share-link") return this.runShare(step, service);
+    if (isVaultOp(op)) {
+      const out = await this.use(service, "change Shared Vault in Immich", "change", (key) =>
+        runVault({ fetchImpl: this.fetchImpl, base: service.localUrl, key, service }, this.handle, p),
+      );
+      await recordAudit(this.handle.db, {
+        actor: step.requestedBy,
+        action: `Shared Vault: ${step.change?.summary ?? op}`,
+        target: `service:${service.id}`,
+        detail: { op, ok: out.ok, albumId: p.albumId ?? null, userId: p.userId ?? null },
+      });
+      return out;
+    }
     if ((FILE_OPS as readonly string[]).includes(op)) {
       const out = await this.use(service, "change Immich's files and folders", "change", (key) => {
         const c = { fetchImpl: this.fetchImpl, base: service.localUrl, key, service };

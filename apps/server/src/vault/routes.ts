@@ -1,0 +1,134 @@
+import { Readable } from "node:stream";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { VAULT_COLORS } from "@dragon-control/core";
+import { ForbiddenAuthError } from "../auth/service";
+import { joinUrl } from "../apps/http";
+import type { SharedVault } from "./service";
+
+/**
+ * Shared Vault's API for the owner (never a home tablet: it invites people and shows everyone's
+ * photos). Changes to Immich are plans (app-immich-control vault-* steps); these routes read, and
+ * keep Hearth's own records. Originals and videos stream through Hearth, so Immich's key never
+ * reaches the browser.
+ */
+export function registerSharedVaultRoutes(
+  app: FastifyInstance,
+  vault: SharedVault,
+  opts: {
+    /** Immich's address and key for one request (the key stays on the server). */
+    immichFetch: (
+      serviceId: string,
+      purpose: string,
+      fn: (base: string, key: string) => Promise<Response>,
+    ) => Promise<Response>;
+  },
+) {
+  const owner = (request: FastifyRequest) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    if (request.session.method === "home")
+      throw new ForbiddenAuthError("Use Shared Vault from Hearth itself, not a home tablet.");
+    return "you" as const;
+  };
+  const Id = z.object({ id: z.string().uuid() });
+
+  app.get("/api/shared-vault", async (request) => {
+    owner(request);
+    return vault.view();
+  });
+
+  app.get("/api/shared-vault/folders/:id/items", async (request) => {
+    owner(request);
+    const { id } = Id.parse(request.params);
+    const q = z
+      .object({
+        page: z.coerce.number().int().min(1).max(1000).optional(),
+        user: z.string().uuid().optional(),
+        videos: z.enum(["1", "0"]).optional(),
+      })
+      .parse(request.query);
+    return vault.items(id, {
+      ...(q.page ? { page: q.page } : {}),
+      ...(q.user ? { userId: q.user } : {}),
+      videos: q.videos === "1",
+    });
+  });
+
+  app.put("/api/shared-vault/folders/:id/done", async (request) => {
+    const actor = owner(request);
+    const { id } = Id.parse(request.params);
+    const { done } = z.object({ done: z.boolean() }).strict().parse(request.body);
+    return vault.setDone(id, done, actor);
+  });
+
+  app.put("/api/shared-vault/folders/:id/color", async (request) => {
+    const actor = owner(request);
+    const { id } = Id.parse(request.params);
+    const { color } = z.object({ color: z.enum(VAULT_COLORS) }).strict().parse(request.body);
+    return vault.setColor(id, color, actor);
+  });
+
+  app.post("/api/shared-vault/invites", async (request) => {
+    const actor = owner(request);
+    const b = z
+      .object({
+        folderId: z.string().uuid(),
+        name: z.string().max(200).optional(),
+        personId: z.string().uuid().optional(),
+      })
+      .strict()
+      .refine((x) => Boolean(x.name) !== Boolean(x.personId), "Give a name or a person, not both.")
+      .parse(request.body);
+    return vault.invite(b, actor);
+  });
+
+  app.delete("/api/shared-vault/invites/:id", async (request) => {
+    const actor = owner(request);
+    const { id } = Id.parse(request.params);
+    return vault.cancelInvite(id, actor);
+  });
+
+  // An original (Download original) or a video (played in the viewer), streamed from Immich.
+  const stream = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    what: "original" | "video",
+  ) => {
+    owner(request);
+    const { id, asset } = z
+      .object({ id: z.string().uuid(), asset: z.string().uuid() })
+      .parse(request.params);
+    const { serviceId } = await vault.assertInFolder(id, asset);
+    const range = request.headers.range;
+    const res = await opts.immichFetch(serviceId, `stream a Shared Vault ${what}`, (base, key) =>
+      fetch(
+        joinUrl(base, what === "original" ? `/api/assets/${asset}/original` : `/api/assets/${asset}/video/playback`),
+        {
+          headers: { "x-api-key": key, ...(range ? { range } : {}) },
+          signal: AbortSignal.timeout(10 * 60_000),
+        },
+      ),
+    );
+    if (!res.ok && res.status !== 206) return reply.code(404).send({ error: "Not found" });
+    const type = res.headers.get("content-type") ?? "application/octet-stream";
+    const safe = /^(image|video)\//.test(type) ? type : "application/octet-stream";
+    reply
+      .code(res.status)
+      .header("content-type", safe)
+      .header("x-content-type-options", "nosniff")
+      .header("content-security-policy", "sandbox; default-src 'none'")
+      .header("cache-control", "private, max-age=3600");
+    for (const h of ["content-length", "content-range", "accept-ranges"]) {
+      const v = res.headers.get(h);
+      if (v) reply.header(h, v);
+    }
+    if (what === "original") reply.header("content-disposition", "attachment");
+    return reply.send(res.body ? Readable.fromWeb(res.body as import("node:stream/web").ReadableStream) : "");
+  };
+  app.get("/api/shared-vault/folders/:id/original/:asset", (request, reply) =>
+    stream(request, reply, "original"),
+  );
+  app.get("/api/shared-vault/folders/:id/video/:asset", (request, reply) =>
+    stream(request, reply, "video"),
+  );
+}

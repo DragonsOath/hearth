@@ -1989,3 +1989,60 @@ export const importerEntries = sqliteTable(
     index("importer_entries_track").on(x.trackId),
   ],
 );
+
+/**
+ * Shared Vault (12-20): friends and family photo sharing in the owner's Immich. A folder is an
+ * Immich shared album (Immich keeps the photos and who is in it); Hearth keeps its colour, whether
+ * the event is finished, the people it invited and their invites. An invite's token is never
+ * stored, only its SHA-256.
+ */
+export const vaultFolders = sqliteTable(
+  "vault_folders",
+  {
+    id: text("id").primaryKey(),
+    serviceId: text("service_id").notNull(),
+    albumId: text("album_id").notNull(),
+    name: text("name").notNull(),
+    color: text("color").notNull().default("plain"),
+    status: text("status", { enum: ["active", "done"] }).notNull().default("active"),
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull(),
+    doneAt: text("done_at"),
+  },
+  (x) => [uniqueIndex("vault_folders_album").on(x.serviceId, x.albumId)],
+);
+
+export const vaultPeople = sqliteTable(
+  "vault_people",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    status: text("status", { enum: ["invited", "active", "removed"] })
+      .notNull()
+      .default("invited"),
+    /** Their Immich user id, once they joined. */
+    userId: text("user_id"),
+    quotaGb: integer("quota_gb").notNull(),
+    createdAt: text("created_at").notNull(),
+    removedAt: text("removed_at"),
+  },
+  (x) => [index("vault_people_user").on(x.userId)],
+);
+
+export const vaultInvites = sqliteTable(
+  "vault_invites",
+  {
+    id: text("id").primaryKey(),
+    personId: text("person_id").notNull(),
+    folderId: text("folder_id").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    usedAt: text("used_at"),
+    cancelledAt: text("cancelled_at"),
+  },
+  (x) => [
+    uniqueIndex("vault_invites_token").on(x.tokenHash),
+    index("vault_invites_person").on(x.personId),
+  ],
+);

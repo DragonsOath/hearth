@@ -799,6 +799,22 @@ export class AppWatcher {
     );
   }
 
+  /** The Immich apps Hearth watches (Shared Vault keeps photos in the first one). */
+  async immichServices(): Promise<{ id: string; name: string }[]> {
+    return (await this.targets())
+      .filter((x) => x.app === "immich")
+      .map((x) => ({ id: x.service.id, name: x.service.name }));
+  }
+
+  /** One read or change in an Immich with its key (Shared Vault); the key never leaves Hearth. */
+  immichWith<T>(
+    serviceId: string,
+    purpose: string,
+    fn: (fetchImpl: Fetch, base: string, key: string) => Promise<T>,
+  ): Promise<T> {
+    return this.immichRead(serviceId, purpose, fn);
+  }
+
   /** A photo's picture for the Immich panel, through Immich (its key stays here). */
   immichThumbnail(
     serviceId: string,

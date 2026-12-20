@@ -1,0 +1,492 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+import {
+  sortVaultFolders,
+  VAULT_COLORS,
+  VAULT_DEFAULT_QUOTA_GB,
+  VAULT_INVITE_DAYS,
+  VAULT_NAME_MAX,
+  vaultInviteMessage,
+  type SharedVaultView,
+  type VaultActivity,
+  type VaultColor,
+  type VaultFolder,
+  type VaultInvite,
+  type VaultInviteMade,
+  type VaultItem,
+  type VaultItemPage,
+  type VaultPerson,
+} from "@dragon-control/core";
+import type { DbHandle } from "../db/client";
+import * as t from "../db/schema";
+import { recordAudit } from "../store/audit";
+import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
+import { IMMICH_ASSET, immichCall } from "../apps/immich";
+import type { Fetch } from "../apps/http";
+import { vaultAlbum, vaultMe, vaultUsers, type RawAlbum, type RawUser, type VaultCtx } from "./ops";
+
+/**
+ * Shared Vault's reads and Hearth's own records. Everything that changes Immich is a plan
+ * (vault/ops.ts); what only Hearth keeps (a folder finished or not, its colour, invites) changes
+ * here, for the owner only, and is written to the audit log.
+ */
+
+type ImmichWith = <T>(
+  serviceId: string,
+  purpose: string,
+  fn: (fetchImpl: Fetch, base: string, key: string) => Promise<T>,
+) => Promise<T>;
+
+export interface SharedVaultDeps {
+  handle: DbHandle;
+  /** The Immich apps Hearth watches. */
+  immichServices: () => Promise<{ id: string; name: string }[]>;
+  immichWith: ImmichWith;
+  /** The address invite links open (the invite page), once outside access is set up. */
+  inviteBase: () => Promise<string | undefined>;
+  /** The owner's name, for the invite message. */
+  ownerName: () => Promise<string>;
+  now?: () => Date;
+}
+
+interface RawAsset {
+  id: string;
+  type?: string;
+  ownerId?: string;
+  originalFileName?: string;
+  fileCreatedAt?: string;
+  createdAt?: string;
+  isTrashed?: boolean;
+}
+
+/** How many of a folder's newest items the activity line looks at. */
+const RECENT = 100;
+/** Items added within this long of the newest one count as the same batch. */
+const BATCH_MS = 6 * 3_600_000;
+const PAGE = 60;
+type Actor = "you" | "dragon-control" | "agent";
+
+export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/** The activity line: the newest batch one person added (they arrive in one go from a phone). */
+export function latestActivity(
+  assets: RawAsset[],
+  names: Map<string, string>,
+): VaultActivity | undefined {
+  const added = assets
+    .filter((a) => a.createdAt && !a.isTrashed)
+    .sort((a, b) => Date.parse(b.createdAt!) - Date.parse(a.createdAt!));
+  const newest = added[0];
+  if (!newest) return undefined;
+  const from = Date.parse(newest.createdAt!) - BATCH_MS;
+  const batch = added.filter(
+    (a) => a.ownerId === newest.ownerId && Date.parse(a.createdAt!) >= from,
+  );
+  const who = newest.ownerId ? names.get(newest.ownerId) : undefined;
+  return {
+    ...(who ? { who } : {}),
+    photos: batch.filter((a) => a.type !== "VIDEO").length,
+    videos: batch.filter((a) => a.type === "VIDEO").length,
+    at: newest.createdAt!,
+  };
+}
+
+export class SharedVault {
+  constructor(private readonly deps: SharedVaultDeps) {}
+
+  private now() {
+    return this.deps.now?.() ?? new Date();
+  }
+
+  private async immich() {
+    return (await this.deps.immichServices())[0];
+  }
+
+  private async withImmich<T>(purpose: string, fn: (c: VaultCtx) => Promise<T>) {
+    const svc = await this.immich();
+    if (!svc) throw new ConflictError("Shared Vault keeps photos in Immich. Add Immich to Hearth first.");
+    return this.deps.immichWith(svc.id, purpose, (fetchImpl, base, key) =>
+      fn({ fetchImpl, base, key, service: svc }),
+    );
+  }
+
+  private async search(c: VaultCtx, body: Record<string, unknown>) {
+    const r = await immichCall<{ assets?: { items?: RawAsset[]; nextPage?: string | null } }>(
+      c.fetchImpl,
+      c.base,
+      c.key,
+      "POST",
+      "/search/metadata",
+      { withDeleted: false, ...body },
+    );
+    if (!r.ok) throw new InvalidRequestError(`Immich answered ${r.status} for a folder's photos.`);
+    return r.data?.assets ?? {};
+  }
+
+  private async videoCount(c: VaultCtx, albumId: string): Promise<number> {
+    const r = await immichCall<{ total?: number }>(c.fetchImpl, c.base, c.key, "POST", "/search/statistics", {
+      albumIds: [albumId],
+      type: "VIDEO",
+    });
+    return r.ok ? Number(r.data?.total ?? 0) : 0;
+  }
+
+  /** Everything the panel shows. Immich being unreachable is a line on the panel, not an error. */
+  async view(): Promise<SharedVaultView> {
+    const db = this.deps.handle.db;
+    const svc = await this.immich();
+    const inviteBase = await this.deps.inviteBase();
+    const rows = svc
+      ? await db.select().from(t.vaultFolders).where(eq(t.vaultFolders.serviceId, svc.id)).all()
+      : [];
+    const peopleRows = await db.select().from(t.vaultPeople).all();
+    const inviteRows = await db.select().from(t.vaultInvites).all();
+    const base: SharedVaultView = {
+      ...(svc ? { immich: { serviceId: svc.id, name: svc.name } } : {}),
+      ...(inviteBase ? { inviteBase } : {}),
+      folders: [],
+      people: [],
+      invites: inviteRows.map((i) => this.inviteOf(i, rows)),
+    };
+    let users: RawUser[] = [];
+    let me: { id: string; name?: string } | undefined;
+    const folders: VaultFolder[] = [];
+    if (svc) {
+      try {
+        await this.withImmich("read Shared Vault", async (c) => {
+          users = await vaultUsers(c);
+          me = await vaultMe(c);
+          const names = new Map(users.map((u) => [u.id, u.name ?? "Someone"]));
+          const personOf = new Map(
+            peopleRows.filter((p) => p.userId).map((p) => [p.userId!, p.id]),
+          );
+          for (const row of rows) {
+            const album = await vaultAlbum(c, row.albumId);
+            if (!album) continue; // deleted in Immich itself: no card for it
+            const recent = await this.search(c, {
+              albumIds: [row.albumId],
+              order: "desc",
+              size: RECENT,
+              page: 1,
+            });
+            const videos = await this.videoCount(c, row.albumId);
+            folders.push(this.folderOf(row, album, me!, names, personOf, recent.items ?? [], videos));
+          }
+        });
+      } catch (e) {
+        base.problem = e instanceof Error ? e.message : String(e);
+      }
+    }
+    base.folders = sortVaultFolders(folders);
+    base.people = peopleRows.map((p) => this.personOf(p, users, folders, inviteRows));
+    return base;
+  }
+
+  private folderOf(
+    row: typeof t.vaultFolders.$inferSelect,
+    album: RawAlbum,
+    me: { id: string; name?: string },
+    names: Map<string, string>,
+    personOf: Map<string, string>,
+    recent: RawAsset[],
+    videos: number,
+  ): VaultFolder {
+    const latest = latestActivity(recent, names);
+    const ownerId = album.ownerId ?? album.owner?.id ?? me.id;
+    const members = [
+      { userId: ownerId, name: names.get(ownerId) ?? album.owner?.name ?? "You", owner: true },
+      ...(album.albumUsers ?? [])
+        .filter((u) => u.user?.id && u.user.id !== ownerId)
+        .map((u) => ({
+          userId: u.user!.id!,
+          name: u.user!.name ?? names.get(u.user!.id!) ?? "Someone",
+          ...(personOf.get(u.user!.id!) ? { personId: personOf.get(u.user!.id!)! } : {}),
+        })),
+    ];
+    const total = album.assetCount ?? 0;
+    return {
+      id: row.id,
+      albumId: row.albumId,
+      name: album.albumName || row.name,
+      color: (VAULT_COLORS as readonly string[]).includes(row.color) ? (row.color as VaultColor) : "plain",
+      status: row.status,
+      ...(row.isDefault ? { isDefault: true } : {}),
+      ...(album.albumThumbnailAssetId ? { coverId: album.albumThumbnailAssetId } : {}),
+      photos: Math.max(0, total - videos),
+      videos,
+      members,
+      ...(latest ? { latest } : {}),
+      createdAt: row.createdAt,
+      ...(row.doneAt ? { doneAt: row.doneAt } : {}),
+      ...(latest?.at || album.lastModifiedAssetTimestamp
+        ? { lastAddedAt: latest?.at ?? album.lastModifiedAssetTimestamp! }
+        : {}),
+    };
+  }
+
+  private personOf(
+    p: typeof t.vaultPeople.$inferSelect,
+    users: RawUser[],
+    folders: VaultFolder[],
+    invites: (typeof t.vaultInvites.$inferSelect)[],
+  ): VaultPerson {
+    const user = p.userId ? users.find((u) => u.id === p.userId) : undefined;
+    const inFolders = p.userId
+      ? folders.filter((f) => f.members.some((m) => m.userId === p.userId)).map((f) => f.id)
+      : [];
+    const pending = invites
+      .filter((i) => i.personId === p.id && !i.usedAt && !i.cancelledAt)
+      .map((i) => i.folderId);
+    const last = folders
+      .filter((f) => f.latest && f.latest.who === (user?.name ?? p.name) && inFolders.includes(f.id))
+      .map((f) => f.latest!.at)
+      .sort()
+      .at(-1);
+    return {
+      id: p.id,
+      name: p.name,
+      status: p.status,
+      ...(p.userId ? { userId: p.userId } : {}),
+      quotaGB: user?.quotaSizeInBytes ? Math.round(user.quotaSizeInBytes / 1024 ** 3) : p.quotaGb,
+      ...(user?.quotaUsageInBytes != null ? { usedBytes: user.quotaUsageInBytes } : {}),
+      folderIds: [...new Set([...inFolders, ...pending])],
+      ...(last ? { lastActiveAt: last } : {}),
+      createdAt: p.createdAt,
+    };
+  }
+
+  private inviteOf(
+    i: typeof t.vaultInvites.$inferSelect,
+    folders: (typeof t.vaultFolders.$inferSelect)[],
+  ): VaultInvite {
+    const status: VaultInvite["status"] = i.usedAt
+      ? "used"
+      : i.cancelledAt
+        ? "cancelled"
+        : Date.parse(i.expiresAt) <= this.now().getTime()
+          ? "expired"
+          : "pending";
+    return {
+      id: i.id,
+      personId: i.personId,
+      folderId: i.folderId,
+      folderName: folders.find((f) => f.id === i.folderId)?.name ?? "a folder",
+      createdAt: i.createdAt,
+      expiresAt: i.expiresAt,
+      status,
+    };
+  }
+
+  /** A folder's photos and videos, newest first: by one person, or videos only. */
+  async items(
+    folderId: string,
+    opts: { page?: number; userId?: string; videos?: boolean } = {},
+  ): Promise<VaultItemPage> {
+    const row = await this.folderRow(folderId);
+    const page = Math.max(1, Math.min(1000, Math.trunc(opts.page ?? 1)));
+    return this.withImmich("show a Shared Vault folder", async (c) => {
+      const names = new Map((await vaultUsers(c)).map((u) => [u.id, u.name ?? "Someone"]));
+      const items: VaultItem[] = [];
+      let next: number | undefined = page;
+      // A person filter reads on until a page is full (at most 10 of Immich's pages per answer).
+      for (let tries = 0; next && items.length < PAGE && tries < 10; tries++) {
+        const r = await this.search(c, {
+          albumIds: [row.albumId],
+          order: "desc",
+          size: PAGE,
+          page: next,
+          ...(opts.videos ? { type: "VIDEO" } : {}),
+        });
+        for (const a of r.items ?? []) {
+          if (!a.id || !IMMICH_ASSET.test(a.id) || a.isTrashed) continue;
+          if (opts.userId && a.ownerId !== opts.userId) continue;
+          items.push({
+            id: a.id,
+            type: a.type === "VIDEO" ? "video" : "photo",
+            name: a.originalFileName ?? "Photo",
+            ...(a.fileCreatedAt ? { takenAt: a.fileCreatedAt } : {}),
+            ...(a.createdAt ? { addedAt: a.createdAt } : {}),
+            ...(a.ownerId ? { byUserId: a.ownerId, by: names.get(a.ownerId) ?? "Someone" } : {}),
+          });
+        }
+        const n = Number(r.nextPage);
+        next = Number.isInteger(n) && n > next ? n : undefined;
+        if (!opts.userId) break;
+      }
+      return { items, ...(next ? { next } : {}) };
+    });
+  }
+
+  /** The asset must be in a Shared Vault folder before Hearth streams it (video, original). */
+  async assertInFolder(folderId: string, assetId: string) {
+    const row = await this.folderRow(folderId);
+    if (!IMMICH_ASSET.test(assetId)) throw new NotFoundError("No such photo.");
+    const svc = (await this.immich())!;
+    return this.deps.immichWith(svc.id, "check a Shared Vault photo", async (fetchImpl, base, key) => {
+      const r = await immichCall<{ albums?: { id?: string }[] }>(
+        fetchImpl,
+        base,
+        key,
+        "GET",
+        `/albums?assetId=${assetId}`,
+      );
+      const albums = Array.isArray(r.data) ? (r.data as { id?: string }[]) : (r.data?.albums ?? []);
+      if (!albums.some((a) => a.id === row.albumId)) throw new NotFoundError("No such photo here.");
+      return { serviceId: svc.id };
+    });
+  }
+
+  private async folderRow(folderId: string) {
+    const svc = await this.immich();
+    const row = svc
+      ? await this.deps.handle.db
+          .select()
+          .from(t.vaultFolders)
+          .where(and(eq(t.vaultFolders.id, folderId), eq(t.vaultFolders.serviceId, svc.id)))
+          .get()
+      : undefined;
+    if (!row) throw new NotFoundError("No such Shared Vault folder.");
+    return row;
+  }
+
+  /** Finished events move to Finished (photos can still be added by hand); reopen brings it back. */
+  async setDone(folderId: string, done: boolean, actor: Actor) {
+    const row = await this.folderRow(folderId);
+    await this.deps.handle.db
+      .update(t.vaultFolders)
+      .set({ status: done ? "done" : "active", doneAt: done ? this.now().toISOString() : null })
+      .where(eq(t.vaultFolders.id, row.id))
+      .run();
+    await recordAudit(this.deps.handle.db, {
+      actor,
+      action: `Shared Vault: ${done ? "marked" : "reopened"} "${row.name}"${done ? " as done" : ""}`,
+      target: `vault-folder:${row.id}`,
+    });
+    return { id: row.id, status: done ? "done" : "active" };
+  }
+
+  async setColor(folderId: string, color: string, actor: Actor) {
+    if (!(VAULT_COLORS as readonly string[]).includes(color))
+      throw new InvalidRequestError("Not one of Shared Vault's colours.");
+    const row = await this.folderRow(folderId);
+    await this.deps.handle.db
+      .update(t.vaultFolders)
+      .set({ color })
+      .where(eq(t.vaultFolders.id, row.id))
+      .run();
+    await recordAudit(this.deps.handle.db, {
+      actor,
+      action: `Shared Vault: coloured "${row.name}" ${color}`,
+      target: `vault-folder:${row.id}`,
+    });
+    return { id: row.id, color };
+  }
+
+  /**
+   * A personal, single-use invite to one folder, working for VAULT_INVITE_DAYS. The token is in
+   * the link only: Hearth keeps its hash. A new person is made for a new name; an existing one
+   * gets a fresh invite (their older pending ones stop working).
+   */
+  async invite(
+    input: { name?: string; personId?: string; folderId: string },
+    actor: Actor,
+  ): Promise<VaultInviteMade> {
+    const db = this.deps.handle.db;
+    const folder = await this.folderRow(input.folderId);
+    if (folder.status === "done")
+      throw new ConflictError(`"${folder.name}" is finished. Reopen it before inviting anyone.`);
+    const now = this.now();
+    let person: typeof t.vaultPeople.$inferSelect | undefined;
+    if (input.personId) {
+      person = await db.select().from(t.vaultPeople).where(eq(t.vaultPeople.id, input.personId)).get();
+      if (!person || person.status === "removed") throw new NotFoundError("No such person.");
+    } else {
+      const name = String(input.name ?? "")
+        .trim()
+        .replace(/\s+/g, " ");
+      if (!name || name.length > VAULT_NAME_MAX)
+        throw new InvalidRequestError(`A name is 1 to ${VAULT_NAME_MAX} characters.`);
+      person = {
+        id: randomUUID(),
+        name,
+        status: "invited",
+        userId: null,
+        quotaGb: VAULT_DEFAULT_QUOTA_GB,
+        createdAt: now.toISOString(),
+        removedAt: null,
+      };
+      await db.insert(t.vaultPeople).values(person).run();
+    }
+    // One working invite per person: older pending ones stop.
+    await db
+      .update(t.vaultInvites)
+      .set({ cancelledAt: now.toISOString() })
+      .where(
+        and(
+          eq(t.vaultInvites.personId, person.id),
+          isNull(t.vaultInvites.usedAt),
+          isNull(t.vaultInvites.cancelledAt),
+        ),
+      )
+      .run();
+    const token = randomBytes(32).toString("base64url");
+    const row = {
+      id: randomUUID(),
+      personId: person.id,
+      folderId: folder.id,
+      tokenHash: hashToken(token),
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + VAULT_INVITE_DAYS * 86_400_000).toISOString(),
+      usedAt: null,
+      cancelledAt: null,
+    };
+    await db.insert(t.vaultInvites).values(row).run();
+    await recordAudit(db, {
+      actor,
+      action: `Shared Vault: invited ${person.name} to "${folder.name}"`,
+      target: `vault-person:${person.id}`,
+      detail: { inviteId: row.id, expiresAt: row.expiresAt },
+    });
+    const base = await this.deps.inviteBase();
+    const link = base ? `${base.replace(/\/+$/, "")}/join/${token}` : undefined;
+    return {
+      invite: this.inviteOf(row, [folder]),
+      person: this.personOf(person, [], [], [row]),
+      ...(link
+        ? { link, message: vaultInviteMessage(await this.deps.ownerName(), folder.name, link) }
+        : {}),
+    };
+  }
+
+  async cancelInvite(inviteId: string, actor: Actor) {
+    const db = this.deps.handle.db;
+    const row = await db.select().from(t.vaultInvites).where(eq(t.vaultInvites.id, inviteId)).get();
+    if (!row) throw new NotFoundError("No such invite.");
+    if (row.usedAt) throw new ConflictError("That invite was already used.");
+    if (!row.cancelledAt)
+      await db
+        .update(t.vaultInvites)
+        .set({ cancelledAt: this.now().toISOString() })
+        .where(eq(t.vaultInvites.id, inviteId))
+        .run();
+    // A person who never joined and has no other invite goes with it.
+    const person = await db.select().from(t.vaultPeople).where(eq(t.vaultPeople.id, row.personId)).get();
+    if (person?.status === "invited") {
+      const left = (
+        await db.select().from(t.vaultInvites).where(eq(t.vaultInvites.personId, person.id)).all()
+      ).filter((i) => !i.usedAt && !i.cancelledAt);
+      if (!left.length)
+        await db
+          .update(t.vaultPeople)
+          .set({ status: "removed", removedAt: this.now().toISOString() })
+          .where(eq(t.vaultPeople.id, person.id))
+          .run();
+    }
+    await recordAudit(db, {
+      actor,
+      action: `Shared Vault: cancelled ${person?.name ?? "someone"}'s invite`,
+      target: `vault-person:${row.personId}`,
+    });
+    return { id: inviteId, status: "cancelled" as const };
+  }
+}

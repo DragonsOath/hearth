@@ -254,6 +254,8 @@ import { MediaImporter } from "./importer/importer";
 import { MusicBrainz } from "./importer/musicbrainz";
 import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
+import { SharedVault } from "./vault/service";
+import { registerSharedVaultRoutes } from "./vault/routes";
 import { DockerTools } from "./importer/tools";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
 import { WorkspacePlans } from "./workspaces/plans";
@@ -8173,6 +8175,21 @@ export async function buildApp({
       },
     }),
   );
+  // Shared Vault (12-20): friends and family photo sharing in the owner's Immich. Changes to
+  // Immich are app-immich-control vault-* plans; these routes read and keep Hearth's own records.
+  {
+    const vault = new SharedVault({
+      handle,
+      immichServices: () => apps.immichServices(),
+      immichWith: (serviceId, purpose, fn) => apps.immichWith(serviceId, purpose, fn),
+      inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
+      ownerName: async () => (await getSetting(db, "owner_name")) || "Your host",
+    });
+    registerSharedVaultRoutes(app, vault, {
+      immichFetch: (serviceId, purpose, fn) =>
+        apps.immichWith(serviceId, purpose, (_f, base, key) => fn(base, key)),
+    });
+  }
   // Media Importer (12-14): songs and playlists into the music folder, then Plex playlists. The sample Hearth uses stand-ins.
   {
     const samplePlex = fakeApps

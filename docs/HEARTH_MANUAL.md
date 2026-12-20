@@ -3073,6 +3073,9 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   back to its setup page with its vault emptied, as when it is removed. Leaving or being removed
   also clears what your Hearth set up there for Ember (its Ollama setting); one set on the PC
   itself stays.
+
+<!-- feature: setup-job -->
+
 - **Setting a PC up for someone else** (a paid install, a friend's server; Premium): on your
   Hearth, **Add a PC**, **Setting it up for someone else**. On their PC, **Set up a new Hearth**
   first, and let its owner make their own password (the first screen says so). At **Connect your
@@ -3080,14 +3083,32 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   another Hearth**, with the code. A setup-job code only joins a PC with its owner's own
   password; **Connect to my existing Hearth** refuses it. While it's joined it shows **Setup job**
   in your PC list, and you build and check everything from your Hearth, but AI sign-ins (Claude
-  Code, connecting an AI service, the Ollama setting) and Ember's Browser are refused on it from
-  your Hearth, and your Ollama setting is never passed to it. When the job is done: **Hand over**
-  (on its card, while it's online; confirm it's you). The PC checks it has its owner's account,
-  clears what your Hearth set up and leaves, keeping everything that was built. Then your
-  Hearth lists the chats and memories it wrote while the job ran, ticked: **Delete** them, or
-  untick what wasn't about the job (memories go to the memory's trash first). **Remove** still
-  works for a setup-job PC and also keeps its owner's account; **Hand over** is refused for your
-  own PCs.
+  Code, connecting an AI service, the Ollama setting), Ember's Browser and the War Room's
+  terminal are refused on it from your Hearth, and your Ollama setting is never passed to it.
+  Your Ember does the work from your Hearth, through the link: nothing of your AI runs or signs
+  in on their PC. Never sign in to an AI on their PC yourself either (in a remote-desktop
+  session, for example). When the job is done: **Hand over** (on its card, while it's online;
+  confirm it's you). The PC checks it has its owner's account and that no AI sign-in appeared on
+  it during the job (Claude Code, Codex, or Ember's AI connection; if one did, the hand-over
+  stops and says how to sign it out), clears what your Hearth set up and leaves, keeping
+  everything that was built: its apps, settings and saved keys. Then your Hearth lists what it
+  kept from the job: chats started then, the job's messages in older chats (Ember's ongoing
+  chat), memories, and saved sessions. Those that mention the PC are ticked; the others were
+  only written at the same time. **Delete** removes the ticked ones for good (memories with their
+  history). If the PC can't come back online, **Remove** it instead: it keeps its owner's
+  account, forgets your Hearth when it's next on, and your Hearth offers the same list. Its owner
+  can also press **Leave this Hearth** on it at any time, with their own password, even if your
+  Hearth is gone. **Hand over** is refused for your own PCs.
+- **A setup job from outside their home**: join codes and links only work on a home network or
+  Tailscale, never over the internet. For a remote job, put their PC on your Tailscale for the
+  job only: in the Tailscale admin console make a one-off, ephemeral auth key; on their PC
+  install Tailscale and sign in with that key (it is not your account's password). Their PC then
+  reaches your Hearth over Tailscale, and **Join another Hearth** works as at home. After **Hand
+  over**, on their PC choose Log out in Tailscale (or uninstall it), and remove the machine in the
+  Tailscale admin console (an ephemeral one also goes by itself once it's offline).
+
+<!-- feature: pcs-and-devices -->
+
 - **Projects folder** (on each PC's card in Settings, PCs and devices): where War Room projects
   made on that PC are saved, each in its own folder with its files, notes and docs (by default
   Hearth Projects in your home folder). Type another folder (the whole path, on any drive) and

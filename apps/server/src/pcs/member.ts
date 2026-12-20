@@ -6,6 +6,7 @@ import WebSocket from "ws";
 import type { Auth } from "../auth/service";
 import { randomToken } from "../auth/crypto";
 import { resetOwner } from "../auth/reset";
+import { signInsLeftMessage, signInsSince } from "./setup-job";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { recordAudit } from "../store/audit";
@@ -52,6 +53,8 @@ export interface MemberDeps {
   install: () => InstallInfo | null;
   /** Removes Hearth from this PC (the installer's own way); null when it cannot. */
   uninstall?: (deleteData: boolean) => Promise<{ ok: boolean; message: string }>;
+  /** The AI sign-ins on this PC (setup-job.ts aiSignIns), checked again at a hand-over. */
+  aiSignIns?: () => Promise<Record<string, string>>;
 }
 
 /** A join link: your Hearth's address and the one-time code. */
@@ -216,6 +219,8 @@ export class HubMember {
     if (choose.keepAccount) await setSetting(this.d.handle.db, "pc_kept_own_account", true);
     if (body.setupJob) {
       await setSetting(this.d.handle.db, "pc_setup_job", true);
+      // What was signed in before the job, so the hand-over can tell what appeared during it.
+      await setSetting(this.d.handle.db, "pc_job_ai_before", (await this.d.aiSignIns?.()) ?? {});
       this.setupJob = true;
     }
     await recordAudit(this.d.handle.db, {
@@ -239,6 +244,8 @@ export class HubMember {
     else await resetOwner(this.d.handle);
     if (await getSetting(this.d.handle.db, "pc_setup_job"))
       await deleteSetting(this.d.handle.db, "pc_setup_job");
+    if (await getSetting(this.d.handle.db, "pc_job_ai_before"))
+      await deleteSetting(this.d.handle.db, "pc_job_ai_before");
     this.setupJob = false;
     // No longer linked: your Hearth's licences stop counting here.
     await this.onLicences?.([]);
@@ -282,6 +289,13 @@ export class HubMember {
         message:
           "This PC has no account of its own, so its owner couldn't sign in to it after a hand-over. Nothing was changed. Use Remove instead: the PC then goes back to its setup page.",
       });
+    }
+    // No AI sign-in of the installer's may stay: one that appeared during the job stops it.
+    if (this.d.aiSignIns) {
+      const before = (await getSetting(this.d.handle.db, "pc_job_ai_before")) ?? {};
+      const added = signInsSince(before, await this.d.aiSignIns());
+      if (added.length)
+        return this.send({ t: "handing-over", ok: false, message: signInsLeftMessage(added) });
     }
     await this.sendNow({
       t: "handing-over",

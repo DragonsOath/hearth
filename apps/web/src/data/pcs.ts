@@ -73,7 +73,9 @@ export function useUploadPcIcon() {
 export function useRemovePc() {
   const refresh = useRefresh();
   return useMutation({
-    mutationFn: (id: string) => api("DELETE", `/api/pcs/${id}`),
+    // A setup-job PC answers with what this Hearth kept from the job (offered for deleting).
+    mutationFn: (id: string) =>
+      api<{ traces?: JobTraces } | undefined>("DELETE", `/api/pcs/${id}`),
     onSettled: refresh,
   });
 }
@@ -117,12 +119,36 @@ export function useJoinLinks() {
   });
 }
 
-/** What your Hearth wrote while a setup job ran (offered for deleting after the hand-over). */
+/** One thing your Hearth kept from a setup job; `about` = it mentions that PC. */
+export interface JobTrace {
+  id: string;
+  title: string;
+  createdAt: string;
+  about: boolean;
+}
+
+/** What your Hearth kept from a setup job (offered for deleting after Hand over or Remove). */
 export interface JobTraces {
   since: string;
   until: string;
-  conversations: { id: string; title: string; createdAt: string }[];
-  memories: { id: string; title: string; createdAt: string }[];
+  conversations: JobTrace[];
+  messages: { conversationId: string; title: string; createdAt: string; ids: number[]; about: boolean }[];
+  memories: JobTrace[];
+  sessions: JobTrace[];
+}
+
+/** Deletes, for good, what was ticked from a setup job's list. */
+export function useDeleteJobTraces() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (pick: {
+      conversations: string[];
+      messages: number[];
+      memories: string[];
+      sessions: string[];
+    }) => api<{ deleted: number; skipped: string[] }>("POST", "/api/pcs/job-traces/delete", pick),
+    onSettled: refresh,
+  });
 }
 
 /** Hand over a setup-job PC to its owner (needs a fresh "it's you"). */

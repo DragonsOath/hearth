@@ -20,7 +20,7 @@ import {
   type SetupCheck,
 } from "@dragon-control/core";
 import { timingSafeEqual } from "node:crypto";
-import { hostname, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
 import { HearthSelf } from "./agent/hearth-self";
@@ -151,7 +151,7 @@ import type { ActionRunner } from "./actions/service";
 import { linkSecret } from "./auth/link-secret";
 import { originOf, registerAuth, SESSION_COOKIE } from "./auth/routes";
 import { registerPcs } from "./pcs/routes";
-import { setupJobRefusal } from "./pcs/setup-job";
+import { aiSignIns, setupJobRefusal, setupJobSocketRefusal } from "./pcs/setup-job";
 import { attachSpeakerRelay } from "./apps/speaker-relay";
 import { HostSpeaker } from "./apps/host-speaker";
 import { Pcs } from "./pcs/hub";
@@ -998,9 +998,18 @@ export async function buildApp({
     },
     install: () => readInstallInfo(),
     uninstall: (deleteData) => selfUninstall(readInstallInfo(), deleteData),
+    aiSignIns: async () =>
+      aiSignIns({
+        home: homedir(),
+        env: process.env,
+        operator: (await getSetting(db, "operator_agent")) ?? null,
+      }),
   });
   auth.joinedTo = () => member.status();
   // Leaving your Hearth (removed there, or Leave pressed here) clears what it set up on this PC.
+  // A setup job: no terminal on the PC over the link either (a sign-in typed there would stay).
+  if (engine)
+    engine.linkSocketRefusal = (url) => (member.setupJob ? setupJobSocketRefusal(url) : null);
   member.onLeft = () => {
     engine?.clearOllamaFromHub();
   };

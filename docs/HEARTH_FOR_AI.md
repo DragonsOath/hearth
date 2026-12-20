@@ -36,7 +36,7 @@ button they click. Write no other links to Hearth pages, and never say you opene
   Monitoring (Findings, Incidents, Autonomy, Notifications tabs), Logs (Changes and activity,
   Memory, Integrations), Settings.
 - **Settings tabs**: General, PCs and devices, Ember (the AI: name, look, voice), Security,
-  Backups, Monitoring, Systems, Premium, About (version and Update now). A link like `/settings#cave`
+  Backups, Monitoring, Systems, Premium, About (version, **Update now**; also the top bar). A link like `/settings#cave`
   opens a tab directly. General, Themes, **Service panels**: Minimal (default), Service branding
   (five apps so far) or Hearth branding.
 - **Storage**: tabs Overview, Drives, Files, Recently Added, File Journeys, RAID / Arrays,
@@ -181,7 +181,7 @@ Vault, which take keys safely.
   (music, books, games). **Change** edits in place (**Send with**, **Switch back**).
 - **Movie nights** (panel): plan, guests, move, cancel; a movie's **Plan a movie night**.
 - Ember's mark on a button starts Ember (uses the AI plan).
-- **Updates**: the top bar's Update button; Settings, About: **Update now**.
 - **More than one PC**: one account (Settings, PCs and devices); the War Room shows every PC.
+  Someone else's PC: **Hand over** when done.
 - **Away from home**: Tailscale on Hearth's machine and phone; open its Tailscale address.
 - **Support Hearth**: Settings, General, Buy Me a Coffee.

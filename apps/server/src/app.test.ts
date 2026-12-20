@@ -5930,10 +5930,10 @@ describe("the public address: sign-in name, remembered devices, and what the int
     ).json<{ code: string }>();
     const tablet = app.cookieOf(await app.send("POST", "/api/auth/pair", { code }))!;
     const base = `http://127.0.0.1:${(app.app.server.address() as AddressInfo).port}`;
-    const open = (cookie: string, path: string) =>
+    const open = (cookie: string, path: string, origin = base) =>
       new Promise<number>((resolve) => {
         const ws = new WebSocket(`${base.replace("http", "ws")}${path}`, {
-          headers: { cookie, origin: base },
+          headers: { cookie, origin },
         });
         ws.on("open", () => {
           ws.close();
@@ -5945,6 +5945,14 @@ describe("the public address: sign-in name, remembered devices, and what the int
     expect(await open(owner, "/api/engine/ws")).toBe(101);
     expect(await open(tablet, "/api/engine/ws")).toBe(403);
     expect(await open(tablet, "/api/engine/ws/term?project=sandbox")).toBe(403);
+    // Security checklist 3: a page on another site, or nobody signed in, gets no socket.
+    expect(await open(owner, "/api/engine/ws", "https://evil.example")).toBe(403);
+    expect(await open(owner, "/api/engine/ws/term?project=sandbox", "https://evil.example")).toBe(
+      403,
+    );
+    expect(await open("", "/api/engine/ws")).toBe(401);
+    // A joined PC's link needs that PC's own token: the owner's browser session is not enough.
+    expect(await open(owner, "/api/link")).toBe(401);
   });
 
   it("a TV: shows a code, you approve it on your phone, it signs in once and reaches the TV screens only", async () => {
@@ -8382,6 +8390,22 @@ describe("sign-in, sessions, and the vault", () => {
     }
     // An address that can't be decoded is refused, not guessed at.
     expect([400, 403]).toContain((await send("GET", "/api/%E0%A4%A", {})).statusCode);
+  });
+
+  it("security checklist: every route that changes something refuses a page on another site, even signed in", async () => {
+    const { app, send, cookie } = await makeApp({ scenario: "calm" });
+    const changing = app.apiRoutes.filter(
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !/^(GET|HEAD|OPTIONS) /.test(r),
+    );
+    expect(changing.length).toBeGreaterThan(100);
+    for (const route of changing) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const res = await send(method, url.replace(/:[a-z]+/gi, "x"), {}, cookie(), {
+        origin: "https://evil.example",
+        host: "localhost",
+      });
+      expect(res.statusCode, route).toBe(403);
+    }
   });
 
   it("can only be claimed with the setup code, once, and slows down guessing", async () => {
@@ -16025,6 +16049,26 @@ describe("security headers", () => {
       const res = await call("GET", url);
       expect(res.headers["cache-control"], url).toBe("no-store");
     }
+  });
+
+  it("security checklist: no other site is given CORS access, for reads or a preflight", async () => {
+    const { app, send, cookie } = await makeApp({});
+    const evil = "https://evil.example";
+    const read = await send("GET", "/api/workspace", undefined, cookie(), { origin: evil });
+    expect(read.statusCode).toBe(200);
+    expect(read.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(read.headers["access-control-allow-credentials"]).toBeUndefined();
+    const preflight = await app.inject({
+      method: "OPTIONS",
+      url: "/api/vault/secrets",
+      headers: {
+        origin: evil,
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "content-type",
+      },
+    });
+    expect(preflight.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(preflight.headers["access-control-allow-methods"]).toBeUndefined();
   });
 });
 

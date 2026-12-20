@@ -1,23 +1,43 @@
-# gitleaks findings checked by hand (2026-12-20, docs/SECURITY_CHECKLIST.md section 1): every one is a
-# made-up value in a test or a stand-in app (repeating hex, "e2e-...-key", a "not a key at all"
-# placeholder). One line per finding, so anything new still fails the build.
+# gitleaks findings checked by hand (2026-12-20, docs/SECURITY_CHECKLIST.md section 1). One line
+# per finding (commit:file:rule:line), each with why, so anything new still fails the build.
+
+# unit test: a made-up key value
 529074483ee7747817949723399e89e29ef3796f:apps/server/src/build/service.test.ts:generic-api-key:308
+# unit test: a made-up key value
 61940a18e110df9c7c31d6d9cb94868038b96808:apps/server/src/build/service.test.ts:generic-api-key:308
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/actions/log-query.test.ts:generic-api-key:41
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/admin/admin.test.ts:generic-api-key:248
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/admin/admin.test.ts:generic-api-key:45
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/app.test.ts:generic-api-key:3461
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/app.test.ts:generic-api-key:3462
+# unit test: a placeholder key block that is not a key at all
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/app.test.ts:private-key:14435
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/app-api.test.ts:generic-api-key:153
+# stand-in app (tests and demo mode): its own made-up key
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/fake-jellyfin.ts:generic-api-key:700
+# stand-in app (tests and demo mode): its own made-up key
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/fake-prowlarr.ts:generic-api-key:387
+# stand-in app (tests and demo mode): its own made-up key
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/fake-tautulli.ts:generic-api-key:315
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/homeassistant.test.ts:generic-api-key:70
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/tautulli-panel.test.ts:generic-api-key:71
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/blueprint/blueprint.test.ts:generic-api-key:38
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/blueprint/blueprint.test.ts:generic-api-key:87
+# unit test: a made-up key value
 6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/credentials/sources.test.ts:generic-api-key:8
+# browser test: a made-up "e2e-...-key" for a stand-in app
 6d09f8e4311f985c9e40059191a407163dccbc3d:tests/e2e/frigate-panel.spec.ts:generic-api-key:8
+# browser test: a made-up "e2e-...-key" for a stand-in app
 6d09f8e4311f985c9e40059191a407163dccbc3d:tests/e2e/komga-panel.spec.ts:generic-api-key:8
+# browser test: a made-up "e2e-...-key" for a stand-in app
 6d09f8e4311f985c9e40059191a407163dccbc3d:tests/e2e/navidrome-panel.spec.ts:generic-api-key:8

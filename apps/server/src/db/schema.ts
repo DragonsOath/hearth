@@ -2004,7 +2004,9 @@ export const vaultFolders = sqliteTable(
     albumId: text("album_id").notNull(),
     name: text("name").notNull(),
     color: text("color").notNull().default("plain"),
-    status: text("status", { enum: ["active", "done"] }).notNull().default("active"),
+    status: text("status", { enum: ["active", "done"] })
+      .notNull()
+      .default("active"),
     isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull(),
     doneAt: text("done_at"),

@@ -104,7 +104,8 @@ export class SharedVault {
 
   private async withImmich<T>(purpose: string, fn: (c: VaultCtx) => Promise<T>) {
     const svc = await this.immich();
-    if (!svc) throw new ConflictError("Shared Vault keeps photos in Immich. Add Immich to Hearth first.");
+    if (!svc)
+      throw new ConflictError("Shared Vault keeps photos in Immich. Add Immich to Hearth first.");
     return this.deps.immichWith(svc.id, purpose, (fetchImpl, base, key) =>
       fn({ fetchImpl, base, key, service: svc }),
     );
@@ -124,10 +125,17 @@ export class SharedVault {
   }
 
   private async videoCount(c: VaultCtx, albumId: string): Promise<number> {
-    const r = await immichCall<{ total?: number }>(c.fetchImpl, c.base, c.key, "POST", "/search/statistics", {
-      albumIds: [albumId],
-      type: "VIDEO",
-    });
+    const r = await immichCall<{ total?: number }>(
+      c.fetchImpl,
+      c.base,
+      c.key,
+      "POST",
+      "/search/statistics",
+      {
+        albumIds: [albumId],
+        type: "VIDEO",
+      },
+    );
     return r.ok ? Number(r.data?.total ?? 0) : 0;
   }
 
@@ -170,7 +178,9 @@ export class SharedVault {
               page: 1,
             });
             const videos = await this.videoCount(c, row.albumId);
-            folders.push(this.folderOf(row, album, me!, names, personOf, recent.items ?? [], videos));
+            folders.push(
+              this.folderOf(row, album, me!, names, personOf, recent.items ?? [], videos),
+            );
           }
         });
       } catch (e) {
@@ -208,7 +218,9 @@ export class SharedVault {
       id: row.id,
       albumId: row.albumId,
       name: album.albumName || row.name,
-      color: (VAULT_COLORS as readonly string[]).includes(row.color) ? (row.color as VaultColor) : "plain",
+      color: (VAULT_COLORS as readonly string[]).includes(row.color)
+        ? (row.color as VaultColor)
+        : "plain",
       status: row.status,
       ...(row.isDefault ? { isDefault: true } : {}),
       ...(album.albumThumbnailAssetId ? { coverId: album.albumThumbnailAssetId } : {}),
@@ -238,7 +250,9 @@ export class SharedVault {
       .filter((i) => i.personId === p.id && !i.usedAt && !i.cancelledAt)
       .map((i) => i.folderId);
     const last = folders
-      .filter((f) => f.latest && f.latest.who === (user?.name ?? p.name) && inFolders.includes(f.id))
+      .filter(
+        (f) => f.latest && f.latest.who === (user?.name ?? p.name) && inFolders.includes(f.id),
+      )
       .map((f) => f.latest!.at)
       .sort()
       .at(-1);
@@ -322,18 +336,25 @@ export class SharedVault {
     const row = await this.folderRow(folderId);
     if (!IMMICH_ASSET.test(assetId)) throw new NotFoundError("No such photo.");
     const svc = (await this.immich())!;
-    return this.deps.immichWith(svc.id, "check a Shared Vault photo", async (fetchImpl, base, key) => {
-      const r = await immichCall<{ albums?: { id?: string }[] }>(
-        fetchImpl,
-        base,
-        key,
-        "GET",
-        `/albums?assetId=${assetId}`,
-      );
-      const albums = Array.isArray(r.data) ? (r.data as { id?: string }[]) : (r.data?.albums ?? []);
-      if (!albums.some((a) => a.id === row.albumId)) throw new NotFoundError("No such photo here.");
-      return { serviceId: svc.id };
-    });
+    return this.deps.immichWith(
+      svc.id,
+      "check a Shared Vault photo",
+      async (fetchImpl, base, key) => {
+        const r = await immichCall<{ albums?: { id?: string }[] }>(
+          fetchImpl,
+          base,
+          key,
+          "GET",
+          `/albums?assetId=${assetId}`,
+        );
+        const albums = Array.isArray(r.data)
+          ? (r.data as { id?: string }[])
+          : (r.data?.albums ?? []);
+        if (!albums.some((a) => a.id === row.albumId))
+          throw new NotFoundError("No such photo here.");
+        return { serviceId: svc.id };
+      },
+    );
   }
 
   private async folderRow(folderId: string) {
@@ -398,7 +419,11 @@ export class SharedVault {
     const now = this.now();
     let person: typeof t.vaultPeople.$inferSelect | undefined;
     if (input.personId) {
-      person = await db.select().from(t.vaultPeople).where(eq(t.vaultPeople.id, input.personId)).get();
+      person = await db
+        .select()
+        .from(t.vaultPeople)
+        .where(eq(t.vaultPeople.id, input.personId))
+        .get();
       if (!person || person.status === "removed") throw new NotFoundError("No such person.");
     } else {
       const name = String(input.name ?? "")
@@ -470,7 +495,11 @@ export class SharedVault {
         .where(eq(t.vaultInvites.id, inviteId))
         .run();
     // A person who never joined and has no other invite goes with it.
-    const person = await db.select().from(t.vaultPeople).where(eq(t.vaultPeople.id, row.personId)).get();
+    const person = await db
+      .select()
+      .from(t.vaultPeople)
+      .where(eq(t.vaultPeople.id, row.personId))
+      .get();
     if (person?.status === "invited") {
       const left = (
         await db.select().from(t.vaultInvites).where(eq(t.vaultInvites.personId, person.id)).all()

@@ -593,7 +593,11 @@ export class ImmichOperations {
     if (op === "share-link") return this.runShare(step, service);
     if (isVaultOp(op)) {
       const out = await this.use(service, "change Shared Vault in Immich", "change", (key) =>
-        runVault({ fetchImpl: this.fetchImpl, base: service.localUrl, key, service }, this.handle, p),
+        runVault(
+          { fetchImpl: this.fetchImpl, base: service.localUrl, key, service },
+          this.handle,
+          p,
+        ),
       );
       await recordAudit(this.handle.db, {
         actor: step.requestedBy,

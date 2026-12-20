@@ -103,10 +103,12 @@ describe("Shared Vault folders", () => {
     await go({ op: "vault-folder-create", name: "Lake trip", body: FAKE_SAM });
     const albumId = (await handle.db.select().from(t.vaultFolders).get())!.albumId;
 
-    expect((await go({ op: "vault-folder-rename", albumId, name: "Lake trip 2026" })).outcome)
-      .toMatchObject({ ok: true, verified: true });
-    expect((await go({ op: "vault-member-add", albumId, userId: FAKE_JORDAN })).outcome)
-      .toMatchObject({ ok: true, verified: true });
+    expect(
+      (await go({ op: "vault-folder-rename", albumId, name: "Lake trip 2026" })).outcome,
+    ).toMatchObject({ ok: true, verified: true });
+    expect(
+      (await go({ op: "vault-member-add", albumId, userId: FAKE_JORDAN })).outcome,
+    ).toMatchObject({ ok: true, verified: true });
     expect((await vault.view()).folders[0]).toMatchObject({ name: "Lake trip 2026" });
     expect((await vault.view()).folders[0]!.members).toHaveLength(3);
 
@@ -124,7 +126,13 @@ describe("Shared Vault folders", () => {
     const albumId = im.seedVault(NOW);
     await handle.db
       .insert(t.vaultFolders)
-      .values({ id: crypto.randomUUID(), serviceId: "im", albumId, name: "Beach weekend", createdAt: NOW.toISOString() })
+      .values({
+        id: crypto.randomUUID(),
+        serviceId: "im",
+        albumId,
+        name: "Beach weekend",
+        createdAt: NOW.toISOString(),
+      })
       .run();
     const f = (await vault.view()).folders[0]!;
     expect(f).toMatchObject({ photos: 15, videos: 2 });
@@ -164,7 +172,11 @@ describe("Shared Vault folders", () => {
       verified: true,
     });
     await expect(
-      ops.plan(service, { op: "vault-person-remove", userId: "11111111-0000-4000-8000-000000000001" }, base),
+      ops.plan(
+        service,
+        { op: "vault-person-remove", userId: "11111111-0000-4000-8000-000000000001" },
+        base,
+      ),
     ).rejects.toThrow(/your own Immich account/);
     expect((await go({ op: "vault-person-remove", userId: FAKE_JORDAN })).outcome).toMatchObject({
       ok: true,

@@ -104,14 +104,20 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   await page.getByRole("menuitem", { name: "Mark done" }).click();
   await view.getByRole("button", { name: "Folders" }).click();
   await expect(
-    page.getByRole("list", { name: "Finished folders" }).getByTestId("vault-folder").filter({ hasText: name }),
+    page
+      .getByRole("list", { name: "Finished folders" })
+      .getByTestId("vault-folder")
+      .filter({ hasText: name }),
   ).toBeVisible();
   await page.getByTestId("vault-folder").filter({ hasText: name }).click();
   await page.getByTestId("vault-folder-menu").click();
   await page.getByRole("menuitem", { name: "Reopen" }).click();
   await page.getByRole("button", { name: "Folders" }).click();
   await expect(
-    page.getByRole("list", { name: "Active folders" }).getByTestId("vault-folder").filter({ hasText: name }),
+    page
+      .getByRole("list", { name: "Active folders" })
+      .getByTestId("vault-folder")
+      .filter({ hasText: name }),
   ).toBeVisible();
 
   // An invite: made and kept; its link waits for outside access. Cancelled from Manage People.
@@ -120,7 +126,9 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   await invite.getByTestId("vault-invite-name").fill(`Mindy ${run}`);
   await invite.getByRole("combobox").selectOption({ label: name });
   await invite.getByTestId("vault-invite-make").click();
-  await expect(invite.getByTestId("vault-invite-waiting")).toContainText(`Mindy ${run}'s invite is made`);
+  await expect(invite.getByTestId("vault-invite-waiting")).toContainText(
+    `Mindy ${run}'s invite is made`,
+  );
   await invite.getByRole("button", { name: "Close" }).click();
   await panel.getByTestId("vault-manage-people").click();
   const person = page.getByTestId("vault-person").filter({ hasText: `Mindy ${run}` });

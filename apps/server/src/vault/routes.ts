@@ -64,7 +64,10 @@ export function registerSharedVaultRoutes(
   app.put("/api/shared-vault/folders/:id/color", async (request) => {
     const actor = owner(request);
     const { id } = Id.parse(request.params);
-    const { color } = z.object({ color: z.enum(VAULT_COLORS) }).strict().parse(request.body);
+    const { color } = z
+      .object({ color: z.enum(VAULT_COLORS) })
+      .strict()
+      .parse(request.body);
     return vault.setColor(id, color, actor);
   });
 
@@ -102,7 +105,12 @@ export function registerSharedVaultRoutes(
     const range = request.headers.range;
     const res = await opts.immichFetch(serviceId, `stream a Shared Vault ${what}`, (base, key) =>
       fetch(
-        joinUrl(base, what === "original" ? `/api/assets/${asset}/original` : `/api/assets/${asset}/video/playback`),
+        joinUrl(
+          base,
+          what === "original"
+            ? `/api/assets/${asset}/original`
+            : `/api/assets/${asset}/video/playback`,
+        ),
         {
           headers: { "x-api-key": key, ...(range ? { range } : {}) },
           signal: AbortSignal.timeout(10 * 60_000),
@@ -123,7 +131,9 @@ export function registerSharedVaultRoutes(
       if (v) reply.header(h, v);
     }
     if (what === "original") reply.header("content-disposition", "attachment");
-    return reply.send(res.body ? Readable.fromWeb(res.body as import("node:stream/web").ReadableStream) : "");
+    return reply.send(
+      res.body ? Readable.fromWeb(res.body as import("node:stream/web").ReadableStream) : "",
+    );
   };
   app.get("/api/shared-vault/folders/:id/original/:asset", (request, reply) =>
     stream(request, reply, "original"),

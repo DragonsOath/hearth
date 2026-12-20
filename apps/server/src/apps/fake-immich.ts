@@ -125,11 +125,35 @@ export function fakeImmich(): FakeImmich {
   }[] = [];
   // Shared Vault: Immich's people, and who added which photo when (and which are videos).
   const PEOPLE = () => [
-    { id: OWNER, name: "Alex", email: "alex@example.com", quotaSizeInBytes: null, quotaUsageInBytes: 700 * 1024 ** 3 },
-    { id: FAKE_SAM, name: "Sam", email: "sam@example.com", quotaSizeInBytes: 50 * 1024 ** 3, quotaUsageInBytes: 3 * 1024 ** 3 },
-    { id: FAKE_JORDAN, name: "Jordan", email: "jordan@example.com", quotaSizeInBytes: 50 * 1024 ** 3, quotaUsageInBytes: 1024 ** 3 },
+    {
+      id: OWNER,
+      name: "Alex",
+      email: "alex@example.com",
+      quotaSizeInBytes: null,
+      quotaUsageInBytes: 700 * 1024 ** 3,
+    },
+    {
+      id: FAKE_SAM,
+      name: "Sam",
+      email: "sam@example.com",
+      quotaSizeInBytes: 50 * 1024 ** 3,
+      quotaUsageInBytes: 3 * 1024 ** 3,
+    },
+    {
+      id: FAKE_JORDAN,
+      name: "Jordan",
+      email: "jordan@example.com",
+      quotaSizeInBytes: 50 * 1024 ** 3,
+      quotaUsageInBytes: 1024 ** 3,
+    },
   ];
-  let people: { id: string; name: string; email: string; quotaSizeInBytes: number | null; quotaUsageInBytes: number }[] = PEOPLE();
+  let people: {
+    id: string;
+    name: string;
+    email: string;
+    quotaSizeInBytes: number | null;
+    quotaUsageInBytes: number;
+  }[] = PEOPLE();
   let added = new Map<string, { ownerId: string; createdAt: string; video?: boolean }>();
   // Files and folders: the storage template, where each file is, and the job's remaining polls.
   let storage = STORAGE();
@@ -145,7 +169,8 @@ export function fakeImmich(): FakeImmich {
   });
   const albumOf = (a: (typeof albums)[number]) => {
     const firstAdded = [...a.ids].sort(
-      (x, y) => Date.parse(added.get(y)?.createdAt ?? "") - Date.parse(added.get(x)?.createdAt ?? ""),
+      (x, y) =>
+        Date.parse(added.get(y)?.createdAt ?? "") - Date.parse(added.get(x)?.createdAt ?? ""),
     )[0];
     return {
       id: a.id,
@@ -355,9 +380,7 @@ export function fakeImmich(): FakeImmich {
       const of = u.searchParams.get("assetId");
       return reply(
         200,
-        albums
-          .filter((a) => !of || a.ids.has(of))
-          .map((a) => albumOf(a)),
+        albums.filter((a) => !of || a.ids.has(of)).map((a) => albumOf(a)),
       );
     }
     if (p === "/albums" && method === "POST") {
@@ -380,7 +403,9 @@ export function fakeImmich(): FakeImmich {
     const albumOne = /^\/albums\/([0-9a-f-]{36})$/.exec(p);
     if (albumOne && method === "GET") {
       const a = albums.find((x) => x.id === albumOne[1]);
-      return a ? reply(200, albumOf(a)) : reply(400, { message: "Not found or no album.read access" });
+      return a
+        ? reply(200, albumOf(a))
+        : reply(400, { message: "Not found or no album.read access" });
     }
     if (albumOne && method === "PATCH") {
       const a = albums.find((x) => x.id === albumOne[1]);
@@ -397,8 +422,10 @@ export function fakeImmich(): FakeImmich {
     if (albumUsers && method === "PUT") {
       const a = albums.find((x) => x.id === albumUsers[1]);
       if (!a) return reply(400, { message: "Not found" });
-      for (const u of (body as { albumUsers?: { userId: string; role: string }[] }).albumUsers ?? []) {
-        if (!people.some((x) => x.id === u.userId)) return reply(400, { message: "User not found" });
+      for (const u of (body as { albumUsers?: { userId: string; role: string }[] }).albumUsers ??
+        []) {
+        if (!people.some((x) => x.id === u.userId))
+          return reply(400, { message: "User not found" });
         (a.users ??= new Map()).set(u.userId, u.role);
       }
       return reply(200, albumOf(a));

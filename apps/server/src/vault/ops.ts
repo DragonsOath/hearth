@@ -55,7 +55,8 @@ export interface RawUser {
   deletedAt?: string | null;
 }
 
-export const isVaultOp = (op: string): op is VaultOp => (VAULT_OPS as readonly string[]).includes(op);
+export const isVaultOp = (op: string): op is VaultOp =>
+  (VAULT_OPS as readonly string[]).includes(op);
 
 const GB = 1024 ** 3;
 const cleanName = (v: unknown) =>
@@ -66,17 +67,21 @@ const checkName = (name: string, what: string) => {
   if (!name || name.length > VAULT_NAME_MAX)
     throw new Error(`${what} is 1 to ${VAULT_NAME_MAX} characters.`);
 };
-const ids = (v: unknown) =>
-  [
-    ...new Set(
-      String(v ?? "")
-        .split(/[\s,]+/)
-        .map((x) => x.trim().toLowerCase())
-        .filter(Boolean),
-    ),
-  ];
+const ids = (v: unknown) => [
+  ...new Set(
+    String(v ?? "")
+      .split(/[\s,]+/)
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean),
+  ),
+];
 
-function call<T>(c: VaultCtx, method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown) {
+function call<T>(
+  c: VaultCtx,
+  method: "GET" | "PUT" | "POST" | "DELETE",
+  path: string,
+  body?: unknown,
+) {
   return immichCall<T>(c.fetchImpl, c.base, c.key, method, path, body);
 }
 /** PATCH is not in immichCall's list; Immich answers it the same way. */
@@ -100,7 +105,8 @@ export async function vaultUsers(c: VaultCtx): Promise<RawUser[]> {
 
 export async function vaultMe(c: VaultCtx): Promise<{ id: string; name?: string }> {
   const r = await call<{ id: string; name?: string }>(c, "GET", "/users/me");
-  if (!r.ok || !r.data?.id) throw new AppUnreachableError(`Immich answered ${r.status} for /users/me.`);
+  if (!r.ok || !r.data?.id)
+    throw new AppUnreachableError(`Immich answered ${r.status} for /users/me.`);
   return r.data;
 }
 
@@ -117,14 +123,19 @@ export async function planVault(
   base: PlannedStep,
 ): Promise<PlannedStep> {
   const p = params ?? {};
-  const step = (label: string, out: StepParams, settings: { name: string; before: string; after: string }[]) => ({
+  const step = (
+    label: string,
+    out: StepParams,
+    settings: { name: string; before: string; after: string }[],
+  ) => ({
     ...base,
     label,
     serviceName: c.service.name,
     params: { op, ...out },
     change: { summary: label, settings },
   });
-  const userName = (users: RawUser[], id: string) => users.find((u) => u.id === id)?.name ?? "someone";
+  const userName = (users: RawUser[], id: string) =>
+    users.find((u) => u.id === id)?.name ?? "someone";
 
   if (op === "vault-folder-create") {
     const name = cleanName(p.name);
@@ -194,7 +205,8 @@ export async function planVault(
     }
     const users = await vaultUsers(c);
     const userId = String(p.userId ?? "").toLowerCase();
-    if (!users.some((u) => u.id === userId)) throw new Error("That person has no account in Immich.");
+    if (!users.some((u) => u.id === userId))
+      throw new Error("That person has no account in Immich.");
     const who = userName(users, userId);
     if (op === "vault-member-add") {
       if (memberIds(album).has(userId)) throw new Error(`${who} is already in "${name}".`);
@@ -218,15 +230,20 @@ export async function planVault(
   const userId = String(p.userId ?? "").toLowerCase();
   const user = users.find((u) => u.id === userId);
   if (!user) throw new Error("That person has no account in Immich.");
-  if (user.id === me.id) throw new Error("That is your own Immich account; Hearth never removes it.");
+  if (user.id === me.id)
+    throw new Error("That is your own Immich account; Hearth never removes it.");
   const who = user.name ?? "them";
   if (op === "vault-quota") {
     const gb = Number(p.quotaGB);
     if (!Number.isInteger(gb) || gb < 1 || gb > 10_000) throw new Error("Space is 1 to 10000 GB.");
-    const before = user.quotaSizeInBytes ? `${Math.round(user.quotaSizeInBytes / GB)} GB` : "no limit";
-    return step(`Give ${who} ${gb} GB of space in ${c.service.name}`, { userId, quotaGB: gb, who }, [
-      { name: `${who}'s space`, before, after: `${gb} GB` },
-    ]);
+    const before = user.quotaSizeInBytes
+      ? `${Math.round(user.quotaSizeInBytes / GB)} GB`
+      : "no limit";
+    return step(
+      `Give ${who} ${gb} GB of space in ${c.service.name}`,
+      { userId, quotaGB: gb, who },
+      [{ name: `${who}'s space`, before, after: `${gb} GB` }],
+    );
   }
   // vault-person-remove
   return step(`Remove ${who} from Shared Vault and ${c.service.name}`, { userId, who }, [
@@ -259,7 +276,10 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
     const back = await vaultAlbum(c, made.data.id);
     const missing = members.filter((id) => !back || !memberIds(back).has(id));
     if (!back || missing.length)
-      return { ok: false, result: `Immich made "${name}", but it does not read back with everyone in it.` };
+      return {
+        ok: false,
+        result: `Immich made "${name}", but it does not read back with everyone in it.`,
+      };
     if (p.isDefault)
       await handle.db
         .update(t.vaultFolders)
@@ -326,7 +346,11 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
         .where(and(eq(t.vaultFolders.serviceId, c.service.id), eq(t.vaultFolders.albumId, albumId)))
         .run();
     return gone
-      ? { ok: true, verified: true, result: `The folder "${p.name}" is deleted. Immich confirms it.` }
+      ? {
+          ok: true,
+          verified: true,
+          result: `The folder "${p.name}" is deleted. Immich confirms it.`,
+        }
       : { ok: false, result: "Immich answered, but the folder is still there." };
   }
 
@@ -350,7 +374,10 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
               ? `${p.who} is in "${p.name}" now. Immich confirms it.`
               : `${p.who} is out of "${p.name}". Immich confirms it.`,
         }
-      : { ok: false, result: "Immich answered, but the folder's people do not read back that way." };
+      : {
+          ok: false,
+          result: "Immich answered, but the folder's people do not read back that way.",
+        };
   }
 
   if (op === "vault-quota") {
@@ -366,7 +393,11 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
         .where(eq(t.vaultPeople.userId, userId))
         .run();
     return ok
-      ? { ok: true, verified: true, result: `${p.who} has ${p.quotaGB} GB now. Immich confirms it.` }
+      ? {
+          ok: true,
+          verified: true,
+          result: `${p.who} has ${p.quotaGB} GB now. Immich confirms it.`,
+        }
       : { ok: false, result: "Immich answered, but the new space does not read back." };
   }
 

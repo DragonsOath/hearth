@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { clientAddress, fromInternet, isPrivateAddress } from "./network";
+import { trustedHost } from "./network";
 
 describe("home network, Tailscale and loopback addresses", () => {
   it("knows them in IPv4, IPv6 and IPv4-in-IPv6", () => {
@@ -63,5 +64,34 @@ describe("whether a request came from the internet, behind any reverse proxy", (
   it("fails closed when it can't tell", () => {
     expect(fromInternet({ peer: undefined })).toBe(true);
     expect(fromInternet({ peer: "127.0.0.1", forwardedFor: "unknown" })).toBe(true);
+  });
+});
+
+describe("security checklist: whether a Host header names this Hearth (DNS rebinding)", () => {
+  const none = new Set<string>();
+  it("addresses, localhost, this machine's names and Tailscale names are its own", () => {
+    for (const h of [
+      "192.168.1.20:7600",
+      "[::1]:7600",
+      "127.0.0.1",
+      "localhost:7600",
+      "forge",
+      "forge.local",
+      "forge.lan:7600",
+      "forge.home.arpa",
+      "forge.tail1234.ts.net",
+    ])
+      expect(trustedHost(h, none, [], "forge"), h).toBe(true);
+  });
+  it("someone else's domain is not, unless the owner was signed in on it or listed it", () => {
+    expect(trustedHost("evil.example", none, [], "forge")).toBe(false);
+    expect(trustedHost("forge.evil.example", none, [], "forge")).toBe(false);
+    expect(trustedHost(undefined, none, [], "forge")).toBe(false);
+    expect(trustedHost("hearth.example.com", new Set(["hearth.example.com"]), [], "forge")).toBe(
+      true,
+    );
+    expect(trustedHost("Hearth.Example.com:443", none, [" hearth.example.com "], "forge")).toBe(
+      true,
+    );
   });
 });

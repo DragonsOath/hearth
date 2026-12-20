@@ -205,6 +205,26 @@ export class Auth {
 
   /* ---------- Claiming ---------- */
 
+  private learnedHosts?: Set<string>;
+
+  /** Names the owner has been signed in on (trusted against DNS rebinding, auth/network.ts). */
+  async trustedHosts(): Promise<ReadonlySet<string>> {
+    this.learnedHosts ??= new Set(
+      (await getSetting(this.handle.db, "trusted_hosts").catch(() => undefined)) ?? [],
+    );
+    return this.learnedHosts;
+  }
+
+  /** Remembers a name the owner is signed in on (at most 20, newest kept). */
+  async learnHost(name: string): Promise<void> {
+    const known = (await this.trustedHosts()) as Set<string>;
+    if (!name || known.has(name)) return;
+    known.add(name);
+    const keep = [...known].slice(-20);
+    this.learnedHosts = new Set(keep);
+    await setSetting(this.handle.db, "trusted_hosts", keep);
+  }
+
   async claimed(): Promise<boolean> {
     return Boolean(await this.db.select().from(t.owner).get());
   }

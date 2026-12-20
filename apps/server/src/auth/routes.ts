@@ -21,7 +21,8 @@ import {
   type Session,
 } from "./service";
 import type { Vault } from "./vault";
-import { clientAddress, fromInternet, type Hops } from "./network";
+import { clientAddress, fromInternet, hostName, trustedHost, type Hops } from "./network";
+import { isFullSession } from "./limited";
 import { KEY_SCOPES, ROUTE_SCOPES, type AccessKeys, type KeyPrincipal } from "./tokens";
 
 export const SESSION_COOKIE = "dc_session";
@@ -130,6 +131,16 @@ export const TV_ROUTES = new Set([
   "POST /api/tv/request",
   "GET /api/tv/requests",
   "POST /api/auth/logout",
+]);
+
+/** The owner's own sign-in: reachable at any address, so a new name never locks them out. */
+const OWN_SIGN_IN = new Set([
+  "GET /api/health",
+  "GET /api/auth/status",
+  "POST /api/auth/login",
+  "POST /api/auth/recover",
+  "POST /api/auth/passkey/options",
+  "POST /api/auth/passkey/verify",
 ]);
 
 export const PUBLIC_ROUTES = new Set([
@@ -401,6 +412,13 @@ export async function registerAuth(
       }
     }
     if (access === "public" || access === "keyed") {
+      // DNS rebinding: a page on someone else's domain that resolves to Hearth's address reaches
+      // these routes without a cookie. Only names that are Hearth's own may (the owner's sign-in
+      // itself stays reachable everywhere, so nobody is locked out).
+      if (!OWN_SIGN_IN.has(route) && !trustedHost(request.headers.host, await auth.trustedHosts()))
+        throw new ForbiddenAuthError(
+          "This address isn't one of this Hearth's own. Open Hearth at its own address, sign in there once, then try again.",
+        );
       // Public routes must answer even when the database cannot (health reports that).
       request.session = await auth.session(request.cookies[SESSION_COOKIE]).catch(() => null);
       return;
@@ -423,6 +441,12 @@ export async function registerAuth(
         (await auth.claimed()) ? "Sign in to continue." : "Hearth is not set up yet.",
       );
     }
+    // The owner, signed in on this name: it is one of Hearth's own (trustedHost).
+    if (
+      isFullSession(request.session) &&
+      !trustedHost(request.headers.host, await auth.trustedHosts())
+    )
+      await auth.learnHost(hostName(request.headers.host)).catch(() => undefined);
     // A home tablet reaches the home dashboard and nothing else, whatever the page asks for.
     if (
       request.session.method === "home" &&

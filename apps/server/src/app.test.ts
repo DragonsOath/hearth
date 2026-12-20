@@ -5629,6 +5629,35 @@ describe("the public address: sign-in name, remembered devices, and what the int
     return { ...app, owner: app.cookieOf(setup)! };
   }
 
+  it("security checklist: DNS rebinding: someone else's domain can't pair, sign in a TV or join; the owner's own names can", async () => {
+    const { send, owner } = await owned();
+    const evil = { host: "evil.example" };
+    for (const route of [
+      "POST /api/auth/pair",
+      "POST /api/auth/tv/start",
+      "POST /api/auth/tv/poll",
+      "GET /api/pcs/hello",
+      "POST /api/pcs/find",
+      "POST /api/auth/setup",
+    ]) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const res = await send(method, url, method === "GET" ? undefined : {}, undefined, evil);
+      expect(res.statusCode, route).toBe(403);
+      expect(res.json<{ message: string }>().message, route).toMatch(
+        /isn't one of this Hearth's own/,
+      );
+    }
+    // The owner's own sign-in stays reachable at any name, so nobody is locked out.
+    expect((await send("GET", "/api/auth/status", undefined, undefined, evil)).statusCode).toBe(
+      200,
+    );
+    // A name the owner has been signed in on becomes one of Hearth's own (a reverse proxy's).
+    const proxy = { host: "hearth.example.com" };
+    expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(403);
+    expect((await send("GET", "/api/workspace", undefined, owner, proxy)).statusCode).toBe(200);
+    expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(200);
+  });
+
   it("behind anyone's reverse proxy (no Hearth header), the internet still can't set up, pair or use keys", async () => {
     const { send, owner } = await owned();
     const key = (

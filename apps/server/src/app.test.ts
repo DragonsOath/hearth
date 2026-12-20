@@ -5674,6 +5674,30 @@ describe("the public address: sign-in name, remembered devices, and what the int
     expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(200);
   });
 
+  it("security checklist: joining a PC, linking and pairing are refused from the internet, even signed in", async () => {
+    const { send, owner } = await owned();
+    for (const route of [
+      "POST /api/pcs/join",
+      "POST /api/pcs/join-hub",
+      "GET /api/pcs/hello",
+      "POST /api/pcs/link",
+      "POST /api/pcs/link-start",
+      "POST /api/pcs/find",
+      "POST /api/pcs/setup-add",
+      "POST /api/pcs/leave-hub",
+      "POST /api/auth/pair",
+      "POST /api/auth/tv/start",
+      "POST /api/layout/share",
+    ]) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const body = method === "GET" ? undefined : {};
+      for (const cookie of [undefined, owner]) {
+        const res = await send(method, url, body, cookie, PUBLIC);
+        expect(res.statusCode, `${route} ${cookie ? "signed in" : ""}`).toBe(403);
+      }
+    }
+  });
+
   it("behind anyone's reverse proxy (no Hearth header), the internet still can't set up, pair or use keys", async () => {
     const { send, owner } = await owned();
     const key = (

@@ -347,6 +347,35 @@ export function spokenAddress(ip: string): string {
     .join(" dot ");
 }
 
+/**
+ * What every AI is told on a spoken turn (War Room and Lair, Claude Code, Codex and Ollama alike):
+ * the reply is heard, not read, and the first sentence is spoken the moment it is written.
+ */
+export const VOICE_TURN_NOTE =
+  'This answer is spoken aloud as you write it, sentence by sentence. Start with the answer itself in one short sentence (no preamble such as "Let me check"), then add only what matters, in a few more short spoken sentences. No markdown, tables, bold, lists, symbols, code or ids. Give a full list only when the owner asks for one. Use as few tool calls as the answer needs: for live state, one read-only lookup is usually enough. Never guess at live state: look it up, or say you could not. Never read a secret, key, token or password aloud. If a change is needed, say in one sentence that it needs the owner\'s OK; never act faster than they approve.';
+
+/**
+ * The fastest model of each AI, for quick spoken answers (12-19). Claude Code: Haiku. Codex: the
+ * owner's own model with the least thinking (Codex has no separate fast model to name here).
+ * Ollama: a small model that fits the machine (suggestOllamaVoiceModel), never the big one.
+ */
+export const QUICK_CLAUDE_MODEL = "haiku";
+
+/**
+ * A small Ollama model for voice that fits this machine: by graphics memory, or one that runs well
+ * on the processor alone. The big model stays for real work.
+ */
+export function suggestOllamaVoiceModel(gpuGb: number | null | undefined): {
+  model: string;
+  why: string;
+} {
+  if (gpuGb && gpuGb >= 8)
+    return { model: "qwen3:8b", why: `fits your ${Math.round(gpuGb)} GB graphics card` };
+  if (gpuGb && gpuGb >= 4)
+    return { model: "qwen3:4b", why: `fits your ${Math.round(gpuGb)} GB graphics card` };
+  return { model: "qwen3:1.7b", why: "small enough to answer quickly on the processor alone" };
+}
+
 /** Plain words for the speaker: no citation ids, markdown, or links. */
 /**
  * Words the speech voices read wrongly, spelled the way they should sound. Piper reads "Hearth"

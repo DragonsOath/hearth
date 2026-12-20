@@ -12125,7 +12125,7 @@ describe("the AI operator", () => {
     expect(run.system).toContain("An ancient dragon's calm, intelligent, deliberate presence");
     expect(run.system).not.toContain("Guardian of Ember");
     expect(run.system).not.toMatch(/Warden,|Call yourself Warden/);
-    expect(run.system).toContain("Your answer is read aloud");
+    expect(run.system).toContain("This answer is spoken aloud");
     expect(run.system).not.toContain("Saoirse");
     expect(run.system).not.toContain("Dials:");
     // The rules unchanged, then the profile's voice repeated last (11-10).

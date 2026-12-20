@@ -22,9 +22,16 @@ import { Skeleton, cx } from "../ui";
 import { api, useWorkspace } from "../../data/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { isTouchOnly, usePhone } from "../../lib/media";
-import { useAiUsage, useAsk, useCaveConversation, useSetBudget } from "../../data/cave";
+import {
+  useAiUsage,
+  useAsk,
+  useCaveConversation,
+  useLiveAnswer,
+  useSetBudget,
+} from "../../data/cave";
 import { useClaimShow, useResumeShow, useShowSettings, useShowState } from "../../data/show";
-import { isClearStop } from "@dragon-control/core";
+import { isClearStop, SentenceStream } from "@dragon-control/core";
+import { deviceVoiceSetting } from "../../lib/device-voice";
 import { Message, Notice, remoteQuestion } from "./Thread";
 import { ConversationPlans, PlanCards, plansIn, Progress } from "./Progress";
 import { BuildNext } from "../plan/BuildNext";
@@ -177,6 +184,27 @@ export function CaveChat({
   // Panels Ember opens for you (open_panel), with or without Show & Tell.
   useOpenPanels(convo.data?.id ?? conversationId, convo.data?.messages);
   const working = ask.isPending || convo.data?.status === "working";
+  // The answer as it is written (12-19): shown at once, and spoken a sentence at a time when
+  // answers are read aloud here. Device voice needs nothing on Hearth, so it is always ready.
+  const canSpeak = voiceReady || deviceVoiceSetting().source === "device";
+  const liveSpeech = useRef<{ cut: SentenceStream; s: ReturnType<typeof speaker.stream> } | null>(
+    null,
+  );
+  const liveId = convo.data?.id ?? conversationId;
+  const liveAnswer = useLiveAnswer(
+    liveId,
+    working,
+    (piece) => {
+      if (!liveId || !canSpeak || !(speakAll || answerAloud.has(liveId))) return;
+      if (!liveSpeech.current)
+        liveSpeech.current = { cut: new SentenceStream(), s: speaker.stream() };
+      for (const part of liveSpeech.current.cut.push(piece)) liveSpeech.current.s.push(part);
+    },
+    () => {
+      if (liveSpeech.current) speaker.stop();
+      liveSpeech.current = null;
+    },
+  );
   const connected = ws.data?.agents.some((a) => a.status === "connected");
   // The message being answered: its steps stay open while the answer is worked on.
   // A turn starts with your question, or with Hearth's hidden follow-up (after a plan ends): its
@@ -402,7 +430,7 @@ export function CaveChat({
       heard.current = list.length;
       // A spoken question that started this conversation: its answer may already be here.
       const last = list.at(-1);
-      if (answerAloud.has(conversationId) && last?.role === "agent" && voiceReady) {
+      if (answerAloud.has(conversationId) && last?.role === "agent" && canSpeak) {
         answerAloud.delete(conversationId);
         void speaker.say(last.text);
       }
@@ -412,12 +440,21 @@ export function CaveChat({
     const fresh = list.slice(heard.current);
     heard.current = list.length;
     const answer = [...fresh].reverse().find((m) => m.role === "agent");
-    if (answer && voiceReady && (speakAll || answerAloud.has(conversationId))) {
+    // Already spoken as it was written: only what was left.
+    const live = liveSpeech.current;
+    if (answer && live) {
+      liveSpeech.current = null;
+      answerAloud.delete(conversationId);
+      for (const part of live.cut.end()) live.s.push(part);
+      void live.s.end();
+      return;
+    }
+    if (answer && canSpeak && (speakAll || answerAloud.has(conversationId))) {
       answerAloud.delete(conversationId);
       // After Show & Tell's last line, not over it.
       void speaker.queue(answer.text);
     }
-  }, [convo.data, conversationId, convo.isPending, voiceReady, speakAll]);
+  }, [convo.data, conversationId, convo.isPending, canSpeak, speakAll]);
 
   // Keep the newest exchange in view, inside this panel only.
   useEffect(() => {
@@ -582,7 +619,14 @@ export function CaveChat({
                 {ask.variables.text}
               </li>
             )}
-          {working && !messages[lastAsked]?.activity?.length && (
+          {working && liveAnswer.trim() && (
+            <li className="max-w-[88%]" aria-live="polite" data-testid="live-answer">
+              <div className="lair-ember rounded-2xl rounded-tl-md border px-4 py-3 text-[0.92rem] leading-relaxed whitespace-pre-wrap">
+                {liveAnswer.replace(/\s*\[(?:E|C)\d+\]/g, "").trim()}
+              </div>
+            </li>
+          )}
+          {working && !liveAnswer.trim() && !messages[lastAsked]?.activity?.length && (
             <li
               className="flex items-center gap-3 text-[0.86rem] text-muted"
               aria-busy="true"

@@ -32,6 +32,8 @@ export interface AgentRun {
      * is not left watching "thinking"; absent leaves the agent's own default (real work).
      */
     effort?: "low" | "medium";
+    /** Ollama only: a smaller local model for this run (quick spoken answers, 12-19). */
+    localModel?: string;
   };
   /**
    * Full access (the owner's switch, 10-26): the full Claude Code, every built-in tool, the
@@ -64,12 +66,27 @@ export interface AgentRun {
    * it's still working"): a command, a file, a web search. Hearth's own tools report themselves.
    */
   onStep?: (step: AgentStep) => void;
+  /**
+   * The reply's words as they are written (12-19), so the Lair shows and speaks them before the
+   * reply is complete. The finished reply still comes back as the run's text.
+   */
+  onText?: (piece: string) => void;
 }
 
 export type AgentStep =
   { id: string; label: string } | { id: string; done: true; failed?: boolean };
 
 /** A step in plain words: the agent's own description of a command first. */
+/** A piece of the reply being written, from one line of Claude Code's stream (stream_event). */
+export function streamText(ev: Record<string, unknown>, onText: (piece: string) => void) {
+  if (ev.type !== "stream_event") return;
+  const e = ev.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
+  if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text)
+    onText(e.delta.text);
+  // Text after a tool call is a new paragraph for the reader and the listener.
+  else if (e?.type === "content_block_stop") onText("\n\n");
+}
+
 /** Claude Code's result: the stream's last "result" event, or one JSON object. */
 export function resultOf(out: string): Record<string, unknown> {
   const lines = out.split("\n").filter((l) => l.trim());
@@ -264,6 +281,8 @@ export function claudeCodeArgs(
       "--output-format",
       "stream-json",
       "--verbose",
+      // The reply word by word (12-19): the Lair shows and speaks it as it is written.
+      "--include-partial-messages",
       "--tools",
       LOOK_TOOLS.join(","),
       "--strict-mcp-config",
@@ -291,6 +310,8 @@ export function claudeCodeArgs(
       "--output-format",
       "stream-json",
       "--verbose",
+      // The reply word by word (12-19): the Lair shows and speaks it as it is written.
+      "--include-partial-messages",
       "--tools",
       LOOK_TOOLS.join(","),
       "--strict-mcp-config",
@@ -318,6 +339,8 @@ export function claudeCodeArgs(
       "--output-format",
       "stream-json",
       "--verbose",
+      // The reply word by word (12-19): the Lair shows and speaks it as it is written.
+      "--include-partial-messages",
       "--mcp-config",
       mcpConfigPath,
       "--permission-mode",
@@ -337,6 +360,8 @@ export function claudeCodeArgs(
       "--output-format",
       "stream-json",
       "--verbose",
+      // The reply word by word (12-19): the Lair shows and speaks it as it is written.
+      "--include-partial-messages",
       "--mcp-config",
       mcpConfigPath,
       "--permission-mode",
@@ -355,6 +380,7 @@ export function claudeCodeArgs(
     "--output-format",
     "stream-json",
     "--verbose",
+    "--include-partial-messages",
     "--tools",
     NO_BUILT_IN_TOOLS,
     "--strict-mcp-config",
@@ -1279,7 +1305,12 @@ export function claudeCodeProvider(
       // Ollama: always its own model (a Claude model name means nothing there).
       // A local model has no thinking levels: --effort is left out for it.
       const limits = ollama
-        ? { ...task.limits, model: model!, maxUsd: undefined, effort: undefined }
+        ? {
+            ...task.limits,
+            model: task.limits?.localModel ?? model!,
+            maxUsd: undefined,
+            effort: undefined,
+          }
         : task.limits;
       // An empty working folder: even if a tool slipped through, there is nothing here to read.
       const dir = mkdtempSync(path.join(tmpdir(), "dc-agent-"));
@@ -1330,14 +1361,16 @@ export function claudeCodeProvider(
           child.stdout.on("data", (c: Buffer) => {
             const text = c.toString("utf8");
             stdout += text;
-            if (!task.onStep) return;
+            if (!task.onStep && !task.onText) return;
             pending += text;
             const lines = pending.split("\n");
             pending = lines.pop() ?? "";
             for (const line of lines) {
               if (!line.trim()) continue;
               try {
-                streamSteps(JSON.parse(line) as Record<string, unknown>, task.onStep);
+                const ev = JSON.parse(line) as Record<string, unknown>;
+                if (task.onStep) streamSteps(ev, task.onStep);
+                if (task.onText) streamText(ev, task.onText);
               } catch {
                 // Not an event line: the result is read at the end.
               }
@@ -1579,13 +1612,20 @@ export function codexProvider(command = "codex"): AgentProvider {
           child.stdout.on("data", (c: Buffer) => {
             const text = c.toString("utf8");
             out += text;
-            if (!task.onStep) return;
+            if (!task.onStep && !task.onText) return;
             pending += text;
             const lines = pending.split("\n");
             pending = lines.pop() ?? "";
             for (const line of lines) {
               try {
-                codexSteps(JSON.parse(line) as Record<string, unknown>, task.onStep);
+                const ev = JSON.parse(line) as Record<string, unknown>;
+                if (task.onStep) codexSteps(ev, task.onStep);
+                // Codex gives each message whole: pass it on the moment it is done.
+                const item = (ev.item ?? {}) as { type?: string; text?: string };
+                if (task.onText && ev.type === "item.completed" && item.type === "agent_message")
+                  task.onText(`${String(item.text ?? "").trim()}
+
+`);
               } catch {
                 // Not an event line.
               }

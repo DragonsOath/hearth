@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { WarmPool } from "./warm";
 import { fileURLToPath } from "node:url";
 import { lookPersonaInstruction } from "@dragon-control/core";
 import { COMPANION_NOTE, codexCompanionArgs } from "./companion";
@@ -198,6 +199,15 @@ export interface RunOptions {
   onStart: (pid: number) => void;
   onSession?: (id: string) => void;
   onRateLimit?: (info: Record<string, unknown>) => void;
+  /**
+   * The reply's words as they are written (12-19), so the screen and the voice can follow along
+   * before the reply is complete. Never stored: the full reply still comes as "text" lines.
+   */
+  onDelta?: (text: string) => void;
+  /** Less thinking for a quick answer (a quick spoken answer, 12-19). */
+  effort?: "low";
+  /** Ollama only: a smaller local model for this run (a quick spoken answer, 12-19). */
+  localModel?: string;
   /** Hearth's tools for this run (the same as the Lair's): its address, key, and config file. */
   hearth?: { url: string; key: string; config: string };
   /** "Turn on persona": the chosen picture's persona, as the Lair uses it (style only). */
@@ -232,9 +242,30 @@ export function findBinary(name: string, given?: string): string | null {
   for (const d of dirs)
     for (const e of exts) {
       const f = path.join(d, name + e);
-      if (existsSync(f)) return f;
+      if (existsSync(f)) return name === "codex" && win ? codexProgram(f) : f;
     }
   return null;
+}
+
+/**
+ * On Windows, npm installs Codex as a `codex.cmd` launcher that starts Node, then Codex's own
+ * program. That launcher can fail ("'node' is not recognized", found on Dragons-Forge 12-19),
+ * and it costs a Node start on every message. Codex's own program sits in the npm package:
+ * use it directly when it is there, else the launcher.
+ */
+export function codexProgram(launcher: string): string {
+  if (!/\.cmd$/i.test(launcher)) return launcher;
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  const triple = arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+  const pkg = path.join(path.dirname(launcher), "node_modules", "@openai", "codex");
+  for (const base of [
+    path.join(pkg, "node_modules", "@openai", `codex-win32-${arch}`),
+    path.join(path.dirname(launcher), "node_modules", "@openai", `codex-win32-${arch}`),
+  ]) {
+    const exe = path.join(base, "vendor", triple, "bin", "codex.exe");
+    if (existsSync(exe)) return exe;
+  }
+  return launcher;
 }
 
 /** Stops a task's whole process tree. */
@@ -388,8 +419,90 @@ abstract class StreamRunner implements Runner {
   }
 }
 
+/**
+ * Claude Code kept running between messages of a conversation (warm.ts, 12-19). Off with
+ * DC_WARM=off, which brings back one program start per message.
+ */
+export const warmPool = new WarmPool();
+
 export class ClaudeCode extends StreamRunner {
   name = "claude-code";
+
+  /** The pool this runner's warm processes live in (tests pass their own). */
+  pool: WarmPool = warmPool;
+
+  /**
+   * A message to the conversation's warm process: the same program, arguments and permissions a
+   * fresh run would have, kept running for the next message.
+   */
+  override run(o: RunOptions): Promise<ExecResult> {
+    if (process.env.DC_WARM === "off") return super.run(o);
+    const res = emptyResult();
+    let args: string[];
+    try {
+      args = [...this.build({ ...o, resume: null }), "--input-format", "stream-json"];
+    } catch (e) {
+      res.errorKind = "crash";
+      res.error = (e as Error).message;
+      return Promise.resolve(res);
+    }
+    const key = `${this.name}|${o.cwd}|${JSON.stringify(args)}`;
+    const turn = this.pool.ask(
+      key,
+      o.resume,
+      () => ({
+        binary: this.binary,
+        args: o.resume ? [...args, "--resume", o.resume] : args,
+        cwd: o.cwd,
+        env: this.env(o),
+      }),
+      this.input(o),
+      {
+        onEvent: (ev) => {
+          try {
+            this.handle(ev, res, o);
+          } catch {
+            /* one odd event never stops the run */
+          }
+        },
+        onRaw: (line) => o.onLine("raw", line.slice(0, 2000)),
+      },
+      o.onStart,
+    );
+    const stop = (kind: "timeout" | "cancelled") => {
+      if (res.errorKind) return;
+      res.errorKind = kind;
+      res.error =
+        kind === "cancelled"
+          ? "stopped by the owner"
+          : `timed out after ${Math.round(o.timeoutMs / 1000)} s`;
+      turn.stop();
+    };
+    const timer = setTimeout(() => stop("timeout"), o.timeoutMs);
+    const onAbort = () => stop("cancelled");
+    o.signal.addEventListener("abort", onAbort, { once: true });
+    if (o.signal.aborted) onAbort();
+    return turn.done.then(({ ended, stderr }) => {
+      clearTimeout(timer);
+      o.signal.removeEventListener("abort", onAbort);
+      res.exitCode = ended ? null : 0;
+      res.stderr = stderr.slice(-4000);
+      this.finish(res);
+      if (res.errorKind === null) {
+        if (!res.sawResult) {
+          res.errorKind = "crash";
+          res.error = (res.stderr.trim() || "Claude Code stopped without a final result").slice(
+            -1000,
+          );
+        } else if (res.isError) {
+          const text = `${res.result} ${res.stderr}`;
+          res.errorKind = LIMIT_RE.test(text) ? "limit" : AUTH_RE.test(text) ? "auth" : "agent";
+          res.error = (res.result || res.stderr || "error").slice(-1000);
+        }
+      }
+      return res;
+    });
+  }
 
   protected build(o: RunOptions): string[] {
     // Attachments are listed in the prompt; Claude opens them (images too) with its Read tool.
@@ -398,6 +511,8 @@ export class ClaudeCode extends StreamRunner {
       "--output-format",
       "stream-json",
       "--verbose",
+      // The reply word by word (stream_event), not only once each message is complete.
+      "--include-partial-messages",
       "--permission-mode",
       o.project.permissionMode,
       "--append-system-prompt",
@@ -416,6 +531,7 @@ export class ClaudeCode extends StreamRunner {
     const guide = hearthGuideFile();
     if (guide) a.push("--append-system-prompt-file", guide);
     if (o.model) a.push("--model", o.model);
+    if (o.effort) a.push("--effort", o.effort);
     if (o.resume) a.push("--resume", o.resume);
     if (o.project.allowedTools.length) a.push("--allowedTools", o.project.allowedTools.join(","));
     return a;
@@ -456,6 +572,12 @@ export class ClaudeCode extends StreamRunner {
         }
         o.onLine(b.is_error ? "error" : "output", txt.slice(0, 600) || "(no output)");
       }
+    } else if (t === "stream_event") {
+      const e = ev.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
+      if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text)
+        o.onDelta?.(e.delta.text);
+      // A new text block after a tool call starts a new paragraph for the listener.
+      else if (e?.type === "content_block_stop") o.onDelta?.("\n\n");
     } else if (t === "rate_limit_event") {
       o.onRateLimit?.((ev.rate_limit_info as Record<string, unknown>) ?? {});
     } else if (t === "result") {
@@ -492,10 +614,11 @@ export class OllamaClaude extends ClaudeCode {
   }
 
   protected override build(o: RunOptions): string[] {
-    const model = this.config()?.model;
+    // A small model for a quick spoken answer, else the chosen one (a Claude name means nothing).
+    const model = o.localModel ?? this.config()?.model;
     if (!model) throw new Error("Ollama has no model chosen yet (Settings, Ember, Ollama).");
-    // Always the Ollama model: a Claude model name means nothing to Ollama.
-    return [...super.build({ ...o, model: null }), "--model", model];
+    // Always an Ollama model: a Claude model name means nothing to Ollama. No thinking levels.
+    return [...super.build({ ...o, model: null, effort: undefined }), "--model", model];
   }
 
   protected override finish(res: ExecResult) {
@@ -562,6 +685,7 @@ export class Codex extends StreamRunner {
         ...codexHearthArgs(o),
       ];
       if (o.model) a.push("-c", `model="${o.model}"`);
+      if (o.effort) a.push("-c", `model_reasoning_effort="${o.effort}"`);
       return [...a, o.resume, "-"];
     }
     const a = [
@@ -578,6 +702,7 @@ export class Codex extends StreamRunner {
       ...codexHearthArgs(o),
     ];
     if (o.model) a.push("-m", o.model);
+    if (o.effort) a.push("-c", `model_reasoning_effort="${o.effort}"`);
     // Codex sees images directly when attached with -i.
     for (const img of o.attachments.filter((x) =>
       IMAGE_EXT.some((e) => x.toLowerCase().endsWith(e)),
@@ -600,6 +725,8 @@ export class Codex extends StreamRunner {
       if (it === "agent_message" && String(item.text ?? "").trim()) {
         res.result = String(item.text).trim();
         o.onLine("text", res.result);
+        // Codex gives each message whole (no word-by-word stream): pass it on the moment it is done.
+        o.onDelta?.(`${res.result}\n\n`);
       } else if (it === "command_execution") {
         const out = String(item.aggregated_output ?? "")
           .replace(/\s+/g, " ")

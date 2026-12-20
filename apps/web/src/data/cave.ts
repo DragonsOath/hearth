@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   AiBudget,
   AiUsageReport,
@@ -71,6 +72,57 @@ export function useCaveConversation(id: string | undefined) {
     refetchInterval: (q) =>
       q.state.data?.status === "working" ? 1200 : q.state.data?.remote ? 1500 : false,
   });
+}
+
+/**
+ * The answer being written (12-19, the owner: "stream text to the screen and to voice as it
+ * arrives"): its words while Ember works, "" otherwise. `onPiece` gets each new piece (to speak
+ * it), `onReset` when a second run replaces the first one's words. When the answer is done the
+ * saved one is read at once, not at the next check.
+ */
+export function useLiveAnswer(
+  conversationId: string | undefined,
+  working: boolean,
+  onPiece?: (piece: string) => void,
+  onReset?: () => void,
+): string {
+  // The words belong to one answer: another conversation, or the next answer, starts empty.
+  const key = conversationId && working ? conversationId : "";
+  const [live, setLive] = useState({ key: "", text: "" });
+  const qc = useQueryClient();
+  const piece = useRef(onPiece);
+  const reset = useRef(onReset);
+  useLayoutEffect(() => {
+    piece.current = onPiece;
+    reset.current = onReset;
+  });
+  useEffect(() => {
+    if (!key || typeof EventSource === "undefined") return;
+    const es = new EventSource(`/api/agent/conversations/${encodeURIComponent(key)}/live`);
+    es.onmessage = (m: MessageEvent<string>) => {
+      let ev: { type?: string; text?: string };
+      try {
+        ev = JSON.parse(m.data) as typeof ev;
+      } catch {
+        return;
+      }
+      if (ev.type === "text" && ev.text) {
+        const add = ev.text;
+        setLive((l) => ({ key, text: (l.key === key ? l.text : "") + add }));
+        piece.current?.(add);
+      } else if (ev.type === "reset") {
+        setLive({ key, text: "" });
+        reset.current?.();
+      } else if (ev.type === "done") {
+        es.close();
+        void qc.invalidateQueries({ queryKey: ["conversations", key] });
+      }
+    };
+    // A dropped connection: the page's regular check still brings the answer.
+    es.onerror = () => es.close();
+    return () => es.close();
+  }, [key, qc]);
+  return live.key === key ? live.text : "";
 }
 
 /** A project's ongoing conversation (made on first use), separate from the main one. */

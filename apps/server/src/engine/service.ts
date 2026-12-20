@@ -142,6 +142,8 @@ export class Engine {
   } | null>;
   /** "Turn on persona": the chosen picture's persona, for War Room runs (set in app.ts). */
   persona?: () => Promise<string | undefined>;
+  /** Quick answers for voice (Settings, Ember, Voice; set in index.ts). */
+  voiceQuick?: () => Promise<{ on: boolean; ollamaModel?: string }>;
   /** Told when the owner sets Ollama up here, so your Hearth can pass it on to your other PCs. */
   onOllamaChange?: (cfg: OllamaConfig) => void;
   /** The account's other PCs, one Markdown line each, for the Homelab snapshot (set in app.ts). */
@@ -184,6 +186,7 @@ export class Engine {
         companion: () => findCompanion(),
         hearth: (engine) => this.hearthTools?.(engine) ?? Promise.resolve(null),
         persona: () => this.persona?.() ?? Promise.resolve(undefined),
+        voiceQuick: () => this.voiceQuick?.() ?? Promise.resolve({ on: false }),
         uploads: this.uploads,
         timeoutMinutes: 60,
         maxAttempts: 2,

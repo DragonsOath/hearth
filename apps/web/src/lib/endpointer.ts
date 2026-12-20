@@ -25,7 +25,7 @@ export interface EndpointerOptions {
 
 export const ENDPOINTER_DEFAULTS: EndpointerOptions = {
   startMs: 150,
-  endSilenceMs: 1700,
+  endSilenceMs: 700,
   maxMs: 60_000,
   minSpeechMs: 350,
   floor: 0.012,

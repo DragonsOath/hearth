@@ -3,7 +3,7 @@ import { existsSync, openSync, readSync, closeSync, readdirSync, statSync } from
 import { homedir } from "node:os";
 import path from "node:path";
 import xtermHeadless from "@xterm/headless";
-import { hearthGuideFile, SYSTEM_NOTE } from "./runners";
+import { hearthGuideFile, SYSTEM_NOTE, warmPool } from "./runners";
 import type { Term, Terminals } from "./terminal";
 
 /**
@@ -231,6 +231,8 @@ export class Remote {
         ? ["--resume", sid]
         : ["--session-id", sid]),
     ];
+    // The conversation goes on in Remote Control now: a warm War Room process would miss it.
+    warmPool.forget(sid);
     terminals.end(`rc:${o.slug}`);
     const term = await terminals.get(`rc:${o.slug}`, argv, o.cwd, COLS, ROWS);
     return new Remote(o.slug, o.name, title, o.cwd, sid, term, hub, o.transcripts);

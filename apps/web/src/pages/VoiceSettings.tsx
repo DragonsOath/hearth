@@ -22,6 +22,8 @@ import { FormError } from "./auth/AuthFrame";
 import { useAiName, useWorkspace } from "../data/api";
 import { VoiceSetupNote } from "../components/settings/VoiceSetupNote";
 import { VoiceShareSetting } from "../components/settings/VoiceShareSetting";
+import { DeviceVoiceSetting } from "../components/settings/DeviceVoice";
+import { QuickVoiceSetting } from "../components/settings/QuickVoice";
 import { PictureForVoice } from "../components/settings/PictureForVoice";
 import { AiPictureUpload, LookPicker, avatarSrc, lookFit } from "../components/settings/LookPicker";
 
@@ -148,6 +150,9 @@ export function VoiceSettings() {
         turned into text and land in the box for you to check before sending. Voice has exactly the
         permissions typing has: the same conversation, tools, and approvals.
       </p>
+
+      <DeviceVoiceSetting aiName={aiName} />
+      <QuickVoiceSetting aiName={aiName} />
 
       <EngineChoice
         status={s}

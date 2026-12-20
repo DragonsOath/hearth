@@ -6,6 +6,8 @@
 # Each archive (and the Android app) gets a build provenance attestation, so anyone can check a
 # download was built here from the tagged commit:
 #   gh attestation verify hearth-<version>-linux.tar.gz -R DragonsOath/hearth
+# Each release also carries CycloneDX SBOMs (hearth-<version>-linux.cdx.json for the archive,
+# hearth-<version>-docker.cdx.json for the image), each attested to what it describes.
 # Public core only: the closed Premium package is not built or attested here.
 name: release
 
@@ -64,6 +66,25 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: hearth-${{ steps.pack.outputs.version }}-linux.tar.gz
+      # A CycloneDX SBOM (software bill of materials) for the archive: every package it ships,
+      # with versions and licences, read from the unpacked archive (its node_modules included), so
+      # it lists what people actually install. Attached to the release and attested, so anyone can
+      # check it belongs to this archive:
+      #   gh attestation verify hearth-<version>-linux.tar.gz -R DragonsOath/hearth \
+      #     --predicate-type https://cyclonedx.org/bom
+      - name: SBOM for the archive
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: /tmp/check/hearth-${{ steps.pack.outputs.version }}-linux
+          format: cyclonedx-json
+          output-file: hearth-${{ steps.pack.outputs.version }}-linux.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Attest the archive's SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: hearth-${{ steps.pack.outputs.version }}-linux.tar.gz
+          sbom-path: hearth-${{ steps.pack.outputs.version }}-linux.cdx.json
       # A short-lived copy for looking into a failed run. The release itself holds the files, so a
       # full artifact store never stops a release.
       - name: Keep the archive with this run
@@ -101,6 +122,24 @@ jobs:
           subject-name: ghcr.io/dragonsoath/hearth
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
+      # The image's own SBOM (the base image's system packages as well as Hearth's), attested to the
+      # image in the registry and attached to the release next to the archive's.
+      - name: SBOM for the Docker image
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          # Read from the local Docker daemon: the exact image just pushed under this digest.
+          image: ghcr.io/dragonsoath/hearth:${{ steps.pack.outputs.version }}
+          format: cyclonedx-json
+          output-file: hearth-${{ steps.pack.outputs.version }}-docker.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Attest the image's SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/dragonsoath/hearth
+          subject-digest: ${{ steps.image.outputs.digest }}
+          sbom-path: hearth-${{ steps.pack.outputs.version }}-docker.cdx.json
+          push-to-registry: true
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -115,6 +154,7 @@ jobs:
           # The notes list every pull request since the last release (GitHub writes them from
           # their titles); the draft is edited by hand before it is published.
           gh release create "v$v" "hearth-$v-linux.tar.gz" "hearth-$v-linux.tar.gz.sha256" \
+            "hearth-$v-linux.cdx.json" "hearth-$v-docker.cdx.json" \
             --draft --prerelease --target "$GITHUB_SHA" --title "Hearth $v" \
             --generate-notes
 

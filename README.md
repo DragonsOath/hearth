@@ -1,5 +1,7 @@
 # Hearth
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/DragonsOath/hearth/badge)](https://scorecard.dev/viewer/?uri=github.com/DragonsOath/hearth)
+
 A self-hosted control plane for your homelab, with an AI administrator that works for you.
 
 **New to all this?** Hearth can start on a computer with nothing set up yet. It asks what you

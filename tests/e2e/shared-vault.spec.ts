@@ -120,6 +120,22 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
       .filter({ hasText: name }),
   ).toBeVisible();
 
+  // Free up space: Immich's duplicate found, one copy kept, the other deleted through a plan.
+  await panel.getByTestId("vault-free-up-space").click();
+  const space = page.getByTestId("vault-space");
+  await expect(space).toContainText("Shared Vault holds", { timeout: 20_000 });
+  await space.getByTestId("vault-pick-dups").click();
+  await expect(space.getByTestId("vault-space-total")).toContainText("1 chosen");
+  await shot(page, "shared-vault-space");
+  await space.getByTestId("vault-space-delete").click();
+  await expect(pop).toContainText(/Free up .* in Shared Vault/, { timeout: 15_000 });
+  await expect(pop).toContainText("never sent again");
+  await pop.getByTestId("approve-here-approve").click();
+  await expect(pop).toContainText(/Immich confirms it/, { timeout: 30_000 });
+  await pop.getByTestId("approve-here-close").click();
+  await expect(space.getByTestId("vault-pick-dups")).toBeHidden({ timeout: 15_000 });
+  await panel.getByRole("tab", { name: "Folders" }).click();
+
   // An invite: made and kept; its link waits for outside access. Cancelled from Manage People.
   await panel.getByTestId("vault-send-invite").click();
   const invite = page.getByTestId("vault-invite-dialog");

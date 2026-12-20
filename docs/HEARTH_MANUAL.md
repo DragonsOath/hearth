@@ -1523,6 +1523,14 @@ their folders, how much they have shared and their space (50 GB each unless you 
 **Resend** and **Cancel** for invites nobody has used yet, and **Remove person**. Every change to
 Immich is a plan you approve, and each is read back from Immich before it counts as done.
 
+**Free up space** shows how much the vault holds and how full Immich's drive is. **Quick wins**
+lists the duplicates Immich found (**Keep one copy of each**) and the biggest files; **Browse**
+sorts everything by size or date and filters by person, folder, type or date; **Usage** shows a
+bar per person and per folder. Choose files (the running total shows what you get back) and press
+**Delete from the vault**, then approve it. Deleted files wait in Immich's trash until it empties.
+Deleting never touches anyone's phone: their copy stays, their phone never sends it again, and
+they get a short note. Shrinking videos comes later.
+
 Still to come: the invite page your family opens, reached from outside through your own free
 Cloudflare tunnel (until then invites are made and kept, but have no link to send), the Hearth
 Camera app for Android, and the setup for iPhones.

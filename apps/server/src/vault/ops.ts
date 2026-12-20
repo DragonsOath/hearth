@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
   VAULT_COLORS,
+  VAULT_DELETE_CHUNK,
   VAULT_NAME_MAX,
   VAULT_OPS,
   type StepParams,
@@ -113,6 +114,71 @@ export async function vaultMe(c: VaultCtx): Promise<{ id: string; name?: string 
 const memberIds = (a: RawAlbum) =>
   new Set((a.albumUsers ?? []).map((u) => u.user?.id).filter((x): x is string => Boolean(x)));
 
+export interface VaultAsset {
+  id: string;
+  type?: string;
+  ownerId?: string;
+  originalFileName?: string;
+  fileCreatedAt?: string;
+  createdAt?: string;
+  checksum?: string;
+  isTrashed?: boolean;
+  exifInfo?: { fileSizeInByte?: number | null } | null;
+  /** The Shared Vault folder it is in (Hearth's id). */
+  folderId: string;
+}
+
+/** Most files Hearth reads from the vault at once (Free up space, and checking a delete). */
+export const VAULT_READ_MAX = 5000;
+
+/**
+ * Every photo and video in the vault's folders on this Immich, with its size and checksum. Only
+ * these can be deleted from Shared Vault: nothing else in the owner's library.
+ */
+export async function vaultAssets(
+  c: VaultCtx,
+  handle: DbHandle,
+): Promise<{ assets: Map<string, VaultAsset>; partial: boolean }> {
+  const folders = await handle.db
+    .select()
+    .from(t.vaultFolders)
+    .where(eq(t.vaultFolders.serviceId, c.service.id))
+    .all();
+  const assets = new Map<string, VaultAsset>();
+  let partial = false;
+  for (const f of folders) {
+    for (let page = 1; page <= 50; page++) {
+      if (assets.size >= VAULT_READ_MAX) {
+        partial = true;
+        break;
+      }
+      const r = await call<{
+        assets?: { items?: Omit<VaultAsset, "folderId">[]; nextPage?: string | null };
+      }>(c, "POST", "/search/metadata", {
+        albumIds: [f.albumId],
+        withExif: true,
+        withDeleted: false,
+        order: "desc",
+        size: 250,
+        page,
+      });
+      if (!r.ok)
+        throw new AppUnreachableError(`Immich answered ${r.status} for a folder's photos.`);
+      for (const a of r.data?.assets?.items ?? [])
+        if (a.id && IMMICH_ASSET.test(a.id) && !a.isTrashed && !assets.has(a.id))
+          assets.set(a.id, { ...a, folderId: f.id });
+      if (!r.data?.assets?.nextPage) break;
+    }
+  }
+  return { assets, partial };
+}
+
+const sizeOf = (a: VaultAsset) => Number(a.exifInfo?.fileSizeInByte ?? 0);
+const gbText = (b: number) =>
+  b >= 1024 ** 3
+    ? `${(b / 1024 ** 3).toFixed(1)} GB`
+    : `${Math.max(1, Math.round(b / 1024 ** 2))} MB`;
+
 /* ---------- Planning ---------- */
 
 export async function planVault(
@@ -136,6 +202,47 @@ export async function planVault(
   });
   const userName = (users: RawUser[], id: string) =>
     users.find((u) => u.id === id)?.name ?? "someone";
+
+  if (op === "vault-items-delete") {
+    const want = ids(p.body);
+    if (!want.length) throw new Error("Choose at least one photo or video.");
+    if (want.length > VAULT_DELETE_CHUNK)
+      throw new Error(`One step holds at most ${VAULT_DELETE_CHUNK}; split them over more steps.`);
+    const { assets } = await vaultAssets(c, handle);
+    const found = want.map((id) => assets.get(id)).filter((a): a is VaultAsset => Boolean(a));
+    if (found.length !== want.length)
+      throw new Error(
+        "Some of those are not in a Shared Vault folder, so Hearth leaves them alone.",
+      );
+    const users = await vaultUsers(c);
+    const bytes = found.reduce((n, a) => n + sizeOf(a), 0);
+    const people = [...new Set(found.map((a) => userName(users, a.ownerId ?? "")))];
+    const videos = found.filter((a) => a.type === "VIDEO").length;
+    const what = [
+      found.length - videos
+        ? `${found.length - videos} photo${found.length - videos === 1 ? "" : "s"}`
+        : "",
+      videos ? `${videos} video${videos === 1 ? "" : "s"}` : "",
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    return step(
+      `Delete ${what} from Shared Vault (${gbText(bytes)})`,
+      { body: want.join(","), bytes },
+      [
+        {
+          name: "In the vault",
+          before: `${what}, shared by ${people.join(", ")}`,
+          after: `in ${c.service.name}'s trash, then gone when it empties (about ${gbText(bytes)} back)`,
+        },
+        {
+          name: "On their phones",
+          before: "their own copies",
+          after: "untouched, and never sent again; they get a short note",
+        },
+      ],
+    );
+  }
 
   if (op === "vault-folder-create") {
     const name = cleanName(p.name);
@@ -262,6 +369,46 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
   const albumId = String(p.albumId ?? "");
   const userId = String(p.userId ?? "");
   const now = new Date().toISOString();
+
+  if (op === "vault-items-delete") {
+    const want = ids(p.body);
+    // Checked again now: only what is still in a Shared Vault folder is deleted.
+    const { assets } = await vaultAssets(c, handle);
+    const still = want.map((id) => assets.get(id)).filter((a): a is VaultAsset => Boolean(a));
+    if (!still.length)
+      return { ok: true, stale: true, result: "They were already gone from the vault." };
+    const r = await call<unknown>(c, "DELETE", "/assets", {
+      ids: still.map((a) => a.id),
+      force: false,
+    });
+    if (!r.ok) return { ok: false, result: `Immich refused it (${r.status}).` };
+    const left = await vaultAssets(c, handle);
+    const gone = still.filter((a) => !left.assets.has(a.id));
+    for (const a of gone)
+      await handle.db
+        .insert(t.vaultRemoved)
+        .values({
+          assetId: a.id,
+          checksum: a.checksum ?? null,
+          ownerId: a.ownerId ?? null,
+          bytes: sizeOf(a) || null,
+          removedAt: now,
+        })
+        .onConflictDoNothing()
+        .run();
+    const freed = gone.reduce((n, a) => n + sizeOf(a), 0);
+    return gone.length === still.length
+      ? {
+          ok: true,
+          verified: true,
+          freedBytes: freed,
+          result: `Deleted ${gone.length} from Shared Vault (${gbText(freed)}). Immich confirms it; they wait in its trash until it empties.`,
+        }
+      : {
+          ok: false,
+          result: `Immich deleted ${gone.length} of ${still.length}; the rest are still in the vault.`,
+        };
+  }
 
   if (op === "vault-folder-create") {
     const name = String(p.name);

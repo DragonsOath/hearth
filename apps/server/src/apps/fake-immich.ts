@@ -155,6 +155,14 @@ export function fakeImmich(): FakeImmich {
     quotaUsageInBytes: number;
   }[] = PEOPLE();
   let added = new Map<string, { ownerId: string; createdAt: string; video?: boolean }>();
+  let trashed = new Set<string>();
+  /** A file's size: photos 2 to 6 MB, videos 80 to 300 MB, the same every time. */
+  const sizeOf = (id: string) => {
+    const n = Number(id.slice(-4)) || 1;
+    return added.get(id)?.video
+      ? (80 + ((n * 37) % 220)) * 1024 ** 2
+      : (2 + ((n * 13) % 5)) * 1024 ** 2;
+  };
   // Files and folders: the storage template, where each file is, and the job's remaining polls.
   let storage = STORAGE();
   let paths = new Map<string, string>();
@@ -225,6 +233,8 @@ export function fakeImmich(): FakeImmich {
         diskUse: "1.9 TiB",
         diskAvailable: "1.7 TiB",
         diskUsagePercentage: 52.4,
+        diskSizeRaw: 3.6 * 1024 ** 4,
+        diskUseRaw: 1.9 * 1024 ** 4,
       });
     if (p === "/queues" && method === "GET") {
       // The storage template job shows as busy for a couple of reads, then done.
@@ -290,7 +300,8 @@ export function fakeImmich(): FakeImmich {
         (a) =>
           (!want.visibility || a.visibility === want.visibility) &&
           (!want.albumIds?.length || Boolean(inAlbum?.has(a.id))) &&
-          (!want.type || (want.type === "VIDEO") === Boolean(added.get(a.id)?.video)),
+          (!want.type || (want.type === "VIDEO") === Boolean(added.get(a.id)?.video)) &&
+          !trashed.has(a.id),
       );
       const size = want.size ?? 250;
       const page = want.page ?? 1;
@@ -301,6 +312,10 @@ export function fakeImmich(): FakeImmich {
         ownerId: added.get(a.id)?.ownerId ?? OWNER,
         type: added.get(a.id)?.video ? "VIDEO" : "IMAGE",
         createdAt: added.get(a.id)?.createdAt ?? "2026-01-01T00:00:00.000Z",
+        checksum: Buffer.from(`sum-${a.id}`).toString("base64"),
+        ...((want as { withExif?: boolean }).withExif
+          ? { exifInfo: { fileSizeInByte: sizeOf(a.id) } }
+          : {}),
         isExternal: false,
         libraryId: null,
         originalPath: paths.get(a.id) ?? uploadPath(a),
@@ -324,6 +339,21 @@ export function fakeImmich(): FakeImmich {
       return reply(200, { total });
     }
     if (p === "/admin/users" && method === "GET") return reply(200, people);
+    if (p === "/assets" && method === "DELETE") {
+      for (const id of (body as { ids?: string[] }).ids ?? []) {
+        trashed.add(id);
+        for (const a of albums) a.ids.delete(id);
+      }
+      return reply(204, null);
+    }
+    if (p === "/duplicates" && method === "GET") {
+      // Sam's first two photos are the same picture (sent twice).
+      const pair = [FAKE_PHOTOS[60]!.id, FAKE_PHOTOS[61]!.id].filter((id) => !trashed.has(id));
+      return reply(
+        200,
+        pair.length > 1 ? [{ duplicateId: "dup-1", assets: pair.map((id) => ({ id })) }] : [],
+      );
+    }
     const adminUser = /^\/admin\/users\/([0-9a-f-]{36})$/.exec(p);
     if (adminUser && method === "PUT") {
       const user = people.find((x) => x.id === adminUser[1]);
@@ -555,6 +585,8 @@ export function fakeImmich(): FakeImmich {
         }),
       );
       const ids = [...sams, ...jordans].map((a) => a.id);
+      // Seeding again (the next test) brings back any of them a test deleted.
+      for (const x of ids) trashed.delete(x);
       if (existing) {
         for (const x of ids) existing.ids.add(x);
         (existing.users ??= new Map()).set(FAKE_SAM, "editor").set(FAKE_JORDAN, "editor");
@@ -578,6 +610,7 @@ export function fakeImmich(): FakeImmich {
       albums = [];
       people = PEOPLE();
       added = new Map();
+      trashed = new Set();
       storage = STORAGE();
       paths = new Map();
       migrating = 0;

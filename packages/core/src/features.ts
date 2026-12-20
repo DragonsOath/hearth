@@ -5113,6 +5113,8 @@ export const FEATURES: Feature[] = [
       "Friends and family photo sharing in your own Immich. Each folder is a shared album: invite people with a personal link, see who added what, mark an event done when it is over, and manage everyone's space. Nothing is hosted by anyone but you.",
     aliases: [
       "share photos with family",
+      "free up space in the vault",
+      "delete duplicate photos",
       "family photo sharing",
       "invite someone to share photos",
       "shared album",
@@ -5122,7 +5124,15 @@ export const FEATURES: Feature[] = [
     ],
     where: { route: "/", path: "The Lair: Shared Vault (once Immich is connected)" },
     open: { panel: "shared-vault" },
-    labels: ["Send Invite", "New Folder", "Manage People", "Mark done", "Download original"],
+    labels: [
+      "Send Invite",
+      "New Folder",
+      "Manage People",
+      "Mark done",
+      "Download original",
+      "Free up space",
+      "Delete from the vault",
+    ],
     needs: [{ anyApp: ["immich"], why: "Shared Vault keeps the photos in your own Immich." }],
     ownerOnly:
       "Making invites: the owner makes each personal link in the panel, so a link is never made without them.",

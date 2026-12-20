@@ -282,3 +282,66 @@ describe("Shared Vault helpers", () => {
     ).toEqual(["Beach", "Lake", "Everyday", "Old"]);
   });
 });
+
+describe("Shared Vault: Free up space", () => {
+  async function seeded() {
+    const s = await setup();
+    const albumId = s.im.seedVault(NOW);
+    await s.handle.db
+      .insert(t.vaultFolders)
+      .values({
+        id: crypto.randomUUID(),
+        serviceId: "im",
+        albumId,
+        name: "Beach weekend",
+        createdAt: NOW.toISOString(),
+      })
+      .run();
+    return s;
+  }
+
+  it("lists the vault's files biggest first, by person and folder, with Immich's duplicates", async () => {
+    const { vault } = await seeded();
+    const space = await vault.space();
+    expect(space.files).toHaveLength(17);
+    expect(space.files[0]!.type).toBe("video");
+    expect(space.files.map((f) => f.bytes)).toEqual(
+      [...space.files.map((f) => f.bytes)].sort((a, b) => b - a),
+    );
+    expect(space.people.map((p) => p.name)).toEqual(["Sam", "Jordan"]);
+    expect(space.people[0]!.files).toBe(14);
+    expect(space.folders).toMatchObject([{ name: "Beach weekend", files: 17 }]);
+    expect(space.totalBytes).toBe(space.files.reduce((n, f) => n + f.bytes, 0));
+    expect(space.duplicates).toHaveLength(1);
+    expect(space.disk?.size).toBeGreaterThan(0);
+  });
+
+  it("deletes only what is in the vault, records each so a phone never sends it again", async () => {
+    const { vault, ops, go, handle } = await seeded();
+    const space = await vault.space();
+    // A photo in the owner's own library, not in Shared Vault: refused.
+    await expect(
+      ops.plan(
+        service,
+        { op: "vault-items-delete", body: "00000000-0000-4000-8000-000000000001" },
+        base,
+      ),
+    ).rejects.toThrow(/not in a Shared Vault folder/);
+
+    const two = space.files.slice(0, 2);
+    const { planned, outcome } = await go({
+      op: "vault-items-delete",
+      body: two.map((f) => f.id).join(","),
+    });
+    expect(planned.label).toMatch(/^Delete 2 videos from Shared Vault/);
+    expect(planned.change?.settings[1]?.after).toMatch(/untouched, and never sent again/);
+    expect(outcome).toMatchObject({ ok: true, verified: true });
+    expect(outcome.freedBytes).toBe(two[0]!.bytes + two[1]!.bytes);
+
+    const removed = await handle.db.select().from(t.vaultRemoved).all();
+    expect(removed.map((r) => r.assetId).sort()).toEqual(two.map((f) => f.id).sort());
+    expect(removed.every((r) => r.checksum && r.ownerId === FAKE_SAM)).toBe(true);
+    expect((await vault.space()).files).toHaveLength(15);
+    expect((await vault.view()).folders[0]).toMatchObject({ videos: 0 });
+  });
+});

@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   FolderPlus,
+  HardDrive,
   Image as ImageIcon,
   MoreHorizontal,
   Play,
@@ -41,6 +42,7 @@ import { WorkspaceFrame, type TabDef } from "../command/WorkspaceFrame";
 import { QrCode } from "../devices/QrCode";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import { ToolImage } from "../panels/ToolImage";
+import { FreeUpSpace } from "./FreeUpSpace";
 import { Button, EmptyState, Monogram, Segmented, Skeleton, Tag, cx } from "../ui";
 
 /**
@@ -49,7 +51,7 @@ import { Button, EmptyState, Monogram, Segmented, Skeleton, Tag, cx } from "../u
  * space) is a plan approved right here. Finishing an event and invites are Hearth's own records.
  */
 
-type Tab = "folders" | "people";
+type Tab = "folders" | "people" | "space";
 
 /** Each folder colour as a ring and a soft wash (event folders are coloured, the everyday one plain). */
 const TINT: Record<VaultColor, { ring: string; dot: string; label: string }> = {
@@ -78,6 +80,7 @@ export function SharedVaultPanel({ onClose }: { onClose: () => void }) {
   const tabs: TabDef<Tab>[] = [
     { id: "folders", label: "Folders" },
     { id: "people", label: "Manage People" },
+    { id: "space", label: "Free up space" },
   ];
   const folder = v?.folders.find((f) => f.id === open);
   return (
@@ -108,10 +111,17 @@ export function SharedVaultPanel({ onClose }: { onClose: () => void }) {
         </EmptyState>
       ) : tab === "people" ? (
         <People view={v} />
+      ) : tab === "space" ? (
+        <FreeUpSpace view={v} />
       ) : folder ? (
         <FolderView view={v} folder={folder} onBack={() => setOpen(undefined)} />
       ) : (
-        <Folders view={v} onOpen={setOpen} onPeople={() => setTab("people")} />
+        <Folders
+          view={v}
+          onOpen={setOpen}
+          onPeople={() => setTab("people")}
+          onSpace={() => setTab("space")}
+        />
       )}
     </WorkspaceFrame>
   );
@@ -123,10 +133,12 @@ function Folders({
   view,
   onOpen,
   onPeople,
+  onSpace,
 }: {
   view: SharedVaultView;
   onOpen: (id: string) => void;
   onPeople: () => void;
+  onSpace: () => void;
 }) {
   const [inviting, setInviting] = useState<string | true>();
   const [making, setMaking] = useState(false);
@@ -163,6 +175,14 @@ function Folders({
           data-testid="vault-manage-people"
         >
           <Users strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Manage People
+        </button>
+        <button
+          type="button"
+          onClick={onSpace}
+          className="inline-flex min-h-10 items-center gap-1.5 px-2 text-[0.86rem] text-muted hover:text-ink"
+          data-testid="vault-free-up-space"
+        >
+          <HardDrive strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Free up space
         </button>
       </div>
       {!view.inviteBase && (

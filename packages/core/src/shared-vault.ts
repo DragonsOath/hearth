@@ -131,7 +131,39 @@ export const VAULT_OPS = [
   "vault-member-remove",
   "vault-person-remove",
   "vault-quota",
+  "vault-items-delete",
 ] as const;
+/** Photos and videos one delete step holds. */
+export const VAULT_DELETE_CHUNK = 500;
+
+/** A file in the vault, for Free up space. */
+export interface VaultFile {
+  id: string;
+  type: "photo" | "video";
+  name: string;
+  bytes: number;
+  folderId: string;
+  folderName: string;
+  by?: string;
+  byUserId?: string;
+  takenAt?: string;
+  addedAt?: string;
+}
+
+/** Free up space: what the vault holds, by person and folder, its biggest files and duplicates. */
+export interface VaultSpace {
+  /** Immich's disk (used and size, in bytes), when Immich says. */
+  disk?: { used: number; size: number };
+  totalBytes: number;
+  people: { userId: string; name: string; bytes: number; files: number }[];
+  folders: { id: string; name: string; bytes: number; files: number }[];
+  /** Every file in the vault's folders, biggest first (at most 5000 are read). */
+  files: VaultFile[];
+  /** Groups of the same picture Immich found (the first one is the one to keep). */
+  duplicates: string[][];
+  /** More than the 5000 Hearth reads at once. */
+  partial?: boolean;
+}
 export type VaultOp = (typeof VAULT_OPS)[number];
 
 /** The message sent with an invite. */

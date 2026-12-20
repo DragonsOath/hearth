@@ -37,6 +37,11 @@ export function registerSharedVaultRoutes(
     return vault.view();
   });
 
+  app.get("/api/shared-vault/space", async (request) => {
+    owner(request);
+    return vault.space();
+  });
+
   app.get("/api/shared-vault/folders/:id/items", async (request) => {
     owner(request);
     const { id } = Id.parse(request.params);

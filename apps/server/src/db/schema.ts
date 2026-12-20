@@ -2048,3 +2048,26 @@ export const vaultInvites = sqliteTable(
     index("vault_invites_person").on(x.personId),
   ],
 );
+
+/**
+ * Shared Vault: what the owner removed from the vault (Free up space). A phone never sends these
+ * again (matched by Immich's checksum of the file), and the person who shared it gets a note.
+ */
+export const vaultRemoved = sqliteTable(
+  "vault_removed",
+  {
+    assetId: text("asset_id").primaryKey(),
+    /** Immich's checksum of the file (base64 SHA-1), what a phone's copy is matched by. */
+    checksum: text("checksum"),
+    /** Who shared it (their Immich user id). */
+    ownerId: text("owner_id"),
+    bytes: integer("bytes"),
+    removedAt: text("removed_at").notNull(),
+    /** When their app showed the note ("The vault owner removed 12 photos..."). */
+    notedAt: text("noted_at"),
+  },
+  (x) => [
+    index("vault_removed_checksum").on(x.checksum),
+    index("vault_removed_owner").on(x.ownerId),
+  ],
+);

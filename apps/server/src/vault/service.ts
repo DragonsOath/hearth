@@ -16,6 +16,7 @@ import {
   type VaultItem,
   type VaultItemPage,
   type VaultPerson,
+  type VaultSpace,
 } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
@@ -23,7 +24,15 @@ import { recordAudit } from "../store/audit";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
 import { IMMICH_ASSET, immichCall } from "../apps/immich";
 import type { Fetch } from "../apps/http";
-import { vaultAlbum, vaultMe, vaultUsers, type RawAlbum, type RawUser, type VaultCtx } from "./ops";
+import {
+  vaultAlbum,
+  vaultAssets,
+  vaultMe,
+  vaultUsers,
+  type RawAlbum,
+  type RawUser,
+  type VaultCtx,
+} from "./ops";
 
 /**
  * Shared Vault's reads and Hearth's own records. Everything that changes Immich is a plan
@@ -328,6 +337,95 @@ export class SharedVault {
         if (!opts.userId) break;
       }
       return { items, ...(next ? { next } : {}) };
+    });
+  }
+
+  /**
+   * Free up space: everything in the vault's folders by size, who and which folder holds what,
+   * and the duplicates Immich found among them. Read only; deleting is a vault-items-delete plan.
+   */
+  async space(): Promise<VaultSpace> {
+    return this.withImmich("read Shared Vault's space", async (c) => {
+      const { assets, partial } = await vaultAssets(c, this.deps.handle);
+      const users = await vaultUsers(c);
+      const names = new Map(users.map((u) => [u.id, u.name ?? "Someone"]));
+      const rows = await this.deps.handle.db
+        .select()
+        .from(t.vaultFolders)
+        .where(eq(t.vaultFolders.serviceId, c.service.id))
+        .all();
+      const folderName = new Map(rows.map((r) => [r.id, r.name]));
+      const files = [...assets.values()]
+        .map((a) => ({
+          id: a.id,
+          type: a.type === "VIDEO" ? ("video" as const) : ("photo" as const),
+          name: a.originalFileName ?? "Photo",
+          bytes: Number(a.exifInfo?.fileSizeInByte ?? 0),
+          folderId: a.folderId,
+          folderName: folderName.get(a.folderId) ?? "a folder",
+          ...(a.ownerId ? { byUserId: a.ownerId, by: names.get(a.ownerId) ?? "Someone" } : {}),
+          ...(a.fileCreatedAt ? { takenAt: a.fileCreatedAt } : {}),
+          ...(a.createdAt ? { addedAt: a.createdAt } : {}),
+        }))
+        .sort((a, b) => b.bytes - a.bytes);
+      const sum = (list: typeof files) => list.reduce((n, f) => n + f.bytes, 0);
+      const people = [...new Set(files.map((f) => f.byUserId).filter((x): x is string => !!x))]
+        .map((userId) => {
+          const theirs = files.filter((f) => f.byUserId === userId);
+          return {
+            userId,
+            name: names.get(userId) ?? "Someone",
+            bytes: sum(theirs),
+            files: theirs.length,
+          };
+        })
+        .sort((a, b) => b.bytes - a.bytes);
+      const folders = rows
+        .map((r) => {
+          const inIt = files.filter((f) => f.folderId === r.id);
+          return { id: r.id, name: r.name, bytes: sum(inIt), files: inIt.length };
+        })
+        .sort((a, b) => b.bytes - a.bytes);
+      // Immich's own duplicate detection, kept to the vault: the biggest copy first is kept.
+      const dup = await immichCall<{ assets?: { id?: string }[] }[]>(
+        c.fetchImpl,
+        c.base,
+        c.key,
+        "GET",
+        "/duplicates",
+      );
+      const bySize = new Map(files.map((f) => [f.id, f.bytes]));
+      const duplicates = (dup.ok && Array.isArray(dup.data) ? dup.data : [])
+        .map((g) =>
+          (g.assets ?? [])
+            .map((a) => a.id)
+            .filter((id): id is string => Boolean(id && bySize.has(id)))
+            .sort((a, b) => (bySize.get(b) ?? 0) - (bySize.get(a) ?? 0)),
+        )
+        .filter((g) => g.length > 1);
+      const storage = await immichCall<{ diskSizeRaw?: number; diskUseRaw?: number }>(
+        c.fetchImpl,
+        c.base,
+        c.key,
+        "GET",
+        "/server/storage",
+      );
+      return {
+        ...(storage.ok && storage.data?.diskSizeRaw
+          ? {
+              disk: {
+                used: Number(storage.data.diskUseRaw ?? 0),
+                size: Number(storage.data.diskSizeRaw),
+              },
+            }
+          : {}),
+        totalBytes: sum(files),
+        people,
+        folders,
+        files,
+        duplicates,
+        ...(partial ? { partial: true } : {}),
+      };
     });
   }
 

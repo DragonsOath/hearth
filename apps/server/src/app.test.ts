@@ -63,6 +63,7 @@ import type {
   AgentSetupInfo,
 } from "@dragon-control/core";
 import { buildApp } from "./app";
+import { logRequest } from "./log-redact";
 import { redactTranscript } from "./memory/redact";
 import { deleteSetting, getSetting, setSetting } from "./store/settings";
 import {
@@ -474,6 +475,8 @@ async function makeApp(
     restartSelf?: () => boolean;
     /** F4's limits, with the test's own clock. */
     rateLimiter?: RateLimiter;
+    /** Capture the server's log (production's redaction, at trace level) to check it. */
+    logStream?: { write(line: string): void };
   } = {},
 ) {
   const handle = opts.handle ?? (await freshDb());
@@ -525,6 +528,15 @@ async function makeApp(
     ...(opts.licenceService ? { licenceService: opts.licenceService } : {}),
     ...(opts.premiumPackageKeys ? { premiumPackageKeys: opts.premiumPackageKeys } : {}),
     ...(opts.restartSelf ? { restartSelf: opts.restartSelf } : {}),
+    ...(opts.logStream
+      ? {
+          logger: {
+            level: "trace",
+            serializers: { req: logRequest },
+            stream: opts.logStream,
+          },
+        }
+      : {}),
     config: {
       webDir: tempDir(),
       mode: "test",
@@ -9783,12 +9795,17 @@ describe("the AI operator", () => {
   afterEach(() => fakeOutages.restoreAll());
 
   async function connected(
-    opts: { scenario?: "calm"; stagedFetch?: typeof fetch } = { scenario: "calm" },
+    opts: {
+      scenario?: "calm";
+      stagedFetch?: typeof fetch;
+      logStream?: { write(line: string): void };
+    } = { scenario: "calm" },
   ) {
     const app = await makeApp({
       scenario: opts.scenario,
       listen: true,
       ...(opts.stagedFetch ? { stagedFetch: opts.stagedFetch } : {}),
+      ...(opts.logStream ? { logStream: opts.logStream } : {}),
     });
     expect(
       (await app.call("POST", "/api/agent/providers/claude-code/connect", {})).statusCode,
@@ -10818,6 +10835,88 @@ describe("the AI operator", () => {
     }
     const all = (await app.call("GET", "/api/agent/conversations")).body;
     expect(all).not.toContain("sonarr-secret-value-987");
+  });
+
+  it("security checklist: a vault value never reaches the log, an error, the AI or a screen", async () => {
+    const value = "sk-checklist-5f1e9a7c3b2d-never-shown";
+    const log: string[] = [];
+    // What reached the app: the key must get there, and nowhere else.
+    const sentToApp: string[] = [];
+    const app = await makeApp({
+      scenario: "calm",
+      listen: true,
+      logStream: { write: (l) => log.push(l) },
+      appFetch: async (url, init) => {
+        sentToApp.push(JSON.stringify(init.headers ?? {}));
+        return fakeAppFetch(url, init);
+      },
+    });
+    // A discovered (not sample) Prowlarr, so the broker really calls it.
+    const report = (await app.call("POST", "/api/discovery/scan")).json<DiscoveryReport>();
+    await app.call("POST", "/api/discovery/adopt", {
+      reportId: report.id,
+      selections: report.findings
+        .filter((f) => f.selectedByDefault && f.sourceName !== "photos_db")
+        .map((f) => ({ key: f.key, name: f.name })),
+    });
+    expect(
+      (await app.call("POST", "/api/agent/providers/claude-code/connect", {})).statusCode,
+    ).toBe(204);
+    const prowlarr = (await app.workspace()).services.find((s) => s.name === "Prowlarr")!;
+    await app.vault.add({
+      name: "Prowlarr API key",
+      kind: "api-key",
+      tier: "automation",
+      serviceId: prowlarr.id,
+      value,
+    });
+    fakeAppApi.data = { "/api/v1/system/status": { version: "1.24.3" } };
+    // The AI uses the key through the broker: a read, a missing page, a change, a status check.
+    const seen: string[] = [];
+    agentScript = async ({ call }) => {
+      seen.push(await call("vault_status", { serviceId: prowlarr.id }));
+      seen.push(await call("app_api", { serviceId: prowlarr.id, path: "/api/v1/system/status" }));
+      seen.push(await call("app_api", { serviceId: prowlarr.id, path: "/api/v1/nothing-here" }));
+      seen.push(
+        await call("app_api", {
+          serviceId: prowlarr.id,
+          method: "DELETE",
+          path: "/api/v1/indexer/7",
+        }),
+      );
+      return "Done.";
+    };
+    await app.call("POST", "/api/agent/conversations", { text: "Check Prowlarr." });
+    await app.apps.check();
+    expect(sentToApp.join("\n")).toContain(value);
+    // Errors that carry the value in their request.
+    const errors = [
+      await app.call("POST", "/api/vault/secrets", {
+        name: "Bad",
+        kind: "api-key",
+        tier: "nope",
+        value,
+      }),
+      await app.call("POST", "/api/vault/secrets", { name: "Bad", value, extra: value }),
+    ];
+    for (const e of errors) expect(e.statusCode).toBe(400);
+    const everything = [
+      ...log,
+      ...seen,
+      ...errors.map((e) => e.body),
+      ...agentPrompts,
+      ...agentRuns.map((r) => r.system ?? ""),
+      (await app.call("GET", "/api/agent/conversations")).body,
+      (await app.call("GET", "/api/vault")).body,
+      (await app.call("GET", "/api/audit?limit=200")).body,
+      JSON.stringify(await app.workspace()),
+    ].join("\n");
+    expect(log.length).toBeGreaterThan(5);
+    expect(seen.join("\n")).toContain("1.24.3");
+    expect(everything).not.toContain(value);
+    expect(everything).not.toContain("5f1e9a7c3b2d");
+    fakeAppApi.data = {};
+    fakeAppApi.calls = [];
   });
 
   it("asking about a selected torrent: the server reads it fresh, 'that' means it, nothing on screen is trusted", async () => {

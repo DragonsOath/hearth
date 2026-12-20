@@ -24,8 +24,11 @@ let key: Buffer;
 let calls: { cmd: string; args: string[] }[];
 let script: (cmd: string, args: string[]) => { code: number; out: string } | undefined;
 let clock: number;
+/** Runs inside the executor after it opens a file (to swap the file at that moment). */
+let afterOpen: ((p: string) => Promise<void>) | undefined;
 
 const deps = (): ExecutorDeps => ({
+  afterOpen: async (p) => afterOpen?.(p),
   run: async (cmd, args) => {
     calls.push({ cmd, args });
     return script(cmd, args) ?? { code: 0, out: "" };
@@ -65,6 +68,7 @@ beforeEach(async () => {
   await fs.writeFile(cfg.keyFile, key);
   await fs.writeFile(cfgFile, JSON.stringify(cfg));
   calls = [];
+  afterOpen = undefined;
   script = () => undefined;
   clock = Date.parse("2026-10-19T12:00:00Z");
 });
@@ -172,6 +176,35 @@ describe("the elevated executor", () => {
     const r = await call("file.write", writeParams());
     expect(r).toMatchObject({ ok: false, outcome: "stale" });
     expect(await fs.readFile(file(), "utf8")).toBe("services: {}\n");
+  });
+
+  it("security checklist (F1): a file swapped for another, or for a link, after it was opened is never what gets read", async () => {
+    const secret = path.join(base, "outside", "shadow");
+    await fs.writeFile(secret, "root-only secret");
+    for (const swapTo of ["link", "file"] as const) {
+      await fs.writeFile(file(), OLD);
+      afterOpen = async (p) => {
+        if (p !== file()) return;
+        await fs.rename(p, `${p}.moved`);
+        if (swapTo === "link") {
+          try {
+            await fs.symlink(secret, p);
+            return;
+          } catch {
+            // No symlinks here (Windows without the right): swap in another file instead.
+          }
+        }
+        await fs.writeFile(p, OLD);
+      };
+      const r = await call("file.write", writeParams());
+      afterOpen = undefined;
+      expect(r.ok, swapTo).toBe(false);
+      expect(r.result, swapTo).toMatch(/changed while it was being read|symbolic link/);
+      expect(JSON.stringify(r)).not.toContain("root-only secret");
+      expect(await fs.readFile(secret, "utf8")).toBe("root-only secret");
+      await fs.rm(file(), { force: true });
+      await fs.rm(`${file()}.moved`, { force: true });
+    }
   });
 
   it("refuses paths outside the scope, in non-plain form, denied, or through a link", async () => {

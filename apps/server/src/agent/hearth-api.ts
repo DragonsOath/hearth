@@ -36,6 +36,9 @@ const NEVER = [
   // Premium codes, grants and licence keys (11-13, Flint: "Ember can never create or see
   // codes"). Only the plain status (GET /api/premium) stays readable.
   /^\/api\/premium\/.+/,
+  // What is inside the owner's files (12-20): Ember lists and finds files by name here, and reads
+  // them only through its own file tools (masked, audited, within the host scope).
+  /^\/api\/files\/(preview|open)(\/|$)/,
 ];
 
 /** The owner's own Hearth content: Ember may add to, change and remove it when asked. */

@@ -130,7 +130,7 @@ import {
 import { simulate } from "./monitor/simulation";
 import { PROVIDERS, type Message, type Provider } from "./notify/providers";
 import { KEYED_ROUTES, PUBLIC_ROUTES, routeAccess } from "./auth/routes";
-import { planRefusal } from "./agent/hearth-api";
+import { emberRefusal, planRefusal } from "./agent/hearth-api";
 import { resetOwner } from "./auth/reset";
 import { Memory } from "./memory/service";
 import { Backups, verify as verifyBackup } from "./backup/service";
@@ -8131,6 +8131,17 @@ describe("sign-in, sessions, and the vault", () => {
     expect(
       (await send("POST", `${url}?key=hook-key-for-tests`, event, undefined, internet)).statusCode,
     ).toBe(403);
+  });
+
+  it("security checklist: Ember lists files by name but never reads their contents through hearth_api", () => {
+    for (const url of [
+      "/api/files/preview?root=vol-d&path=appdata/notes.txt",
+      "/api/files/open?root=vol-d&path=.env",
+      "/api/on/pc1/files/preview?root=vol-d&path=a.log",
+    ])
+      expect(emberRefusal("GET", url), url).toBeTruthy();
+    expect(emberRefusal("GET", "/api/files/list?root=vol-d")).toBeUndefined();
+    expect(emberRefusal("GET", "/api/files/search?root=vol-d&q=dune")).toBeUndefined();
   });
 
   it("an approved plan may change only the parts of Hearth on its allow list", async () => {

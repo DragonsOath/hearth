@@ -41,9 +41,12 @@ function systemMount(mount: string): boolean {
   return /^[A-Z]:[\\/]?$/i.test(mount) && mount.slice(0, 2).toUpperCase() === win;
 }
 
-/** Settings files: listed, but they hold API keys and passwords, so never opened here. */
-const SETTINGS_FILE =
-  /^(\.env(\..*)?|.*\.(env|ini|conf|cfg|config|toml|db|sqlite|sqlite3|db-wal|db-shm|kdbx)|config\.(xml|json|ya?ml)|settings\.(json|ya?ml)|.*credentials.*|.*secret.*|.*token.*|qBittorrent\.conf|sabnzbd\.ini)$/i;
+/**
+ * Settings and key files: listed, but they hold API keys, passwords or private keys, so never
+ * opened or previewed here (12-20: vault, config, keys and .env are never readable this way).
+ */
+export const SETTINGS_FILE =
+  /^(\.env(\..*)?|.*\.(env|ini|conf|cfg|config|toml|db|sqlite|sqlite3|db-wal|db-shm|kdbx|key|pem|p12|pfx|jks|keystore|age|gpg|asc)|config\.(xml|json|ya?ml)|settings\.(json|ya?ml)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|.*credentials.*|.*secret.*|.*token.*|vault\.(json|db)|.*passwords?\.(txt|csv|json|xlsx?)|qBittorrent\.conf|sabnzbd\.ini)$/i;
 const TEXT_FILE = /\.(txt|log|nfo|srt|ass|ssa|vtt|md|csv|tsv|sub)$/i;
 const IMAGE_FILE = /\.(jpe?g|png|gif|webp|bmp)$/i;
 const TEXT_LIMIT = 256 * 1024;

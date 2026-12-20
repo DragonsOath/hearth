@@ -7,7 +7,7 @@ import { SERVER_ROOT } from "../config";
 import { openDatabase, runMigrations, type DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { setSetting } from "../store/settings";
-import { FileManager, hostPathOf } from "./files";
+import { FileManager, SETTINGS_FILE, hostPathOf } from "./files";
 
 /**
  * The file manager: drives from their mount points, secrets never shown, settings files never
@@ -178,5 +178,39 @@ describe("hostPathOf", () => {
     expect(hostPathOf("/data/Movies/Dune (2024)", mounts)).toBe("/mnt/d/Movies/Dune (2024)");
     expect(hostPathOf("/downloadsX/thing", mounts)).toBeUndefined();
     expect(hostPathOf("/elsewhere", mounts)).toBeUndefined();
+  });
+});
+
+describe("security checklist: keys, vaults, settings and .env are never opened", () => {
+  it("matches every kind, and leaves photos and videos alone", () => {
+    for (const name of [
+      "vault.key",
+      "backup.key",
+      ".env",
+      ".env.local",
+      "prod.env",
+      "id_ed25519",
+      "id_rsa.pub",
+      "server.pem",
+      "cert.p12",
+      "hearth.db",
+      "hearth.db-wal",
+      "config.xml",
+      "settings.yaml",
+      "Bitwarden passwords.csv",
+      "keys.kdbx",
+      "vault.json",
+      "backup.age",
+      "qBittorrent.conf",
+    ])
+      expect(SETTINGS_FILE.test(name), name).toBe(true);
+    for (const name of [
+      "Shared Vault picnic.jpg",
+      "Dune.mkv",
+      "movie.nfo",
+      "notes.txt",
+      "Vault Hunters.mp4",
+    ])
+      expect(SETTINGS_FILE.test(name), name).toBe(false);
   });
 });

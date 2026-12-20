@@ -1,0 +1,23 @@
+# gitleaks findings checked by hand (2026-12-20, docs/SECURITY_CHECKLIST.md section 1): every one is a
+# made-up value in a test or a stand-in app (repeating hex, "e2e-...-key", a "not a key at all"
+# placeholder). One line per finding, so anything new still fails the build.
+529074483ee7747817949723399e89e29ef3796f:apps/server/src/build/service.test.ts:generic-api-key:308
+61940a18e110df9c7c31d6d9cb94868038b96808:apps/server/src/build/service.test.ts:generic-api-key:308
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/actions/log-query.test.ts:generic-api-key:41
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/admin/admin.test.ts:generic-api-key:248
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/admin/admin.test.ts:generic-api-key:45
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/app.test.ts:generic-api-key:3461
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/app.test.ts:generic-api-key:3462
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/app.test.ts:private-key:14435
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/app-api.test.ts:generic-api-key:153
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/fake-jellyfin.ts:generic-api-key:700
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/fake-prowlarr.ts:generic-api-key:387
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/fake-tautulli.ts:generic-api-key:315
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/homeassistant.test.ts:generic-api-key:70
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/apps/tautulli-panel.test.ts:generic-api-key:71
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/blueprint/blueprint.test.ts:generic-api-key:38
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/blueprint/blueprint.test.ts:generic-api-key:87
+6d09f8e4311f985c9e40059191a407163dccbc3d:apps/server/src/credentials/sources.test.ts:generic-api-key:8
+6d09f8e4311f985c9e40059191a407163dccbc3d:tests/e2e/frigate-panel.spec.ts:generic-api-key:8
+6d09f8e4311f985c9e40059191a407163dccbc3d:tests/e2e/komga-panel.spec.ts:generic-api-key:8
+6d09f8e4311f985c9e40059191a407163dccbc3d:tests/e2e/navidrome-panel.spec.ts:generic-api-key:8

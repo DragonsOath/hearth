@@ -6148,6 +6148,27 @@ describe("the public address: sign-in name, remembered devices, and what the int
     expect(tries.filter((r) => r.statusCode === 401)).toHaveLength(3);
   });
 
+  it("security checklist: a passkey challenge works once, and only for five minutes", async () => {
+    const { auth } = await owned();
+    // The two halves the passkey sign-in uses (auth/service.ts): issue, then check while verifying.
+    const challenges = auth as unknown as {
+      remember(c: string): void;
+      consume(c: string): boolean;
+    };
+    challenges.remember("first");
+    expect(challenges.consume("first")).toBe(true);
+    expect(challenges.consume("first")).toBe(false);
+    expect(challenges.consume("never-issued")).toBe(false);
+    vi.useFakeTimers({ now: Date.now() });
+    try {
+      challenges.remember("late");
+      vi.setSystemTime(Date.now() + 5 * 60_000 + 1);
+      expect(challenges.consume("late")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("security checklist: sign-in names are plain letters, so a look-alike name never matches", async () => {
     const { send, owner } = await owned();
     expect(

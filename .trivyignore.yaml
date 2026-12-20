@@ -1,0 +1,106 @@
+# Trivy findings judged not to apply, each with why (docs/SECURITY_CHECKLIST.md, section 1). Each
+# is scoped to the file it was found in, so the same advisory anywhere else still fails the build.
+vulnerabilities:
+  - id: CVE-2026-140118
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140119
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140229
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140230
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140231
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140234
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140235
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140236
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140238
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140239
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140240
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140241
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140242
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140244
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140245
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140246
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140247
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140248
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140249
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140250
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140251
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-140252
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-33327
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-33328
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-35590
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-35591
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: CVE-2026-96889
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: GHSA-2jg2-4ch7-h545
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: GHSA-f88m-g3jw-g9cj
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: GHSA-g89c-p67h-r497
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: GHSA-rgj7-g3m4-5g8c
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+  - id: GHSA-wq5f-xc86-pv6w
+    paths: ["apps/server/voice-pack/package-lock.json"]
+    statement: Voice pack only (sharp decodes images, the voice gives it none; tar runs only in an install script, and the pack installs with --ignore-scripts). Fixed by transformers 4.
+misconfigurations:
+  # The image starts as root only to give /data to PUID:PGID; entrypoint.sh then drops to that
+  # account before Hearth starts (docker-image.yml checks Hearth runs as uid 99, not root).
+  - id: DS-0002
+    paths: ["deploy/docker/Dockerfile"]
+  - id: AVD-DS-0002
+    paths: ["deploy/docker/Dockerfile"]

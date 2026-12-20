@@ -180,6 +180,19 @@ the Premium repository. Where a proof depends on them, it says so.
 | Dismiss is a clean handover (customer keeps vault and apps; installer keeps no systems, memory or chats; no installer AI sign-ins left) | PASS in the Premium tests; not run in this repository's CI | Premium: "joins only with the owner's own account, refuses AI sign-ins over the link, and hands over cleanly" (`app.test.ts`, Professional Installer). Release 0.116.0 (#87) fixed the handover's safety issues; the owner's own test of it is still pending |
 | A dismissed offline PC can't lock the customer out | PASS in the Premium tests; not run in this repository's CI | Leaving works with the customer's own password even when the installer's Hearth can't be reached. Premium: "the customer can always get in: Remove offers the cleanup, and Leave works with the installer's Hearth gone", "it leaves with its own password, even when your Hearth can't be reached, and keeps its account" |
 
+## 9. Proof for reviewers
+
+Checked 2026-12-20.
+
+| Item | Status | Where, and the proof |
+| --- | --- | --- |
+| `docs/SECURITY_THREAT_MODEL.md`: assets, attackers, what stops each, the test that proves it | DONE (#88) | Assets; seven attackers (internet, home network, malicious website, malicious panel, prompt-injected AI, a stolen backup, a hijacked release) plus Hearth as root; each defence with its test; each open problem by its F number here |
+| `/security-review`, then an independent reviewer that didn't write the code attacks Hearth using the threat model | In progress | Results are added here when they finish; nothing they find is fixed before the fix round |
+| SECURITY.md: private reporting via GitHub Security Advisories and hearth@dragonsoath.com, no personal names | PASS | `SECURITY.md`: both ways, acknowledgement in 3 days, plan in 10, scope (including AI and injection paths), no names |
+| GitHub private vulnerability reporting on | PASS | Checked through GitHub's API on 12-20: enabled |
+| OpenSSF Scorecard, with badges on the README | GAP | No Scorecard workflow and no badges. Plan: `ossf/scorecard-action` pinned by commit, weekly and on main, results to the Security tab and published; Scorecard and CI badges on the README. Its first score will flag what is open here (branch protection, signed releases) |
+| Signed releases with an SBOM | Attestations: PASS; SBOM: GAP | `release.yml` gives every archive and the Android app a build provenance attestation (`gh attestation verify ...`), and the Docker image too. No SBOM is made. Plan: generate a CycloneDX or SPDX SBOM per release (`anchore/sbom-action` or Trivy's `--format cyclonedx`), attach it and attest it. Installers still don't check the attestations (F24) |
+
 ## Findings to fix (diagnosed 2026-12-20, not yet fixed)
 
 **Fix round order (owner, 12-20):** F1 (open once with `O_NOFOLLOW`, `fstat` the handle, check owner
@@ -223,6 +236,7 @@ with that reason in the fix round, not silently.
 | F24 | Installs and updates are not signature-checked | `apps/server/src/updates/service.ts` (`UPDATE_COMMANDS`), `deploy/get.sh`, `deploy/get.ps1`, Docker image pulls | Integrity rests on HTTPS to GitHub and on whoever can push to main: the updater runs the main branch's installer, not the release's, and the Windows installer checks nothing about Hearth's own download | Sign each release with Hearth's own Ed25519 key (the same kind of check Premium packages already pass, `premium/package.ts`); the installed Hearth checks the new release, and the installer taken from that release's tag, before running anything. Optionally also check GitHub's build attestations. Document `cosign`/attestation checks for the Docker image. Tests: a changed archive or installer is refused |
 | F25 | The Docker page promises more than holds today | `docs/DOCKER.md` lines 40 to 44 | "Everything that changes your setup still goes through its approvals" and "runs as an ordinary account" are not true while F20 and F2 are open | Correct the wording when F20 and F2 are fixed, or now if they wait |
 | F26 | A code panel's page can't be checked from this repository | The Premium add-on (Panel Builder routes and page) | The core keeps a panel's reads, actions and pictures in check on the server. Whether the page runs in a sandboxed frame (no same-origin, no network beyond Hearth) is the add-on's code | In the Premium repository: serve the page with `sandbox` (no `allow-same-origin`) and a CSP of `default-src 'none'` plus its own script and Hearth's panel reads; test it, and record the result here. Also run the Premium-gated tests in a job this repository can see |
+| F27 | `docs/TRUST.md` is out of date in three places | `docs/TRUST.md` lines 18 to 20, 31, 47 to 48 | It says Claude Code is denied Hearth's files "in every mode" (War Room runs carry no deny rules, F21); that "every change is logged" (shell changes are not, F20); and that Codex runs read only "for questions" (it runs `danger-full-access` in Lair conversations). The page is otherwise candid that the ask level is an instruction, not a lock | Correct the three statements now or with F20 and F21; the owner decides the wording |
 
 ### Low risk, fix for tidiness
 

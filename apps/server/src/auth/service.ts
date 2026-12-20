@@ -36,6 +36,7 @@ import {
   open,
   prfKey,
   randomToken,
+  sameSecret,
   saltBytes,
   seal,
   sha256,
@@ -263,7 +264,7 @@ export class Auth {
     this.throttle.check();
     const expected = await this.setupCode();
     if (!expected) throw new ConflictError("Hearth is already set up. Sign in instead.");
-    if (input.code.trim().toUpperCase() !== expected) {
+    if (!sameSecret(input.code.trim().toUpperCase(), expected)) {
       this.throttle.fail();
       throw new ForbiddenAuthError(
         "That setup code is not right. It is shown where Hearth was installed.",
@@ -393,7 +394,16 @@ export class Auth {
       throttle.succeed();
       throw new ConflictError(refused);
     }
-    await this.db.update(t.pairCodes).set({ usedAt: now }).where(eq(t.pairCodes.id, id));
+    // Two uses at the same moment: only the one that marks it used gets in (like a TV's check).
+    const claimed = await this.db
+      .update(t.pairCodes)
+      .set({ usedAt: now })
+      .where(and(eq(t.pairCodes.id, id), isNull(t.pairCodes.usedAt)))
+      .returning();
+    if (!claimed.length) {
+      throttle.fail();
+      throw new UnauthorizedError("That code was already used or has run out. Make a new one.");
+    }
     throttle.succeed();
     return row.purpose;
   }
@@ -407,7 +417,7 @@ export class Auth {
     const throttle = this.throttleFor(ctx);
     throttle.check();
     const kept = await getSetting(this.db, "link_key_hash");
-    if (!kept || fingerprint(secret) !== kept) {
+    if (!kept || !sameSecret(fingerprint(secret), kept)) {
       throttle.fail();
       throw new UnauthorizedError(
         "That key is not right, or it was refreshed. Copy the Hearth API key again from the Secure Vault.",
@@ -429,7 +439,7 @@ export class Auth {
     const throttle = this.throttleFor(ctx);
     throttle.check();
     const kept = await getSetting(this.db, "link_key_hash");
-    if (!kept || fingerprint(secret) !== kept) {
+    if (!kept || !sameSecret(fingerprint(secret), kept)) {
       throttle.fail();
       throw new UnauthorizedError(
         "That key is not right, or it was refreshed. Copy the Hearth API key again from the Secure Vault.",

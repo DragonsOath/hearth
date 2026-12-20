@@ -19,7 +19,7 @@ import {
   type Player,
   type SetupCheck,
 } from "@dragon-control/core";
-import { timingSafeEqual } from "node:crypto";
+import { sameSecret } from "./auth/crypto";
 import { homedir, hostname, tmpdir } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
@@ -3756,12 +3756,7 @@ export async function buildApp({
       const keys = (await getSetting(db, "crucible_hooks")) ?? {};
       const want = keys[request.params.id];
       const got = String(request.query.key ?? "");
-      if (
-        !want ||
-        got.length !== want.length ||
-        !timingSafeEqual(Buffer.from(got), Buffer.from(want))
-      )
-        return reply.code(404).send({ error: "Not found." });
+      if (!want || !sameSecret(got, want)) return reply.code(404).send({ error: "Not found." });
       const body = (request.body ?? {}) as {
         eventType?: string;
         movie?: { id?: number };

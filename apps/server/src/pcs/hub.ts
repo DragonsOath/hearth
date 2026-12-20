@@ -4,7 +4,7 @@ import path from "node:path";
 import { and, eq, gte, inArray, lte } from "drizzle-orm";
 import type { WebSocket } from "ws";
 import type { Auth, SignInContext } from "../auth/service";
-import { randomToken, sha256 } from "../auth/crypto";
+import { randomToken, sameSecret, sha256 } from "../auth/crypto";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { recordAudit } from "../store/audit";
@@ -315,7 +315,7 @@ export class Pcs {
   /** The PC's link token checks out: the PC row, else null. */
   async verify(pcId: string, token: string) {
     const row = await this.db.select().from(t.pcs).where(eq(t.pcs.id, pcId)).get();
-    return row && row.tokenHash === sha256(token) ? row : null;
+    return row && sameSecret(row.tokenHash, sha256(token)) ? row : null;
   }
 
   /** A PC's link opened. */

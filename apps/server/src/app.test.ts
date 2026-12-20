@@ -6125,6 +6125,72 @@ describe("the public address: sign-in name, remembered devices, and what the int
     expect((await send("GET", "/api/vault", undefined, cookieOf(ok))).statusCode).toBe(200);
   });
 
+  it("security checklist: wrong passwords lock sign-in for a while, even for the right one", async () => {
+    const { send } = await owned();
+    for (let i = 0; i < 5; i++) {
+      const wrong = await send("POST", "/api/auth/login", { password: "wrong password here" });
+      expect(wrong.statusCode).toBe(401);
+    }
+    const locked = await send("POST", "/api/auth/login", { password: TEST_PASSWORD });
+    expect(locked.statusCode).toBe(429);
+    expect(locked.json<{ message: string }>().message).toMatch(/Try again in \d+ seconds/);
+  });
+
+  it("security checklist: a one-time code sent twice at the same moment signs in only once", async () => {
+    const { send, owner } = await owned();
+    const { code } = (await send("POST", "/api/devices/codes", { purpose: "device" }, owner)).json<{
+      code: string;
+    }>();
+    const tries = await Promise.all(
+      Array.from({ length: 4 }, () => send("POST", "/api/auth/pair", { code })),
+    );
+    expect(tries.filter((r) => r.statusCode === 204)).toHaveLength(1);
+    expect(tries.filter((r) => r.statusCode === 401)).toHaveLength(3);
+  });
+
+  it("security checklist: sign-in names are plain letters, so a look-alike name never matches", async () => {
+    const { send, owner } = await owned();
+    expect(
+      (await send("POST", "/api/auth/login", { password: TEST_PASSWORD }, owner)).statusCode,
+    ).toBe(204);
+    // "Alex" spelled with a Cyrillic A, and with a full-width A: refused when the name is set.
+    for (const lookalike of ["\u0410lex", "\uff21lex"]) {
+      const res = await send(
+        "POST",
+        "/api/auth/credentials",
+        { username: lookalike, password: "a new long passphrase" },
+        owner,
+      );
+      expect(res.statusCode, lookalike).toBe(400);
+    }
+    expect(
+      (
+        await send(
+          "POST",
+          "/api/auth/credentials",
+          { username: "Alex", password: "a new long passphrase" },
+          owner,
+        )
+      ).statusCode,
+    ).toBe(204);
+    // The same name in any case signs in; its look-alikes do not.
+    for (const lookalike of ["\u0410lex", "\uff21lex", "A\u200blex"]) {
+      const res = await send("POST", "/api/auth/login", {
+        username: lookalike,
+        password: "a new long passphrase",
+      });
+      expect(res.statusCode, lookalike).toBe(401);
+    }
+    expect(
+      (
+        await send("POST", "/api/auth/login", {
+          username: "ALEX",
+          password: "a new long passphrase",
+        })
+      ).statusCode,
+    ).toBe(204);
+  });
+
   it("guessing from the internet slows that address down and never locks you out at home", async () => {
     const { send } = await owned();
     for (let i = 0; i < 5; i++) {

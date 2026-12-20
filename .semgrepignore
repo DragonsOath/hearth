@@ -1,0 +1,9 @@
+# Semgrep (security.yml). Tests, stand-in apps used only by tests and the demo, built output and
+# dependencies are not shipped code paths; everything else is scanned.
+node_modules/
+dist/
+**/*.test.ts
+**/*.test.tsx
+tests/
+apps/server/src/apps/fake-*.ts
+docs/

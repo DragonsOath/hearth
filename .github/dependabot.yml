@@ -17,3 +17,8 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # The Docker image's base (deploy/docker/Dockerfile): security fixes in Node and Debian.
+  - package-ecosystem: docker
+    directory: /deploy/docker
+    schedule:
+      interval: weekly

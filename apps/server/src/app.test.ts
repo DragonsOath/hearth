@@ -8466,6 +8466,13 @@ describe("sign-in, sessions, and the vault", () => {
     ).toBe(200);
   });
 
+  it("security checklist: the audit trail can only be read; no route changes or removes a record", async () => {
+    const { app } = await makeApp({ scenario: "calm" });
+    const audit = app.apiRoutes.filter((r) => /^\S+ \/api\/audit(\/|$)/.test(r));
+    expect(audit.length).toBeGreaterThan(0);
+    for (const route of audit) expect(route, route).toMatch(/^(GET|HEAD) /);
+  });
+
   it("security checklist: a body over the size limit is refused before any route reads it", async () => {
     const { send, cookie } = await makeApp({ scenario: "calm" });
     const big = JSON.stringify({ name: "x".repeat(1024 * 1024 + 10) });

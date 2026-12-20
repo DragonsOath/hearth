@@ -21,6 +21,9 @@ describe("setup-job refusals (Professional Installer, 12-10)", () => {
       ["post", "/api/engine/ollama/prepare"],
       ["POST", "/api/browser/owner"],
       ["POST", "/api/browser/owner/input/"],
+      // Escaped addresses reach the same routes once decoded (12-19 security review).
+      ["POST", "/api/agent/claude/%73ign-in"],
+      ["POST", "/api/engine/ollama/%70repare"],
     ])
       expect(setupJobRefusal(m!, u!), `${m} ${u}`).toMatch(/setup job/);
   });
@@ -43,6 +46,7 @@ describe("setup-job sockets and AI sign-ins (12-19)", () => {
     expect(setupJobSocketRefusal("/api/engine/ws/term?project=p&engine=claude-code")).toMatch(
       /setup job/,
     );
+    expect(setupJobSocketRefusal("/api/engine/ws/%74erm")).toMatch(/setup job/);
     expect(setupJobSocketRefusal("/api/engine/ws")).toBeNull();
   });
 

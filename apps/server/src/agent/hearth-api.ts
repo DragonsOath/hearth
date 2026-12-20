@@ -103,7 +103,9 @@ const PERMISSION_SETTINGS = ["liveRepairs"];
 /** Why a plan step may not make this request, or undefined when it may (once approved). */
 export function planRefusal(method: string, url: string, body?: string): string | undefined {
   const path = url.split("?")[0]!;
-  if (!path.startsWith("/api/") || /\.\.|\/\/|\\|%2e|%2f|%5c/i.test(path))
+  // Any escape (%76ault is /api/vault once Fastify decodes it) would slip past the lists, which
+  // match the address as written; Hearth's own addresses never need one (12-19).
+  if (!path.startsWith("/api/") || /\.\.|\/\/|\\|%/.test(path))
     return "That is not one of Hearth's addresses.";
   if (method === "GET") return "A plan step only changes things; read with hearth_api instead.";
   if (PLAN_NEVER.some((r) => r.test(path) || r.test(reached(path))))
@@ -128,7 +130,9 @@ export function planRefusal(method: string, url: string, body?: string): string 
  */
 export function emberRefusal(method: string, url: string, exists = true): string | undefined {
   const path = url.split("?")[0]!;
-  if (!path.startsWith("/api/") || /\.\.|\/\/|\\|%2e|%2f|%5c/i.test(path))
+  // Any escape (%76ault is /api/vault once Fastify decodes it) would slip past the lists, which
+  // match the address as written; Hearth's own addresses never need one (12-19).
+  if (!path.startsWith("/api/") || /\.\.|\/\/|\\|%/.test(path))
     return "That is not one of Hearth's addresses.";
   if (NEVER.some((r) => r.test(path) || r.test(reached(path))))
     return "Sign-in, the vault, credentials, access keys and Premium codes and grants are the owner's alone: Ember never reads or changes them.";

@@ -25,6 +25,8 @@ export const SETUP_JOB_REFUSAL =
 /** The refusal for a request over the link to a setup-job PC, or null when it may go ahead. */
 export function setupJobRefusal(method: string, url: string): string | null {
   const path = url.split("?")[0]!.replace(/\/+$/, "");
+  // An escaped address (/api/agent/claude/%73ign-in) reaches the same route once decoded.
+  if (path.includes("%")) return SETUP_JOB_REFUSAL;
   const m = method.toUpperCase();
   return REFUSED.some(([rm, re]) => rm === m && re.test(path)) ? SETUP_JOB_REFUSAL : null;
 }
@@ -35,7 +37,7 @@ export function setupJobRefusal(method: string, url: string): string | null {
  */
 export function setupJobSocketRefusal(url: string): string | null {
   const p = url.split("?")[0]!.replace(/\/+$/, "");
-  return p === "/api/engine/ws/term" ? SETUP_JOB_REFUSAL : null;
+  return p === "/api/engine/ws/term" || p.includes("%") ? SETUP_JOB_REFUSAL : null;
 }
 
 /**

@@ -5478,6 +5478,36 @@ export const FEATURES: Feature[] = [
     ownerOnly: "Pairing a PC or device needs you there, with the pairing code.",
   },
   {
+    id: "setup-job",
+    name: "Setting a PC up for someone else (Professional Installer)",
+    summary:
+      "Premium. Add a PC, Setting it up for someone else, makes a code that only joins a PC whose owner made their own password. While it's joined (Setup job in your PC list) you build everything from your Hearth through the link; AI sign-ins, connecting an AI, the Ollama setting, Ember's Browser and the War Room's terminal are refused on it from your Hearth. Hand over (online only) checks the PC has its owner's account and that no AI sign-in (Claude Code, Codex, Ember's AI connection) appeared during the job, then leaves it as built, keys and settings kept. Your Hearth then lists what it kept from the job (chats, the job's messages in older chats, memories, sessions), ticking what mentions the PC, and deletes the picked ones for good. Remove does the same for a PC that can't come back online, and the owner can always Leave this Hearth with their own password. From outside their home: a temporary Tailscale connection (the manual has the steps).",
+    aliases: [
+      "professional installer",
+      "set up a pc for someone else",
+      "setup job",
+      "hand over",
+      "dismiss",
+      "install for a customer",
+      "customer install",
+    ],
+    where: { route: "/settings#devices", path: "Settings, PCs and devices" },
+    labels: ["Setup job", "Hand over", "Leave this Hearth"],
+    status: "working",
+    evidence: [
+      {
+        file: "apps/server/src/pcs/job-traces.test.ts",
+        test: "deletes what was picked for good, and skips a chat Ember is still answering in",
+      },
+      {
+        file: "apps/server/src/pcs/setup-job.test.ts",
+        test: "sees Claude Code and Codex sign-ins and Ember's AI, and only new ones count",
+      },
+    ],
+    ownerOnly:
+      "Joining needs the PC's owner signed in on it, and Hand over needs a fresh it's-you.",
+  },
+  {
     id: "premium",
     name: "Hearth Premium",
     summary:

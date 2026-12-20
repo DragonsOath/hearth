@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq, gte, inArray, lte } from "drizzle-orm";
 import type { WebSocket } from "ws";
 import type { Auth, SignInContext } from "../auth/service";
 import { randomToken, sha256 } from "../auth/crypto";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { recordAudit } from "../store/audit";
+import { deleteSetting, getSetting } from "../store/settings";
 import { ConflictError, NotFoundError } from "../store/errors";
 import { isColor, pcIcon } from "@dragon-control/core";
 import type { FromPc, InstallInfo, ToPc } from "./link";
@@ -176,11 +177,30 @@ export interface PcView {
 }
 
 /** What this Hearth wrote while a setup job ran: offered for deleting after the hand-over. */
+export interface JobTrace {
+  id: string;
+  title: string;
+  createdAt: string;
+  /** It mentions the PC (ticked for deleting); otherwise only written while the job ran. */
+  about: boolean;
+}
+
 export interface JobTraces {
   since: string;
   until: string;
-  conversations: { id: string; title: string; createdAt: string }[];
-  memories: { id: string; title: string; createdAt: string }[];
+  /** Chats started while the job ran. */
+  conversations: JobTrace[];
+  /** Messages from the job's time in older chats (the Lair's ongoing chat), by chat. */
+  messages: {
+    conversationId: string;
+    title: string;
+    createdAt: string;
+    ids: number[];
+    about: boolean;
+  }[];
+  memories: JobTrace[];
+  /** Saved sessions (memory transcripts). */
+  sessions: JobTrace[];
 }
 
 /** Why a code can't join this PC: a setup-job code needs the PC's owner's own account first. */
@@ -410,11 +430,16 @@ export class Pcs {
       if ((!pcId || id === pcId) && l.open) l.send({ t: "licences", tokens });
   }
 
-  /** Takes a PC out of your Hearth: its link is cut and it forgets your Hearth. */
-  async remove(id: string) {
+  /**
+   * Takes a PC out of your Hearth: its link is cut and it forgets your Hearth (an offline one when
+   * it is next on: your Hearth no longer knows it). A setup-job PC keeps its owner's account, and
+   * the answer lists what this Hearth kept from the job, as a hand-over's does.
+   */
+  async remove(id: string): Promise<JobTraces | null> {
     const row = await this.get(id);
     const link = this.link(id);
     link?.send({ t: "removed" });
+    const until = new Date().toISOString();
     await this.drop(id);
     setTimeout(() => link?.close(), 500);
     await recordAudit(this.db, {
@@ -423,6 +448,7 @@ export class Pcs {
       target: `pc:${id}`,
     });
     this.onChange?.();
+    return row.setupJob ? this.jobTraces(row, row.joinedAt, until) : null;
   }
 
   /** A PC left by itself (Leave this Hearth, pressed on it): the same as removing it here. */
@@ -453,7 +479,7 @@ export class Pcs {
     const link = this.link(id);
     if (!link)
       throw new PcOfflineError(
-        `${row.name} is offline. Turn it on so it can be handed over cleanly, then try again.`,
+        `${row.name} is offline. Turn it on so it can be handed over cleanly, then try again. If it can't come back online, use Remove: it keeps its owner's account and forgets this Hearth when it's next on, and its owner can press Leave this Hearth on it at any time.`,
       );
     const answer = await new Promise<{ ok: boolean; message: string }>((resolve) => {
       const timer = setTimeout(
@@ -477,18 +503,160 @@ export class Pcs {
       target: `pc:${id}`,
     });
     this.onChange?.();
-    return { ...answer, traces: await this.jobTraces(row.joinedAt, until) };
+    return { ...answer, traces: await this.jobTraces(row, row.joinedAt, until) };
   }
 
-  /** The chats and memories this Hearth wrote between two moments (a setup job's dates). */
-  async jobTraces(since: string, until: string): Promise<JobTraces> {
-    const conversations = (await this.db.select().from(t.conversations))
-      .filter((c) => c.createdAt >= since && c.createdAt <= until)
-      .map((c) => ({ id: c.id, title: c.title, createdAt: c.createdAt }));
+  /**
+   * What this Hearth holds from a setup job (12-19): chats started while it ran, the messages of
+   * that time in older chats (the Lair's ongoing one), memories written or changed then or about
+   * that PC, and saved sessions from then or from that PC. Each says whether it mentions the PC
+   * (its name or id): those are ticked for deleting; the rest are listed, unticked, because they
+   * were only written at the same time.
+   */
+  async jobTraces(
+    pc: { id: string; name: string },
+    since: string,
+    until: string,
+  ): Promise<JobTraces> {
+    const name = pc.name.trim().toLowerCase();
+    const about = (...texts: unknown[]) =>
+      texts.some((x) => {
+        const l = (typeof x === "string" ? x : JSON.stringify(x ?? "")).toLowerCase();
+        return (name.length >= 3 && l.includes(name)) || l.includes(pc.id.toLowerCase());
+      });
+    const inJob = (at?: string | null) => Boolean(at && at >= since && at <= until);
+    const onPc = (machine?: string | null) =>
+      Boolean(machine && machine.trim().toLowerCase() === name);
+    const msgs = (
+      await this.db
+        .select({
+          id: t.conversationMessages.id,
+          conversationId: t.conversationMessages.conversationId,
+          text: t.conversationMessages.text,
+          meta: t.conversationMessages.meta,
+          at: t.conversationMessages.at,
+        })
+        .from(t.conversationMessages)
+        .where(and(gte(t.conversationMessages.at, since), lte(t.conversationMessages.at, until)))
+    ).sort((a, b) => a.id - b.id);
+    const byChat = new Map<string, typeof msgs>();
+    for (const m of msgs)
+      byChat.set(m.conversationId, [...(byChat.get(m.conversationId) ?? []), m]);
+    const chats = await this.db.select().from(t.conversations);
+    const conversations = chats
+      .filter((c) => inJob(c.createdAt))
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        createdAt: c.createdAt,
+        about: about(c.title, ...(byChat.get(c.id) ?? []).flatMap((m) => [m.text, m.meta])),
+      }));
+    const messages = chats
+      .filter((c) => !inJob(c.createdAt) && byChat.has(c.id))
+      .map((c) => {
+        const ms = byChat.get(c.id)!;
+        return {
+          conversationId: c.id,
+          title: c.title,
+          createdAt: ms[0]!.at,
+          ids: ms.map((m) => m.id),
+          about: ms.some((m) => about(m.text, m.meta)),
+        };
+      });
     const memories = (await this.db.select().from(t.memoryEntries))
-      .filter((m) => !m.deletedAt && m.createdAt >= since && m.createdAt <= until)
-      .map((m) => ({ id: m.id, title: m.title, createdAt: m.createdAt }));
-    return { since, until, conversations, memories };
+      .filter((m) => inJob(m.createdAt) || inJob(m.updatedAt) || onPc(m.machine))
+      .map((m) => ({
+        id: m.id,
+        title: m.title,
+        createdAt: m.createdAt,
+        about: onPc(m.machine) || about(m.title, m.body),
+      }));
+    const sessions = (await this.db.select().from(t.memoryTranscripts))
+      .filter((s) => inJob(s.startedAt) || onPc(s.machine))
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        createdAt: s.startedAt,
+        about: onPc(s.machine) || about(s.title),
+      }));
+    return { since, until, conversations, messages, memories, sessions };
+  }
+
+  /**
+   * Deletes, for good, what the owner ticked after a setup job (12-19): whole chats, the job's
+   * messages in older chats, memories with their history, saved sessions. A chat Ember is still
+   * answering in is skipped and named.
+   */
+  async deleteJobTraces(pick: {
+    conversations: string[];
+    messages: number[];
+    memories: string[];
+    sessions: string[];
+  }): Promise<{ deleted: number; skipped: string[] }> {
+    const chats = new Map(
+      (await this.db.select().from(t.conversations)).map((c) => [c.id, c] as const),
+    );
+    const skipped: string[] = [];
+    const busy = (id: string) => chats.get(id)?.status === "working";
+    let deleted = 0;
+    const main = await getSetting(this.db, "main_conversation_id");
+    for (const id of pick.conversations) {
+      const c = chats.get(id);
+      if (!c) continue;
+      if (busy(id)) {
+        skipped.push(c.title);
+        continue;
+      }
+      await this.db
+        .delete(t.conversationMessages)
+        .where(eq(t.conversationMessages.conversationId, id));
+      await this.db.delete(t.conversations).where(eq(t.conversations.id, id));
+      if (main === id) await deleteSetting(this.db, "main_conversation_id");
+      deleted += 1;
+    }
+    if (pick.messages.length) {
+      const rows = await this.db
+        .select({
+          id: t.conversationMessages.id,
+          conversationId: t.conversationMessages.conversationId,
+        })
+        .from(t.conversationMessages)
+        .where(inArray(t.conversationMessages.id, pick.messages));
+      const free = rows.filter((r) => !busy(r.conversationId));
+      for (const r of rows)
+        if (busy(r.conversationId) && !skipped.includes(chats.get(r.conversationId)!.title))
+          skipped.push(chats.get(r.conversationId)!.title);
+      if (free.length) {
+        await this.db.delete(t.conversationMessages).where(
+          inArray(
+            t.conversationMessages.id,
+            free.map((r) => r.id),
+          ),
+        );
+        deleted += new Set(free.map((r) => r.conversationId)).size;
+      }
+    }
+    if (pick.memories.length) {
+      // Their history goes with them (memory_revisions cascades).
+      const gone = await this.db
+        .delete(t.memoryEntries)
+        .where(inArray(t.memoryEntries.id, pick.memories))
+        .returning({ id: t.memoryEntries.id });
+      deleted += gone.length;
+    }
+    if (pick.sessions.length) {
+      const gone = await this.db
+        .delete(t.memoryTranscripts)
+        .where(inArray(t.memoryTranscripts.id, pick.sessions))
+        .returning({ id: t.memoryTranscripts.id });
+      deleted += gone.length;
+    }
+    await recordAudit(this.db, {
+      actor: "you",
+      action: `Deleted ${deleted} item${deleted === 1 ? "" : "s"} kept from a setup job`,
+      target: "security",
+    });
+    return { deleted, skipped };
   }
 
   /** Forgets a PC: its shared licences, its row (and so its link token) and its icon. */

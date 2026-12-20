@@ -124,6 +124,11 @@ export class Engine {
   private readonly rcPending = new Set<string>();
   /** /login from the chat (the Lair's, shared: one sign-in at a time; set in index.ts). */
   chatLogin?: ChatLogin;
+  /**
+   * Live connections refused when they come over this PC's link (a setup job: the terminal, where
+   * an AI sign-in would stay on someone else's PC). Set by app.ts; null lets it through.
+   */
+  linkSocketRefusal?: (url: string) => string | null;
   /** Hearth's tools lent to a live Remote Control session, ended with it. */
   private readonly rcTools = new Map<string, () => Promise<void>>();
   private readonly previews = new Map<string, { root: string; until: number }>();
@@ -1392,7 +1397,7 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
         if (!session) return refuse(401, "Unauthorized");
         // A home tablet or a TV may never open the War Room or a terminal.
         if (!isFullSession(session)) return refuse(403, "Forbidden");
-      }
+      } else if (engine.linkSocketRefusal?.(req.url ?? "")) return refuse(403, "Forbidden");
       if (url === "/api/engine/ws/term") {
         const term = engine.terminalFor(new URLSearchParams(search ?? ""));
         if (!term) return refuse(404, "Not Found");

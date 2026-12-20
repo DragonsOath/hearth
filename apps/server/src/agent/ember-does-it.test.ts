@@ -117,3 +117,19 @@ describe("a plan for a request Hearth has no route for", () => {
     expect((await self.plan(step("PUT") as never)).policy).toBe("approve-first");
   });
 });
+
+describe("escaped addresses can't slip past the never-lists (12-19 security review)", () => {
+  it("refuses any address with an escape, for reads and plan steps alike", () => {
+    for (const path of [
+      "/api/%76ault",
+      "/api/%76ault/x/reveal",
+      "/api/%6beys",
+      "/api/%70remium/issuer",
+    ])
+      expect(emberRefusal("GET", path), path).toMatch(/not one of Hearth's addresses/);
+    for (const path of ["/api/%6beys", "/api/%75pdates/apply", "/api/%62ackups/run"])
+      expect(planRefusal("POST", path), path).toMatch(/not one of Hearth's addresses/);
+    // A query string may still carry escapes.
+    expect(emberRefusal("GET", "/api/services?q=a%20b")).toBeUndefined();
+  });
+});

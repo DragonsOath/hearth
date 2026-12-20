@@ -58,6 +58,8 @@ export interface SettingValues {
   pc_kept_own_account: boolean;
   /** This PC joined another Hearth for a setup job (Professional Installer, 12-10). */
   pc_setup_job: boolean;
+  /** The AI sign-ins on this PC when its setup job started (pcs/setup-job.ts aiSignIns). */
+  pc_job_ai_before: Record<string, string>;
   /** The layout last arranged in a browser here, for another Hearth to copy (layout/copy.ts). */
   layout_browser: { values: Record<string, string>; at: string };
   /** The layout before the last copy, for Undo. */

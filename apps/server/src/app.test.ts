@@ -64,7 +64,7 @@ import type {
 } from "@dragon-control/core";
 import { buildApp } from "./app";
 import { redactTranscript } from "./memory/redact";
-import { getSetting, setSetting } from "./store/settings";
+import { deleteSetting, getSetting, setSetting } from "./store/settings";
 import {
   AI_AVATAR_PATH,
   EMBER_LOOKS,
@@ -149,6 +149,8 @@ import {
   jobs as jobsTable,
   jobSteps as jobStepsTable,
   conversations as conversationsTable,
+  conversationMessages as conversationMessagesTable,
+  memoryEntries as memoryEntriesTable,
 } from "./db/schema";
 import { eq, sql } from "drizzle-orm";
 
@@ -14731,6 +14733,14 @@ describe("Professional Installer: a setup job on someone else's PC (12-10)", () 
           password: TEST_PASSWORD,
         }),
       )!;
+      // The customer's own app key, saved before the job: it must survive the hand-over.
+      const key = await pc.send(
+        "POST",
+        "/api/vault/secrets",
+        { name: "Customer Plex key", kind: "api-key", tier: "automation", value: "cust-key-1" },
+        pcOwner,
+      );
+      expect(key.statusCode, key.body).toBe(200);
       const joined = await pc.send(
         "POST",
         "/api/pcs/join-hub",
@@ -14769,17 +14779,40 @@ describe("Professional Installer: a setup job on someone else's PC (12-10)", () 
       const own = await pc.send("PUT", "/api/engine/ollama", { url: "", model: "" }, pcOwner);
       expect(own.body).not.toMatch(/setup job/);
 
-      // Hand over is only for setup jobs, and only answers for an online PC.
-      // What the installer's Hearth wrote while the job ran is offered for deleting.
+      // What the installer's Hearth kept from the job is listed: what mentions the PC ticked,
+      // what was only written at the same time unticked, and the job's messages in an older chat.
+      const before = new Date(Date.now() - 86_400_000).toISOString();
       const now = new Date().toISOString();
-      await hh.db.insert(conversationsTable).values({
-        id: "job-chat",
-        source: "app",
-        title: "Customer's Plex",
-        status: "idle",
-        createdAt: now,
-        updatedAt: now,
-      });
+      await hh.db.insert(conversationsTable).values([
+        {
+          id: "job-chat",
+          source: "app",
+          title: "Plex on Customer-PC",
+          status: "idle",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "other-chat",
+          source: "app",
+          title: "My own backups",
+          status: "idle",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: "lair",
+          source: "app",
+          title: "Ember",
+          status: "idle",
+          createdAt: before,
+          updatedAt: now,
+        },
+      ]);
+      await hh.db.insert(conversationMessagesTable).values([
+        { conversationId: "lair", role: "you", text: "Old talk", at: before },
+        { conversationId: "lair", role: "you", text: "Set up Jellyfin on Customer-PC", at: now },
+      ]);
       const mem = await hub.send(
         "POST",
         "/api/memory/entries",
@@ -14787,33 +14820,142 @@ describe("Professional Installer: a setup job on someone else's PC (12-10)", () 
         owner,
       );
       expect(mem.statusCode, mem.body).toBe(201);
+      // An AI sign-in that appears on the PC during the job stops the hand-over until it's gone.
+      await setSetting(pc.handle.db, "operator_agent", "claude-code");
+      const stopped = await hub.send("POST", `/api/pcs/${id}/hand-over`, {}, owner);
+      expect(stopped.json<{ ok: boolean; message: string }>()).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/Ember's AI connection was signed in on this PC/),
+      });
+      expect((await list()).map((p) => p.id)).toEqual([id]);
+      await deleteSetting(pc.handle.db, "operator_agent");
       const handed = await hub.send("POST", `/api/pcs/${id}/hand-over`, {}, owner);
       expect(handed.statusCode, handed.body).toBe(200);
       const answer = handed.json<{
         ok: boolean;
-        traces: { conversations: { id: string }[]; memories: { title: string }[] };
+        traces: {
+          conversations: { id: string; about: boolean }[];
+          messages: { conversationId: string; ids: number[]; about: boolean }[];
+          memories: { id: string; title: string; about: boolean }[];
+        };
       }>();
       expect(answer.ok).toBe(true);
-      expect(answer.traces.conversations.map((c) => c.id)).toContain("job-chat");
-      expect(answer.traces.memories.map((m) => m.title)).toContain("Built Plex on Customer-PC");
+      const about = (rows: { id?: string; conversationId?: string; about: boolean }[]) =>
+        Object.fromEntries(rows.map((r) => [r.id ?? r.conversationId, r.about]));
+      expect(about(answer.traces.conversations)).toEqual({ "job-chat": true, "other-chat": false });
+      expect(answer.traces.messages).toMatchObject([{ conversationId: "lair", about: true }]);
+      expect(answer.traces.messages[0]!.ids).toHaveLength(1);
+      expect(answer.traces.memories).toMatchObject([
+        { title: "Built Plex on Customer-PC", about: true },
+      ]);
       expect(await list()).toEqual([]);
-      // Nothing is deleted by itself: the job's chat is still on the installer's Hearth.
-      expect((await hh.db.select().from(conversationsTable)).some((c) => c.id === "job-chat")).toBe(
-        true,
+      // Nothing is deleted by itself; the ticked ones are deleted for good when asked.
+      expect((await hh.db.select().from(conversationsTable)).map((c) => c.id)).toContain(
+        "job-chat",
       );
-
-      // The PC is its owner's own Hearth again: same password, no link, no job marks.
+      const del = await hub.send(
+        "POST",
+        "/api/pcs/job-traces/delete",
+        {
+          conversations: ["job-chat"],
+          messages: answer.traces.messages[0]!.ids,
+          memories: answer.traces.memories.map((m) => m.id),
+        },
+        owner,
+      );
+      expect(del.json(), del.body).toEqual({ deleted: 3, skipped: [] });
+      expect((await hh.db.select().from(conversationsTable)).map((c) => c.id).sort()).toEqual([
+        "lair",
+        "other-chat",
+      ]);
+      expect((await hh.db.select().from(conversationMessagesTable)).map((m) => m.text)).toEqual([
+        "Old talk",
+      ]);
+      // Gone for good: not in the memory's Recently deleted either.
+      expect(await hh.db.select().from(memoryEntriesTable)).toEqual([]);
+      // The PC is its owner's own Hearth again: same password, same keys, no link, no job marks.
       await until(async () => (await status()) === null);
       expect(await pc.auth.claimed()).toBe(true);
-      expect(
-        (await pc.send("POST", "/api/auth/login", { password: TEST_PASSWORD })).statusCode,
-      ).toBe(204);
+      const login = await pc.send("POST", "/api/auth/login", { password: TEST_PASSWORD });
+      expect(login.statusCode).toBe(204);
+      const keys = (
+        await pc.send("GET", "/api/vault/secrets", undefined, pc.cookieOf(login)!)
+      ).json<{ name: string }[] | { secrets: { name: string }[] }>();
+      expect(JSON.stringify(keys)).toContain("Customer Plex key");
       expect(await getSetting(pc.handle.db, "pc_setup_job")).toBeFalsy();
+      expect(await getSetting(pc.handle.db, "pc_job_ai_before")).toBeFalsy();
       expect(await getSetting(pc.handle.db, "pc_kept_own_account")).toBeFalsy();
     },
     40_000,
   );
 
+  withPremiumPackage(
+    "the customer can always get in: Remove offers the cleanup, and Leave works with the installer's Hearth gone",
+    async () => {
+      const setUp = async () => {
+        const hub = await makeApp({ signedIn: false, listen: true, premium: true });
+        const owner = hub.cookieOf(
+          await hub.send("POST", "/api/auth/setup", {
+            code: (await hub.auth.setupCode())!,
+            password: TEST_PASSWORD,
+          }),
+        )!;
+        const hubUrl = `http://127.0.0.1:${(hub.app.server.address() as AddressInfo).port}`;
+        const job = (
+          await hub.send("POST", "/api/pcs/codes", { forSomeoneElse: true }, owner)
+        ).json<{
+          code: string;
+        }>();
+        const pc = await makeApp({ signedIn: false, listen: true, premium: true });
+        const pcOwner = pc.cookieOf(
+          await pc.send("POST", "/api/auth/setup", {
+            code: (await pc.auth.setupCode())!,
+            password: TEST_PASSWORD,
+          }),
+        )!;
+        const joined = await pc.send(
+          "POST",
+          "/api/pcs/join-hub",
+          { link: `${hubUrl}/join?code=${job.code}`, name: "Customer-PC" },
+          pcOwner,
+        );
+        expect(joined.statusCode, joined.body).toBe(200);
+        const status = async () =>
+          (await pc.send("GET", "/api/auth/status")).json<{ joinedTo: unknown }>().joinedTo;
+        const pcs = async () =>
+          (await hub.send("GET", "/api/pcs", undefined, owner)).json<{
+            pcs: { id: string; online: boolean }[];
+          }>().pcs;
+        await until(async () => (await pcs())[0]?.online === true);
+        return { hub, owner, pc, pcOwner, status, id: (await pcs())[0]!.id };
+      };
+      // Remove (the way for a PC that can't be handed over): the PC keeps its owner's account,
+      // and the installer's Hearth offers what it kept from the job for deleting.
+      const a = await setUp();
+      const removed = await a.hub.send("DELETE", `/api/pcs/${a.id}`, undefined, a.owner);
+      expect(removed.statusCode, removed.body).toBe(200);
+      expect(removed.json<{ traces: { since: string } }>().traces.since).toBeTruthy();
+      await until(async () => (await a.status()) === null);
+      expect(
+        (await a.pc.send("POST", "/api/auth/login", { password: TEST_PASSWORD })).statusCode,
+      ).toBe(204);
+      // The installer's Hearth is gone for good: the customer leaves from their own PC with
+      // their own password, and is never locked out.
+      const b = await setUp();
+      await b.hub.app.close();
+      const left = await b.pc.send("POST", "/api/pcs/leave-hub", { password: TEST_PASSWORD });
+      expect(left.statusCode, left.body).toBe(200);
+      expect(left.json<{ told: boolean; kept: boolean }>()).toMatchObject({
+        told: false,
+        kept: true,
+      });
+      expect(await b.status()).toBeNull();
+      expect(
+        (await b.pc.send("POST", "/api/auth/login", { password: TEST_PASSWORD })).statusCode,
+      ).toBe(204);
+    },
+    40_000,
+  );
   withPremiumPackage("Hand over refuses one of your own PCs (use Remove)", async () => {
     const hub = await makeApp({ signedIn: false, listen: true, premium: true });
     const owner = hub.cookieOf(

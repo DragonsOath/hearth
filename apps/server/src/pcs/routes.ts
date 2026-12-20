@@ -355,8 +355,24 @@ export function registerPcs(app: FastifyInstance, deps: PcsDeps): ConnectedKit {
 
   app.delete<{ Params: { id: string } }>("/api/pcs/:id", async (request, reply) => {
     fresh(owner(request), "remove the PC");
-    await pcs.remove(request.params.id);
-    return reply.code(204).send();
+    const traces = await pcs.remove(request.params.id);
+    // A setup-job PC: what this Hearth kept from the job, offered for deleting.
+    return traces ? reply.send({ traces }) : reply.code(204).send();
+  });
+
+  // After a setup job: deletes, for good, what the owner ticked from the job's list (12-19).
+  app.post("/api/pcs/job-traces/delete", async (request) => {
+    fresh(owner(request), "delete what was kept from the setup job");
+    const body = z
+      .object({
+        conversations: z.array(z.string().max(100)).max(5000).default([]),
+        messages: z.array(z.number().int().positive()).max(50000).default([]),
+        memories: z.array(z.string().max(100)).max(5000).default([]),
+        sessions: z.array(z.string().max(100)).max(5000).default([]),
+      })
+      .strict()
+      .parse(request.body ?? {});
+    return pcs.deleteJobTraces(body);
   });
 
   // Hand over (Professional Installer, 12-10): a setup job is done; the PC goes back to its owner.

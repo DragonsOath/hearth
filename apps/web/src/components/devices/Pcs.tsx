@@ -10,6 +10,7 @@ import {
   usePcs,
   useHandOverPc,
   useRemovePc,
+  useDeleteJobTraces,
   useUninstallPc,
   useUpdatePc,
   useUploadPcIcon,
@@ -452,18 +453,31 @@ function RemovePc({ pc, onDone }: { pc: PcInfo; onDone: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const run = () =>
     remove.mutate(pc.id, {
-      onSuccess: onDone,
+      onSuccess: (r) => {
+        if (!r?.traces) onDone();
+      },
       onError: (e) => {
         if (e instanceof ApiError && e.status === 403) setConfirming(true);
       },
     });
+  if (remove.data?.traces)
+    return <JobCleanup name={pc.name} traces={remove.data.traces} removed onDone={onDone} />;
   return (
     <Dialog title={`Remove ${pc.name}?`} onClose={onDone}>
-      <p>
-        {pc.name} leaves this Hearth: its projects and systems stop showing here, and it goes back
-        to its own setup page. Hearth stays installed there with its files; use Uninstall to remove
-        it completely.
-      </p>
+      {pc.setupJob ? (
+        <p>
+          {pc.name} is someone else&apos;s PC. It leaves this Hearth and keeps its owner&apos;s own
+          account and everything built on it. If it&apos;s off, it forgets this Hearth when
+          it&apos;s next on. Prefer Hand over when it&apos;s online: that also checks no AI sign-in
+          of yours is left on it.
+        </p>
+      ) : (
+        <p>
+          {pc.name} leaves this Hearth: its projects and systems stop showing here, and it goes back
+          to its own setup page. Hearth stays installed there with its files; use Uninstall to
+          remove it completely.
+        </p>
+      )}
       {confirming ? (
         <ConfirmIdentity
           reason={`Confirm it's you to remove ${pc.name}.`}
@@ -489,9 +503,9 @@ function RemovePc({ pc, onDone }: { pc: PcInfo; onDone: () => void }) {
 
 /**
  * Hand over (Professional Installer, 12-10): a setup job is done. The PC checks it has its owner's
- * own account, clears what this Hearth set up there and leaves; it stays exactly as built. Then
- * the chats and memories this Hearth wrote while the job ran are listed, ticked, for deleting
- * (memories go to the memory's trash, where they can still be restored).
+ * own account and that no AI sign-in appeared on it during the job, clears what this Hearth set
+ * up there and leaves; it stays exactly as built. Then what this Hearth kept from the job is
+ * listed for deleting for good (12-19).
  */
 function HandOverPc({ pc, onDone }: { pc: PcInfo; onDone: () => void }) {
   const hand = useHandOverPc();
@@ -524,8 +538,9 @@ function HandOverPc({ pc, onDone }: { pc: PcInfo; onDone: () => void }) {
             connect their own AI later if they want.
           </p>
           <p>
-            Anything this Hearth set up there for the job is cleared. Next you choose which chats
-            and memories from the job to delete here.
+            Anything this Hearth set up there for the job is cleared. If an AI sign-in appeared on
+            it during the job, the hand-over stops and says how to sign it out. Next you choose what
+            to delete here: chats, memories and sessions from the job.
           </p>
           {confirming ? (
             <ConfirmIdentity
@@ -552,59 +567,91 @@ function HandOverPc({ pc, onDone }: { pc: PcInfo; onDone: () => void }) {
   );
 }
 
-/** After a hand-over: the job's chats and memories on this Hearth, ticked, to delete or keep. */
+/**
+ * After a hand-over or a removal of a setup-job PC (12-19): what this Hearth kept from the job.
+ * Everything that mentions the PC is ticked; the rest was only written at the same time. Ticked
+ * items are deleted for good (chats, the job's messages in older chats, memories with their
+ * history, saved sessions).
+ */
 function JobCleanup({
   name,
   traces,
+  removed = false,
   onDone,
 }: {
   name: string;
   traces: JobTraces;
+  removed?: boolean;
   onDone: () => void;
 }) {
   const items = [
-    ...traces.conversations.map((c) => ({ key: `c:${c.id}`, kind: "Chat", ...c })),
-    ...traces.memories.map((m) => ({ key: `m:${m.id}`, kind: "Memory", ...m })),
+    ...traces.conversations.map((c) => ({
+      key: `c:${c.id}`,
+      kind: "Chat",
+      title: c.title,
+      about: c.about,
+    })),
+    ...traces.messages.map((m) => ({
+      key: `x:${m.conversationId}`,
+      kind: `${m.ids.length} message${m.ids.length === 1 ? "" : "s"} in`,
+      title: m.title,
+      about: m.about,
+    })),
+    ...traces.memories.map((m) => ({
+      key: `m:${m.id}`,
+      kind: "Memory",
+      title: m.title,
+      about: m.about,
+    })),
+    ...traces.sessions.map((m) => ({
+      key: `s:${m.id}`,
+      kind: "Session",
+      title: m.title,
+      about: m.about,
+    })),
   ];
-  const [picked, setPicked] = useState(() => new Set(items.map((i) => i.key)));
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
-  const remove = async () => {
-    setBusy(true);
-    let gone = 0;
-    const failed: string[] = [];
-    for (const i of items.filter((x) => picked.has(x.key))) {
-      try {
-        if (i.kind === "Chat") await api("DELETE", `/api/agent/conversations/${i.id}`);
-        else await api("DELETE", `/api/memory/entries/${i.id}`);
-        gone += 1;
-      } catch {
-        failed.push(i.title);
-      }
-    }
-    setBusy(false);
-    setResult(`${gone} deleted.${failed.length ? ` Couldn't delete: ${failed.join(", ")}.` : ""}`);
-  };
+  const [picked, setPicked] = useState(
+    () => new Set(items.filter((i) => i.about).map((i) => i.key)),
+  );
+  const del = useDeleteJobTraces();
+  const remove = () =>
+    del.mutate({
+      conversations: traces.conversations.filter((c) => picked.has(`c:${c.id}`)).map((c) => c.id),
+      messages: traces.messages
+        .filter((m) => picked.has(`x:${m.conversationId}`))
+        .flatMap((m) => m.ids),
+      memories: traces.memories.filter((m) => picked.has(`m:${m.id}`)).map((m) => m.id),
+      sessions: traces.sessions.filter((m) => picked.has(`s:${m.id}`)).map((m) => m.id),
+    });
+  const result = del.data;
   return (
-    <Dialog title={`${name} is handed over`} onClose={onDone}>
+    <Dialog title={`${name} is ${removed ? "removed" : "handed over"}`} onClose={onDone}>
       <p data-testid="hand-over-done">
-        {name} is its owner&apos;s own Hearth again. Nothing of yours is left on it.
+        {removed
+          ? `${name} keeps its owner's own account and forgets this Hearth (if it's off, when it's next on). Its owner can also press Leave this Hearth on it at any time.`
+          : `${name} is its owner's own Hearth again. Nothing of yours is left on it.`}
       </p>
       {items.length === 0 ? (
-        <p>This Hearth wrote no chats or memories while the job ran.</p>
+        <p>This Hearth kept nothing from the job: no chats, memories or sessions.</p>
       ) : result ? (
-        <p role="status">{result}</p>
+        <p role="status">
+          {result.deleted} deleted for good.
+          {result.skipped.length
+            ? ` Ember is still answering in ${result.skipped.join(", ")}: delete it from there once it's done.`
+            : ""}
+        </p>
       ) : (
         <>
           <p>
-            While the job ran ({new Date(traces.since).toLocaleDateString()} to{" "}
-            {new Date(traces.until).toLocaleDateString()}), this Hearth wrote these. Ticked ones are
-            deleted; untick anything that wasn&apos;t about this job.
+            This Hearth kept these from the job ({new Date(traces.since).toLocaleDateString()} to{" "}
+            {new Date(traces.until).toLocaleDateString()}). Ticked ones mention {name} and are
+            deleted for good. The others were only written at the same time: tick any that were
+            about this job too.
           </p>
           <ul className="max-h-60 space-y-1 overflow-y-auto" data-testid="job-traces">
             {items.map((i) => (
               <li key={i.key}>
-                <label className="flex items-start gap-2">
+                <label className="flex min-h-11 items-start gap-2">
                   <input
                     type="checkbox"
                     className="mt-1"
@@ -628,10 +675,15 @@ function JobCleanup({
           </ul>
         </>
       )}
+      {del.error && (
+        <p className="text-bad" role="alert">
+          {del.error.message}
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         {items.length > 0 && !result && (
-          <Button tone="primary" onClick={() => void remove()} disabled={busy || !picked.size}>
-            {busy ? "Deleting…" : `Delete ${picked.size}`}
+          <Button tone="primary" onClick={remove} disabled={del.isPending || !picked.size}>
+            {del.isPending ? "Deleting…" : `Delete ${picked.size} for good`}
           </Button>
         )}
         <Button tone="quiet" onClick={onDone}>

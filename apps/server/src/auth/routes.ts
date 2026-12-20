@@ -299,7 +299,11 @@ export function originOf(request: FastifyRequest): RequestOrigin {
   const host = String(request.headers["x-forwarded-host"] ?? request.headers.host ?? "localhost");
   const proto = String(request.headers["x-forwarded-proto"] ?? request.protocol ?? "http");
   const origin = request.headers.origin ?? `${proto}://${host}`;
-  return { origin, rpId: new URL(origin).hostname };
+  try {
+    return { origin, rpId: new URL(origin).hostname };
+  } catch {
+    throw new ForbiddenAuthError("Requests from other sites are not accepted.");
+  }
 }
 
 /** A remembered device keeps its cookie; otherwise it ends when the browser closes. */
@@ -390,9 +394,15 @@ export async function registerAuth(
     }
     // Requests from another site are refused outright (belt and braces with SameSite cookies).
     if (request.method !== "GET" && request.headers.origin) {
-      const { origin } = originOf(request);
       const host = String(request.headers["x-forwarded-host"] ?? request.headers.host ?? "");
-      if (new URL(origin).host !== host) {
+      // "null" (a sandboxed frame, a file) or anything unreadable counts as another site.
+      let from: string | undefined;
+      try {
+        from = new URL(request.headers.origin).host;
+      } catch {
+        from = undefined;
+      }
+      if (from !== host) {
         throw new ForbiddenAuthError("Requests from other sites are not accepted.");
       }
     }

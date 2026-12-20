@@ -8144,6 +8144,20 @@ describe("sign-in, sessions, and the vault", () => {
     expect(emberRefusal("GET", "/api/files/search?root=vol-d&q=dune")).toBeUndefined();
   });
 
+  it("security checklist: an Origin of null or nonsense is refused cleanly, never a server error", async () => {
+    const { send, cookie } = await makeApp({ scenario: "calm" });
+    for (const origin of ["null", "not a url", "://"]) {
+      for (const [method, url] of [
+        ["POST", "/api/monitor/run"],
+        ["POST", "/api/auth/passkey/options"],
+        ["POST", "/api/auth/login"],
+      ] as const) {
+        const res = await send(method, url, {}, cookie(), { origin, host: "localhost" });
+        expect(res.statusCode, `${method} ${url} from ${origin}`).toBe(403);
+      }
+    }
+  });
+
   it("an approved plan may change only the parts of Hearth on its allow list", async () => {
     const { app } = await makeApp({ scenario: "calm" });
     const changing = app.apiRoutes.filter(

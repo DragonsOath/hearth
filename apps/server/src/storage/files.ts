@@ -1,4 +1,4 @@
-import { constants as fsc, createReadStream, promises as fs, type Dirent } from "node:fs";
+import { constants as fsc, promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import type { FileEntry, FolderListing, ItemProperties } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";

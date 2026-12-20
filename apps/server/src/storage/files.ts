@@ -1,4 +1,4 @@
-import { createReadStream, promises as fs, type Dirent } from "node:fs";
+import { constants as fsc, createReadStream, promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import type { FileEntry, FolderListing, ItemProperties } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
@@ -282,7 +282,7 @@ export class FileManager {
         ? { kind: "image" }
         : { kind: "none", why: "The image is too large to preview." };
     if (!TEXT_FILE.test(name)) return { kind: "none", why: "No preview for this kind of file." };
-    const fh = await fs.open(abs, "r");
+    const fh = await this.openReal(abs);
     try {
       const buf = Buffer.alloc(Math.min(size, TEXT_LIMIT));
       await fh.read(buf, 0, buf.length, 0);
@@ -310,7 +310,13 @@ export class FileManager {
       throw new ForbiddenError(
         "Settings files can hold API keys and passwords, so Hearth does not hand them out.",
       );
-    return { stream: createReadStream(abs), name, size, image: IMAGE_FILE.test(name) };
+    const fh = await this.openReal(abs);
+    return {
+      stream: fh.createReadStream(),
+      name,
+      size,
+      image: IMAGE_FILE.test(name),
+    };
   }
 
   private async file(rootId: string, relative: string) {
@@ -321,8 +327,27 @@ export class FileManager {
     // properties() resolves the real path and refuses anything outside the drive.
     const p = await source.properties(segments);
     if (p.kind !== "file") throw new NotFoundError("That is a folder.");
-    const abs = path.join(root.path, ...segments);
+    const named = path.join(root.path, ...segments);
+    if (root.kind === "sample") return { root, abs: named, size: p.sizeBytes ?? 0 };
+    // A link is judged by what it points to (12-20): "x.png" linking to a key file or into
+    // Hearth's own data is refused like the file itself.
+    const abs = await fs.realpath(named);
+    if (this.hidden(abs) || (abs !== named && SETTINGS_FILE.test(path.basename(abs))))
+      throw new ForbiddenError(
+        "That file is one Hearth keeps to itself or never opens (keys, settings, its own data).",
+      );
     return { root, abs, size: p.sizeBytes ?? 0 };
+  }
+
+  /** Opens the real file without following another link, and confirms it is a regular file. */
+  private async openReal(abs: string) {
+    const fh = await fs.open(abs, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0));
+    const st = await fh.stat();
+    if (!st.isFile()) {
+      await fh.close();
+      throw new ForbiddenError("That is not a regular file.");
+    }
+    return fh;
   }
 
   /** Where a path on this machine is in the file manager (for "Open in folder"). */

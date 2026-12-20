@@ -127,6 +127,30 @@ describe("FileManager", () => {
       await expect(files.list("vol-d", "escape")).rejects.toThrow(/outside/);
   });
 
+  it("security checklist: a link named like a photo or text file is judged by what it points to", async () => {
+    const { files, drive } = await setup();
+    const made: string[] = [];
+    for (const [name, target] of [
+      ["x.png", path.join(drive, "hearth-keys", "vault.json")],
+      ["y.txt", path.join(drive, "appdata", "radarr", "config.xml")],
+      ["z.txt", path.join(drive, "server.key")],
+    ] as const) {
+      const ok = await fs
+        .symlink(target, path.join(drive, name), "file")
+        .then(() => true)
+        .catch(() => false); // Windows without the right to make links: nothing to test there.
+      if (ok) made.push(name);
+    }
+    for (const name of made) {
+      await expect(files.open("vol-d", name), name).rejects.toThrow();
+      const shown = await files.preview("vol-d", name).catch((e: Error) => e);
+      expect(shown instanceof Error || shown.kind === "none", name).toBe(true);
+    }
+    // An ordinary file still opens.
+    const video = await files.open("vol-d", "Downloads/completed/Dune (2024)/Dune.mkv");
+    (video.stream as unknown as { destroy(): void }).destroy();
+  });
+
   it("previews text with keys redacted; settings files are listed but never opened", async () => {
     const { files } = await setup();
     const nfo = await files.preview("vol-d", "Downloads/completed/Dune (2024)/movie.nfo");

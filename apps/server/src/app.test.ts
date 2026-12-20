@@ -130,6 +130,7 @@ import {
 import { simulate } from "./monitor/simulation";
 import { PROVIDERS, type Message, type Provider } from "./notify/providers";
 import { KEYED_ROUTES, PUBLIC_ROUTES, routeAccess } from "./auth/routes";
+import { planRefusal } from "./agent/hearth-api";
 import { resetOwner } from "./auth/reset";
 import { Memory } from "./memory/service";
 import { Backups, verify as verifyBackup } from "./backup/service";
@@ -8103,6 +8104,64 @@ describe("sign-in, sessions, and the vault", () => {
     ).toBe(403);
   });
 
+  it("an approved plan may change only the parts of Hearth on its allow list", async () => {
+    const { app } = await makeApp({ scenario: "calm" });
+    const changing = app.apiRoutes.filter(
+      (r) => r.startsWith("/api/", r.indexOf(" ") + 1) && !/^(GET|HEAD) /.test(r),
+    );
+    const allowed = changing.filter((r) => {
+      const [method, url] = r.split(" ") as [string, string];
+      return !planRefusal(method, url.replace(/:[a-z]+/gi, "x"));
+    });
+    const areas = [...new Set(allowed.map((r) => r.split(" ")[1]!.split("/")[2]))].sort();
+    // A new area needs a deliberate change here and in PLAN_MAY (agent/hearth-api.ts).
+    expect(areas).toEqual(
+      [
+        "blueprint",
+        "briefs",
+        "catalog",
+        "crucible",
+        "desk",
+        "download-health",
+        "findings",
+        "home",
+        "home-rows",
+        "layout",
+        "media-announce",
+        "memory",
+        "movie-nights",
+        "notifications",
+        "paid-indexers",
+        "players",
+        "premieres",
+        "projects",
+        "recommend",
+        "services",
+        "settings",
+        "todos",
+        "torrent-protection",
+        "voice",
+        "watches",
+        "workspaces",
+      ].sort(),
+    );
+    for (const [method, url] of [
+      ["POST", "/api/browser/owner/type"],
+      ["PATCH", "/api/ai/budget"],
+      ["POST", "/api/discovery/adopt"],
+      ["POST", "/api/importer/run"],
+      ["PUT", "/api/storage-center/names"],
+      ["PUT", "/api/captures/folder"],
+      ["POST", "/api/jobs/x/decision"],
+      ["POST", "/api/vault/secrets"],
+      ["PATCH", "/api/settings/../vault"],
+      ["POST", "/api/%76ault/secrets"],
+    ] as const)
+      expect(planRefusal(method, url), `${method} ${url}`).toBeTruthy();
+    expect(planRefusal("PATCH", "/api/settings")).toBeUndefined();
+    expect(planRefusal("PATCH", "/api/settings", '{"liveRepairs":true}')).toBeTruthy();
+  });
+
   it("an API address in another spelling gets the same checks as the plain one", async () => {
     const { app, send, cookie } = await makeApp({ scenario: "calm" });
     const locked = app.apiRoutes.filter(
@@ -15339,7 +15398,8 @@ describe("Hearth Premium at the action boundary (docs/design/PREMIUM.md)", () =>
     } else expect(add.statusCode).toBe(404); // Hearth Connected is the Premium package's.
     expect(
       (await app.send("POST", "/api/pcs/link", { key: "hearth_wrongwrongwrongwron" })).statusCode,
-    ).toBe(PREMIUM_PACKAGE ? 402 : 404); // Without the package, linking doesn't exist.
+    ).toBe(PREMIUM_PACKAGE ? 402 : 401); // Without the package, linking doesn't exist, and an
+    // address with no route is refused like any other to someone not signed in (default deny).
     // Show & Tell can't be switched on, and reads as off; the owner's choice of speech is kept.
     // Without the package it doesn't exist (the screen reads that as off).
     const show = await app.call("PUT", "/api/show/settings", { mode: "show" });

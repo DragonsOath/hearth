@@ -97,6 +97,20 @@ const PLAN_NEVER = [
   /^\/api\/layout\/(share|preview|copy)(\/|$)/,
 ];
 
+/**
+ * What an approved plan may change: an allow list (12-20, the owner), so a new part of Hearth is
+ * out of a plan's reach until it is added here. Hearth's settings (minus PERMISSION_SETTINGS), the
+ * apps it watches, notifications, dashboards and layouts, and the owner's own content. Not here,
+ * on purpose: the owner's own browser and sign-ins (browser, logins, captures), files on disk
+ * (storage, importer, attachments; plans use their own typed steps for files), adding systems
+ * (discovery), the AI's own spending and look (ai), and Hearth's machinery (incidents, monitor,
+ * work, history, setup-check, getting-started, talk, tv).
+ */
+const PLAN_MAY = [
+  /^\/api\/(settings|services|notifications|home|home-rows|layout|desk|workspaces|projects|todos|watches|briefs|findings|memory|crucible|recommend|movie-nights|premieres|media-announce|players|download-health|torrent-protection|paid-indexers|catalog|voice)(\/|$)/,
+  /^\/api\/blueprint\/notes$/,
+];
+
 /** Settings a plan may not set: they decide what Hearth and Ember may do on their own. */
 const PERMISSION_SETTINGS = ["liveRepairs"];
 
@@ -110,6 +124,8 @@ export function planRefusal(method: string, url: string, body?: string): string 
   if (method === "GET") return "A plan step only changes things; read with hearth_api instead.";
   if (PLAN_NEVER.some((r) => r.test(path) || r.test(reached(path))))
     return "Not even with your approval: sign-in, the vault, keys, Ember's own permissions, approving plans, updates, pairing and backups stay yours alone, on the screen.";
+  if (!PLAN_MAY.some((r) => r.test(reached(path))))
+    return "A plan can change Hearth's settings, apps, notifications, dashboards and the owner's own content. This part of Hearth isn't one a plan can change: the owner does it on the screen.";
   if (reached(path) === "/api/settings" && body) {
     try {
       const keys = Object.keys(JSON.parse(body) as Record<string, unknown>);

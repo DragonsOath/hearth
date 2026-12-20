@@ -881,8 +881,22 @@ export async function buildApp({
   const app = Fastify({ logger });
   // Every address, so Ember's wrong guess at one comes back with the real ones (closestRoutes).
   const routes: { method: string; url: string }[] = [];
+  // The web app's own files (and add-ons' screens) are the only routes that are public by being
+  // files: each one registered while `web` is open is tagged (auth/routes.ts routeAccess).
+  let registeringWeb = false;
+  const web = async (register: () => PromiseLike<unknown>) => {
+    registeringWeb = true;
+    try {
+      await register();
+    } finally {
+      registeringWeb = false;
+    }
+  };
   app.addHook("onRoute", (r) => {
-    for (const m of [r.method].flat()) routes.push({ method: m, url: r.url });
+    for (const m of [r.method].flat()) {
+      routes.push({ method: m, url: r.url });
+      if (registeringWeb && (m === "GET" || m === "HEAD")) app.webRoutes?.add(`GET ${r.url}`);
+    }
   });
   // Diagnostics only (DC_TX_DEBUG=<file>): requests open a long time, and the event loop
   // falling behind, are written to that file (finding what hangs in long test runs).
@@ -1640,7 +1654,9 @@ export async function buildApp({
   });
   // An add-on's screens, imported by the web app (lib/addons.ts).
   for (const [name, root] of addons.webDirs)
-    await app.register(fastifyStatic, { root, prefix: `/addons/${name}/`, decorateReply: false });
+    await web(() =>
+      app.register(fastifyStatic, { root, prefix: `/addons/${name}/`, decorateReply: false }),
+    );
   app.get("/api/addons", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     return { loaded: addons.loaded, skipped: addons.skipped };
@@ -8254,11 +8270,13 @@ export async function buildApp({
   const hasWeb = existsSync(indexHtml);
   if (hasWeb) {
     // preCompressed: the build writes .br/.gz copies of large files (vite.config.ts).
-    await app.register(fastifyStatic, {
-      root: config.webDir,
-      wildcard: false,
-      preCompressed: true,
-    });
+    await web(() =>
+      app.register(fastifyStatic, {
+        root: config.webDir,
+        wildcard: false,
+        preCompressed: true,
+      }),
+    );
   } else {
     app.log.warn({ webDir: config.webDir }, "web UI not built; serving API only");
   }

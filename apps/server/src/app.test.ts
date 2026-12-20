@@ -129,7 +129,7 @@ import {
 } from "./agent/providers";
 import { simulate } from "./monitor/simulation";
 import { PROVIDERS, type Message, type Provider } from "./notify/providers";
-import { PUBLIC_ROUTES } from "./auth/routes";
+import { KEYED_ROUTES, PUBLIC_ROUTES, routeAccess } from "./auth/routes";
 import { resetOwner } from "./auth/reset";
 import { Memory } from "./memory/service";
 import { Backups, verify as verifyBackup } from "./backup/service";
@@ -8045,7 +8045,7 @@ describe("sign-in, sessions, and the vault", () => {
   it("locks every API route except health and the ways to sign in", async () => {
     const { app, send } = await makeApp({ scenario: "calm" });
     const locked = app.apiRoutes.filter(
-      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r),
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r) && !KEYED_ROUTES.has(r),
     );
     expect(locked.length).toBeGreaterThan(30);
     for (const route of locked) {
@@ -8056,10 +8056,57 @@ describe("sign-in, sessions, and the vault", () => {
     expect((await send("GET", "/api/health")).statusCode).toBe(200);
   });
 
+  it("default deny: every route needs a session unless it is on the short public or keyed list", async () => {
+    const { app, send, cookie } = await makeApp({ scenario: "calm" });
+    const all = app.apiRoutes;
+    // Every route is either on an explicit list or needs a session: a new route that should be
+    // public fails here until it is added, with its reason, to PUBLIC_ROUTES or KEYED_ROUTES.
+    const open = all.filter((r) => {
+      const [method, url] = r.split(" ") as [string, string];
+      return routeAccess(method, url, app.webRoutes) !== "signed-in";
+    });
+    const listed = [...PUBLIC_ROUTES, ...KEYED_ROUTES];
+    expect(open.filter((r) => !listed.includes(r))).toEqual([]);
+    // Both lists name only routes that exist; these three are registered by the Premium add-on
+    // (joining PCs) or the War Room engine (previews), which this test app doesn't load.
+    const elsewhere = ["POST /api/pcs/join", "POST /api/pcs/link", "GET /engine-preview/:key/*"];
+    expect(listed.filter((r) => !all.includes(r))).toEqual(elsewhere);
+    // Every other route, wherever it lives (not only under /api), refuses without a session,
+    // and refuses another site even with one.
+    const locked = all.filter((r) => !open.includes(r));
+    expect(locked.length).toBeGreaterThan(400);
+    for (const route of locked) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const address = url.replace(/:[a-z]+/gi, "x").replace(/\*$/, "x");
+      expect((await send(method, address, {})).statusCode, route).toBe(401);
+      if (method !== "GET") {
+        const res = await send(method, address, {}, cookie(), {
+          origin: "https://evil.example",
+          host: "localhost",
+        });
+        expect(res.statusCode, `${route} from another site`).toBe(403);
+      }
+    }
+  });
+
+  it("Crucible's webhook answers Radarr with its key, at home only, and nothing else", async () => {
+    const { handle, send } = await makeApp({ scenario: "calm" });
+    await setSetting(handle.db, "crucible_hooks", { radarr: "hook-key-for-tests" });
+    const url = "/api/crucible/hook/radarr";
+    const event = { eventType: "Test" };
+    expect((await send("POST", `${url}?key=hook-key-for-tests`, event)).statusCode).toBe(200);
+    expect((await send("POST", `${url}?key=wrong`, event)).statusCode).toBe(404);
+    expect((await send("POST", url, event)).statusCode).toBe(404);
+    const internet = { "x-forwarded-for": "203.0.113.9" };
+    expect(
+      (await send("POST", `${url}?key=hook-key-for-tests`, event, undefined, internet)).statusCode,
+    ).toBe(403);
+  });
+
   it("an API address in another spelling gets the same checks as the plain one", async () => {
     const { app, send, cookie } = await makeApp({ scenario: "calm" });
     const locked = app.apiRoutes.filter(
-      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r),
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r) && !KEYED_ROUTES.has(r),
     );
     // Spellings the router reads as the same address.
     const spellings = (url: string) => {

@@ -9,6 +9,10 @@ export interface SettingValues {
    * routes that work without a session, against DNS rebinding (auth/network.ts trustedHost).
    */
   trusted_hosts?: string[];
+  /** Web addresses that point straight at Hearth on the home network (security checklist F8). */
+  home_names?: string[];
+  /** Where the owner's proxy or tunnel connects from: no forwarding information = internet. */
+  proxy_addresses?: string[];
   /** Speaker names the owner gave in Hearth (11-13), by Home Assistant entity. */
   speaker_names?: Record<string, string>;
   /** Media Importer (12-14): its settings. */

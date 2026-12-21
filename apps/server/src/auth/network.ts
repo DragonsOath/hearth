@@ -54,6 +54,69 @@ export interface Hops {
   cloudflare?: boolean;
   /** The owner's own proxy can still say so outright (x-dc-public: 1). */
   markedPublic?: boolean;
+  /** The Host header: a public web address with no proxy information is the internet (F8). */
+  host?: string;
+}
+
+/**
+ * The owner's own network facts (Settings > Security; security checklist F8), kept in memory so
+ * every request is judged without a database read:
+ * - homeNames: web addresses that point straight at Hearth on the home network, with no proxy;
+ * - proxyAddresses: where the owner's proxy or tunnel connects from. A request from one of these
+ *   with no forwarding information is from the internet.
+ */
+let rules: { homeNames: Set<string>; proxies: Set<string> } = {
+  homeNames: new Set(),
+  proxies: new Set(),
+};
+
+export function setNetworkRules(r: { homeNames?: string[]; proxyAddresses?: string[] }): void {
+  rules = {
+    homeNames: new Set((r.homeNames ?? []).map((n) => hostName(n)).filter(Boolean)),
+    proxies: new Set(
+      (r.proxyAddresses ?? []).map((a) => normalize(a)).filter((a): a is string => Boolean(a)),
+    ),
+  };
+}
+
+const LOCAL_SUFFIX = /\.(local|lan|home|home\.arpa|internal|localdomain|localhost|ts\.net)$/;
+
+/**
+ * A web address on the public internet's naming, as opposed to an address, a single-label name
+ * (hearth), a home-network suffix, Tailscale, this machine's own names, DC_ALLOWED_HOSTS or a
+ * name the owner said reaches Hearth at home.
+ */
+export function publicName(
+  header: string | undefined,
+  extra: readonly string[] = (process.env.DC_ALLOWED_HOSTS ?? "").split(","),
+  machine?: string,
+): string | undefined {
+  const name = hostName(header);
+  if (!name || isIP(name) || !name.includes(".") || name === "localhost") return undefined;
+  if (LOCAL_SUFFIX.test(name) || ownNames(machine).includes(name)) return undefined;
+  if (rules.homeNames.has(name)) return undefined;
+  if (extra.map((e) => e.trim().toLowerCase()).includes(name)) return undefined;
+  return name;
+}
+
+const forwarded = (h: Hops) =>
+  (Array.isArray(h.forwardedFor) ? h.forwardedFor.join(",") : (h.forwardedFor ?? "")).trim() !== "";
+
+/**
+ * Why a request counts as from the internet, or undefined when it is at home. "public-name": it
+ * came from a home address but named a public web address with no proxy information, which is
+ * what a proxy or tunnel that hides the visitor looks like (F8).
+ */
+export function internetReason(
+  h: Hops,
+): "marked" | "address" | "proxy" | "public-name" | undefined {
+  if (h.markedPublic || h.cloudflare) return "marked";
+  const peer = normalize(h.peer);
+  if (peer && rules.proxies.has(peer) && !forwarded(h)) return "proxy";
+  const ip = clientAddress(h);
+  if (!ip || !isPrivateAddress(ip)) return "address";
+  if (!forwarded(h) && publicName(h.host)) return "public-name";
+  return undefined;
 }
 
 /**
@@ -78,9 +141,7 @@ export function clientAddress(h: Hops): string | undefined {
 
 /** Whether a request came from the internet: anything not provably at home or on Tailscale. */
 export function fromInternet(h: Hops): boolean {
-  if (h.markedPublic || h.cloudflare) return true;
-  const ip = clientAddress(h);
-  return !ip || !isPrivateAddress(ip);
+  return internetReason(h) !== undefined;
 }
 
 /** "Host: name:port" -> "name" (lower case); "[::1]:80" -> "::1". */

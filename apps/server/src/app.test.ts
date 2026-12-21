@@ -5659,16 +5659,19 @@ describe("the public address: sign-in name, remembered devices, and what the int
       const [method, url] = route.split(" ") as [Method, string];
       const res = await send(method, url, method === "GET" ? undefined : {}, undefined, evil);
       expect(res.statusCode, route).toBe(403);
+      // Refused as another site's name, or (from home, at a public name with no proxy
+      // information) as the internet (F8): either way, never let through.
       expect(res.json<{ message: string }>().message, route).toMatch(
-        /isn't one of this Hearth's own/,
+        /isn't one of this Hearth's own|only works on your home network/,
       );
     }
     // The owner's own sign-in stays reachable at any name, so nobody is locked out.
     expect((await send("GET", "/api/auth/status", undefined, undefined, evil)).statusCode).toBe(
       200,
     );
-    // A name the owner has been signed in on becomes one of Hearth's own (a reverse proxy's).
-    const proxy = { host: "hearth.example.com" };
+    // A name the owner has been signed in on becomes one of Hearth's own (a reverse proxy's,
+    // which says who it forwards for).
+    const proxy = { host: "hearth.example.com", "x-forwarded-for": "192.168.1.20" };
     expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(403);
     expect((await send("GET", "/api/workspace", undefined, owner, proxy)).statusCode).toBe(200);
     expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(200);
@@ -5696,6 +5699,47 @@ describe("the public address: sign-in name, remembered devices, and what the int
         expect(res.statusCode, `${route} ${cookie ? "signed in" : ""}`).toBe(403);
       }
     }
+  });
+
+  it("security checklist F8: a public web address with no proxy information is the internet, until the owner says it's reached at home", async () => {
+    const { send, owner } = await owned();
+    // A proxy or tunnel that hides the visitor: from this machine, at a public name, no XFF.
+    const hidden = { host: "hearth.example.com" };
+    expect((await send("GET", "/api/workspace", undefined, owner, hidden)).statusCode).toBe(200);
+    const refused = await send("POST", "/api/auth/tv/start", {}, undefined, hidden);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json<{ message: string }>().message).toMatch(
+      /opened at hearth\.example\.com with no proxy information.*Names used at home/,
+    );
+    // Home names, a single-label name and Tailscale are home as before.
+    for (const host of ["localhost:7700", "127.0.0.1:7700", "hearth.tail1234.ts.net"])
+      expect(
+        (await send("POST", "/api/auth/tv/start", {}, undefined, { host })).statusCode,
+        host,
+      ).toBe(200);
+    // The owner says the name points straight at Hearth at home: it is home again.
+    const put = await send(
+      "PUT",
+      "/api/security/network",
+      { homeNames: ["Hearth.Example.com"] },
+      owner,
+    );
+    expect(put.statusCode, put.body).toBe(200);
+    expect((await send("POST", "/api/auth/tv/start", {}, undefined, hidden)).statusCode).toBe(200);
+    // And the owner's proxy address: from there with no forwarding information is the internet.
+    expect(
+      (await send("PUT", "/api/security/network", { proxyAddresses: ["127.0.0.1"] }, owner))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (await send("POST", "/api/auth/tv/start", {}, undefined, { host: "localhost:7700" }))
+        .statusCode,
+    ).toBe(403);
+    await send("PUT", "/api/security/network", { homeNames: [], proxyAddresses: [] }, owner);
+    // Every change is audited, and nobody else may make one.
+    const log = (await send("GET", "/api/audit", undefined, owner)).json<AuditRecord[]>();
+    expect(log.filter((a) => a.action === "security-network")).toHaveLength(3);
+    expect((await send("PUT", "/api/security/network", { homeNames: [] })).statusCode).toBe(401);
   });
 
   it("behind anyone's reverse proxy (no Hearth header), the internet still can't set up, pair or use keys", async () => {

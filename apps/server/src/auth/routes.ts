@@ -22,7 +22,14 @@ import {
   type Session,
 } from "./service";
 import type { Vault } from "./vault";
-import { clientAddress, fromInternet, hostName, trustedHost, type Hops } from "./network";
+import {
+  clientAddress,
+  fromInternet,
+  hostName,
+  internetReason,
+  trustedHost,
+  type Hops,
+} from "./network";
 import { isFullSession } from "./limited";
 import { KEY_SCOPES, ROUTE_SCOPES, type AccessKeys, type KeyPrincipal } from "./tokens";
 
@@ -42,7 +49,25 @@ function hops(request: FastifyRequest): Hops {
     forwardedFor: request.headers["x-forwarded-for"],
     cloudflare: request.headers["cf-connecting-ip"] !== undefined,
     markedPublic: request.headers[PUBLIC_HEADER] === "1",
+    host: request.headers.host,
   };
+}
+
+/** Why a request counts as from the internet (auth/network.ts internetReason). */
+export function whyPublic(request: FastifyRequest) {
+  return internetReason(hops(request));
+}
+
+/**
+ * The refusal for a home-only route. When the only reason is "a public web address with no
+ * proxy information" (F8), it says how to tell Hearth that address is reached at home.
+ */
+function homeOnly(request: FastifyRequest, what: string): ForbiddenAuthError {
+  if (whyPublic(request) !== "public-name") return new ForbiddenAuthError(what);
+  const name = hostName(request.headers.host);
+  return new ForbiddenAuthError(
+    `${what} Hearth counted this as the internet because it was opened at ${name} with no proxy information. If ${name} points straight at Hearth on your home network, add it under Settings, Security, Names used at home.`,
+  );
 }
 
 export { isFullSession } from "./limited";
@@ -418,10 +443,10 @@ export async function registerAuth(
         path.startsWith("/api/mcp/") ||
         matched?.startsWith("/api/mcp")
       ) {
-        throw new ForbiddenAuthError("That only works on your home network or Tailscale.");
+        throw homeOnly(request, "That only works on your home network or Tailscale.");
       }
       if (request.headers.authorization) {
-        throw new ForbiddenAuthError("Access keys only work on your home network or Tailscale.");
+        throw homeOnly(request, "Access keys only work on your home network or Tailscale.");
       }
     }
     if (access === "public" || access === "keyed") {

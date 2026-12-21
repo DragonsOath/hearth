@@ -7,6 +7,9 @@ import {
   type WatchApp,
   type WatchPlace,
 } from "./recommend/watch";
+import { isIP } from "node:net";
+import { setNetworkRules } from "./auth/network";
+import { isFullSession } from "./auth/limited";
 import { KodiError, kodiPlay, playerLinks, type PlayerPlace } from "./recommend/players";
 import {
   lifecycleLines,
@@ -1467,6 +1470,68 @@ export async function buildApp({
     );
   };
   app.addHook("onReady", exportRootPasskeys);
+
+  // Security checklist F8: the owner's own network facts, for the "from the internet" test.
+  const loadNetworkRules = async () =>
+    setNetworkRules({
+      homeNames: (await getSetting(db, "home_names")) ?? [],
+      proxyAddresses: (await getSetting(db, "proxy_addresses")) ?? [],
+    });
+  app.addHook("onReady", loadNetworkRules);
+  app.get("/api/security/network", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return {
+      homeNames: (await getSetting(db, "home_names")) ?? [],
+      proxyAddresses: (await getSetting(db, "proxy_addresses")) ?? [],
+    };
+  });
+  // A security setting: owner only, after confirming it's you, and audited. Ember can't change it.
+  app.put("/api/security/network", async (request) => {
+    const session = request.session;
+    if (!session || !isFullSession(session) || request.key)
+      throw new ForbiddenAuthError("Only you can change security settings, in Hearth.");
+    if (!auth.recentlyVerified(session))
+      throw new ForbiddenAuthError("Confirm it's you first, then change this.");
+    const body = z
+      .object({
+        homeNames: z
+          .array(
+            z
+              .string()
+              .trim()
+              .toLowerCase()
+              .regex(/^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/, "A web address like hearth.example.com"),
+          )
+          .max(20)
+          .optional(),
+        proxyAddresses: z
+          .array(
+            z
+              .string()
+              .trim()
+              .refine((a) => isIP(a) !== 0, "An address like 192.168.1.2"),
+          )
+          .max(10)
+          .optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
+    const before = {
+      homeNames: (await getSetting(db, "home_names")) ?? [],
+      proxyAddresses: (await getSetting(db, "proxy_addresses")) ?? [],
+    };
+    if (body.homeNames) await setSetting(db, "home_names", [...new Set(body.homeNames)]);
+    if (body.proxyAddresses)
+      await setSetting(db, "proxy_addresses", [...new Set(body.proxyAddresses)]);
+    await loadNetworkRules();
+    await recordAudit(db, {
+      actor: "you",
+      action: "security-network",
+      target: "security",
+      detail: { before, after: { ...before, ...body } },
+    });
+    return { ok: true };
+  });
   app.addHook("onResponse", async (request, reply) => {
     if (
       request.method !== "GET" &&

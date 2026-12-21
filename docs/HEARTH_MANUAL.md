@@ -3067,6 +3067,13 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   When a step only learns what it will do while running, **A step of your plan needs your
   passkey** appears with what it will do: **Approve with your passkey** or **Decline** (nothing
   changes). A plan for another PC is approved in that PC's own Hearth.
+- **Ember's commands go through Hearth first**: when Ember (Claude Code, in the Lair or the War
+  Room) wants to type a shell command, Hearth checks it before it runs. Reading always runs.
+  Changes follow your **asks** setting: every change waits for you, only risky ones do, or (Full
+  access) none do. **Ember wants to run a command** shows the command with **Allow** and
+  **Decline**; no answer within 10 minutes is Decline. Commands that touch Hearth's own data,
+  keys or backups, or the Docker socket directly, are always refused. Every command is in the
+  audit trail.
 - **Reached from the internet**: if a device on the internet connects to Hearth directly, with
   no proxy in between, Home and the bell say **Hearth was reached straight from the internet**,
   with the time and what to close on your router.

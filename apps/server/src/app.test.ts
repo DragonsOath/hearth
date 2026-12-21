@@ -16458,3 +16458,78 @@ describe("routes refuse fields they don't take (security checklist F17)", () => 
       expect((await call(method, url, body)).statusCode, `${method} ${url}`).toBe(400);
   });
 });
+
+describe("Ember's shell commands go through Hearth first (security checklist F20, part A)", () => {
+  // The real hook script, run as Claude Code runs it: the tool call on stdin, the answer on stdout.
+  const hook = async (env: Record<string, string>, command: string) => {
+    const { spawn } = await import("node:child_process");
+    const { HOOK_SCRIPT } = await import("./security/command-gate");
+    return new Promise<{ decision: string; reason: string }>((resolve) => {
+      const child = spawn(process.execPath, ["-e", HOOK_SCRIPT], {
+        env: { ...process.env, ...env },
+      });
+      let out = "";
+      child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+      child.on("close", () => {
+        const r = JSON.parse(out).hookSpecificOutput as {
+          permissionDecision: string;
+          permissionDecisionReason: string;
+        };
+        resolve({ decision: r.permissionDecision, reason: r.permissionDecisionReason });
+      });
+      child.stdin.end(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+    });
+  };
+
+  it("reads run, Hearth's keys are refused, a risky command waits for the owner, and a stranger's run is refused", async () => {
+    const { commandGate } = await import("./security/command-gate");
+    const app = await makeApp({ scenario: "calm", listen: true });
+    const projectDir = path.join(tmpdir(), "ember-project");
+    const run = commandGate.runEnv({ projectDir, label: "Ember (test)" });
+    try {
+      expect(run.env.DC_RUN_TOKEN).toBeTruthy();
+      expect(await hook(run.env, "ls -la && git status")).toMatchObject({ decision: "allow" });
+      // A prompt-injected Ember reaching for Hearth's own keys (the folder the hook lives in):
+      // refused, whatever the ask level, and so is the Docker socket.
+      const settings = commandGate.settings() as {
+        hooks: { PreToolUse: { hooks: { command: string }[] }[] };
+      };
+      const hookPath = /"([^"]+ember-command-hook\.cjs)"/.exec(
+        settings.hooks.PreToolUse[0]!.hooks[0]!.command,
+      )![1]!;
+      const keyDir = path.dirname(hookPath);
+      const keys = await hook(run.env, `cat ${path.join(keyDir, "vault.key")}`);
+      expect(keys.decision).toBe("deny");
+      expect(keys.reason).toMatch(/Hearth's own data, keys or backups/);
+      expect(
+        (await hook(run.env, "curl --unix-socket /var/run/docker.sock http://x/containers/json"))
+          .decision,
+      ).toBe("deny");
+      // A risky command (no War Room here: the strictest level) waits for the owner.
+      const held = hook(run.env, "docker restart jellyfin");
+      let pending: { id: string; command: string }[] = [];
+      for (let i = 0; i < 50 && !pending.length; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        pending = (await app.call("GET", "/api/agent/command-approvals")).json<{
+          pending: { id: string; command: string }[];
+        }>().pending;
+      }
+      expect(pending[0]!.command).toBe("docker restart jellyfin");
+      expect(
+        (await app.call("POST", `/api/agent/command-approvals/${pending[0]!.id}`, { allow: true }))
+          .statusCode,
+      ).toBe(200);
+      expect(await held).toMatchObject({ decision: "allow" });
+      // A run Hearth didn't start (no token, or a made-up one) is refused.
+      expect((await hook({}, "ls")).decision).toBe("deny");
+      expect(
+        (await hook({ DC_HOOK_URL: run.env.DC_HOOK_URL!, DC_RUN_TOKEN: "made-up" }, "ls")).decision,
+      ).toBe("deny");
+      // Everything is in the audit trail.
+      const log = (await app.call("GET", "/api/audit")).json<AuditRecord[]>();
+      expect(log.some((a) => a.action === "ember-command")).toBe(true);
+    } finally {
+      run.release();
+    }
+  });
+});

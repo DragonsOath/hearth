@@ -207,6 +207,9 @@ export const PUBLIC_ROUTES = new Set([
 export const KEYED_ROUTES = new Set([
   // A War Room preview: the unguessable key in its address (engine/service.ts previewFile).
   "GET /engine-preview/:key/*",
+  // Ember's command hook (F20): only from this machine, with a run's one-time token
+  // (security/command-gate.ts); an unknown token is refused.
+  "POST /api/agent/command-check",
   // Radarr's or Sonarr's "added" webhook for Crucible: its key in the query, compared in
   // constant time (app.ts); home network only (PRIVATE_ONLY).
   "POST /api/crucible/hook/:id",

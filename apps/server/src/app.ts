@@ -7,6 +7,8 @@ import {
   type WatchApp,
   type WatchPlace,
 } from "./recommend/watch";
+import { commandGate, HOOK_SCRIPT } from "./security/command-gate";
+import { agentSecretPaths, secretDenyRules } from "./agent/providers";
 import { isIP } from "node:net";
 import { setNetworkRules } from "./auth/network";
 import { isFullSession } from "./auth/limited";
@@ -24,7 +26,7 @@ import {
 } from "@dragon-control/core";
 import { sameSecret } from "./auth/crypto";
 import { homedir, hostname, tmpdir } from "node:os";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
 import { HearthSelf } from "./agent/hearth-self";
 import { MemoryOperations } from "./monitor/memory-ops";
@@ -8503,6 +8505,76 @@ export async function buildApp({
   });
 
   registerCspReports(app, new CspReports());
+
+  // Security checklist F20 part A: every shell command an Ember run types is checked here first
+  // (security/command-gate.ts). The hook script lives in Hearth's data folder.
+  const gateDir = config.dataDir ?? config.keyDir;
+  if (gateDir) {
+    const hookScript = path.join(gateDir, "ember-command-hook.cjs");
+    try {
+      mkdirSync(gateDir, { recursive: true });
+      writeFileSync(hookScript, HOOK_SCRIPT, { mode: 0o644 });
+      commandGate.configure({
+        url: () => {
+          const a = app.server.address();
+          if (!a || typeof a !== "object") return undefined;
+          const host =
+            !config.host || config.host === "0.0.0.0" || config.host === "::"
+              ? "127.0.0.1"
+              : config.host.includes(":")
+                ? `[${config.host}]`
+                : config.host;
+          return `http://${host}:${a.port}`;
+        },
+        hookScript,
+        node: process.execPath,
+        askLevel: () => engine?.queue.askLevel ?? "strict",
+        protectedPaths: () => [
+          ...agentSecretPaths(),
+          ...[config.dataDir, config.keyDir].filter((x): x is string => Boolean(x)),
+        ],
+        denyRules: () => secretDenyRules(),
+        audit: (e) =>
+          recordAudit(db, {
+            actor: "agent",
+            action: "ember-command",
+            target: e.run,
+            detail: { command: e.command, kind: e.kind, outcome: e.outcome },
+          }),
+      });
+    } catch (e) {
+      app.log.warn({ err: (e as Error).message }, "The command hook could not be written");
+    }
+  }
+  // The hook's question. Only from this machine, with a run's one-time token (KEYED_ROUTES).
+  app.post("/api/agent/command-check", async (request, reply) => {
+    const peer = request.raw.socket?.remoteAddress ?? "";
+    if (!/^(127\.|::1$|::ffff:127\.)/.test(peer))
+      return reply.code(403).send({ allow: false, reason: "Only from this machine." });
+    const token = request.headers["x-hearth-run"];
+    const body = z
+      .object({ command: z.string().max(100_000) })
+      .strict()
+      .parse(request.body ?? {});
+    return commandGate.check(typeof token === "string" ? token : undefined, body.command);
+  });
+  app.get("/api/agent/command-approvals", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return { pending: commandGate.list() };
+  });
+  app.post<{ Params: { id: string } }>("/api/agent/command-approvals/:id", async (request) => {
+    const session = request.session;
+    // Only the owner, in Hearth: never an access key, a tablet, or the AI itself.
+    if (!session || !isFullSession(session) || request.key)
+      throw new ForbiddenAuthError("Only you can answer this, in Hearth.");
+    const { allow } = z
+      .object({ allow: z.boolean() })
+      .strict()
+      .parse(request.body ?? {});
+    if (!commandGate.decide(request.params.id, allow))
+      throw new InvalidRequestError("That command is no longer waiting.");
+    return { ok: true };
+  });
   const indexHtml = path.join(config.webDir, "index.html");
   const hasWeb = existsSync(indexHtml);
   // The page itself, with this response's nonce (F5), never cached (a cached page would carry an

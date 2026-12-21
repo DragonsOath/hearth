@@ -1552,7 +1552,28 @@ messaging app's preview is harmless; the person's app accepts it once, which mak
 account with their space limit and adds them to the folder. The invite page runs on its own small
 server inside Hearth that has nothing else on it.
 
-Still to come: the Hearth Camera app for Android and the setup for iPhones.
+**Hearth Camera** is the Android app for the people you invite. It is one free app from Dragon's
+Oath, the same for every Hearth, downloaded from the invite page (each Hearth release carries
+it). The invite page's **Open Hearth Camera** passes the invite straight in, so nothing is typed;
+the app shows who invited them and to which folder, and **Join** accepts it once. It asks for one
+photo permission (**Allow all**) and makes the folder Pictures, Hearth Shared, <folder> on the
+phone. Anything put in that folder, or taken with Hearth Camera, is sent in the background;
+anything taken out of it is removed from the vault for everyone (if many leave at once, the app
+asks first, in case the folder was emptied by mistake). Nothing outside Hearth Shared is ever read
+or sent, and files are matched by content, so renaming one on the phone changes nothing. When
+you delete something from the vault, their copy is never touched and never sent again; they see
+"The vault owner removed 12 photos to free up space. Your copies on this phone are safe."
+
+The camera shows **Saving to: <folder>** above the shutter, in colour for an event, with a
+one-tap way back to the default folder that offers **Done with <folder>?**. Tap the label to
+switch folders; press and hold an event to mark it done. On the first open of a new day while
+still in an event, the label pulses once. A second invite adds another folder to the same app.
+In the phone's gallery, **Share** then **Move to a shared folder** moves photos into a folder
+(Android asks before the originals go). The folder screen shows the group's photos and videos
+from everyone, **Send now**, and **Leave**, which removes everything that person shared there.
+The app checks for a newer version on its own and offers **Get it**.
+
+Still to come: making a new folder from the camera, and the setup for iPhones.
 
 <!-- feature: cloudflare-panel -->
 

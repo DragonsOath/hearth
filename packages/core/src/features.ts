@@ -5121,6 +5121,8 @@ export const FEATURES: Feature[] = [
       "who hasn't joined",
       "photo folder for an event",
       "drop it in the vault",
+      "hearth camera",
+      "camera app for family",
     ],
     where: { route: "/", path: "The Lair: Shared Vault (once Immich is connected)" },
     open: { panel: "shared-vault" },
@@ -5153,7 +5155,7 @@ export const FEATURES: Feature[] = [
     },
     status: "preview",
     statusNote:
-      "Folders, people, invites, the viewer, Free up space, the invite page and outside access through the owner's Cloudflare tunnel, tested against stand-ins for Immich and Cloudflare only. The Hearth Camera app for Android and the iPhone setup come next.",
+      "Folders, people, invites, the viewer, Free up space, the invite page, outside access through the owner's Cloudflare tunnel, and the Hearth Camera app for Android, tested against stand-ins for Immich and Cloudflare only (the app's screens drawn on a computer, not yet run on a phone). Creating a folder from the camera and the iPhone setup come next.",
     evidence: [
       {
         file: "apps/server/src/vault/vault.test.ts",
@@ -5174,6 +5176,18 @@ export const FEATURES: Feature[] = [
       {
         file: E2E("shared-vault.spec.ts"),
         test: "Shared Vault: outside access through Cloudflare, and the invite page a person opens",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FolderSyncTest.kt",
+        test: "a photo taken out of the phone's folder is removed from the vault for everyone",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FolderSyncTest.kt",
+        test: "an owner delete is one way, the phone copy stays and it is never sent again",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FolderSyncTest.kt",
+        test: "renaming a file on the phone never sends it again or removes it",
       },
     ],
   },

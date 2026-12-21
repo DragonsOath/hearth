@@ -56,7 +56,7 @@ The full-screen workspace: the AI conversation, projects, and Hearth's panels.
   watch?, More like this, Not in your library.
 - **Screening Room** (panel, Plezy users): Plex in an app's style; buttons open Plezy.
 - **Media Importer** (panel): links into tagged music and Plex playlists.
-- **Shared Vault** (panel): family photo sharing in Immich; outside access via a Cloudflare tunnel.
+- **Shared Vault** (panel): family photos in Immich via a Cloudflare tunnel; Hearth Camera on Android.
 - **Projects**: each keeps its own conversation. Right-click one to edit or delete it.
 - **AI tabs** (top): **Claude Code**, **Codex**, and **Ollama**. Ollama is free AI on the
   owner's hardware: Hearth runs the same Claude Code with an Ollama model as its brain, so it

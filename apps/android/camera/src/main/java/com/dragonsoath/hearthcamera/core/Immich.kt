@@ -1,0 +1,163 @@
+package com.dragonsoath.hearthcamera.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.time.Instant
+
+/** Something the app can say to the person, in plain words (never a server's raw answer). */
+class HearthCameraError(message: String, val retry: Boolean = true) : IOException(message)
+
+/** Who is inviting, shown before the person accepts. */
+data class JoinInfo(val status: String, val owner: String, val person: String, val folder: String)
+
+/** What accepting gives the app: the vault's address and a key for this person's own account. */
+data class Joined(
+    val server: String,
+    val apiKey: String,
+    val userId: String,
+    val name: String,
+    val albumId: String,
+    val folder: String,
+)
+
+object Joining {
+    fun info(http: Http, invite: Invite): JoinInfo {
+        val r = http.call("GET", invite.infoUrl)
+        if (r.status == 404) throw HearthCameraError("This invite link doesn't work. Ask for a new one.", retry = false)
+        if (r.status == 429) throw HearthCameraError("Too many tries just now. Wait a few minutes.")
+        if (!r.ok) throw HearthCameraError("The invite couldn't be read just now. Try again in a minute.")
+        val o = JSONObject(r.text)
+        return JoinInfo(o.getString("status"), o.getString("owner"), o.getString("person"), o.getString("folder"))
+    }
+
+    fun accept(http: Http, invite: Invite, allowPlain: Boolean = false): Joined {
+        val r = http.call("POST", invite.acceptUrl)
+        val said = runCatching { JSONObject(r.text).optString("message") }.getOrNull().orEmpty()
+        if (r.status == 404 || r.status == 409)
+            throw HearthCameraError(said.ifBlank { "This invite link doesn't work any more." }, retry = false)
+        if (r.status == 429) throw HearthCameraError("Too many tries just now. Wait a few minutes.")
+        if (!r.ok) throw HearthCameraError(said.ifBlank { "Joining didn't work just now. Try again in a minute." })
+        val o = JSONObject(r.text)
+        val server = o.getString("server").trimEnd('/')
+        if (!server.startsWith("https://") && !(allowPlain && server.startsWith("http://")))
+            throw HearthCameraError("This vault isn't set up for sharing from outside yet. Ask the person who invited you.", retry = false)
+        val folder = o.getJSONObject("folder")
+        return Joined(server, o.getString("apiKey"), o.getString("userId"), o.getString("name"), folder.getString("albumId"), folder.getString("name"))
+    }
+}
+
+/** A photo or video in a shared folder, as the vault has it. */
+data class RemoteAsset(
+    val id: String,
+    val ownerId: String,
+    /** Base64 SHA-1 of the file: how the app knows a file it has, whatever it is called. */
+    val checksum: String,
+    val video: Boolean,
+    val takenAt: Instant?,
+    val name: String,
+)
+
+/**
+ * Immich, with the person's own key (only upload, view, download, delete their own, and add to
+ * the folder). Calls follow Immich's API (v3.2 and later; older servers are asked the older way).
+ */
+class Immich(private val server: String, private val key: String, private val http: Http) {
+    private val auth get() = mapOf("x-api-key" to key)
+    private val api get() = "$server/api"
+
+    data class Uploaded(val id: String, val duplicate: Boolean)
+
+    fun upload(file: File, checksum: String, name: String, mime: String, takenAt: Instant, modifiedAt: Instant): Uploaded {
+        val r = http.call(
+            "POST",
+            "$api/assets",
+            auth + ("x-immich-checksum" to checksum),
+            Body.Form(
+                listOf("fileCreatedAt" to takenAt.toString(), "fileModifiedAt" to modifiedAt.toString(), "filename" to name),
+                "assetData",
+                file,
+                name,
+                mime,
+            ),
+        )
+        check(r, "send a photo")
+        val o = JSONObject(r.text)
+        return Uploaded(o.getString("id"), o.optString("status") == "duplicate")
+    }
+
+    fun addToFolder(albumId: String, ids: List<String>) {
+        if (ids.isEmpty()) return
+        val r = http.call("PUT", "$api/albums/$albumId/assets", auth, Body.Json(JSONObject().put("ids", JSONArray(ids)).toString()))
+        check(r, "add to the folder")
+    }
+
+    /** Moved to the vault's trash, where the owner can still bring it back for a while. */
+    fun delete(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val r = http.call("DELETE", "$api/assets", auth, Body.Json(JSONObject().put("ids", JSONArray(ids)).put("force", false).toString()))
+        check(r, "remove a photo")
+    }
+
+    /** Everything in a folder, from everyone (trashed items are not included). */
+    fun folder(albumId: String): List<RemoteAsset> {
+        val out = mutableListOf<RemoteAsset>()
+        var cursor: String? = null
+        var legacy = false
+        var page = 1
+        do {
+            val q = JSONObject().put("size", 500)
+            if (!legacy) {
+                q.put("filter", JSONObject().put("albumIds", JSONObject().put("any", JSONArray(listOf(albumId)))))
+                cursor?.let { q.put("cursor", it) }
+            } else {
+                q.put("albumIds", JSONArray(listOf(albumId))).put("page", page)
+            }
+            val r = http.call("POST", "$api/search/metadata", auth, Body.Json(q.toString()))
+            // Before v3.2, Immich doesn't know "filter": ask the older way.
+            if (r.status == 400 && !legacy && out.isEmpty()) {
+                legacy = true
+                continue
+            }
+            check(r, "read the folder")
+            val assets = JSONObject(r.text).getJSONObject("assets")
+            val items = assets.getJSONArray("items")
+            for (i in 0 until items.length()) parse(items.getJSONObject(i))?.let(out::add)
+            if (legacy) {
+                val next = assets.optString("nextPage", "")
+                if (next.isBlank() || next == "null") break
+                page = next.toIntOrNull() ?: break
+            } else {
+                cursor = assets.optString("nextCursor", "").takeIf { it.isNotBlank() && it != "null" }
+            }
+        } while (legacy || cursor != null)
+        return out
+    }
+
+    fun thumbnailUrl(id: String) = "$api/assets/$id/thumbnail?size=preview"
+    fun thumbnail(id: String): ByteArray? = http.bytes(thumbnailUrl(id), auth)
+
+    private fun parse(o: JSONObject): RemoteAsset? {
+        if (o.optBoolean("isTrashed", false)) return null
+        val taken = o.optString("fileCreatedAt", "").takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        return RemoteAsset(
+            id = o.getString("id"),
+            ownerId = o.optString("ownerId"),
+            checksum = o.optString("checksum"),
+            video = o.optString("type") == "VIDEO",
+            takenAt = taken,
+            name = o.optString("originalFileName"),
+        )
+    }
+
+    private fun check(r: Response, doing: String) {
+        if (r.ok) return
+        when (r.status) {
+            401 -> throw HearthCameraError("The vault doesn't recognise this phone any more. Ask for a new invite.", retry = false)
+            403 -> throw HearthCameraError("The vault didn't allow this phone to $doing.", retry = false)
+            413 -> throw HearthCameraError("That file is too big for the vault.", retry = false)
+            else -> throw HearthCameraError("Couldn't $doing just now. It'll try again by itself.")
+        }
+    }
+}

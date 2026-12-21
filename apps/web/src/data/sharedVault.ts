@@ -136,6 +136,8 @@ export const vaultOriginal = (folderId: string, assetId: string) =>
 
 export interface VaultOutside {
   on?: { zone: string; joinHost: string; photosHost: string; at: string };
+  /** Set up only part way (or not fully turned off): turning it off removes what Hearth made. */
+  unfinished?: { joinHost: string; photosHost: string };
   cloudflare: { id: string; name: string }[];
 }
 

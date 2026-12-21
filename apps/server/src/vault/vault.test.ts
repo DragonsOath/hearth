@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import {
   VAULT_IPHONE_PERMISSIONS,
   vaultDeviceOf,
   vaultInviteMessage,
+  type StepParams,
   type VaultFolder,
 } from "@dragon-control/core";
 import { SERVER_ROOT } from "../config";
@@ -118,6 +119,25 @@ async function setup(
   return { handle, im, ops, vault, go, clock };
 }
 
+/** Someone who joined Shared Vault (only their accounts are Hearth's to change). */
+async function addPerson(
+  handle: Awaited<ReturnType<typeof setup>>["handle"],
+  userId: string,
+  name: string,
+) {
+  await handle.db
+    .insert(t.vaultPeople)
+    .values({
+      id: `p-${name.toLowerCase()}`,
+      name,
+      status: "active",
+      userId,
+      quotaGb: 50,
+      createdAt: NOW.toISOString(),
+    })
+    .run();
+}
+
 describe("Shared Vault folders", () => {
   it("makes a folder as a shared album, records it, and shows it on the panel", async () => {
     const { vault, go, handle } = await setup();
@@ -159,6 +179,8 @@ describe("Shared Vault folders", () => {
 
   it("renames, adds and removes a member, and deletes, each read back from Immich", async () => {
     const { vault, go, handle } = await setup();
+    await addPerson(handle, FAKE_SAM, "Sam");
+    await addPerson(handle, FAKE_JORDAN, "Jordan");
     await go({ op: "vault-folder-create", name: "Lake trip", body: FAKE_SAM });
     const albumId = (await handle.db.select().from(t.vaultFolders).get())!.albumId;
 
@@ -289,7 +311,9 @@ describe("Shared Vault folders", () => {
   });
 
   it("changes a person's space and never removes the owner's own account", async () => {
-    const { ops, go } = await setup();
+    const { ops, go, handle } = await setup();
+    await addPerson(handle, FAKE_SAM, "Sam");
+    await addPerson(handle, FAKE_JORDAN, "Jordan");
     expect((await go({ op: "vault-quota", userId: FAKE_SAM, quotaGB: 80 })).outcome).toMatchObject({
       ok: true,
       verified: true,
@@ -304,6 +328,65 @@ describe("Shared Vault folders", () => {
     expect((await go({ op: "vault-person-remove", userId: FAKE_JORDAN })).outcome).toMatchObject({
       ok: true,
       verified: true,
+    });
+  });
+});
+
+describe("Shared Vault changes only its own folders and people", () => {
+  it("refuses the owner's other albums and accounts not in the vault, when planned and when run", async () => {
+    const { ops, im, go, handle } = await setup();
+    // An album the owner made in Immich, not through Shared Vault.
+    const privateAlbum = im.seedVault(NOW);
+    for (const params of <StepParams[]>[
+      { op: "vault-folder-rename", albumId: privateAlbum, name: "Mine now" },
+      { op: "vault-folder-cover", albumId: privateAlbum, assetId: FAKE_PHOTOS[0]!.id },
+      { op: "vault-folder-delete", albumId: privateAlbum },
+      { op: "vault-member-remove", albumId: privateAlbum, userId: FAKE_SAM },
+    ])
+      await expect(ops.plan(service, params, base)).rejects.toThrow(/not a Shared Vault folder/);
+    // Sam and Jordan have Immich accounts but never joined Shared Vault.
+    await go({ op: "vault-folder-create", name: "Lake trip" });
+    const albumId = (await handle.db.select().from(t.vaultFolders).get())!.albumId;
+    for (const params of <StepParams[]>[
+      { op: "vault-member-add", albumId, userId: FAKE_SAM },
+      { op: "vault-quota", userId: FAKE_SAM, quotaGB: 1 },
+      { op: "vault-person-remove", userId: FAKE_JORDAN },
+    ])
+      await expect(ops.plan(service, params, base)).rejects.toThrow(/not someone in Shared Vault/);
+
+    // Approved while it was in the vault, run after it left: nothing changes.
+    await addPerson(handle, FAKE_JORDAN, "Jordan");
+    const planned = await ops.plan(
+      service,
+      { op: "vault-person-remove", userId: FAKE_JORDAN },
+      base,
+    );
+    await handle.db.update(t.vaultPeople).set({ status: "removed" }).run();
+    const run = (params: PlannedStep["params"]) =>
+      ops.run(
+        { kind: "app-immich-control", serviceId: "im", requestedBy: "you", params: params! },
+        service,
+      );
+    expect(await run(planned.params)).toMatchObject({
+      ok: false,
+      result: /not someone in Shared Vault/,
+    });
+    const users = (await (
+      await im.fetch(`${BASE}/api/admin/users`, {
+        headers: { "x-api-key": KEY },
+        signal: AbortSignal.timeout(5_000),
+      })
+    ).json()) as { id: string }[];
+    expect(users.map((u) => u.id)).toContain(FAKE_JORDAN);
+    const rename = await ops.plan(
+      service,
+      { op: "vault-folder-rename", albumId, name: "Gone" },
+      base,
+    );
+    await handle.db.delete(t.vaultFolders).run();
+    expect(await run(rename.params)).toMatchObject({
+      ok: false,
+      result: /not a Shared Vault folder/,
     });
   });
 });
@@ -328,19 +411,30 @@ describe("Shared Vault invites", () => {
     expect(JSON.stringify(audit)).not.toContain(token);
   });
 
-  it("has no link until outside access is set up, and a resend cancels the older invite", async () => {
+  it("makes no invite before outside access is set up (its link could never be shown)", async () => {
     const { vault, go, handle } = await setup();
     await go({ op: "vault-folder-create", name: "Lake trip" });
     const folder = (await handle.db.select().from(t.vaultFolders).get())!;
+    await expect(vault.invite({ name: "Mindy", folderId: folder.id }, "you")).rejects.toThrow(
+      /Set up outside access first/,
+    );
+    // Nothing was kept: no person, no invite, no token's hash.
+    expect(await handle.db.select().from(t.vaultPeople).all()).toEqual([]);
+    expect(await handle.db.select().from(t.vaultInvites).all()).toEqual([]);
+  });
+
+  it("a resend cancels the older invite", async () => {
+    const { vault, go, handle } = await setup({ inviteBase: "https://vault.example.com" });
+    await go({ op: "vault-folder-create", name: "Lake trip" });
+    const folder = (await handle.db.select().from(t.vaultFolders).get())!;
     const first = await vault.invite({ name: "Mindy", folderId: folder.id }, "you");
-    expect(first.link).toBeUndefined();
     await vault.invite({ personId: first.person.id, folderId: folder.id }, "you");
     const view = await vault.view();
     expect(view.invites.map((i) => i.status).sort()).toEqual(["cancelled", "pending"]);
   });
 
   it("cancelling the only invite of someone who never joined removes them", async () => {
-    const { vault, go, handle } = await setup();
+    const { vault, go, handle } = await setup({ inviteBase: "https://vault.example.com" });
     await go({ op: "vault-folder-create", name: "Lake trip" });
     const folder = (await handle.db.select().from(t.vaultFolders).get())!;
     const made = await vault.invite({ name: "Mindy", folderId: folder.id }, "you");
@@ -745,6 +839,29 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     expect(r.json()).toEqual({ message: "Joining didn't work just now. Try again in a minute." });
   });
 
+  it("a database or setup problem on the invite page is logged, never shown", async () => {
+    const { vault, token } = await page();
+    const logged: string[] = [];
+    // The vault failing underneath (its database, say), with words that must stay at home.
+    const broken = Object.create(vault) as typeof vault;
+    broken.joinInfo = async () => {
+      throw new Error("SQLITE_BUSY: database is locked at /data/hearth.db");
+    };
+    const server = buildJoinServer(broken, {
+      inviteBase: async () => "https://join.example.com",
+      hosts: async () => ["join.example.com"],
+      warn: (_e, what) => logged.push(what),
+    });
+    const r = await server.inject({
+      url: `/join/${token}`,
+      headers: { host: "join.example.com" },
+    });
+    expect(r.statusCode).toBe(500);
+    expect(r.body).not.toMatch(/SQLITE|hearth\.db/);
+    expect(r.json()).toEqual({ message: "Something went wrong. Try again in a minute." });
+    expect(logged).toEqual(["Shared Vault invite page failed"]);
+  });
+
   it("slows down anyone trying link after link", async () => {
     const { server } = await page();
     let last = 0;
@@ -907,6 +1024,7 @@ describe("Hearth Camera's folders (the + in the camera, and Who can see this)", 
     expect((await server.inject({ url, headers: auth })).json()).toEqual({
       members: [{ userId: FAKE_SAM, name: "Sam" }],
       others: [],
+      fixed: [],
     });
 
     const just = await server.inject({
@@ -915,7 +1033,11 @@ describe("Hearth Camera's folders (the + in the camera, and Who can see this)", 
       headers: auth,
       payload: { userIds: [] },
     });
-    expect(just.json()).toEqual({ members: [], others: [{ userId: FAKE_SAM, name: "Sam" }] });
+    expect(just.json()).toEqual({
+      members: [],
+      others: [{ userId: FAKE_SAM, name: "Sam" }],
+      fixed: [],
+    });
     expect(im.albumMembers(beach.albumId)).toEqual([me.userId]);
 
     // Jordan has never shared a folder with Mindy: not someone she can add.
@@ -944,6 +1066,47 @@ describe("Hearth Camera's folders (the + in the camera, and Who can see this)", 
     });
     expect(notHers.statusCode).toBe(403);
     expect(im.albumMembers(lake.albumId)).toContain(FAKE_SAM);
+  });
+
+  it("Who can see this never takes out someone the owner added in Immich", async () => {
+    const { server, im, lake, me, auth } = await joined();
+    // The owner added Jordan to the folder in Immich itself; Jordan isn't in Shared Vault.
+    await im.fetch(`${BASE}/api/albums/${lake.albumId}/users`, {
+      method: "PUT",
+      headers: { "x-api-key": KEY, "content-type": "application/json" },
+      body: JSON.stringify({ albumUsers: [{ userId: FAKE_JORDAN, role: "editor" }] }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    const beach = (
+      await server.inject({
+        method: "POST",
+        url: "/vault/folders",
+        headers: auth,
+        payload: { name: "Beach day", from: lake.albumId },
+      })
+    ).json();
+    const url = `/vault/folders/${beach.albumId}/people`;
+    const shown = (await server.inject({ url, headers: auth })).json();
+    expect(shown.fixed).toEqual([{ userId: FAKE_JORDAN, name: "Jordan" }]);
+    expect(shown.others.map((p: { userId: string }) => p.userId)).not.toContain(FAKE_JORDAN);
+
+    const none = await server.inject({
+      method: "PUT",
+      url,
+      headers: auth,
+      payload: { userIds: [] },
+    });
+    expect(none.statusCode).toBe(200);
+    expect(im.albumMembers(beach.albumId).sort()).toEqual([FAKE_JORDAN, me.userId].sort());
+    // Keeping them is fine too (the app may send back everyone it showed as ticked).
+    const keep = await server.inject({
+      method: "PUT",
+      url,
+      headers: auth,
+      payload: { userIds: [FAKE_JORDAN, FAKE_SAM] },
+    });
+    expect(keep.statusCode).toBe(200);
+    expect(im.albumMembers(beach.albumId)).toContain(FAKE_JORDAN);
   });
 
   it("a person the owner removes loses their app key too", async () => {
@@ -1013,6 +1176,38 @@ describe("Shared Vault on an iPhone (the Immich app, and Hearth moving photos in
     return { ...x, secrets, phone, folder, token, server };
   }
   const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)";
+
+  it("after a passing problem, the page's Show my sign-in button can try again", async () => {
+    const { server, token, vault } = await iphone();
+    // Immich away for a moment: the invite page comes back with the problem said plainly.
+    const flaky = Object.create(vault) as typeof vault;
+    flaky.redeemIphone = async () => {
+      throw new Error("Immich answered 503");
+    };
+    const once = buildJoinServer(flaky, {
+      inviteBase: async () => "https://join.example.com",
+      hosts: async () => ["join.example.com"],
+    });
+    const failed = await once.inject({
+      method: "POST",
+      url: `/join/${token}/iphone`,
+      headers: { host: "join.example.com", "user-agent": IPHONE },
+    });
+    expect(failed.statusCode).toBe(502);
+    expect(failed.body).toContain('data-testid="iphone-problem"');
+    expect(failed.body).toContain(`action="/join/${token}/iphone"`);
+    // Its form may post back here (the sign-in page itself posts nowhere and runs its buttons).
+    const csp = String(failed.headers["content-security-policy"]);
+    expect(csp).toContain("form-action 'self'");
+    expect(csp).not.toContain("script-src");
+    const ok = await server.inject({
+      method: "POST",
+      url: `/join/${token}/iphone`,
+      headers: { host: "join.example.com", "user-agent": IPHONE },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(String(ok.headers["content-security-policy"])).toContain("form-action 'none'");
+  });
 
   it("the page shows an iPhone the album, the photo app, and a sign-in button that uses nothing up", async () => {
     const { server, token, vault } = await iphone();
@@ -1233,6 +1428,23 @@ describe("Shared Vault copies on a drive (Studio and Show on TV)", () => {
     await vault.stopCopy(f.id, "you");
     expect((await readdir(dir)).length).toBe(before);
     expect((await vault.view()).folders[0]!.copy).toBeUndefined();
+  });
+
+  it("never replaces a file already there: after a stop and restart, or one edited in Studio", async () => {
+    const { vault, f, drive } = await copied();
+    await vault.startCopy(f.id, "vol-1", "you");
+    await vault.syncCopies();
+    const dir = path.join(drive, "Shared Vault", "Lake trip");
+    const first = (await readdir(dir)).sort();
+    // The owner edits one in Studio, then stops the copy and starts it again.
+    await writeFile(path.join(dir, first[0]!), "edited in Studio");
+    await vault.stopCopy(f.id, "you");
+    await vault.startCopy(f.id, "vol-1", "you");
+    await vault.syncCopies();
+    expect(await readFile(path.join(dir, first[0]!), "utf8")).toBe("edited in Studio");
+    const after = await readdir(dir);
+    expect(after.filter((n) => first.includes(n))).toHaveLength(first.length);
+    expect(after.some((n) => n.endsWith(".part"))).toBe(false);
   });
 
   it("names files safely and once each, and maps paths into a container", () => {

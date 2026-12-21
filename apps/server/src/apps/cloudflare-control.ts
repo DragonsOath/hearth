@@ -252,6 +252,7 @@ export class CloudflareOperations {
     if (!zone || !account)
       return { ok: false, stale: true, result: `${zoneName} isn't reachable with this token now.` };
     const origins = await vault.origins();
+    const before = await vault.current();
 
     let tunnel = (await listTunnels(f, key, account)).find((t) => t.name === VAULT_TUNNEL);
     tunnel ??= await cf<{ id: string; name: string }>(
@@ -264,56 +265,76 @@ export class CloudflareOperations {
         config_src: "cloudflare",
       },
     );
-    const ingress: IngressRule[] = [
-      { hostname: joinHost, service: origins.join },
-      { hostname: photosHost, service: origins.photos },
-      { service: "http_status:404" },
-    ];
-    await cf(f, key, "PUT", `/accounts/${account}/cfd_tunnel/${tunnel.id}/configurations`, {
-      config: { ingress },
-    });
-
-    const made: string[] = [];
-    for (const name of [joinHost, photosHost]) {
-      const found = await this.records(key, zone.id, name);
-      if (found.some((r) => r.content === target(tunnel.id))) continue;
-      if (found.length)
-        return {
-          ok: false,
-          stale: true,
-          result: `${name} was taken on Cloudflare since the plan was made; nothing was replaced.`,
-        };
-      const r = await cf<RawRecord>(f, key, "POST", `/zones/${zone.id}/dns_records`, {
-        type: "CNAME",
-        name,
-        content: target(tunnel.id),
-        proxied: true,
-        comment: "Hearth Shared Vault",
+    const tunnelId = tunnel.id;
+    // Every record leading to the tunnel is Hearth's to remove, made now or by an earlier try.
+    const ours = new Set(before?.tunnelId === tunnelId ? before.records : []);
+    // Kept before any way out once something exists on Cloudflare, so turning it off can always
+    // remove it. Only a finished, confirmed setup turns invite links on.
+    const remember = (partial: boolean) =>
+      vault.save({
+        accountId: account,
+        zoneId: zone.id,
+        zone: zone.name,
+        tunnelId,
+        joinHost,
+        photosHost,
+        records: [...ours],
+        at: (vault.now?.() ?? new Date()).toISOString(),
+        ...(partial ? { partial: true } : {}),
       });
-      made.push(r.id);
-    }
+    await remember(true);
+    try {
+      const ingress: IngressRule[] = [
+        { hostname: joinHost, service: origins.join },
+        { hostname: photosHost, service: origins.photos },
+        { service: "http_status:404" },
+      ];
+      await cf(f, key, "PUT", `/accounts/${account}/cfd_tunnel/${tunnelId}/configurations`, {
+        config: { ingress },
+      });
 
-    const token = await cf<string>(
-      f,
-      key,
-      "GET",
-      `/accounts/${account}/cfd_tunnel/${tunnel.id}/token`,
-    );
-    if (typeof token !== "string" || !token)
-      return { ok: false, result: "Cloudflare didn't hand over the tunnel's token." };
-    await vault.writeToken(token);
-    const before = await vault.current();
-    await vault.save({
-      accountId: account,
-      zoneId: zone.id,
-      zone: zone.name,
-      tunnelId: tunnel.id,
-      joinHost,
-      photosHost,
-      // Records an earlier run made stay Hearth's to remove.
-      records: [...new Set([...(before?.tunnelId === tunnel.id ? before.records : []), ...made])],
-      at: (vault.now?.() ?? new Date()).toISOString(),
-    });
+      for (const name of [joinHost, photosHost]) {
+        const found = await this.records(key, zone.id, name);
+        const leads = found.find((r) => r.content === target(tunnelId));
+        if (leads) {
+          ours.add(leads.id);
+          continue;
+        }
+        if (found.length) {
+          await remember(true);
+          return {
+            ok: false,
+            stale: true,
+            result: `${name} was taken on Cloudflare since the plan was made; nothing was replaced. Turn outside access off to remove what was made.`,
+          };
+        }
+        const r = await cf<RawRecord>(f, key, "POST", `/zones/${zone.id}/dns_records`, {
+          type: "CNAME",
+          name,
+          content: target(tunnelId),
+          proxied: true,
+          comment: "Hearth Shared Vault",
+        });
+        ours.add(r.id);
+        await remember(true);
+      }
+
+      const token = await cf<string>(
+        f,
+        key,
+        "GET",
+        `/accounts/${account}/cfd_tunnel/${tunnelId}/token`,
+      );
+      if (typeof token !== "string" || !token) {
+        await remember(true);
+        return { ok: false, result: "Cloudflare didn't hand over the tunnel's token." };
+      }
+      await vault.writeToken(token);
+      await remember(true);
+    } catch (error) {
+      await remember(true);
+      throw error;
+    }
 
     // Read back: the tunnel's addresses lead where planned, and both names point at it.
     const routes = await tunnelRoutes(f, key, account, tunnel.id);
@@ -332,6 +353,7 @@ export class CloudflareOperations {
         result:
           "Cloudflare doesn't show the tunnel's addresses as planned. Nothing else was changed.",
       };
+    await remember(false);
     return {
       ok: true,
       verified: true,
@@ -362,10 +384,17 @@ export class CloudflareOperations {
         if (!/not found|1003/i.test(String(error))) throw error;
       });
       await vault.writeToken(undefined);
-      await vault.save(undefined);
       const left = (await listTunnels(f, key, now.accountId)).some((t) => t.id === now.tunnelId);
+      // Forgotten only once Cloudflare confirms it gone; otherwise kept, so turning off again
+      // finishes the job (its addresses are already removed).
+      if (left) await vault.save({ ...now, records: [], partial: true });
+      else await vault.save(undefined);
       return left
-        ? { ok: false, result: "Cloudflare still lists the tunnel. Its addresses were removed." }
+        ? {
+            ok: false,
+            result:
+              "Cloudflare still lists the tunnel. Its addresses were removed; turn outside access off again to finish.",
+          }
         : {
             ok: true,
             verified: true,

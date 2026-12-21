@@ -32,6 +32,38 @@ export function OutsideAccess() {
   const c = useApproveHere(cf?.id ?? "", "From Shared Vault in Hearth: outside access.");
   if (!q.data) return null;
   const on = q.data.on;
+  const turnOff = cf && (
+    <Button
+      tone="quiet"
+      className="gap-1.5"
+      disabled={c.busy}
+      onClick={async () => {
+        const { steps } = await vaultOutsideSteps({ serviceId: cf.id, turn: "off" });
+        void c.proposeMany(steps, "Turn off Shared Vault's outside access");
+      }}
+      data-testid="vault-outside-off"
+    >
+      <Power strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Turn off
+    </Button>
+  );
+  const unfinished = q.data.unfinished;
+  if (unfinished)
+    return (
+      <section
+        className="flex flex-wrap items-center gap-3 rounded-xl border border-amber/40 bg-amber/5 p-3"
+        data-testid="vault-outside-unfinished"
+      >
+        <Globe strokeWidth={1.5} className="h-5 w-5 shrink-0 text-amber" aria-hidden />
+        <p className="min-w-0 flex-1 text-[0.84rem] text-muted">
+          <span className="text-ink">Outside access is only partly set up.</span> Invite links
+          don&apos;t work yet. Turn it off to remove what Hearth made on Cloudflare for{" "}
+          {unfinished.joinHost} and {unfinished.photosHost}, then set it up again.
+        </p>
+        {turnOff}
+        {c.error && <p className="w-full text-[0.82rem] text-amber">{c.error}</p>}
+        <ApproveDialog c={c} />
+      </section>
+    );
   if (on)
     return (
       <section
@@ -47,20 +79,7 @@ export function OutsideAccess() {
             Hearth is reachable from outside.
           </p>
         </div>
-        {cf && (
-          <Button
-            tone="quiet"
-            className="gap-1.5"
-            disabled={c.busy}
-            onClick={async () => {
-              const { steps } = await vaultOutsideSteps({ serviceId: cf.id, turn: "off" });
-              void c.proposeMany(steps, "Turn off Shared Vault's outside access");
-            }}
-            data-testid="vault-outside-off"
-          >
-            <Power strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Turn off
-          </Button>
-        )}
+        {turnOff}
         {c.error && <p className="w-full text-[0.82rem] text-amber">{c.error}</p>}
         <ApproveDialog c={c} />
       </section>
@@ -72,9 +91,9 @@ export function OutsideAccess() {
     >
       <Globe strokeWidth={1.5} className="h-5 w-5 shrink-0 text-gold" aria-hidden />
       <p className="min-w-0 flex-1 text-[0.84rem] text-muted">
-        <span className="text-ink">Invites are made and kept here.</span> Their links start working
-        once outside access is on: a free tunnel on your own Cloudflare account that reaches the
-        invite page and your photos, never the rest of Hearth.
+        <span className="text-ink">Invites need outside access first.</span> It is a free tunnel on
+        your own Cloudflare account that reaches the invite page and your photos, never the rest of
+        Hearth.
       </p>
       <Button tone="primary" onClick={() => setOpen(true)} data-testid="vault-outside-setup">
         Set up outside access

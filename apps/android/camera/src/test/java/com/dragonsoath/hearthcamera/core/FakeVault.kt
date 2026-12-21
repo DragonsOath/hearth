@@ -134,13 +134,17 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
     data class HFolder(val albumId: String, var name: String, val color: String, var done: Boolean, val mine: Boolean, val members: MutableSet<String>)
     val hearthFolders = mutableListOf(HFolder(albumId, "Lake trip", "plain", false, false, mutableSetOf("u-sam")))
     val names = mapOf("u-sam" to "Sam", "u-jordan" to "Jordan")
+    /** People the owner added in Immich (not in Shared Vault); sent only when there are some, like an older Hearth. */
+    val fixedPeople = mutableMapOf<String, String>()
 
     private fun hearthFolders(method: String, path: String, headers: Map<String, String>, body: Body?): Response {
         if (headers["Authorization"] != "Bearer $APP_KEY") return Response(401, "{\"message\":\"This phone isn't in the vault any more.\"}")
         fun json(f: HFolder) = JSONObject().put("albumId", f.albumId).put("name", f.name).put("color", f.color).put("done", f.done).put("isDefault", false).put("mine", f.mine)
         fun people(f: HFolder): Response {
             fun arr(ids: Collection<String>) = JSONArray(ids.sorted().map { JSONObject().put("userId", it).put("name", names[it]) })
-            return Response(200, JSONObject().put("members", arr(f.members)).put("others", arr(names.keys - f.members - "u-jordan")).toString())
+            val o = JSONObject().put("members", arr(f.members)).put("others", arr(names.keys - f.members - "u-jordan"))
+            if (fixedPeople.isNotEmpty()) o.put("fixed", JSONArray(fixedPeople.map { (id, n) -> JSONObject().put("userId", id).put("name", n) }))
+            return Response(200, o.toString())
         }
         if (path == "/vault/folders" && method == "GET")
             return Response(200, JSONObject().put("folders", JSONArray(hearthFolders.map(::json))).toString())

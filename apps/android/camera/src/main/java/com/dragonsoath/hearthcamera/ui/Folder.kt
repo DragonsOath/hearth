@@ -215,7 +215,7 @@ fun PeopleScreen(folder: Folder, load: suspend () -> AppPeople, save: suspend (L
             p == null && error == null -> CircularProgressIndicator(color = Hearth.Ember)
             p == null -> Lead(error!!)
             else -> {
-                Lead(if (p.members.isEmpty() && p.others.isEmpty()) "Only you, for now. People join when the owner invites them." else "You and the people ticked here see everything in ${folder.name}.")
+                Lead(if (p.members.isEmpty() && p.others.isEmpty() && p.fixed.isEmpty()) "Only you, for now. People join when the owner invites them." else "You and the people ticked here see everything in ${folder.name}.")
                 Column(Modifier.fillMaxWidth()) {
                     for (person in (p.members + p.others).sortedBy { it.name }) Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(enabled = !busy) {
@@ -227,6 +227,15 @@ fun PeopleScreen(folder: Folder, load: suspend () -> AppPeople, save: suspend (L
                         Spacer(Modifier.width(8.dp))
                         Text(person.name, color = Hearth.Text, fontSize = 16.sp)
                     }
+                    for (person in p.fixed) Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(true, null, enabled = false)
+                        Spacer(Modifier.width(8.dp))
+                        Text(person.name, color = Hearth.Muted, fontSize = 16.sp)
+                    }
+                    if (p.fixed.isNotEmpty()) Text(
+                        "The owner added ${if (p.fixed.size == 1) "this person" else "these people"} in Immich, so only the owner can take them out.",
+                        color = Hearth.Muted, fontSize = 13.sp,
+                    )
                 }
                 error?.let { Text(it, color = Hearth.Brass, fontSize = 14.sp) }
                 Primary(if (busy) "Saving..." else "Save", enabled = !busy) {

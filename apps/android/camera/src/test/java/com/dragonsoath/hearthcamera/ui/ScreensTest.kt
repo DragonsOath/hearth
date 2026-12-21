@@ -68,7 +68,7 @@ class ScreensTest {
         HearthTheme {
             PeopleScreen(
                 folder("Beach day", false),
-                load = { AppPeople(listOf(AppPerson("u-sam", "Sam")), listOf(AppPerson("u-jordan", "Jordan"))) },
+                load = { AppPeople(listOf(AppPerson("u-sam", "Sam")), listOf(AppPerson("u-jordan", "Jordan")), listOf(AppPerson("u-kim", "Kim"))) },
                 save = { AppPeople(emptyList(), emptyList()) },
                 onDone = {},
             )

@@ -52,7 +52,7 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   test.setTimeout(120_000);
   const run = String(Date.now()).slice(-6);
   const name = `Beach weekend ${run}`;
-  // No outside access in this one (the invite waits for it).
+  // No outside access at first in this one (an invite needs it).
   await request.post("/api/test/fake-apps", {
     data: { vaultBases: { invite: null, photos: null } },
   });
@@ -154,15 +154,23 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   await expect(space.getByTestId("vault-pick-dups")).toBeHidden({ timeout: 15_000 });
   await panel.getByRole("tab", { name: "Folders" }).click();
 
-  // An invite: made and kept; its link waits for outside access. Cancelled from Manage People.
+  // No invite without outside access: its link could never be shown. With it, an invite is made
+  // and can be cancelled from Manage People.
   await panel.getByTestId("vault-send-invite").click();
   const invite = page.getByTestId("vault-invite-dialog");
   await invite.getByTestId("vault-invite-name").fill(`Mindy ${run}`);
+  await expect(invite.getByTestId("vault-invite-needs-outside")).toBeVisible();
+  await expect(invite.getByTestId("vault-invite-make")).toBeDisabled();
+  await invite.getByRole("button", { name: "Cancel" }).click();
+  await request.post("/api/test/fake-apps", {
+    data: { vaultBases: { invite: "https://join.example.com", photos: null } },
+  });
+  await page.reload();
+  await panel.getByTestId("vault-send-invite").click();
+  await invite.getByTestId("vault-invite-name").fill(`Mindy ${run}`);
   await invite.getByRole("combobox").selectOption({ label: name });
   await invite.getByTestId("vault-invite-make").click();
-  await expect(invite.getByTestId("vault-invite-waiting")).toContainText(
-    `Mindy ${run}'s invite is made`,
-  );
+  await expect(invite.getByTestId("vault-invite-message")).toContainText(`invited you to ${name}`);
   await invite.getByRole("button", { name: "Close" }).click();
   await panel.getByTestId("vault-manage-people").click();
   const person = page.getByTestId("vault-person").filter({ hasText: `Mindy ${run}` });

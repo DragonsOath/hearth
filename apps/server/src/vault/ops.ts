@@ -220,6 +220,49 @@ export async function vaultAssets(
   return { assets, partial };
 }
 
+/**
+ * The folder Hearth recorded for this album on this Immich. Only these are Shared Vault's: the
+ * owner's other albums are never renamed, emptied of people or deleted from here.
+ */
+export async function recordedFolder(c: VaultCtx, handle: DbHandle, albumId: string) {
+  if (!IMMICH_ASSET.test(albumId)) return undefined;
+  return handle.db
+    .select()
+    .from(t.vaultFolders)
+    .where(and(eq(t.vaultFolders.serviceId, c.service.id), eq(t.vaultFolders.albumId, albumId)))
+    .get();
+}
+
+/**
+ * Someone who joined Shared Vault and is still in it. Only their accounts are Hearth's to change
+ * (space, removal): never another account on the same Immich.
+ */
+export async function vaultPersonOf(handle: DbHandle, userId: string) {
+  if (!IMMICH_ASSET.test(userId)) return undefined;
+  const rows = await handle.db
+    .select()
+    .from(t.vaultPeople)
+    .where(eq(t.vaultPeople.userId, userId))
+    .all();
+  return rows.find((r) => r.status !== "removed");
+}
+
+const NOT_A_FOLDER = "That is not a Shared Vault folder, so Hearth leaves it alone.";
+const NOT_A_PERSON = "That account is not someone in Shared Vault, so Hearth leaves it alone.";
+const ALBUM_OPS: readonly VaultOp[] = [
+  "vault-folder-rename",
+  "vault-folder-cover",
+  "vault-folder-delete",
+  "vault-member-add",
+  "vault-member-remove",
+];
+const PERSON_OPS: readonly VaultOp[] = [
+  "vault-member-add",
+  "vault-member-remove",
+  "vault-quota",
+  "vault-person-remove",
+];
+
 const sizeOf = (a: VaultAsset) => Number(a.exifInfo?.fileSizeInByte ?? 0);
 const gbText = (b: number) =>
   b >= 1024 ** 3
@@ -325,6 +368,8 @@ export async function planVault(
   }
 
   const albumId = String(p.albumId ?? "").toLowerCase();
+  if (ALBUM_OPS.includes(op) && !(await recordedFolder(c, handle, albumId)))
+    throw new Error(NOT_A_FOLDER);
   if (op !== "vault-person-remove" && op !== "vault-quota") {
     const album = await vaultAlbum(c, albumId);
     if (!album) throw new Error(`${c.service.name} has no such folder.`);
@@ -361,6 +406,7 @@ export async function planVault(
     const userId = String(p.userId ?? "").toLowerCase();
     if (!users.some((u) => u.id === userId))
       throw new Error("That person has no account in Immich.");
+    if (!(await vaultPersonOf(handle, userId))) throw new Error(NOT_A_PERSON);
     const who = userName(users, userId);
     if (op === "vault-member-add") {
       if (memberIds(album).has(userId)) throw new Error(`${who} is already in "${name}".`);
@@ -386,6 +432,7 @@ export async function planVault(
   if (!user) throw new Error("That person has no account in Immich.");
   if (user.id === me.id)
     throw new Error("That is your own Immich account; Hearth never removes it.");
+  if (!(await vaultPersonOf(handle, userId))) throw new Error(NOT_A_PERSON);
   const who = user.name ?? "them";
   if (op === "vault-quota") {
     const gb = Number(p.quotaGB);
@@ -488,6 +535,12 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
       result: `Made the folder "${name}"${members.length ? ` with ${members.length} ${members.length === 1 ? "person" : "people"} in it` : ""}. Immich confirms it.`,
     };
   }
+
+  // Checked again now: the folder and the person may have left Shared Vault since the plan.
+  if (ALBUM_OPS.includes(op) && !(await recordedFolder(c, handle, albumId)))
+    return { ok: false, result: `${NOT_A_FOLDER} Nothing was changed.` };
+  if (PERSON_OPS.includes(op) && !(await vaultPersonOf(handle, userId)))
+    return { ok: false, result: `${NOT_A_PERSON} Nothing was changed.` };
 
   if (op === "vault-folder-rename" || op === "vault-folder-cover") {
     const body =

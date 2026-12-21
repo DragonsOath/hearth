@@ -39,6 +39,15 @@ class FoldersTest {
         assertEquals(listOf(AppPerson("u-sam", "Sam")), after.others)
     }
 
+    @Test fun `someone the owner added in Immich is shown as fixed, and an older Hearth has none`() {
+        val v = FakeVault()
+        val h = HearthFolders(join, FakeVault.APP_KEY, v)
+        val beach = h.make("Beach day", v.albumId)
+        assertEquals(emptyList<AppPerson>(), h.people(beach.albumId).fixed)
+        v.fixedPeople["u-kim"] = "Kim"
+        assertEquals(listOf(AppPerson("u-kim", "Kim")), h.people(beach.albumId).fixed)
+    }
+
     @Test fun `Hearth's own words come through, and a removed phone is told plainly`() {
         val v = FakeVault()
         try {

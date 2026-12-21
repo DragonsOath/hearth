@@ -16,8 +16,11 @@ data class AppFolder(
 
 data class AppPerson(val userId: String, val name: String)
 
-/** "Who can see this": who is in the folder, and who else they could add. */
-data class AppPeople(val members: List<AppPerson>, val others: List<AppPerson>)
+/**
+ * "Who can see this": who is in the folder, and who else they could add. [fixed] are in it but not
+ * in Shared Vault (the owner added them in Immich): shown, never changed from the phone.
+ */
+data class AppPeople(val members: List<AppPerson>, val others: List<AppPerson>, val fixed: List<AppPerson> = emptyList())
 
 /**
  * Hearth's folder routes on the invite page, with the app's own key: the person's folders, a new
@@ -72,7 +75,11 @@ class HearthFolders(private val hearth: String, private val appKey: String, priv
 
     private fun people(o: JSONObject): AppPeople {
         fun list(a: JSONArray) = (0 until a.length()).map { a.getJSONObject(it) }.map { AppPerson(it.getString("userId"), it.getString("name")) }
-        return AppPeople(list(o.getJSONArray("members")), list(o.getJSONArray("others")))
+        return AppPeople(
+            list(o.getJSONArray("members")),
+            list(o.getJSONArray("others")),
+            o.optJSONArray("fixed")?.let(::list) ?: emptyList(),
+        )
     }
 }
 

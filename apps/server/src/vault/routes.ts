@@ -56,16 +56,18 @@ export function registerSharedVaultRoutes(
     owner(request);
     const [state, cloudflare] = await Promise.all([opts.tunnel(), opts.cloudflareServices()]);
     return {
-      ...(state
-        ? {
-            on: {
-              zone: state.zone,
-              joinHost: state.joinHost,
-              photosHost: state.photosHost,
-              at: state.at,
-            },
-          }
-        : {}),
+      ...(state?.partial
+        ? { unfinished: { joinHost: state.joinHost, photosHost: state.photosHost } }
+        : state
+          ? {
+              on: {
+                zone: state.zone,
+                joinHost: state.joinHost,
+                photosHost: state.photosHost,
+                at: state.at,
+              },
+            }
+          : {}),
       cloudflare,
     };
   });

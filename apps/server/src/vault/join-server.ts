@@ -304,6 +304,17 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
   const warn = opts.warn ?? (() => undefined);
   const seen = new Map<string, { at: number; n: number }>();
 
+  // Anything a route didn't handle itself (the database, a bad invite address): logged in Hearth,
+  // and only a fixed message reaches the internet. Fastify's own refusals (a body too big, bad
+  // JSON) keep their status, still without their words.
+  app.setErrorHandler((error: { statusCode?: number }, _request, reply) => {
+    const code = error.statusCode;
+    if (code && code >= 400 && code < 500)
+      return reply.code(code).send({ message: "That isn't something this page answers." });
+    warn(error, "Shared Vault invite page failed");
+    return reply.code(500).send({ message: "Something went wrong. Try again in a minute." });
+  });
+
   const names = async () =>
     new Set((await opts.hosts()).map((h) => h.trim().toLowerCase()).filter(Boolean));
 
@@ -426,17 +437,25 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
   app.post<{ Params: { token: string } }>("/join/:token/iphone", async (request, reply) => {
     if (!(await limit(request, reply))) return reply;
     const nonce = randomBytes(16).toString("base64");
-    const page = (code: number, html: string) =>
+    // The sign-in page runs its Copy buttons and posts nowhere. The page shown after a problem is
+    // the invite page again, whose "Show my sign-in" form must post back here to try again.
+    const page = (code: number, html: string, signIn: boolean) =>
       reply
         .code(code)
         .header(
           "content-security-policy",
-          `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+          signIn
+            ? `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+            : `default-src 'none'; style-src 'nonce-${nonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
         )
         .type("text/html; charset=utf-8")
         .send(html);
     try {
-      return page(200, iphoneSignInPage(await vault.redeemIphone(request.params.token), nonce));
+      return page(
+        200,
+        iphoneSignInPage(await vault.redeemIphone(request.params.token), nonce),
+        true,
+      );
     } catch (error) {
       const said =
         error instanceof VaultJoinRefused
@@ -456,6 +475,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
           '<p class="lead">',
           `<p class="lead soon" data-testid="iphone-problem">${esc(said)}</p><p class="lead">`,
         ),
+        false,
       );
     }
   });

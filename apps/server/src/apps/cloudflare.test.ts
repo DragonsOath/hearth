@@ -11,6 +11,7 @@ import type { PlannedStep, StepRun } from "../jobs/operations";
 import { readCloudflare } from "./cloudflare";
 import { CloudflareOperations } from "./cloudflare-control";
 import { fakeCloudflare, FAKE_CF_ZONE } from "./fake-cloudflare";
+import type { Fetch } from "./http";
 import { outsideUpSteps, tokenFileOf, tunnelAppCompose, vaultTunnelHooks } from "../vault/tunnel";
 
 /**
@@ -29,7 +30,7 @@ const base: PlannedStep = {
   policyReason: "",
 };
 
-async function setup() {
+async function setup(opts: { wrap?: (next: Fetch) => Fetch } = {}) {
   const handle = openDatabase(":memory:");
   await runMigrations(handle, path.join(SERVER_ROOT, "drizzle"));
   const cf = fakeCloudflare();
@@ -53,7 +54,12 @@ async function setup() {
   const broker = {
     use: (_s: unknown, fn: (c: { value: string }) => unknown) => fn({ value: KEY }),
   } as unknown as CredentialBroker;
-  const ops = new CloudflareOperations(handle, broker, cf.fetch, () => hooks);
+  const ops = new CloudflareOperations(
+    handle,
+    broker,
+    opts.wrap ? opts.wrap(cf.fetch) : cf.fetch,
+    () => hooks,
+  );
   const run = async (params: PlannedStep["params"]) => {
     const planned = await ops.plan(service, params, base);
     const step: StepRun = {
@@ -175,6 +181,108 @@ describe("Shared Vault's tunnel on Cloudflare", () => {
         .sort(),
     ).toEqual(["rec-taken", "rec-www"]);
     expect(existsSync(tokenFileOf(dataDir))).toBe(false);
+    expect(settings.size).toBe(0);
+    await expect(ops.plan(service, { op: "vault-tunnel-down" }, base)).rejects.toThrow(
+      /no outside access/,
+    );
+  });
+
+  it("an address taken after the plan leaves what was made on record, and turning off removes it", async () => {
+    const { cf, settings, ops, run } = await setup();
+    const planned = await ops.plan(service, { op: "vault-tunnel-up", zone: FAKE_CF_ZONE }, base);
+    // Someone takes the photos address on Cloudflare before it runs.
+    await cf.fetch(
+      "https://api.cloudflare.com/client/v4/zones/zone000000000000000000000000001/dns_records",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${KEY}` },
+        body: JSON.stringify({ type: "A", name: "photos.example.com", content: "203.0.113.9" }),
+        signal: AbortSignal.timeout(5_000),
+      },
+    );
+    const step: StepRun = {
+      kind: "app-cloudflare-control",
+      serviceId: "cf",
+      requestedBy: "you",
+      params: planned.params!,
+    };
+    expect(await ops.run(step, service)).toMatchObject({ ok: false, stale: true });
+    const tunnel = cf.tunnels().find((x) => x.name === "hearth-shared-vault" && !x.deleted)!;
+    const joinRecord = cf.records().find((r) => r.name === "join.example.com")!;
+    expect(joinRecord.content).toBe(`${tunnel.id}.cfargotunnel.com`);
+    // Kept for turning off, but no invite links on a half-made setup.
+    expect(JSON.parse(settings.get("tunnel")!)).toMatchObject({
+      partial: true,
+      records: [joinRecord.id],
+    });
+    expect(settings.has("invite")).toBe(false);
+
+    expect((await run({ op: "vault-tunnel-down" })).outcome).toMatchObject({ ok: true });
+    expect(cf.records().some((r) => r.id === joinRecord.id)).toBe(false);
+    expect(cf.tunnels().find((x) => x.id === tunnel.id)?.deleted).toBe(true);
+    // The other address was never Hearth's.
+    expect(cf.records().some((r) => r.name === "photos.example.com")).toBe(true);
+  });
+
+  it("a failure after the addresses are made still lets turning off remove them", async () => {
+    let failToken = true;
+    const { cf, ops, run } = await setup({
+      wrap: (next) => async (url, init) => {
+        if (failToken && url.endsWith("/token")) {
+          failToken = false;
+          return next(url.replace("/token", "/nowhere"), init);
+        }
+        return next(url, init);
+      },
+    });
+    expect((await run({ op: "vault-tunnel-up", zone: FAKE_CF_ZONE })).outcome.ok).toBe(false);
+    // A second try finds both addresses already leading to the tunnel, and keeps them as Hearth's.
+    expect((await run({ op: "vault-tunnel-up", zone: FAKE_CF_ZONE })).outcome).toMatchObject({
+      ok: true,
+      verified: true,
+    });
+    expect(
+      await ops.undo(
+        {
+          kind: "app-cloudflare-control",
+          serviceId: "cf",
+          requestedBy: "you",
+          params: { op: "vault-tunnel-up" },
+        },
+        service,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(
+      cf
+        .records()
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(["rec-taken", "rec-www"]);
+  });
+
+  it("turning off keeps what it knows until Cloudflare confirms the tunnel is gone", async () => {
+    let keepTunnel = true;
+    const { cf, settings, ops, run } = await setup({
+      wrap: (next) => async (url, init) => {
+        // Cloudflare answers the delete but still lists the tunnel.
+        if (keepTunnel && init.method === "DELETE" && /cfd_tunnel\/[^/]+$/.test(url))
+          return next(url.replace(/cfd_tunnel\/[^/]+$/, "cfd_tunnel"), { ...init, method: "GET" });
+        return next(url, init);
+      },
+    });
+    await run({ op: "vault-tunnel-up", zone: FAKE_CF_ZONE });
+    const id = cf.tunnels().find((x) => x.name === "hearth-shared-vault")!.id;
+    const first = await run({ op: "vault-tunnel-down" });
+    expect(first.outcome).toMatchObject({ ok: false, result: /off again to finish/ });
+    expect(JSON.parse(settings.get("tunnel")!)).toMatchObject({ tunnelId: id, partial: true });
+    expect(settings.has("invite")).toBe(false);
+    // A retry is not refused as "no outside access", and finishes the job.
+    keepTunnel = false;
+    expect((await run({ op: "vault-tunnel-down" })).outcome).toMatchObject({
+      ok: true,
+      verified: true,
+    });
+    expect(cf.tunnels().find((x) => x.id === id)?.deleted).toBe(true);
     expect(settings.size).toBe(0);
     await expect(ops.plan(service, { op: "vault-tunnel-down" }, base)).rejects.toThrow(
       /no outside access/,

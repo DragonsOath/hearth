@@ -57,9 +57,11 @@ export function vaultTunnelHooks(opts: {
     },
     async save(state) {
       await opts.store.set(state ? JSON.stringify(state) : undefined);
+      // Only a finished setup gives invite links and phones an address.
+      const on = state && !state.partial;
       await opts.store.setBases(
-        state ? `https://${state.joinHost}` : undefined,
-        state ? `https://${state.photosHost}` : undefined,
+        on ? `https://${state.joinHost}` : undefined,
+        on ? `https://${state.photosHost}` : undefined,
       );
     },
     async writeToken(token) {

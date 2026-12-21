@@ -154,10 +154,10 @@ export interface VaultItemPage {
 export interface VaultInviteMade {
   invite: VaultInvite;
   person: VaultPerson;
-  /** The link to send, or undefined while outside access is not set up. */
-  link?: string;
+  /** The link to send (invites are made only once outside access is set up). */
+  link: string;
   /** The ready-made message with the link. */
-  message?: string;
+  message: string;
 }
 
 /** Immich operations Shared Vault plans (app-immich-control). */
@@ -258,6 +258,11 @@ export interface VaultTunnelState {
   /** DNS records Hearth made (it removes only these). */
   records: string[];
   at: string;
+  /**
+   * Set up only part way, or Cloudflare still listed the tunnel after turning it off: kept so that
+   * turning it off can remove what Hearth made. Invite links and phones don't use it.
+   */
+  partial?: boolean;
 }
 
 /** The ops a Cloudflare plan (app-cloudflare-control) carries for Shared Vault. */
@@ -335,6 +340,11 @@ export interface VaultAppPerson {
 export interface VaultAppPeople {
   members: VaultAppPerson[];
   others: VaultAppPerson[];
+  /**
+   * In the folder but not someone in Shared Vault (the owner added them in Immich): shown, never
+   * changed from the camera.
+   */
+  fixed: VaultAppPerson[];
 }
 
 /** Folders one person may make from the camera in a day. */

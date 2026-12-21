@@ -922,7 +922,8 @@ export class SharedVault {
   /**
    * A personal, single-use invite to one folder, working for VAULT_INVITE_DAYS. The token is in
    * the link only: Hearth keeps its hash. A new person is made for a new name; an existing one
-   * gets a fresh invite (their older pending ones stop working).
+   * gets a fresh invite (their older pending ones stop working). Only once outside access is set
+   * up: the token is never kept, so an invite made earlier could never show its link.
    */
   async invite(
     input: { name?: string; personId?: string; folderId: string },
@@ -932,6 +933,11 @@ export class SharedVault {
     const folder = await this.folderRow(input.folderId);
     if (folder.status === "done")
       throw new ConflictError(`"${folder.name}" is finished. Reopen it before inviting anyone.`);
+    const base = await this.deps.inviteBase();
+    if (!base)
+      throw new ConflictError(
+        "Set up outside access first (on the Folders tab), so the invite has a link they can open.",
+      );
     const now = this.now();
     let person: typeof t.vaultPeople.$inferSelect | undefined;
     if (input.personId) {
@@ -988,14 +994,12 @@ export class SharedVault {
       target: `vault-person:${person.id}`,
       detail: { inviteId: row.id, expiresAt: row.expiresAt },
     });
-    const base = await this.deps.inviteBase();
-    const link = base ? `${base.replace(/\/+$/, "")}/join/${token}` : undefined;
+    const link = `${base.replace(/\/+$/, "")}/join/${token}`;
     return {
       invite: this.inviteOf(row, [folder]),
       person: this.personOf(person, [], [], [row]),
-      ...(link
-        ? { link, message: vaultInviteMessage(await this.deps.ownerName(), folder.name, link) }
-        : {}),
+      link,
+      message: vaultInviteMessage(await this.deps.ownerName(), folder.name, link),
     };
   }
 
@@ -1512,20 +1516,33 @@ export class SharedVault {
       const p = people.find((x) => x.userId === id);
       return p ? { userId: id, name: p.name } : undefined;
     };
-    return { folder, album, known, named };
+    // Someone in it who isn't in Shared Vault (the owner added them in Immich): never the camera's
+    // to take out.
+    const fixed = [...memberIds(album)].filter((id) => id !== person.userId && !named(id));
+    return { folder, album, known, named, fixed };
   }
 
   async appPeople(person: AppPerson, albumId: string): Promise<VaultAppPeople> {
     return this.withImmich(`show who sees one of ${person.name}'s folders`, async (c) => {
-      const { album, known, named } = await this.ownFolder(c, person, albumId);
+      const { album, known, named, fixed } = await this.ownFolder(c, person, albumId);
       const inIt = memberIds(album);
+      const byName = (a: VaultAppPerson, b: VaultAppPerson) => a.name.localeCompare(b.name);
       const list = (ids: Iterable<string>) =>
         [...ids]
           .filter((id) => id !== person.userId)
           .map(named)
           .filter((x): x is VaultAppPerson => Boolean(x))
-          .sort((a, b) => a.name.localeCompare(b.name));
-      return { members: list(inIt), others: list([...known].filter((id) => !inIt.has(id))) };
+          .sort(byName);
+      return {
+        members: list(inIt),
+        others: list([...known].filter((id) => !inIt.has(id))),
+        fixed: fixed
+          .map((id) => ({
+            userId: id,
+            name: album.albumUsers?.find((u) => u.user?.id === id)?.user?.name || "Someone",
+          }))
+          .sort(byName),
+      };
     });
   }
 
@@ -1535,10 +1552,12 @@ export class SharedVault {
     const result = await this.withImmich(
       `change who sees one of ${person.name}'s folders`,
       async (c) => {
-        const { folder, album, known, named } = await this.ownFolder(c, person, albumId);
-        if (asked.some((id) => !known.has(id) || !named(id)))
+        const { folder, album, known, named, fixed } = await this.ownFolder(c, person, albumId);
+        // Only people in Shared Vault are chosen here; anyone else in it stays as they are.
+        const choosing = asked.filter((id) => !fixed.includes(id));
+        if (choosing.some((id) => !known.has(id) || !named(id)))
           throw new VaultJoinRefused("Some of those people aren't in your folders.", 400);
-        const target = new Set([...asked, person.userId]);
+        const target = new Set([...choosing, person.userId, ...fixed]);
         const now = memberIds(album);
         const add = [...target].filter((id) => !now.has(id));
         const remove = [...now].filter((id) => !target.has(id));

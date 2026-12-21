@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { access, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -88,16 +88,32 @@ export async function syncCopy(
     removed++;
   }
   const done = new Set(had.map((f) => f.assetId));
-  const taken = new Set(had.filter((f) => want.has(f.assetId)).map((f) => f.file.toLowerCase()));
+  // Every name already there is taken, Hearth's or not: a file is never replaced (after a stop and
+  // a restart, or something the owner saved or edited in Studio with the same name).
+  const taken = new Set([
+    ...had.filter((f) => want.has(f.assetId)).map((f) => f.file.toLowerCase()),
+    ...(await readdir(dir)).map((n) => n.toLowerCase()),
+  ]);
+  const there = (file: string) =>
+    access(file).then(
+      () => true,
+      () => false,
+    );
   let added = 0;
   for (const item of want.values()) {
     if (done.has(item.id)) continue;
-    const name = copyFileName(item.title, taken);
-    const to = path.join(dir, name);
-    const part = `${to}.part`;
+    let name = copyFileName(item.title, taken);
+    const part = path.join(dir, `${name}.part`);
     await rm(part, { force: true });
+    let to = path.join(dir, name);
     try {
       await write(item.id, part);
+      // Something may have appeared under that name while it downloaded.
+      while (await there(to)) {
+        taken.add(name.toLowerCase());
+        name = copyFileName(item.title, taken);
+        to = path.join(dir, name);
+      }
       await rename(part, to);
     } catch (error) {
       await rm(part, { force: true });

@@ -1548,7 +1548,8 @@ bar per person and per folder. Choose files (the running total shows what you ge
 Deleting never touches anyone's phone: their copy stays, their phone never sends it again, and
 they get a short note. Shrinking videos comes later.
 
-**Outside access** makes invite links work from anywhere. It is a free tunnel on your own
+**Outside access** makes invite links work from anywhere, so set it up before your first invite
+(Hearth makes an invite only once its link can work). It is a free tunnel on your own
 Cloudflare account, using a domain you have there; nothing is hosted by anyone else and no port is
 opened at home. Press **Set up outside access** on the Folders tab. The first time, **Make a token
 on Cloudflare** opens Cloudflare's token page with the right permissions chosen (Cloudflare
@@ -1561,7 +1562,8 @@ and anything else answers "not found", so Hearth itself is never reachable from 
 installs the tunnel app (cloudflared) at home. It never replaces an address you already use, and
 the tunnel's token is kept in a file only Hearth can read. Installing the tunnel app needs
 administration on in **Settings > Ember > Administration**. **Turn off** removes the tunnel and
-only the addresses Hearth made.
+only the addresses Hearth made. If setting it up stops part way, the card says **Outside access is
+only partly set up**; **Turn off** removes what was made, and you can set it up again.
 
 The invite page shows only the steps for the phone it is opened on (Android, iPhone, or a QR code
 on a computer, with **Not your phone? Switch**). Opening it never uses the invite up, so a
@@ -1592,7 +1594,9 @@ The app checks for a newer version on its own and offers **Get it**.
 
 In the folder picker, **New folder** makes a folder by name and the camera saves there straight
 away. It is shared with the same people as the folder they were in, and **Who can see this** under
-the label lets them tick who else sees it (only people they already share a folder with). Hearth
+the label lets them tick who else sees it (only people they already share a folder with). Someone
+you added to the folder in Immich itself is shown there but stays in; only you can take them out.
+Hearth
 writes each one to its log, shows **Made by <name>** on the folder's card, and allows ten a day per
 person. Folders others make and share with someone, and your renames and finished events, reach
 their app by themselves; a renamed folder keeps its old name on the phone, so nothing moves.

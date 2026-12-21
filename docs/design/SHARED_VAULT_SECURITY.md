@@ -60,6 +60,52 @@ The iPhone sign-in page is the only one with a script (the Copy buttons).
 Album ids from a request reach Immich only after matching a folder Hearth recorded. Hearth's admin
 key never acts on an id a caller chose.
 
+"Who can see this" changes only people in Shared Vault. Anyone else in the folder (someone the
+owner added in Immich itself) is shown as fixed and always kept.
+
+### An exception to "approvals are never bypassed" (for the owner to confirm)
+
+The camera's **+** and **Who can see this** change Immich straight from the internet, with no plan
+for the owner to approve. Every other Shared Vault change in Immich is a plan the owner approves.
+
+Why this is allowed:
+
+- **The owner already said yes.** They invited this person into Shared Vault, and the spec lets
+  anyone in the vault start an event folder. Asking the owner to approve each new folder from a
+  phone at a party would make the camera unusable.
+- **It can only share among people who already share.** A new folder copies the people of a
+  folder the person is in. "Who can see this" works only on folders that person made, and only
+  with people they already share a folder with. Nobody new gets in, and nothing of the owner's is
+  touched.
+- **It adds, never deletes.** No photo, album or account is removed. Taking someone out of a
+  folder the person made only stops them seeing it; their own photos stay in their library.
+- **It is capped and recorded.** 10 new folders a day per person, one at a time, and each change
+  is in the audit log with who did it from Hearth Camera.
+
+If the owner wants these to wait for approval instead, they would become plans the owner approves
+in Hearth, and the camera would show "waiting for the owner".
+
+## What the owner's plans may touch
+
+Folder plans (rename, cover, delete, people in or out) act only on a folder Hearth recorded for
+that Immich. Space and removal act only on someone who joined Shared Vault and wasn't removed.
+Both are checked when the plan is made and again when it runs, so an approved plan never reaches
+the owner's other albums or another account on the same Immich.
+
+Copies for Studio and the TV never replace a file already on the drive. A name already there,
+written by Hearth or not, gets the next free name.
+
+## Invites and outside access
+
+- **An invite needs outside access first.** The token is never kept, so an invite made before its
+  address existed could never show its link. Hearth refuses to make one until then.
+- **Setting up outside access** records what it made on Cloudflare before any step that can fail.
+  A setup that stops part way is kept as "partly set up". Invite links stay off, and **Turn off**
+  removes what was made.
+- **Turning it off** forgets the tunnel only once Cloudflare no longer lists it. Otherwise it stays
+  "partly set up", so trying again finishes the job.
+- **The invite page's own errors** go to Hearth's log. The internet only sees a fixed message.
+
 ## Accepted risks and known limits
 
 - A local program that fakes both the Host and cf-connecting-ip can dodge the rate limit. Tokens

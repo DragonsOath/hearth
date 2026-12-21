@@ -1386,6 +1386,12 @@ function InviteDialog({
           <p className="text-[0.8rem] text-muted">
             The link is for this one person, works once, and stops working after 7 days.
           </p>
+          {!view.inviteBase && (
+            <p className="text-[0.84rem] text-amber" data-testid="vault-invite-needs-outside">
+              Set up outside access first (on the Folders tab), so the invite has a link they can
+              open from their own phone.
+            </p>
+          )}
           {act.invite.error && (
             <p className="text-[0.84rem] text-amber">{act.invite.error.message}</p>
           )}
@@ -1396,14 +1402,14 @@ function InviteDialog({
             <Button
               tone="primary"
               type="submit"
-              disabled={(!person && !clean) || !folder || act.invite.isPending}
+              disabled={(!person && !clean) || !folder || !view.inviteBase || act.invite.isPending}
               data-testid="vault-invite-make"
             >
               <UserPlus strokeWidth={1.5} className="mr-1.5 h-4 w-4" aria-hidden /> Make the invite
             </Button>
           </div>
         </form>
-      ) : made.link && made.message ? (
+      ) : (
         <div className="space-y-3" data-testid="vault-invite-ready">
           <p
             className="rounded-xl border border-line bg-raised p-3 text-[0.9rem] text-ink"
@@ -1416,7 +1422,7 @@ function InviteDialog({
               tone="primary"
               className="gap-1.5"
               onClick={() => {
-                void navigator.clipboard?.writeText(made.message!).then(() => setCopied(true));
+                void navigator.clipboard?.writeText(made.message).then(() => setCopied(true));
               }}
               data-testid="vault-invite-copy"
             >
@@ -1426,7 +1432,7 @@ function InviteDialog({
             {canShare && (
               <Button
                 className="gap-1.5"
-                onClick={() => void navigator.share({ text: made.message! }).catch(() => undefined)}
+                onClick={() => void navigator.share({ text: made.message }).catch(() => undefined)}
               >
                 <Share2 strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Share
               </Button>
@@ -1438,16 +1444,6 @@ function InviteDialog({
               Or they scan this with their phone's camera.
             </p>
           </div>
-        </div>
-      ) : (
-        <div className="space-y-2" data-testid="vault-invite-waiting">
-          <p className="text-[0.9rem] text-ink">
-            {made.person.name}'s invite is made and kept for 7 days.
-          </p>
-          <p className="text-[0.84rem] text-muted">
-            Its link appears here once outside access is set up, so they can open it from their own
-            phone. Until then there is nothing to send.
-          </p>
         </div>
       )}
     </Dialog>

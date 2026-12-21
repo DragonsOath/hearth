@@ -127,10 +127,13 @@ export function registerAdminRoutes(
     await approvals().sign(request.params.id, originOf(request), body.response as never);
     return reply.code(204).send();
   });
-  app.delete<{ Params: { id: string } }>("/api/admin/root-approvals/:id", async (request, reply) => {
-    approvals().decline(request.params.id);
-    return reply.code(204).send();
-  });
+  app.delete<{ Params: { id: string } }>(
+    "/api/admin/root-approvals/:id",
+    async (request, reply) => {
+      approvals().decline(request.params.id);
+      return reply.code(204).send();
+    },
+  );
   app.get<{ Querystring: { all?: string } }>("/api/admin/scopes", async (request) => ({
     scopes: await admin.scopes.list({ all: request.query.all === "1" }),
     host: (await admin.scopes.localHost()) ?? null,

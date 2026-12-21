@@ -51,7 +51,10 @@ export const PLAN_SIGN_MS = 60 * 60_000 - 60_000;
  * The root actions a step will ask for, when they are known before it runs (so the tap that
  * approves the plan can sign them). Steps not listed work theirs out while running and ask then.
  */
-export function rootPreview(kind: string, _params?: unknown): { op: OperationName; params: Params }[] {
+export function rootPreview(
+  kind: string,
+  _params?: unknown,
+): { op: OperationName; params: Params }[] {
   if (kind === "build-docker") return [{ op: "docker.install", params: {} }];
   if (kind === "build-tailscale") return [{ op: "tailscale.install", params: {} }];
   return [];
@@ -101,8 +104,20 @@ export class RootApprovals {
     for (const st of steps) {
       if (st.status && st.status !== "pending") continue;
       for (const r of rootPreview(st.kind, st.params)) {
-        items.push({ op: r.op, fingerprint: fingerprint(r.op, r.params), jobId, step: st.seq, expiresAt });
-        what.push(r.op === "docker.install" ? "Install Docker" : r.op === "tailscale.install" ? "Install Tailscale" : r.op);
+        items.push({
+          op: r.op,
+          fingerprint: fingerprint(r.op, r.params),
+          jobId,
+          step: st.seq,
+          expiresAt,
+        });
+        what.push(
+          r.op === "docker.install"
+            ? "Install Docker"
+            : r.op === "tailscale.install"
+              ? "Install Tailscale"
+              : r.op,
+        );
       }
     }
     if (items.length) this.staged.set(jobId, { items, at: this.now() });

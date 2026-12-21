@@ -125,7 +125,7 @@ function askLine(): string {
   const buf = Buffer.alloc(1024);
   let line = "";
   for (;;) {
-    let n = 0;
+    let n: number;
     try {
       n = readSync(0, buf, 0, buf.length, null);
     } catch {

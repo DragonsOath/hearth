@@ -1,10 +1,4 @@
-import {
-  createHash,
-  createHmac,
-  createPublicKey,
-  timingSafeEqual,
-  verify,
-} from "node:crypto";
+import { createHash, createHmac, createPublicKey, timingSafeEqual, verify } from "node:crypto";
 
 /**
  * The elevated executor's wire format, shared by Hearth's server (which asks) and the executor
@@ -288,7 +282,8 @@ export function checkOwnerApproval(
   if (i < 0) return no("Your passkey signed other actions, not this one.");
   const expires = Date.parse(items[i]!.expiresAt);
   if (!Number.isFinite(expires)) return no("The signed action has no valid time.");
-  if (now > expires) return no("Your passkey approval for this action has expired. Approve it again.");
+  if (now > expires)
+    return no("Your passkey approval for this action has expired. Approve it again.");
   if (expires - now > MAX_OWNER_MS) return no("The signed action is valid for too long.");
   const key = keys.find((k) => k.id === a.credentialId);
   if (!key) return no("That passkey isn't one the root setup step trusted.");
@@ -299,7 +294,8 @@ export function checkOwnerApproval(
   } catch {
     return no("The passkey signature is not readable.");
   }
-  if (client.type !== "webauthn.get") return no("The passkey signature is not a sign-in assertion.");
+  if (client.type !== "webauthn.get")
+    return no("The passkey signature is not a sign-in assertion.");
   const challenge = rootChallenge(items);
   if (client.challenge !== challenge) return no("Your passkey signed different actions.");
   if (typeof client.origin !== "string" || !hostMatches(client.origin, key.rpId))
@@ -311,9 +307,10 @@ export function checkOwnerApproval(
     return no("The passkey signature is for another site.");
   const flags = authData[32]!;
   if (!(flags & 0x01)) return no("The passkey signature was made without a touch.");
-  if (!(flags & 0x04)) return no("The passkey signature was made without your PIN, face or fingerprint.");
+  if (!(flags & 0x04))
+    return no("The passkey signature was made without your PIN, face or fingerprint.");
   const signed = Buffer.concat([authData, createHash("sha256").update(clientBytes).digest()]);
-  let ok = false;
+  let ok: boolean;
   try {
     const pub = createPublicKey({ key: key.jwk as never, format: "jwk" });
     const sig = b64u(a.signature);

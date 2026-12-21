@@ -322,9 +322,12 @@ export class Elevation {
             result:
               "Root actions need your passkey, and none is trusted yet. Run the root setup step again to choose yours.",
           };
-        const r = await this.approvals.ask(step.job.id, step.job.seq, [item], [
-          describeRoot(op, params),
-        ]);
+        const r = await this.approvals.ask(
+          step.job.id,
+          step.job.seq,
+          [item],
+          [describeRoot(op, params)],
+        );
         if ("refused" in r) return { ok: false, outcome: "refused", result: r.refused };
         owner = r;
       }

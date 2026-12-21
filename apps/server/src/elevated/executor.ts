@@ -1611,7 +1611,10 @@ export function passkeyCandidates(raw: string): OwnerKey[] {
     out.push({
       id: c.id,
       // eslint-disable-next-line no-control-regex
-      name: String(c.name ?? "Passkey").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 60) || "Passkey",
+      name:
+        String(c.name ?? "Passkey")
+          .replace(/[\u0000-\u001f\u007f]/g, "")
+          .slice(0, 60) || "Passkey",
       rpId: c.rpId.toLowerCase(),
       alg: c.alg,
       jwk,

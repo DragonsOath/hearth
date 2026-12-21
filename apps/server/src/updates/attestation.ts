@@ -17,8 +17,22 @@ import { verify as sigstoreVerify } from "sigstore";
 export const REPO = "DragonsOath/hearth";
 const API = "https://api.github.com";
 const ISSUER = "https://token.actions.githubusercontent.com";
-/** The only workflow whose builds Hearth installs (its releases are cut from main). */
-export const RELEASE_IDENTITY = `https://github.com/${REPO}/.github/workflows/release.yml@refs/heads/main`;
+/** Hearth's release workflow: the only one whose builds Hearth installs. */
+const WORKFLOW = `https://github.com/${REPO}/.github/workflows/release.yml`;
+/**
+ * Who may have built a release: the release workflow run from exactly that version's tag (how
+ * releases are cut: pushing the tag), or from main (the same workflow run by hand from the Actions
+ * tab). 12-21: v0.117.0's attestation is signed as release.yml@refs/tags/v0.117.0; checking only
+ * main would have refused every later update.
+ */
+export function releaseIdentities(version?: string): string[] {
+  return [
+    ...(version ? [`${WORKFLOW}@refs/tags/v${version.replace(/^v/, "")}`] : []),
+    `${WORKFLOW}@refs/heads/main`,
+  ];
+}
+/** Kept for callers that check without a version: a hand-run release from main. */
+export const RELEASE_IDENTITY = `${WORKFLOW}@refs/heads/main`;
 const PROVENANCE = "https://slsa.dev/provenance/v1";
 
 export interface AttestDeps {
@@ -64,7 +78,12 @@ function statementOf(bundle: unknown): Statement | undefined {
  * Whether GitHub holds a genuine build attestation for exactly this file, made by Hearth's own
  * release workflow. Throws NotAttested with the reason in plain words when not.
  */
-export async function checkAttested(file: string, deps: AttestDeps): Promise<void> {
+export async function checkAttested(
+  file: string,
+  deps: AttestDeps,
+  /** The version being installed: its own tag's build is accepted. */
+  version?: string,
+): Promise<void> {
   const digest = await sha256File(file);
   const res = await deps
     .fetch(`${API}/repos/${REPO}/attestations/sha256:${digest}`, { headers: HEADERS })
@@ -90,11 +109,13 @@ export async function checkAttested(file: string, deps: AttestDeps): Promise<voi
       last = "its attestation is not for this file, or not from Hearth's release workflow";
       continue;
     }
-    try {
-      await deps.verify(bundle, RELEASE_IDENTITY);
-      return;
-    } catch (e) {
-      last = `its attestation's signature did not check out (${(e as Error).message})`;
+    for (const identity of releaseIdentities(version)) {
+      try {
+        await deps.verify(bundle, identity);
+        return;
+      } catch (e) {
+        last = `its attestation's signature did not check out (${(e as Error).message})`;
+      }
     }
   }
   throw new NotAttested(`${last.charAt(0).toUpperCase()}${last.slice(1)}.`);
@@ -148,7 +169,7 @@ export async function prepareRelease(
   const want = (await fs.readFile(`${archive}.sha256`, "utf8")).trim().split(/\s+/)[0];
   if (want !== (await sha256File(archive)))
     throw new NotAttested("The download did not match its checksum.");
-  await checkAttested(archive, deps);
+  await checkAttested(archive, deps, version);
   const inner = windows
     ? `hearth-${version}-source/deploy/get.ps1`
     : `hearth-${version}-linux/deploy/get.sh`;

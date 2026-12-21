@@ -97,6 +97,7 @@ import { runnerOperations } from "./jobs/operations";
 import { StagedChanges, browserChangeOperations } from "./browser/staged";
 import { fileKeyGuard, memoryKeyGuard } from "./auth/keyguard";
 import { Auth } from "./auth/service";
+import { RateLimiter } from "./auth/rate-limit";
 import { Engine } from "./engine/service";
 import { fakeOllamaFetch, ollamaIsLocalOnly } from "./engine/ollama";
 import WebSocket from "ws";
@@ -471,6 +472,8 @@ async function makeApp(
     licenceService?: import("./premium/service").LicenceService;
     premiumPackageKeys?: Record<string, string>;
     restartSelf?: () => boolean;
+    /** F4's limits, with the test's own clock. */
+    rateLimiter?: RateLimiter;
   } = {},
 ) {
   const handle = opts.handle ?? (await freshDb());
@@ -546,6 +549,7 @@ async function makeApp(
     jobs,
     apps,
     stagedChanges: staged,
+    ...(opts.rateLimiter ? { rateLimiter: opts.rateLimiter } : {}),
     ...(opts.engine ? { engine: opts.engine(handle, auth, backupRoot) } : {}),
     ...(opts.media
       ? {
@@ -8214,6 +8218,24 @@ describe("sign-in, sessions, and the vault", () => {
       expect(planRefusal(method, url), `${method} ${url}`).toBeTruthy();
     expect(planRefusal("PATCH", "/api/settings")).toBeUndefined();
     expect(planRefusal("PATCH", "/api/settings", '{"liveRepairs":true}')).toBeTruthy();
+  });
+
+  it("security checklist (F4): a device asking for heavy work over and over is told to wait", async () => {
+    let now = 0;
+    const { call } = await makeApp({
+      scenario: "calm",
+      rateLimiter: new RateLimiter(() => now),
+    });
+    for (let i = 0; i < 30; i++)
+      expect((await call("POST", "/api/findings/refresh", {})).statusCode).not.toBe(429);
+    const over = await call("POST", "/api/findings/refresh", {});
+    expect(over.statusCode).toBe(429);
+    expect(over.headers["retry-after"]).toBe("60");
+    expect(over.json<{ message: string }>().message).toMatch(/Try again in 60 seconds/);
+    // Everything else keeps working, and a minute later so does this.
+    expect((await call("GET", "/api/workspace")).statusCode).toBe(200);
+    now = 60_000;
+    expect((await call("POST", "/api/findings/refresh", {})).statusCode).not.toBe(429);
   });
 
   it("security checklist: odd spellings of an address never reach a locked route without sign-in", async () => {

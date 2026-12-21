@@ -213,6 +213,7 @@ import { saveDisks } from "./store/disks";
 import { withTransaction } from "./db/tx";
 import * as tables from "./db/schema";
 import { writeRootPasskeys } from "./admin/root-passkeys";
+import { RateLimiter, rateLimitHook } from "./auth/rate-limit";
 import { deleteSetting, getSetting, setSetting } from "./store/settings";
 import { checkedPicture } from "./store/pictures";
 import { Todos } from "./todos/service";
@@ -432,6 +433,8 @@ export interface AppDeps {
   memoryOps?: MemoryOperations;
   /** Approved changes from Ember's browser, shared with the jobs that grant them. */
   stagedChanges?: StagedChanges;
+  /** F4: limits on heavy work per device (tests pass one with their own clock). */
+  rateLimiter?: RateLimiter;
   /** Where the homelab plan's build steps go (shared with a Jobs made outside buildApp). */
   homelabSteps?: { current?: HomelabBuilder };
 }
@@ -829,6 +832,7 @@ export async function buildApp({
   hearthSelf = new HearthSelf(),
   memoryOps = memoryOperations(handle),
   stagedChanges = new StagedChanges(),
+  rateLimiter,
   homelabSteps = {} as { current?: HomelabBuilder },
   torrentProtection = new TorrentProtection({
     handle,
@@ -978,6 +982,8 @@ export async function buildApp({
       runner.onChange?.();
     }),
   );
+  // F4: limits on heavy work per signed-in device, after sign-in has said who is asking.
+  app.addHook("onRequest", rateLimitHook(rateLimiter ?? new RateLimiter()));
   // One account, many PCs and devices (docs/design/ONE_ACCOUNT.md).
   const pcsDataDir = config.dataDir ?? config.keyDir;
   const pcIcons = path.join(pcsDataDir, "pc-icons");

@@ -374,7 +374,7 @@ describe("drivesOf and SmartReader", () => {
       },
     } as unknown as Elevation;
     const reader = new SmartReader(elevation);
-    expect((await reader.blocker())?.detail).toMatch(/--add-operation smart.read/);
+    expect((await reader.blocker())?.detail).toMatch(/--add-operation drive-health/);
     expect(await reader.read(layout)).toEqual([]);
     on = true;
     const [r] = await reader.read(layout);

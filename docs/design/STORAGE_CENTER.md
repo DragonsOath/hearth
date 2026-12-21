@@ -78,7 +78,7 @@ and checked afterwards by reading the result back.
 ## Drive health (SMART)
 
 Read through the elevated executor's `smart.read` (docs/ELEVATED_EXECUTOR.md), which is off until
-The owner switches it on (`install-elevation.sh --add-operation smart.read`). Hearth's own account
+The owner switches it on (`install-elevation.sh --add-operation drive-health`). Hearth's own account
 never opens a drive and is not added to the `disk` group. Reports are cached half an hour; "Read
 drives again" reads them afresh. A sleeping drive is not woken (`-n standby,0`). A USB bridge that
 smartctl does not recognise is asked once more through SAT passthrough; if it still hides SMART,

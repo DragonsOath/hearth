@@ -250,7 +250,7 @@ export function findBinary(name: string, given?: string): string | null {
 
 /**
  * On Windows, npm installs Codex as a `codex.cmd` launcher that starts Node, then Codex's own
- * program. That launcher can fail ("'node' is not recognized", found on Dragons-Forge 12-19),
+ * program. That launcher can fail ("'node' is not recognized", found on the test PC 12-19),
  * and it costs a Node start on every message. Codex's own program sits in the npm package:
  * use it directly when it is there, else the launcher.
  */

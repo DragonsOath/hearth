@@ -1344,7 +1344,7 @@ export class Agents {
     const sample = (await getSetting(this.db, "environment")) === "demo";
     // Ollama, on a question it can answer without tools (12-19): Hearth asks Ollama itself, with
     // the live state it gathered in the message, instead of through Claude Code's long
-    // instructions (first word 0.45 s instead of 11 to 15 s on Dragons-Forge). Anything needing
+    // instructions (first word 0.45 s instead of 11 to 15 s on the test PC). Anything needing
     // real work comes back as NEEDS_FULL_MODE and runs the full way.
     const direct = provider.id === "ollama" && opts.lean ? this.deps.ollamaDirect?.() : null;
     if (direct && ctx.quiet !== "look") {

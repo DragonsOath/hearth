@@ -33,7 +33,7 @@ const PSI_IDLE = `some avg10=0.00 avg60=0.00 avg300=0.00 total=2528607259
 full avg10=0.00 avg60=0.00 avg300=0.00 total=2479843235
 `;
 const WATCHDOG =
-  "2026-12-09T10:25:25-08:00 Zorin kernel: r8169 0000:04:00.0 enp4s0: NETDEV WATCHDOG: CPU: 9: transmit queue 0 timed out 5304 ms";
+  "2026-12-09T10:25:25-08:00 homelab kernel: r8169 0000:04:00.0 enp4s0: NETDEV WATCHDOG: CPU: 9: transmit queue 0 timed out 5304 ms";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -117,9 +117,9 @@ describe("readings", () => {
     const ev = parseKernelLog(
       [
         WATCHDOG,
-        "2026-12-09T10:30:00-08:00 Zorin kernel: usb 1-2: new high-speed USB device",
-        "2026-12-09T11:00:00-08:00 Zorin kernel: Out of memory: Killed process 4242 (jellyfin) total-vm:1kB",
-        "2026-12-09T12:00:00-08:00 Zorin kernel: I/O error, dev sdb, sector 1234 op 0x0:(READ)",
+        "2026-12-09T10:30:00-08:00 homelab kernel: usb 1-2: new high-speed USB device",
+        "2026-12-09T11:00:00-08:00 homelab kernel: Out of memory: Killed process 4242 (jellyfin) total-vm:1kB",
+        "2026-12-09T12:00:00-08:00 homelab kernel: I/O error, dev sdb, sector 1234 op 0x0:(READ)",
       ].join("\n"),
     );
     expect(ev.map((e) => [e.kind, e.subject])).toEqual([

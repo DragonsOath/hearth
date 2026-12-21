@@ -195,10 +195,10 @@ describe("drive.health.read", () => {
   it("counts the kernel's read errors for that drive and resets of its USB port since boot", async () => {
     smart = () => json(USB_HIDDEN);
     journal = [
-      "2026-12-20T10:00:00+0000 zorin kernel: usb 7-1: reset SuperSpeed USB device number 2 using xhci_hcd",
-      "2026-12-20T10:00:01+0000 zorin kernel: I/O error, dev sda, sector 2048 op 0x0:(READ) flags 0x80700 phys_seg 1 prio class 2",
-      "2026-12-20T10:00:01+0000 zorin kernel: sd 6:0:0:0: [sdb] tag#3 FAILED Result: hostbyte=DID_ERROR",
-      "2026-12-20T10:00:02+0000 zorin kernel: usb 2-3: reset high-speed USB device number 4",
+      "2026-12-20T10:00:00+0000 homelab kernel: usb 7-1: reset SuperSpeed USB device number 2 using xhci_hcd",
+      "2026-12-20T10:00:01+0000 homelab kernel: I/O error, dev sda, sector 2048 op 0x0:(READ) flags 0x80700 phys_seg 1 prio class 2",
+      "2026-12-20T10:00:01+0000 homelab kernel: sd 6:0:0:0: [sdb] tag#3 FAILED Result: hostbyte=DID_ERROR",
+      "2026-12-20T10:00:02+0000 homelab kernel: usb 2-3: reset high-speed USB device number 4",
     ].join("\n");
     const k = await kernelErrors(
       { device: "/dev/sda", transport: "usb", usb: { port: "7-1" } },

@@ -79,7 +79,7 @@ describe("known problems: a network card's send queue freezing", () => {
   it("from the kernel log on the first look, and twice in a week recommends the lasting fix", async () => {
     const card = { txTimeout: 48 };
     const t0 = new Date("2026-12-11T20:00:00Z");
-    let log = `2026-12-11T19:58:00+00:00 Zorin kernel: r8169 0000:04:00.0 enp4s0: NETDEV WATCHDOG: CPU: 9: transmit queue 0 timed out 5304 ms`;
+    let log = `2026-12-11T19:58:00+00:00 homelab kernel: r8169 0000:04:00.0 enp4s0: NETDEV WATCHDOG: CPU: 9: transmit queue 0 timed out 5304 ms`;
     const since: string[] = [];
     const run: Run = async (_c, args) => {
       since.push(args[args.indexOf("--since") + 1]!);

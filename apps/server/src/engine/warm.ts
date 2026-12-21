@@ -4,7 +4,7 @@
  * after another on standard input (--input-format stream-json) and answer each with the usual
  * stream, ending with a "result" event. Hearth keeps that process running between messages of
  * the same conversation, so a message after the first skips starting the program, loading its
- * settings and tools, and connecting Hearth's tools: measured on Dragons-Forge 12-19, the first
+ * settings and tools, and connecting Hearth's tools: measured on the test PC 12-19, the first
  * word came 1.0 to 1.4 s after the message instead of 2.4 s.
  *
  * A process is reused only for the same conversation (its session) with exactly the same settings

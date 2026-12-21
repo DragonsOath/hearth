@@ -92,6 +92,9 @@ export class VaultJoinRefused extends Error {
   }
 }
 
+/** What Hearth calls the owner when they have not given their name. */
+export const OWNER_FALLBACK = "Your host";
+
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** The activity line: the newest batch one person added (they arrive in one go from a phone). */
@@ -674,7 +677,9 @@ export class SharedVault {
   async joinInfo(token: string): Promise<VaultJoinInfo | undefined> {
     const found = await this.inviteByToken(token);
     if (!found) return undefined;
-    const owner = (await this.deps.ownerName()).trim().split(/\s+/)[0] || "Someone";
+    // Their first name ("Alex invited you"); Hearth's own words when the owner gave no name.
+    const full = (await this.deps.ownerName()).trim();
+    const owner = full === OWNER_FALLBACK ? full : full.split(/\s+/)[0] || OWNER_FALLBACK;
     return {
       status: found.status,
       owner,

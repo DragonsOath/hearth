@@ -52,6 +52,10 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   test.setTimeout(120_000);
   const run = String(Date.now()).slice(-6);
   const name = `Beach weekend ${run}`;
+  // No outside access in this one (the invite waits for it).
+  await request.post("/api/test/fake-apps", {
+    data: { vaultBases: { invite: null, photos: null } },
+  });
   await addImmich(request, run);
   const panel = await openPanel(page);
 
@@ -152,4 +156,108 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   await shot(page, "shared-vault-people");
   await person.getByTestId("vault-cancel-invite").click();
   await expect(person).toBeHidden();
+});
+
+test("Shared Vault: outside access through Cloudflare, and the invite page a person opens", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const run = String(Date.now()).slice(-6);
+  const name = `Lake trip ${run}`;
+  await addImmich(request, `o${run}`);
+  const panel = await openPanel(page);
+
+  // Outside access is off: the card says what it is, and Cloudflare is added with a pasted token.
+  const card = panel.getByTestId("vault-outside-off-card");
+  await expect(card).toContainText("never the rest of Hearth");
+  await card.getByTestId("vault-outside-setup").click();
+  const dialog = page.getByTestId("vault-outside-dialog");
+  const token = dialog.getByTestId("vault-cf-token");
+  if (await token.isVisible().catch(() => false)) {
+    await shot(page, "shared-vault-outside-token");
+    await token.fill(`e2e-cf-token-${run}-0123456789`);
+    await dialog.getByRole("button", { name: "Add Cloudflare" }).click();
+  }
+  // Then the domain and the two addresses, suggested from the domain.
+  await expect(dialog.getByTestId("vault-outside-zone")).toHaveValue("example.com", {
+    timeout: 20_000,
+  });
+  await expect(dialog.getByTestId("vault-outside-join")).toHaveValue("join.example.com");
+  await expect(dialog.getByTestId("vault-outside-photos")).toHaveValue("photos.example.com");
+  await shot(page, "shared-vault-outside-choose");
+  await dialog.getByTestId("vault-outside-go").click();
+  // Both steps are planned together. The test machine has Administration switched off (and no
+  // Docker), so the tunnel app's install is refused, with where to allow it; the Cloudflare step
+  // itself is covered by apps/cloudflare.test.ts against the stand-in Cloudflare.
+  await expect(dialog).toContainText("Settings > Ember > Administration", { timeout: 15_000 });
+  await shot(page, "shared-vault-outside-plan");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.reload();
+
+  // A folder, and an invite whose link opens the invite page (its own server, what the tunnel
+  // reaches). The addresses are set as the tunnel would set them.
+  const join = `http://127.0.0.1:${process.env.DC_E2E_JOIN}`;
+  await request.post("/api/test/fake-apps", {
+    data: { vaultBases: { invite: join, photos: "https://photos.example.com" } },
+  });
+  await panel.getByTestId("vault-new-folder").click();
+  const pop = page.getByTestId("approve-here");
+  const make = page.getByTestId("vault-new-folder-dialog");
+  await make.getByTestId("vault-folder-name").fill(name);
+  await make.getByTestId("vault-folder-make").click();
+  await pop.getByTestId("approve-here-approve").click();
+  await expect(pop).toContainText(/Immich confirms it/, { timeout: 30_000 });
+  await pop.getByTestId("approve-here-close").click();
+  await page.reload();
+  await panel.getByTestId("vault-send-invite").click();
+  const invite = page.getByTestId("vault-invite-dialog");
+  await invite.getByTestId("vault-invite-name").fill(`Robin ${run}`);
+  await invite.getByRole("combobox").selectOption({ label: name });
+  await invite.getByTestId("vault-invite-make").click();
+  await expect(invite.getByTestId("vault-invite-message")).toContainText(`invited you to ${name}`);
+  const link = (await invite.getByTestId("qr-code").getAttribute("data-text"))!;
+  expect(link.startsWith(`${join}/join/`)).toBe(true);
+
+  // The person opens it: the steps for their phone, and the link still works after opening.
+  const guest = await page
+    .context()
+    .browser()!
+    .newContext({
+      ...(device() === "mobile"
+        ? { userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile" }
+        : {}),
+      viewport: device() === "mobile" ? { width: 390, height: 844 } : { width: 1280, height: 900 },
+    });
+  const visit = await guest.newPage();
+  await visit.goto(link);
+  await expect(visit.getByRole("heading", { level: 1 })).toContainText(`invited you to ${name}`);
+  if (device() === "mobile") await expect(visit.getByTestId("join-open-app")).toBeVisible();
+  else await expect(visit.getByTestId("join-qr")).toContainText("Scan this with your phone");
+  await visit.screenshot({
+    path: `test-results/screens/${device()}/shared-vault-invite-page.png`,
+    fullPage: true,
+  });
+  // Nothing else of Hearth is on that server.
+  expect((await visit.goto(`${join}/api/health`))?.status()).toBe(404);
+  expect((await visit.goto(`${join}/`))?.status()).toBe(404);
+
+  // The app accepts it once: Robin joins, and the link stops working.
+  const accepted = await request.post(`${link}/accept`);
+  expect(accepted.status(), await accepted.text()).toBe(200);
+  expect(await accepted.json()).toMatchObject({ server: "https://photos.example.com" });
+  expect((await request.post(`${link}/accept`)).status()).toBe(409);
+  await visit.goto(link);
+  await expect(visit.locator("body")).toContainText("already used");
+  await guest.close();
+  await invite.getByRole("button", { name: "Close" }).click();
+  await page.reload();
+  await panel.getByTestId("vault-manage-people").click();
+  await expect(
+    page.getByTestId("vault-person").filter({ hasText: `Robin ${run}` }),
+  ).not.toContainText("Invited, not joined yet");
+
+  await request.post("/api/test/fake-apps", {
+    data: { vaultBases: { invite: null, photos: null } },
+  });
 });

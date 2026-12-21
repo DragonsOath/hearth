@@ -5132,6 +5132,9 @@ export const FEATURES: Feature[] = [
       "Download original",
       "Free up space",
       "Delete from the vault",
+      "Set up outside access",
+      "Add Cloudflare",
+      "Set it up",
     ],
     needs: [{ anyApp: ["immich"], why: "Shared Vault keeps the photos in your own Immich." }],
     ownerOnly:
@@ -5150,7 +5153,7 @@ export const FEATURES: Feature[] = [
     },
     status: "preview",
     statusNote:
-      "The host side only so far: folders, people, invites and the viewer. Invite links start working once outside access (the invite page through a Cloudflare tunnel) is built; the Hearth Camera app for Android and the iPhone setup come after that.",
+      "Folders, people, invites, the viewer, Free up space, the invite page and outside access through the owner's Cloudflare tunnel, tested against stand-ins for Immich and Cloudflare only. The Hearth Camera app for Android and the iPhone setup come next.",
     evidence: [
       {
         file: "apps/server/src/vault/vault.test.ts",
@@ -5160,7 +5163,52 @@ export const FEATURES: Feature[] = [
         file: "apps/server/src/vault/vault.test.ts",
         test: "keeps only the token's hash, and the link works once outside access is set up",
       },
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "makes their Immich account and a limited key once, then the link stops working",
+      },
+      {
+        file: "apps/server/src/apps/cloudflare.test.ts",
+        test: "sets it up, writes the token only to Hearth's file, and Cloudflare confirms it",
+      },
+      {
+        file: E2E("shared-vault.spec.ts"),
+        test: "Shared Vault: outside access through Cloudflare, and the invite page a person opens",
+      },
     ],
+  },
+  {
+    id: "cloudflare-panel",
+    name: "Cloudflare's panel",
+    summary:
+      "Cloudflare, read from its own API: your domains, and every tunnel up or down with its connections and which address leads where. Shared Vault uses it for outside access through a tunnel only for Shared Vault. Not yet checked against a real Cloudflare account.",
+    aliases: ["cloudflare", "cloudflare tunnel", "tunnel", "domain", "outside access"],
+    where: { route: "/services", path: "Open Cloudflare" },
+    open: { app: ["cloudflare"] },
+    labels: ["Tunnels", "Domains", "Open Cloudflare"],
+    status: "preview",
+    statusNote:
+      "Tested against a stand-in that follows Cloudflare's v4 API (cfd_tunnel, configurations, dns_records); not yet run against a real account.",
+    evidence: [
+      {
+        file: "apps/server/src/apps/cloudflare.test.ts",
+        test: "health says when Shared Vault's tunnel is down",
+      },
+    ],
+    needs: [
+      {
+        anyApp: ["cloudflare"],
+        why: "Cloudflare, with an API token in the vault given the address https://api.cloudflare.com",
+      },
+    ],
+    ember: {
+      prepare: READS("Read the domains and tunnels", ["hearth_api"]),
+      execute: {
+        what: "Set up or turn off Shared Vault's outside access: app-cloudflare-control plans the owner approves, each confirming it is them",
+        tools: ["hearth_api", "propose_job"],
+        approval: "plan",
+      },
+    },
   },
   {
     id: "movie-nights",

@@ -542,7 +542,7 @@ export const APP_INTEGRATIONS: Record<AppKind, AppIntegration> = {
     keyLabel: "API token",
     where:
       "Cloudflare's dashboard: My Profile > API Tokens > Create Token, with Account: Cloudflare Tunnel: Edit, Zone: DNS: Edit and Zone: Zone: Read for your domain. In Hearth's vault, give it the address https://api.cloudflare.com: Cloudflare keeps your domains and tunnels in its own service, so that is where Hearth sends it",
-    topics: /(cloudflare|cloudflared|tunnels?|dns records?|domains?|outside access)/i,
+    topics: /\b(cloudflare|cloudflared|tunnels?|dns records?|domains?|outside access)\b/i,
   },
   wgeasy: {
     name: "wg-easy",

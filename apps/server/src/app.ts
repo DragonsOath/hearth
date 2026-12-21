@@ -254,7 +254,7 @@ import { MediaImporter } from "./importer/importer";
 import { MusicBrainz } from "./importer/musicbrainz";
 import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
-import { SharedVault } from "./vault/service";
+import { OWNER_FALLBACK, SharedVault } from "./vault/service";
 import { vaultTunnelHooks as cloudflareVault } from "./apps/cloudflare-control";
 import { buildJoinServer } from "./vault/join-server";
 import { tokenFileOf, vaultTunnelHooks } from "./vault/tunnel";
@@ -1748,6 +1748,14 @@ export async function buildApp({
           forYouReset: z.boolean().optional(),
           immichAlbums: z.number().int().min(1).max(30).optional(),
           immichVault: z.string().min(1).max(60).optional(),
+          /** Shared Vault's outside addresses, as a tunnel would set them (null: none). */
+          vaultBases: z
+            .object({
+              invite: z.string().url().max(200).nullable(),
+              photos: z.string().url().max(200).nullable(),
+            })
+            .strict()
+            .optional(),
           manualTorrents: z.boolean().optional(),
           plexNewReleases: z.boolean().optional(),
           plexKidsTv: z.boolean().optional(),
@@ -1794,7 +1802,13 @@ export async function buildApp({
         })
         .strict()
         .parse(request.body);
-      const { panelIntake: intakeControl, forYouReset, ...rest } = body;
+      const { panelIntake: intakeControl, forYouReset, vaultBases, ...rest } = body;
+      if (vaultBases) {
+        if (vaultBases.invite) await setSetting(db, "shared_vault_invite_base", vaultBases.invite);
+        else await deleteSetting(db, "shared_vault_invite_base");
+        if (vaultBases.photos) await setSetting(db, "shared_vault_photos_base", vaultBases.photos);
+        else await deleteSetting(db, "shared_vault_photos_base");
+      }
       if (forYouReset) {
         await db.delete(tables.settings).where(like(tables.settings.key, "for_you%"));
         // Seen it is shared with Curator's Discover, which hides what was seen.
@@ -8189,7 +8203,7 @@ export async function buildApp({
       immichWith: (serviceId, purpose, fn, access) =>
         apps.immichWith(serviceId, purpose, fn, access),
       inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
-      ownerName: async () => (await getSetting(db, "owner_name")) || "Your host",
+      ownerName: async () => (await getSetting(db, "owner_name")) || OWNER_FALLBACK,
       photosBase: async () => (await getSetting(db, "shared_vault_photos_base")) || undefined,
     });
     // The invite page, on its own loopback port: what the tunnel reaches (vault/join-server.ts).

@@ -1531,9 +1531,36 @@ bar per person and per folder. Choose files (the running total shows what you ge
 Deleting never touches anyone's phone: their copy stays, their phone never sends it again, and
 they get a short note. Shrinking videos comes later.
 
-Still to come: the invite page your family opens, reached from outside through your own free
-Cloudflare tunnel (until then invites are made and kept, but have no link to send), the Hearth
-Camera app for Android, and the setup for iPhones.
+**Outside access** makes invite links work from anywhere. It is a free tunnel on your own
+Cloudflare account, using a domain you have there; nothing is hosted by anyone else and no port is
+opened at home. Press **Set up outside access** on the Folders tab. The first time, **Make a token
+on Cloudflare** opens Cloudflare's token page with the right permissions chosen (Cloudflare
+Tunnel: Edit, DNS: Edit, Zone: Read); create it, paste it, and press **Add Cloudflare**: it goes
+straight into Secure Vault. Then choose your domain and the two addresses (**Invite links open
+at**, join.yourdomain by default, and **Phones send photos to**, photos.yourdomain) and press
+**Set it up**. That is one protected plan of two steps: Hearth makes a tunnel only for Shared
+Vault on Cloudflare, where the first address leads to the invite page and the second to Immich,
+and anything else answers "not found", so Hearth itself is never reachable from outside; then it
+installs the tunnel app (cloudflared) at home. It never replaces an address you already use, and
+the tunnel's token is kept in a file only Hearth can read. Installing the tunnel app needs
+administration on in **Settings > Ember > Administration**. **Turn off** removes the tunnel and
+only the addresses Hearth made.
+
+The invite page shows only the steps for the phone it is opened on (Android, iPhone, or a QR code
+on a computer, with **Not your phone? Switch**). Opening it never uses the invite up, so a
+messaging app's preview is harmless; the person's app accepts it once, which makes their Immich
+account with their space limit and adds them to the folder. The invite page runs on its own small
+server inside Hearth that has nothing else on it.
+
+Still to come: the Hearth Camera app for Android and the setup for iPhones.
+
+<!-- feature: cloudflare-panel -->
+
+- **Cloudflare** (read from Cloudflare's own API: an API token in the vault with the address
+  `https://api.cloudflare.com`; Shared Vault's **Set up outside access** adds it for you). Its
+  panel lists your **Tunnels**, each up or down with how many connections it holds and which
+  address leads where (Shared Vault's first, with a link to its panel), and your **Domains**.
+  **Open Cloudflare** for everything else. Not yet checked against a real Cloudflare account.
 
 <!-- feature: curator -->
 

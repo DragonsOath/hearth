@@ -42,7 +42,9 @@ import { WorkspaceFrame, type TabDef } from "../command/WorkspaceFrame";
 import { QrCode } from "../devices/QrCode";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import { ToolImage } from "../panels/ToolImage";
+import { Dialog } from "./Dialog";
 import { FreeUpSpace } from "./FreeUpSpace";
+import { OutsideAccess } from "./OutsideAccess";
 import { Button, EmptyState, Monogram, Segmented, Skeleton, Tag, cx } from "../ui";
 
 /**
@@ -185,12 +187,7 @@ function Folders({
           <HardDrive strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Free up space
         </button>
       </div>
-      {!view.inviteBase && (
-        <p className="text-[0.8rem] text-muted" data-testid="vault-no-outside">
-          Invites are made and kept, but their links start working once outside access is set up
-          (coming next: the invite page, reached through your own free Cloudflare tunnel).
-        </p>
-      )}
+      <OutsideAccess />
 
       {!view.folders.length ? (
         <EmptyState
@@ -714,47 +711,6 @@ function Viewer({
 }
 
 /* ---------- Dialogs ---------- */
-
-function Dialog({
-  title,
-  onClose,
-  children,
-  testId,
-}: {
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-  testId: string;
-}) {
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="max-h-[92vh] w-full max-w-lg overflow-auto rounded-t-2xl border border-line-strong bg-panel p-4 shadow-2xl sm:rounded-2xl"
-        data-testid={testId}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <h2 className="text-[1.05rem] text-ink">{title}</h2>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="rounded-md p-1 text-muted hover:text-ink"
-          >
-            <X strokeWidth={1.5} className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="mt-3">{children}</div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
 
 function NameDialog({
   title,

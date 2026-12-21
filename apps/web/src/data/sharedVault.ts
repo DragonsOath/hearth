@@ -1,6 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  ActionKind,
   SharedVaultView,
+  StepParams,
   VaultColor,
   VaultInviteMade,
   VaultItemPage,
@@ -67,3 +69,51 @@ export const vaultVideo = (folderId: string, assetId: string) =>
   `/api/shared-vault/folders/${encodeURIComponent(folderId)}/video/${encodeURIComponent(assetId)}`;
 export const vaultOriginal = (folderId: string, assetId: string) =>
   `/api/shared-vault/folders/${encodeURIComponent(folderId)}/original/${encodeURIComponent(assetId)}`;
+
+export interface VaultOutside {
+  on?: { zone: string; joinHost: string; photosHost: string; at: string };
+  cloudflare: { id: string; name: string }[];
+}
+
+/** Shared Vault's outside access: on or off, and the Cloudflare accounts Hearth has. */
+export function useVaultOutside() {
+  return useQuery({
+    queryKey: ["shared-vault", "outside"],
+    queryFn: () => api<VaultOutside>("GET", "/api/shared-vault/outside"),
+    refetchInterval: 30_000,
+  });
+}
+
+/** The protected steps that turn outside access on or off (the owner approves them). */
+export function vaultOutsideSteps(b: {
+  serviceId: string;
+  turn: "on" | "off";
+  zone?: string;
+  joinHost?: string;
+  photosHost?: string;
+}) {
+  return api<{ steps: { kind: ActionKind; serviceId: string; params: StepParams }[] }>(
+    "POST",
+    "/api/shared-vault/outside/steps",
+    b,
+  );
+}
+
+/** Cloudflare added to Hearth with its API token (the token goes straight into Secure Vault). */
+export async function addCloudflare(token: string) {
+  const svc = await api<{ id: string }>("POST", "/api/services", {
+    name: "Cloudflare",
+    kind: "web",
+    address: "https://api.cloudflare.com",
+    category: "Network",
+  });
+  await api("POST", "/api/vault/secrets", {
+    name: "Cloudflare API token",
+    kind: "api-key",
+    tier: "automation",
+    scope: "approved-changes",
+    serviceId: svc.id,
+    value: token,
+  });
+  return svc.id;
+}

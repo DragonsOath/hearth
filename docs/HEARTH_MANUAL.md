@@ -3099,7 +3099,7 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
 
 <!-- feature: updates -->
 
-- **About**: version, **Update now** (and every PC's version with **Update all my PCs**), and **Check for updates**: on, Hearth asks GitHub every few hours whether a newer Hearth is out; off, it never checks on its own, only when you press **Check now**. **Release channel**: **Stable** (the default) offers only releases marked stable, after they have run on the fast channel first; **Fast** offers every release as soon as it is out. Update now installs the version shown, and never moves Hearth to an older one.
+- **About**: version, **Update now** (and every PC's version with **Update all my PCs**), and **Check for updates**: on, Hearth asks GitHub every few hours whether a newer Hearth is out; off, it never checks on its own, only when you press **Check now**. **Release channel**: **Stable** (the default) offers only releases marked stable, after they have run on the fast channel first; **Fast** offers every release as soon as it is out. Update now installs the version shown, and never moves Hearth to an older one. An update also moves Hearth's own copy of Node.js (when Hearth brought one) to the newest Node.js 24, checked against nodejs.org's checksums; a Node.js your system provides is left to your system's updates.
 
 ---
 

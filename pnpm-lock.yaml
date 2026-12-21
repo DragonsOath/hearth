@@ -6610,7 +6610,7 @@ snapshots:
 
   socks@2.8.11:
     dependencies:
-      ip-address: 10.7.3
+      ip-address: 10.7.7
       smart-buffer: 4.2.0
 
   sonic-boom@4.2.1:

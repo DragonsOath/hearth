@@ -1,4 +1,6 @@
-@import url("https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&display=swap");
+/* Bundled with Hearth (400, 500 and 400 italic are in index.css): no request to Google's servers
+   for any visitor, and nothing the strict browser policy has to allow (security checklist F5). */
+@import "@fontsource/cormorant-garamond/300.css";
 
 /* The Instrument look: Hearth's own tokens in black and champagne gold, so every page and panel
    (unchanged) wears it. */

@@ -70,7 +70,7 @@ Every setting in `.env.example` can be given as an environment variable. The ima
 
 | Variable | Default | |
 | --- | --- | --- |
-| `PUID`, `PGID` | 1000, 1000 (Unraid template: 99, 100) | The account Hearth runs as. `PUID=0` runs it as root. |
+| `PUID`, `PGID` | 1000, 1000 (Unraid template: 99, 100) | The account Hearth runs as. Never root: `PUID=0` or `PGID=0` is refused with a message saying why. |
 | `CLAUDE_CODE` | `install` | `no`: don't install Claude Code on first start. |
 | `HEARTH_CHANNEL` | stable | `fast`: tell Hearth it follows the fast channel (pull the `fast` tag). |
 

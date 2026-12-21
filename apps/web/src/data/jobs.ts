@@ -76,7 +76,13 @@ async function approve(
   const at = `${jobsAt(pc)}/${encodeURIComponent(id)}`;
   let root: { response: unknown } | undefined;
   if (decision === "approve" && !pc) {
-    const r = await api<{ items: unknown[]; options?: unknown }>("POST", `${at}/root-options`, {});
+    // Not knowing them never blocks approving: a step whose root action wasn't signed here asks
+    // for the passkey when it runs, and the root helper refuses anything unsigned.
+    const r = await api<{ items: unknown[]; options?: unknown }>(
+      "POST",
+      `${at}/root-options`,
+      {},
+    ).catch(() => ({ items: [] as unknown[], options: undefined }));
     if (r.options) {
       try {
         const response = await startAuthentication({ optionsJSON: r.options as never });

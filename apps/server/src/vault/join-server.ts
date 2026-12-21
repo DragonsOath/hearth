@@ -56,6 +56,60 @@ const DEVICES: { id: VaultDevice; label: string }[] = [
   { id: "computer", label: "Computer" },
 ];
 
+/** Hearth's mark on the page: a flame in a photo frame (a shared photo, kept at home). */
+const MARK = `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="hv-ember" x1="10" y1="56" x2="54" y2="8" gradientUnits="userSpaceOnUse"><stop stop-color="#d9622b"/><stop offset=".55" stop-color="#f08a3c"/><stop offset="1" stop-color="#ffc56b"/></linearGradient></defs><rect x="7" y="11" width="50" height="42" rx="11" fill="none" stroke="url(#hv-ember)" stroke-width="4.5"/><path d="M32 22c5 5.5 9 9.6 9 15a9 9 0 0 1-18 0c0-3.4 1.6-6.2 4-8.4.3 2.6 1.6 4.3 3.4 4.9C29.2 29.6 29.7 25.6 32 22Z" fill="url(#hv-ember)"/></svg>`;
+
+const STYLE = `
+:root{color-scheme:dark;--bg:#0b0f1a;--card:rgba(20,26,42,.84);--card-strong:rgba(28,35,56,.95);--ember:#f08a3c;--ember-deep:#c9541f;--brass:#ffc56b;--cream:#f6ead9;--text:#f3f1ec;--muted:#b9bfcc;--border:rgba(240,138,60,.22);--cool:rgba(84,132,214,.22)}
+*{box-sizing:border-box}
+html{min-height:100%;background:var(--bg)}
+body{margin:0;min-height:100vh;color:var(--text);font:16px/1.62 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:radial-gradient(circle at 85% 0%,rgba(84,132,214,.20),transparent 38%),radial-gradient(circle at 8% 4%,rgba(240,138,60,.20),transparent 40%),linear-gradient(160deg,#111729 0%,var(--bg) 60%,#0d1220 100%);padding:clamp(.9rem,4vw,2.5rem) clamp(.75rem,3vw,1.5rem)}
+.shell{position:relative;overflow:hidden;margin:0 auto;max-width:680px;padding:clamp(1.15rem,3.5vw,2.25rem);border:1px solid var(--border);border-radius:clamp(1.15rem,3vw,1.8rem);background:radial-gradient(circle at 88% 4%,var(--cool),transparent 30%),radial-gradient(circle at 6% 0%,rgba(240,138,60,.22),transparent 36%),linear-gradient(150deg,#151c30 0%,#0e1322 58%,#111627 100%);box-shadow:0 28px 70px rgba(2,4,10,.5),inset 0 1px 0 rgba(255,255,255,.05)}
+.shell::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.26;background-image:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:32px 32px;-webkit-mask-image:linear-gradient(to bottom,#000,transparent 72%);mask-image:linear-gradient(to bottom,#000,transparent 72%)}
+.content{position:relative;z-index:1}
+.hero{text-align:center;padding:.35rem 0 1.2rem}
+.mark{display:grid;place-items:center;width:76px;height:76px;margin:0 auto 1rem;border-radius:22px;background:linear-gradient(145deg,rgba(240,138,60,.22),rgba(84,132,214,.16));border:1px solid rgba(255,197,107,.32);box-shadow:0 14px 35px rgba(201,84,31,.26)}
+.mark svg{width:48px;height:48px;display:block}
+.eyebrow{margin:0 0 .35rem;color:var(--brass);font-size:.76rem;font-weight:800;letter-spacing:.16em;text-transform:uppercase}
+h1{margin:0;color:#fff;font-size:clamp(1.7rem,5vw,2.45rem);line-height:1.1;letter-spacing:-.03em;text-wrap:balance}
+.lead{max-width:540px;margin:.8rem auto 0;color:var(--muted);font-size:clamp(1rem,2.2vw,1.08rem);text-wrap:pretty}
+.progress{display:grid;gap:.55rem;margin:.4rem 0 1.25rem}
+.progress.p2{grid-template-columns:repeat(2,1fr)}.progress.p3{grid-template-columns:repeat(3,1fr)}
+.progress span{min-height:5px;border-radius:999px;background:rgba(255,255,255,.10)}
+.progress .on{background:linear-gradient(90deg,var(--ember-deep),var(--brass));box-shadow:0 0 18px rgba(240,138,60,.34)}
+.panel{position:relative;margin:.9rem 0;padding:clamp(1rem,3vw,1.35rem);border:1px solid var(--border);border-radius:1.1rem;background:linear-gradient(145deg,var(--card-strong),var(--card));box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
+.panel.featured{border-color:rgba(255,197,107,.42);background:linear-gradient(150deg,rgba(201,84,31,.24),rgba(20,26,42,.92))}
+.panel.calm{border-color:rgba(84,132,214,.34);background:linear-gradient(145deg,rgba(84,132,214,.12),rgba(28,35,56,.9))}
+.panel h2{margin:0 0 .35rem;color:var(--cream);font-size:1.14rem;line-height:1.25}
+.panel p{margin:.3rem 0;color:var(--muted)}
+.panel b{color:#fff}
+.step{display:grid;grid-template-columns:auto 1fr;gap:.9rem;align-items:start}
+.num{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;color:#fff;font-weight:850;background:linear-gradient(145deg,rgba(240,138,60,.85),rgba(201,84,31,.75));border:1px solid rgba(255,255,255,.16)}
+.badge{display:inline-block;margin-bottom:.55rem;padding:.24rem .58rem;border-radius:999px;color:var(--cream);background:rgba(240,138,60,.16);border:1px solid rgba(255,197,107,.26);font-size:.68rem;font-weight:850;letter-spacing:.08em;text-transform:uppercase}
+.soon{color:var(--brass)!important;font-weight:650}
+.list{margin:.5rem 0 0;padding:0;list-style:none;color:var(--muted)}
+.list li{position:relative;padding:.3rem 0 .3rem 1.25rem}
+.list li::before{content:"";position:absolute;left:.1rem;top:.85rem;width:6px;height:6px;border-radius:50%;background:linear-gradient(135deg,var(--brass),var(--ember));box-shadow:0 0 8px rgba(240,138,60,.45)}
+.actions{display:flex;flex-wrap:wrap;gap:.65rem;margin-top:.9rem}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.72rem 1.1rem;border-radius:.85rem;color:#1a0d05!important;font-weight:800;text-align:center;text-decoration:none!important;background:linear-gradient(135deg,var(--ember-deep),var(--ember) 55%,var(--brass));border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 26px rgba(201,84,31,.32);transition:transform .2s ease,filter .2s ease,box-shadow .2s ease}
+.btn.secondary{color:var(--cream)!important;background:rgba(255,255,255,.055);border-color:rgba(255,197,107,.26);box-shadow:none}
+.btn:hover{transform:translateY(-2px);filter:brightness(1.08);box-shadow:0 14px 32px rgba(201,84,31,.4)}
+.btn:focus-visible,.switch a:focus-visible{outline:3px solid var(--brass);outline-offset:3px}
+.qr{display:grid;justify-items:center;gap:.9rem;text-align:center}
+.qr .tile{padding:12px;border-radius:18px;background:#fff;box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.qr svg{display:block;width:min(220px,60vw);height:auto;border-radius:6px}
+.switch{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:.45rem;margin:1.2rem 0 0;color:var(--muted);font-size:.9rem}
+.switch a{padding:.3rem .75rem;border-radius:999px;color:var(--cream);text-decoration:none;background:rgba(255,255,255,.05);border:1px solid rgba(255,197,107,.22)}
+.switch a:hover{background:rgba(240,138,60,.14)}
+.foot{margin:1.1rem .2rem 0;color:#8f97a8;font-size:.86rem;text-align:center;text-wrap:balance}
+@media (max-width:560px){.actions{flex-direction:column}.btn{width:100%}.switch .label{flex-basis:100%;text-align:center}}
+@media (prefers-reduced-motion:reduce){.btn{transition:none}.btn:hover{transform:none}}
+`;
+
+function step(n: number, title: string, inner: string, featured = false): string {
+  return `<section class="panel${featured ? " featured" : ""}"><div class="step"><span class="num" aria-hidden="true">${n}</span><div><h2>${title}</h2>${inner}</div></div></section>`;
+}
+
 export function joinPage(p: {
   info: VaultJoinInfo | undefined;
   device: VaultDevice;
@@ -65,62 +119,82 @@ export function joinPage(p: {
   nonce: string;
 }): string {
   const { info, device, token, nonce } = p;
-  let body: string;
+  let eyebrow = "Shared photos";
+  let title: string;
+  let lead: string;
+  let main = "";
+  let progress = 0;
   if (!info) {
-    body = `<h1>This link isn't an invite</h1><p>Check you have the whole link, or ask for a new one.</p>`;
+    title = "This link isn't an invite";
+    lead = "Check you have the whole link, or ask for a new one.";
   } else if (info.status !== "ready") {
-    const why = {
+    eyebrow = "Invite";
+    title = `${esc(info.owner)}'s shared photos`;
+    lead = {
       used: "This invite was already used. If that wasn't you, or you're setting up another phone, ask for a new one.",
       expired: "This invite has expired. Ask for a new one.",
       cancelled: "This invite was cancelled.",
     }[info.status];
-    body = `<h1>${esc(info.owner)}'s shared photos</h1><p>${esc(why)}</p>`;
   } else {
-    const switcher = `<p class="switch">Not your phone? Switch: ${DEVICES.filter(
+    eyebrow = "You're invited";
+    title = `${esc(info.owner)} invited you to ${esc(info.folder)}`;
+    lead = `Hi ${esc(info.person)}. Photos and videos you put in one folder on your phone are shared with everyone in ${esc(info.folder)}.`;
+    if (device === "android") {
+      progress = 3;
+      const open = `intent://join/${token}#Intent;scheme=${HEARTH_CAMERA_SCHEME};package=${ANDROID_PACKAGE};end`;
+      main =
+        step(
+          1,
+          "Get the Hearth Camera app",
+          p.androidApp
+            ? `<p>A small camera and sharing app. Free, no account, no ads.</p><div class="actions"><a class="btn" href="${esc(p.androidApp)}" data-testid="join-get-app">Download Hearth Camera</a></div>`
+            : `<p class="soon" data-testid="join-app-soon">The Hearth Camera app is almost ready. Keep this link: it works for 7 days.</p>`,
+          true,
+        ) +
+        step(
+          2,
+          "Allow it to install",
+          `<p>If your phone asks, turn on <b>Allow from this source</b> for your browser, then tap <b>Install</b>.</p>`,
+        ) +
+        step(
+          3,
+          "Open it from here",
+          `<p>Your invite goes straight into the app. There's nothing to type.</p><div class="actions"><a class="btn" href="${esc(open)}" data-testid="join-open-app">Open Hearth Camera</a></div>`,
+        );
+    } else if (device === "iphone") {
+      progress = 2;
+      main =
+        step(
+          1,
+          "Set up sharing",
+          `<p class="soon" data-testid="join-shortcut-soon">The iPhone shortcut is almost ready. Keep this link: it works for 7 days.</p>`,
+          true,
+        ) +
+        step(
+          2,
+          "Get the photo app",
+          `<p>It's called Immich. It only backs up the <b>Hearth Shared</b> album, nothing else on your phone.</p><div class="actions"><a class="btn" href="${IMMICH_IOS}" data-testid="join-get-immich">Get the photo app</a></div>`,
+        );
+    } else {
+      main = p.link
+        ? `<section class="panel featured qr" data-testid="join-qr"><span class="badge">On your phone</span><div class="tile">${qrSvg(p.link)}</div><h2>Scan this with your phone.</h2><p>Joining happens on the phone you take photos with. Point its camera at the code and tap the link.</p></section>`
+        : `<section class="panel featured"><h2>Open this on your phone</h2><p>Joining happens on the phone you take photos with.</p></section>`;
+    }
+    main += `<section class="panel calm"><h2>How it works</h2><ul class="list"><li>Only what you put in the <b>Hearth Shared</b> folder is shared. Nothing else on your phone is read.</li><li>Take something out of the folder and it's gone from ${esc(info.folder)} too.</li><li>The photos are kept on ${esc(info.owner)}'s own computer at home, not in a company's cloud.</li></ul></section>`;
+    main += `<nav class="switch" aria-label="Choose your device"><span class="label">Not your phone? Switch:</span> ${DEVICES.filter(
       (d) => d.id !== device,
     )
       .map((d) => `<a href="?as=${d.id}" data-device="${d.id}">${d.label}</a>`)
-      .join(" · ")}</p>`;
-    const head = `<h1>${esc(info.owner)} invited you to ${esc(info.folder)}</h1><p class="lead">Hi ${esc(info.person)}. Photos and videos you put in one folder on your phone are shared with everyone in ${esc(info.folder)}.</p>`;
-    let steps: string;
-    if (device === "android") {
-      const open = `intent://join/${token}#Intent;scheme=${HEARTH_CAMERA_SCHEME};package=${ANDROID_PACKAGE};end`;
-      steps = `<ol class="steps">
-<li><h2>Get the Hearth Camera app</h2>${
-        p.androidApp
-          ? `<a class="button" href="${esc(p.androidApp)}" data-testid="join-get-app">Get the Hearth Camera app</a>`
-          : `<p class="soon" data-testid="join-app-soon">The Hearth Camera app is almost ready. Keep this link: it works for 7 days.</p>`
-      }</li>
-<li><h2>Allow it to install</h2><p>If your phone asks, turn on <b>Allow from this source</b> for your browser, then tap <b>Install</b>.</p></li>
-<li><h2>Open it from here</h2><a class="button" href="${esc(open)}" data-testid="join-open-app">Open Hearth Camera</a><p>Your invite goes straight into the app. There's nothing to type.</p></li>
-</ol>`;
-    } else if (device === "iphone") {
-      steps = `<ol class="steps">
-<li><h2>Set up sharing</h2><p class="soon" data-testid="join-shortcut-soon">The iPhone shortcut is almost ready. Keep this link: it works for 7 days.</p></li>
-<li><h2>Get the photo app</h2><a class="button" href="${IMMICH_IOS}" data-testid="join-get-immich">Get the photo app</a><p>It's called Immich. It only backs up the Hearth Shared album, nothing else on your phone.</p></li>
-</ol>`;
-    } else {
-      steps = p.link
-        ? `<div class="qr" data-testid="join-qr">${qrSvg(p.link)}<p><b>Scan this with your phone.</b> Joining happens on the phone you take photos with.</p></div>`
-        : `<p>Open this link on the phone you take photos with.</p>`;
-    }
-    body = `${head}${steps}${switcher}`;
+      .join("")}</nav>`;
   }
+  const bars = progress
+    ? `<div class="progress p${progress}" aria-hidden="true"><span class="on"></span>${"<span></span>".repeat(progress - 1)}</div>`
+    : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>${info ? `${esc(info.owner)}'s shared photos` : "Invite"}</title>
-<style nonce="${nonce}">
-:root{color-scheme:light dark;--bg:#16110e;--card:#211a15;--ink:#f3ebe3;--soft:#c3b5a8;--accent:#e8843c}
-@media (prefers-color-scheme:light){:root{--bg:#f6f1ec;--card:#fff;--ink:#231a13;--soft:#6c5d50}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:34rem;margin:0 auto;padding:2.5rem 1.25rem 3rem}h1{font-size:1.6rem;line-height:1.25;margin:0 0 .75rem}
-h2{font-size:1.05rem;margin:0 0 .4rem}.lead,p{color:var(--soft)}b{color:var(--ink)}
-.steps{list-style:none;padding:0;margin:1.75rem 0;counter-reset:s}.steps li{background:var(--card);border-radius:14px;padding:1rem 1.1rem 1rem 3.4rem;margin:0 0 .8rem;position:relative;counter-increment:s}
-.steps li::before{content:counter(s);position:absolute;left:1.1rem;top:1rem;width:1.6rem;height:1.6rem;border-radius:50%;background:var(--accent);color:#1b120b;font-weight:700;display:grid;place-items:center;font-size:.9rem}
-.button{display:inline-block;background:var(--accent);color:#1b120b;font-weight:600;text-decoration:none;padding:.7rem 1.1rem;border-radius:10px;margin:.25rem 0}
-.soon{font-style:italic}.qr{background:var(--card);border-radius:14px;padding:1.25rem;text-align:center;margin:1.5rem 0}.qr svg{border-radius:8px;max-width:100%;height:auto}
-.switch{font-size:.9rem;margin-top:1.5rem}.switch a{color:var(--accent)}footer{color:var(--soft);font-size:.8rem;margin-top:2.5rem}
-</style></head><body><main data-device="${device}">${body}<footer>Shared through Hearth, on ${info ? `${esc(info.owner)}'s` : "a"} own computer at home.</footer></main></body></html>`;
+<meta name="robots" content="noindex"><meta name="theme-color" content="#0b0f1a"><title>${info ? `${esc(info.owner)}'s shared photos` : "Invite"}</title>
+<style nonce="${nonce}">${STYLE}</style></head>
+<body><main class="shell" data-device="${device}"><div class="content"><header class="hero"><div class="mark">${MARK}</div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1><p class="lead">${lead}</p></header>${bars}${main}<p class="foot">Shared through Hearth, on ${info ? `${esc(info.owner)}'s` : "a"} own computer at home.${info?.status === "ready" ? " Please don't pass this link on: it's just for you." : ""}</p></div></main></body></html>`;
 }
 
 /** The address a request came from: Cloudflare's header when it came through the tunnel. */

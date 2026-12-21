@@ -9,6 +9,12 @@ Plex), Seerr, Radarr, Sonarr, Prowlarr, qBittorrent through your VPN, and Tailsc
 on Linux for now. The media apps are meant for media you have the rights to. If an AI assistant
 is helping you install, point it at [AI_README.md](AI_README.md).
 
+![Hearth's Home page with sample data: Ember in the middle, the health of every system along the bottom, and a plan from Ember waiting for approval in the corner.](docs/images/readme-home.png)
+
+Ember plans; you approve. Nothing changes until you approve the exact steps, and each step says how it will be checked:
+
+![A plan's page in Hearth: the steps it will take, what each one changes, how it is checked, and the Approve and Decline buttons.](docs/images/readme-plan.png)
+
 ## Install
 
 Pick one. Each ends by opening Hearth's setup page in your browser, where you choose your

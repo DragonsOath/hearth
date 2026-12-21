@@ -212,6 +212,7 @@ import { FileIndexer, type AddedKind } from "./storage/file-index";
 import { saveDisks } from "./store/disks";
 import { withTransaction } from "./db/tx";
 import * as tables from "./db/schema";
+import { writeRootPasskeys } from "./admin/root-passkeys";
 import { deleteSetting, getSetting, setSetting } from "./store/settings";
 import { checkedPicture } from "./store/pictures";
 import { Todos } from "./todos/service";
@@ -758,6 +759,11 @@ const schemas = {
     .object({
       decision: z.enum(["approve", "decline"]),
       fingerprint: z.string().max(100).optional(),
+      /** F31: the owner's passkey over the plan's root actions known now (root-options). */
+      root: z
+        .object({ response: z.object({ id: z.string().max(1024) }).passthrough() })
+        .strict()
+        .optional(),
     })
     .strict(),
   scenario: z
@@ -1417,6 +1423,29 @@ export async function buildApp({
     admin,
     findings,
   };
+  // F31: the passkeys the root setup step offers the owner (public keys only), kept current.
+  const exportRootPasskeys = async () => {
+    if (!config.dataDir) return;
+    const rows = await handle.db
+      .select({
+        id: tables.passkeys.id,
+        name: tables.passkeys.name,
+        publicKey: tables.passkeys.publicKey,
+        rpId: tables.passkeys.rpId,
+        createdAt: tables.passkeys.createdAt,
+      })
+      .from(tables.passkeys);
+    await writeRootPasskeys(config.dataDir, rows).catch(() => undefined);
+  };
+  app.addHook("onReady", exportRootPasskeys);
+  app.addHook("onResponse", async (request, reply) => {
+    if (
+      request.method !== "GET" &&
+      reply.statusCode < 400 &&
+      /^\/api\/auth\/passkeys(\/:id)?$/.test(request.routeOptions.url ?? "")
+    )
+      await exportRootPasskeys();
+  });
   registerAdminRoutes(app, admin, (request) =>
     Boolean(request.session && auth.recentlyVerified(request.session)),
   );
@@ -7542,8 +7571,25 @@ export async function buildApp({
     const body = schemas.job.parse(request.body);
     return jobs.create({ ...body, requestedBy: "you" });
   });
+  // F31: the root actions a plan will ask for that are known before it runs, and the passkey
+  // request that signs them with the tap that approves it. None: its steps ask while running.
+  app.post<{ Params: { id: string } }>("/api/jobs/:id/root-options", async (request) => {
+    const job = await jobs.get(request.params.id);
+    const approvals = admin.elevation.rootApprovals;
+    const trusted = await admin.elevation.trustedPasskeys();
+    if (job.status !== "awaiting-approval" || !approvals || !trusted?.length)
+      return { items: [], what: [] };
+    const { items, what } = approvals.stage(job.id, job.steps);
+    if (!items.length) return { items: [], what: [] };
+    return { items, what, options: await approvals.options(items, originOf(request)) };
+  });
   app.post<{ Params: { id: string } }>("/api/jobs/:id/decision", async (request) => {
-    const { decision, fingerprint } = schemas.decision.parse(request.body);
+    const { decision, fingerprint, root } = schemas.decision.parse(request.body);
+    if (decision === "approve" && root) {
+      const approvals = admin.elevation.rootApprovals;
+      if (!approvals) throw new ConflictError("Root approvals are not set up here.");
+      await approvals.confirmPlan(request.params.id, originOf(request), root.response as never);
+    }
     // A protected change (VPN, Caddy, networking): approving it needs a fresh "it's you".
     if (decision === "approve") {
       const job = await jobs.get(request.params.id);

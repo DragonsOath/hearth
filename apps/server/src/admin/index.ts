@@ -4,13 +4,17 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { DbHandle } from "../db/client";
 import type { ActionRunner } from "../actions/service";
 import type { Memory } from "../memory/service";
+import { z } from "zod";
+import { originOf } from "../auth/routes";
 import { ForbiddenAuthError } from "../auth/service";
+import { NotFoundError } from "../store/errors";
 import { Capabilities } from "./capabilities";
 import { Elevation } from "./elevation";
 import { realContainerExec, type ContainerExec } from "./docker-exec";
 import { HostInvestigation, realRun, type Runner } from "./host";
 import { ConfigOperations } from "./operations";
 import { Recyclarr } from "./recyclarr";
+import { RootApprovals } from "./root-approvals";
 import { HostScopes, type ScopeRules } from "./scope";
 
 /** Host administration (feature request 21; docs/design/HOST_ADMINISTRATION.md). */
@@ -65,6 +69,8 @@ export function createAdmin(
 ): Admin {
   const scopes = new HostScopes(handle, runner.containerTools, opts.rules);
   const elevation = opts.elevation ?? new Elevation();
+  if (!elevation.rootApprovals)
+    elevation.useApprovals(new RootApprovals(handle, () => elevation.trustedPasskeys()));
   const recyclarr = new Recyclarr(opts.exec ?? realContainerExec);
   return {
     scopes,
@@ -99,6 +105,32 @@ export function registerAdminRoutes(
   /** Whether this request's owner confirmed it is them just now (a fresh "it's you"). */
   recentlyVerified: (request: FastifyRequest) => boolean,
 ) {
+  // F31: root actions waiting for the owner's passkey (a step that only knew its action while
+  // running). Signing needs the passkey itself, so nothing here can be done for the owner.
+  const approvals = () => {
+    const a = admin.elevation.rootApprovals;
+    if (!a) throw new NotFoundError("Root approvals are not set up here.");
+    return a;
+  };
+  app.get("/api/admin/root-approvals", async () => ({
+    pending: admin.elevation.rootApprovals?.list() ?? [],
+  }));
+  app.post<{ Params: { id: string } }>("/api/admin/root-approvals/:id/options", async (request) => {
+    const a = approvals();
+    return a.options(a.pendingItems(request.params.id), originOf(request));
+  });
+  app.post<{ Params: { id: string } }>("/api/admin/root-approvals/:id", async (request, reply) => {
+    const body = z
+      .object({ response: z.object({ id: z.string().max(1024) }).passthrough() })
+      .strict()
+      .parse(request.body);
+    await approvals().sign(request.params.id, originOf(request), body.response as never);
+    return reply.code(204).send();
+  });
+  app.delete<{ Params: { id: string } }>("/api/admin/root-approvals/:id", async (request, reply) => {
+    approvals().decline(request.params.id);
+    return reply.code(204).send();
+  });
   app.get<{ Querystring: { all?: string } }>("/api/admin/scopes", async (request) => ({
     scopes: await admin.scopes.list({ all: request.query.all === "1" }),
     host: (await admin.scopes.localHost()) ?? null,

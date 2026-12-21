@@ -38,6 +38,7 @@ import {
 import { ago } from "../lib/format";
 import { SUPPORT_URL } from "../lib/support";
 import { SecuritySettings } from "./auth/Security";
+import { SecurityPosture } from "../components/settings/SecurityPosture";
 import { DevicesContent } from "./Devices";
 import { PcBadge } from "../components/devices/PcBadge";
 import { usePcs } from "../data/pcs";
@@ -775,6 +776,7 @@ export function SettingsPage() {
           )}
           {tab === "security" && (
             <>
+              <SecurityPosture />
               <SecuritySettings />
               <AccessKeysSection />
             </>

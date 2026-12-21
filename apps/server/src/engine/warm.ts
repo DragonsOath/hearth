@@ -13,6 +13,7 @@
  * untouched: the process runs with the same permission settings a fresh one would.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import { launchFor } from "./launch";
 import { createInterface } from "node:readline";
 
 export const WARM_IDLE_MS = 10 * 60_000;
@@ -124,13 +125,14 @@ export class WarmPool {
     resume: string | null,
     s: { binary: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv },
   ): Warm {
-    const child = (this.opts.spawnFn ?? spawn)(s.binary, s.args, {
+    // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
+    const l = launchFor(s.binary);
+    const child = (this.opts.spawnFn ?? spawn)(l.command, [...l.prefix, ...s.args], {
       cwd: s.cwd,
       env: s.env,
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
-      shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(s.binary),
     });
     const w: Warm = { key, child, session: resume, turn: null, usedAt: Date.now(), stderr: [] };
     this.warm.set(key, w);

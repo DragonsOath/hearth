@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { launchFor } from "./launch";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -334,15 +335,15 @@ abstract class StreamRunner implements Runner {
     const res = emptyResult();
     let child: ChildProcess;
     try {
-      child = spawn(this.binary, this.build(o), {
+      // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
+      const l = launchFor(this.binary);
+      child = spawn(l.command, [...l.prefix, ...this.build(o)], {
         cwd: o.cwd,
         env: this.env(o),
         stdio: ["pipe", "pipe", "pipe"],
         // Its own process group on Linux (so the group can be stopped); no console window on Windows.
         detached: process.platform !== "win32",
         windowsHide: true,
-        // .cmd shims on Windows need a shell to start.
-        shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(this.binary),
       });
     } catch (e) {
       res.errorKind = "crash";

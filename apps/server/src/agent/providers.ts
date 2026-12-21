@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { launchFor, type Launch } from "../engine/launch";
 import { familyFilms } from "../apps/fake-plex";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1540,25 +1541,24 @@ export function parseCodexRun(stdout: string): {
  * access is on (the agent service checks), working in the Homelab project's folder with Hearth's
  * tools added as its "dragon-control" server, through a short-lived key.
  */
-/**
- * npm installs Codex on Windows as a `codex.cmd` launcher. Node refuses to start a .cmd or .bat
- * file without the command shell (EINVAL since the 2024 security fix), so those go through it.
- */
-export function needsWindowsShell(command: string, platform = process.platform): boolean {
-  return platform === "win32" && /\.(cmd|bat)$/i.test(command);
-}
 
 export function codexProvider(command = "codex"): AgentProvider {
   return {
     id: "codex",
     check() {
       return new Promise((resolve) => {
-        const shell = needsWindowsShell(command);
-        // Through the shell it is one command line: quote the path in case it has spaces.
+        let l: Launch;
+        try {
+          l = launchFor(command);
+        } catch (e) {
+          resolve({ ok: false, detail: (e as Error).message });
+          return;
+        }
+        // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
         execFile(
-          shell ? `"${command}" --version` : command,
-          shell ? [] : ["--version"],
-          { timeout: 15_000, windowsHide: true, shell },
+          l.command,
+          [...l.prefix, "--version"],
+          { timeout: 15_000, windowsHide: true },
           (error, stdout) =>
             resolve(
               error
@@ -1599,12 +1599,12 @@ export function codexProvider(command = "codex"): AgentProvider {
       ];
       try {
         const stdout = await new Promise<string>((resolve, reject) => {
-          const child = spawn(command, args, {
+          const l = launchFor(command);
+          const child = spawn(l.command, [...l.prefix, ...args], {
             cwd: dir,
             windowsHide: true,
             stdio: ["pipe", "pipe", "pipe"],
             env: { ...process.env, HEARTH_AGENT_KEY: task.key },
-            shell: needsWindowsShell(command),
           });
           let out = "";
           let err = "";

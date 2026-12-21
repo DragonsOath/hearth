@@ -59,12 +59,9 @@ describe("siteEdits", () => {
       }),
     );
     expect(out).toContain(
-      [
-        "books.example.com {",
-        "\timport login",
-        "\treverse_proxy 192.168.1.77:13378",
-        "}",
-      ].join("\n"),
+      ["books.example.com {", "\timport login", "\treverse_proxy 192.168.1.77:13378", "}"].join(
+        "\n",
+      ),
     );
     // A new site never hides its visitors' real addresses (security checklist F7).
     expect(out.slice(FILE.trimEnd().length)).not.toContain("header_up");

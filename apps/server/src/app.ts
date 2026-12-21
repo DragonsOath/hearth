@@ -2739,7 +2739,11 @@ export async function buildApp({
   app.post("/api/home-rows/layouts", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     const b = z
-      .object({ serviceId: z.string().max(200).optional(), name: z.string().max(200).optional(), id: z.string().max(200).optional() })
+      .object({
+        serviceId: z.string().max(200).optional(),
+        name: z.string().max(200).optional(),
+        id: z.string().max(200).optional(),
+      })
       .strict()
       .parse(request.body ?? {});
     return plainly(() =>
@@ -2806,7 +2810,10 @@ export async function buildApp({
   app.put("/api/home-rows/library-order", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     const b = z
-      .object({ serviceId: z.string().max(200).optional(), order: z.array(z.string().max(200)).max(2000).optional() })
+      .object({
+        serviceId: z.string().max(200).optional(),
+        order: z.array(z.string().max(200)).max(2000).optional(),
+      })
       .strict()
       .parse(request.body ?? {});
     return plainly(() => homeRows.setLibraryOrder(String(b.serviceId ?? ""), b.order));

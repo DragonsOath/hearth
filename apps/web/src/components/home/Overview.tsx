@@ -435,7 +435,7 @@ function CardVideo({
   );
   useEffect(() => {
     const heard = (e: MessageEvent) => {
-      if (e.source !== ref.current?.contentWindow) return;
+      if (e.source !== ref.current?.contentWindow || e.origin !== `https://${host}`) return;
       let m: { event?: string; info?: unknown } | undefined;
       try {
         m = (typeof e.data === "string" ? JSON.parse(e.data) : e.data) as typeof m;
@@ -453,7 +453,7 @@ function CardVideo({
   const listen = () =>
     ref.current?.contentWindow?.postMessage(
       JSON.stringify({ event: "listening", id: 1, channel: "widget" }),
-      "*",
+      `https://${host}`,
     );
   // Where the song was when the video opened (it is not restarted as the song moves on).
   const [start] = useState(() => Math.max(0, Math.floor(songPosition(p, new Date()) ?? 0)));
@@ -461,9 +461,9 @@ function CardVideo({
   useEffect(() => {
     ref.current?.contentWindow?.postMessage(
       JSON.stringify({ event: "command", func: playing ? "playVideo" : "pauseVideo", args: [] }),
-      "*",
+      `https://${host}`,
     );
-  }, [playing]);
+  }, [playing, host]);
   return (
     <iframe
       key={host}

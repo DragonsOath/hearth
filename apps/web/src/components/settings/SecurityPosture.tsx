@@ -4,6 +4,7 @@ import { ShieldCheck } from "lucide-react";
 import { api } from "../../data/api";
 import { ConfirmIdentity } from "../../pages/auth/ConfirmIdentity";
 import { cx } from "../ui";
+import { SecurityNetwork } from "./SecurityNetwork";
 
 /**
  * Settings > Security, the top of the page (docs/design/SECURITY_PAGE.md): one dial that sets
@@ -311,6 +312,8 @@ export function SecurityPosture() {
           </div>
         </div>
       ))}
+
+      <SecurityNetwork />
 
       <div data-testid="security-always-on">
         <h3 className="text-[0.95rem] text-ink">Always on</h3>

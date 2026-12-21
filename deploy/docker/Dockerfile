@@ -8,7 +8,9 @@
 ARG VERSION
 
 # The Docker command line and its Compose plugin, from Docker's own image (static programs).
-FROM docker:27.5.1-cli AS docker-cli
+# Pinned by digest (security checklist F14: 27.5.1 carried 99 high or critical advisories in old Go
+# and libraries). The CLI agrees an API version with the host's Docker, so older engines still work.
+FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 AS docker-cli
 
 FROM node:24-bookworm-slim
 ARG VERSION

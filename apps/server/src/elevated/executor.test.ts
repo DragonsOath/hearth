@@ -9,10 +9,14 @@ import {
   fingerprint,
   sha256hex,
   signAuthorization,
+  type Authorization,
   type ElevatedResponse,
   type OperationName,
+  type OwnerApproval,
   type Params,
+  type RootItem,
 } from "./protocol";
+import { testPasskey } from "./test-passkey";
 
 const win = process.platform === "win32";
 
@@ -26,6 +30,8 @@ let script: (cmd: string, args: string[]) => { code: number; out: string } | und
 let clock: number;
 /** Runs inside the executor after it opens a file (to swap the file at that moment). */
 let afterOpen: ((p: string) => Promise<void>) | undefined;
+/** The owner's passkey, trusted by the root setup step. */
+let passkey: ReturnType<typeof testPasskey>;
 
 const deps = (): ExecutorDeps => ({
   afterOpen: async (p) => afterOpen?.(p),
@@ -64,7 +70,10 @@ beforeEach(async () => {
     stateDir: path.join(base, "state"),
     auditLog: path.join(base, "log", "elevated.jsonl"),
     keyFile: path.join(base, "etc", "elevation.key"),
+    ownerKeysFile: path.join(base, "etc", "owner-keys.json"),
   };
+  passkey = testPasskey();
+  await fs.writeFile(cfg.ownerKeysFile!, JSON.stringify([passkey.key]));
   await fs.writeFile(cfg.keyFile, key);
   await fs.writeFile(cfgFile, JSON.stringify(cfg));
   calls = [];
@@ -93,9 +102,23 @@ function auth(op: OperationName, params: Params, over: Record<string, unknown> =
   });
 }
 
-async function call(op: OperationName, params: Params, a = auth(op, params)) {
+/** What the owner's passkey signs for an authorization: exactly that action. */
+const itemOf = (a: Authorization, expiresAt = a.expiresAt): RootItem => ({
+  op: a.op,
+  fingerprint: a.fingerprint,
+  jobId: a.jobId,
+  step: a.step,
+  expiresAt,
+});
+
+async function call(
+  op: OperationName,
+  params: Params,
+  a = auth(op, params),
+  owner: OwnerApproval | null = passkey.approve([itemOf(a)]),
+) {
   return handleRequest(
-    JSON.stringify({ v: PROTOCOL_VERSION, op, params, auth: a }),
+    JSON.stringify({ v: PROTOCOL_VERSION, op, params, auth: a, ...(owner ? { owner } : {}) }),
     cfgFile,
     deps(),
   );
@@ -119,6 +142,147 @@ describe("the elevated executor", () => {
     expect(r.status?.roots).toEqual([root]);
     expect(r.status?.operations).toContain("file.write");
     expect(r.status?.problems).toEqual([]);
+  });
+
+  describe("security checklist (F31): every change needs the owner's passkey", () => {
+    const refused = (r: ElevatedResponse, why: RegExp) => {
+      expect(r).toMatchObject({ ok: false, outcome: "refused" });
+      expect(r.result).toMatch(why);
+    };
+
+    it("does nothing with Hearth's key alone: a missing signature is refused", async () => {
+      await fs.writeFile(file(), OLD);
+      refused(await call("file.write", writeParams(), undefined, null), /no passkey signature/);
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("refuses a forged signature: right passkey id, someone else's key", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams());
+      const forger = testPasskey();
+      const forged = passkey.approve([itemOf(a)], { signer: forger.privateKey });
+      refused(await call("file.write", writeParams(), a, forged), /does not match/);
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("refuses a signature over other actions, or actions changed after the tap", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams());
+      // The passkey signed a different file content.
+      const other = auth("file.write", writeParams(OLD, NEW.replace("1.28", "1.29")));
+      refused(
+        await call("file.write", writeParams(), a, passkey.approve([itemOf(other)])),
+        /signed other actions/,
+      );
+      // Signed one thing, then the list was edited to include this one.
+      const signed = passkey.approve([itemOf(other)]);
+      refused(
+        await call("file.write", writeParams(), a, { ...signed, items: [itemOf(a)] }),
+        /signed different actions/,
+      );
+      // Same action, another plan or step.
+      refused(
+        await call("file.write", writeParams(), a, passkey.approve([{ ...itemOf(a), step: 99 }])),
+        /signed other actions/,
+      );
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("refuses an expired approval, and one made to last too long", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams(), {
+        expiresAt: new Date(clock + 15 * 60_000).toISOString(),
+      });
+      const tapped = passkey.approve([itemOf(a, new Date(clock + 5 * 60_000).toISOString())]);
+      clock += 6 * 60_000;
+      refused(await call("file.write", writeParams(), a, tapped), /expired/);
+      const b = auth("file.write", writeParams());
+      const forever = passkey.approve([itemOf(b, "2099-01-01T00:00:00.000Z")]);
+      refused(await call("file.write", writeParams(), b, forever), /too long/);
+    });
+
+    it("refuses a tap without the owner's PIN, face or fingerprint, or on another site", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams());
+      refused(
+        await call("file.write", writeParams(), a, passkey.approve([itemOf(a)], { flags: 0x01 })),
+        /PIN, face or fingerprint/,
+      );
+      refused(
+        await call(
+          "file.write",
+          writeParams(),
+          a,
+          passkey.approve([itemOf(a)], { origin: "https://evil.example" }),
+        ),
+        /site other than/,
+      );
+      refused(
+        await call(
+          "file.write",
+          writeParams(),
+          a,
+          passkey.approve([itemOf(a)], { rpId: "evil.example" }),
+        ),
+        /another site/,
+      );
+      refused(
+        await call(
+          "file.write",
+          writeParams(),
+          a,
+          passkey.approve([itemOf(a)], { type: "webauthn.create" }),
+        ),
+        /not a sign-in/,
+      );
+    });
+
+    it("runs each signed action once, however many authorizations Hearth makes", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams());
+      const tapped = passkey.approve([itemOf(a)]);
+      expect(await call("file.write", writeParams(), a, tapped)).toMatchObject({ ok: true });
+      await fs.writeFile(file(), OLD);
+      // A fresh authorization for the same step reuses the tap: refused.
+      const again = auth("file.write", writeParams(), { step: a.step });
+      refused(await call("file.write", writeParams(), again, tapped), /already used/);
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("trusts only passkeys the root setup step wrote, never one Hearth's account adds", async () => {
+      await fs.writeFile(file(), OLD);
+      // A passkey Hearth's account made and signed with, but that root never trusted.
+      const added = testPasskey();
+      const a = auth("file.write", writeParams());
+      refused(
+        await call("file.write", writeParams(), a, added.approve([itemOf(a)])),
+        /isn't one the root setup step trusted/,
+      );
+      // Writing it into the trusted file through the executor itself is outside every scope.
+      const list = Buffer.from(JSON.stringify([passkey.key, added.key]));
+      const p: Params = {
+        path: cfg.ownerKeysFile!,
+        key: "app",
+        beforeHash: sha256hex(await fs.readFile(cfg.ownerKeysFile!)),
+        afterHash: sha256hex(list),
+        content: list.toString("base64"),
+      };
+      expect((await call("file.write", p)).ok).toBe(false);
+      expect(JSON.parse(await fs.readFile(cfg.ownerKeysFile!, "utf8"))).toHaveLength(1);
+      // With no trusted passkeys at all, nothing that changes anything runs.
+      await fs.writeFile(cfg.ownerKeysFile!, "[]");
+      refused(await call("file.write", writeParams()), /No passkey is trusted/);
+      await fs.writeFile(cfgFile, JSON.stringify({ ...cfg, ownerKeysFile: undefined }));
+      refused(await call("file.write", writeParams()), /No passkey is trusted/);
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("lists the trusted passkeys in its status, by name", async () => {
+      const r = await handleRequest(JSON.stringify({ v: 1, op: "status" }), cfgFile, deps());
+      expect(r.status?.ownerKeys).toEqual([
+        { id: passkey.key.id, name: "Test passkey", rpId: "hearth.example" },
+      ]);
+    });
   });
 
   it("writes exactly the approved file, backs it up, verifies, and logs it", async () => {

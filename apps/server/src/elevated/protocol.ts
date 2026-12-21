@@ -1,4 +1,10 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  createPublicKey,
+  timingSafeEqual,
+  verify,
+} from "node:crypto";
 
 /**
  * The elevated executor's wire format, shared by Hearth's server (which asks) and the executor
@@ -168,6 +174,160 @@ export interface ElevatedRequest {
   op: OperationName | "status";
   params?: Params;
   auth?: Authorization;
+  /** The owner's passkey signature over this action (and any others approved with it). */
+  owner?: OwnerApproval;
+}
+
+/* ---------- the owner's passkey (F31) ---------- */
+
+/**
+ * One root action as the owner's passkey signs it: the operation, the exact request (by
+ * fingerprint), the plan and step, and until when the signature may be used.
+ */
+export interface RootItem {
+  op: OperationName;
+  fingerprint: string;
+  jobId: string;
+  step: number;
+  expiresAt: string;
+}
+
+/** A WebAuthn assertion, each part base64url, as the browser returned it. */
+export interface PasskeyAssertion {
+  credentialId: string;
+  authenticatorData: string;
+  clientDataJSON: string;
+  signature: string;
+}
+
+export interface OwnerApproval {
+  items: RootItem[];
+  assertion: PasskeyAssertion;
+}
+
+/**
+ * A passkey the owner trusted for root actions, written only by the root setup step into a
+ * root-owned file. Hearth's account can read it (to ask for the right passkey) but never change it.
+ */
+export interface OwnerKey {
+  /** The credential id, base64url. */
+  id: string;
+  name: string;
+  /** The site the passkey belongs to (WebAuthn's relying party id). */
+  rpId: string;
+  /** COSE algorithm: -7 (ES256), -8 (EdDSA) or -257 (RS256). */
+  alg: number;
+  jwk: Record<string, unknown>;
+  addedAt: string;
+}
+
+/** The longest a passkey signature over root actions may be used for. */
+export const MAX_OWNER_MS = 60 * 60_000;
+/** The most root actions one passkey tap may cover. */
+export const MAX_OWNER_ITEMS = 50;
+
+const b64u = (s: string) => Buffer.from(s, "base64url");
+
+/** What the passkey signs: a hash of exactly these root actions (WebAuthn's challenge). */
+export function rootChallenge(items: RootItem[]): string {
+  return createHash("sha256")
+    .update(canonical({ purpose: "hearth-root-approval", v: 1, items }))
+    .digest("base64url");
+}
+
+/** Whether this host is the passkey's site or one of its subdomains. */
+function hostMatches(origin: string, rpId: string): boolean {
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && u.hostname === "localhost"))
+      return false;
+    return u.hostname === rpId || u.hostname.endsWith(`.${rpId}`);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the owner's passkey signed this exact action. Returns why not, or the id that spends
+ * this one signed action (so a signature covers each action once, however many authorizations
+ * Hearth makes for it).
+ */
+export function checkOwnerApproval(
+  keys: OwnerKey[],
+  approval: OwnerApproval | undefined,
+  auth: Authorization,
+  now = Date.now(),
+): { why: string } | { spend: string } {
+  const no = (why: string) => ({ why });
+  if (!keys.length)
+    return no(
+      "No passkey is trusted for root actions yet. Run the root setup step again to choose yours.",
+    );
+  if (!approval || typeof approval !== "object" || !Array.isArray(approval.items))
+    return no("This root action has no passkey signature from you.");
+  const { items, assertion } = approval;
+  if (!items.length || items.length > MAX_OWNER_ITEMS)
+    return no("The passkey signature covers no actions, or too many.");
+  const a = assertion as Partial<PasskeyAssertion> | undefined;
+  if (
+    !a ||
+    typeof a.credentialId !== "string" ||
+    typeof a.authenticatorData !== "string" ||
+    typeof a.clientDataJSON !== "string" ||
+    typeof a.signature !== "string"
+  )
+    return no("The passkey signature is incomplete.");
+  const i = items.findIndex(
+    (x) =>
+      x &&
+      x.op === auth.op &&
+      x.fingerprint === auth.fingerprint &&
+      x.jobId === auth.jobId &&
+      x.step === auth.step,
+  );
+  if (i < 0) return no("Your passkey signed other actions, not this one.");
+  const expires = Date.parse(items[i]!.expiresAt);
+  if (!Number.isFinite(expires)) return no("The signed action has no valid time.");
+  if (now > expires) return no("Your passkey approval for this action has expired. Approve it again.");
+  if (expires - now > MAX_OWNER_MS) return no("The signed action is valid for too long.");
+  const key = keys.find((k) => k.id === a.credentialId);
+  if (!key) return no("That passkey isn't one the root setup step trusted.");
+  let client: { type?: unknown; challenge?: unknown; origin?: unknown };
+  const clientBytes = b64u(a.clientDataJSON);
+  try {
+    client = JSON.parse(clientBytes.toString("utf8"));
+  } catch {
+    return no("The passkey signature is not readable.");
+  }
+  if (client.type !== "webauthn.get") return no("The passkey signature is not a sign-in assertion.");
+  const challenge = rootChallenge(items);
+  if (client.challenge !== challenge) return no("Your passkey signed different actions.");
+  if (typeof client.origin !== "string" || !hostMatches(client.origin, key.rpId))
+    return no("The passkey was used on a site other than Hearth's.");
+  const authData = b64u(a.authenticatorData);
+  if (authData.length < 37) return no("The passkey signature is incomplete.");
+  const rpHash = createHash("sha256").update(key.rpId).digest();
+  if (!timingSafeEqual(authData.subarray(0, 32), rpHash))
+    return no("The passkey signature is for another site.");
+  const flags = authData[32]!;
+  if (!(flags & 0x01)) return no("The passkey signature was made without a touch.");
+  if (!(flags & 0x04)) return no("The passkey signature was made without your PIN, face or fingerprint.");
+  const signed = Buffer.concat([authData, createHash("sha256").update(clientBytes).digest()]);
+  let ok = false;
+  try {
+    const pub = createPublicKey({ key: key.jwk as never, format: "jwk" });
+    const sig = b64u(a.signature);
+    ok =
+      key.alg === -8
+        ? verify(null, signed, pub, sig)
+        : key.alg === -7 || key.alg === -257
+          ? verify("sha256", signed, pub, sig)
+          : false;
+  } catch {
+    ok = false;
+  }
+  if (!ok) return no("The passkey signature does not match: it was not made by your passkey.");
+  return { spend: sha256hex(`${challenge}:${i}`) };
 }
 
 export interface Evidence {
@@ -203,6 +363,8 @@ export interface ExecutorStatus {
   auditLog: string;
   /** Problems with the executor's own setup (ownership, modes), which make it refuse everything. */
   problems: string[];
+  /** The passkeys trusted for root actions (never their keys' secrets: there are none here). */
+  ownerKeys?: { id: string; name: string; rpId: string }[];
 }
 
 /** JSON with keys sorted at every level, so the same values always give the same text. */

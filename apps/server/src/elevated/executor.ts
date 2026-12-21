@@ -10,6 +10,7 @@ import {
   WINDOWS_RAID_OPERATIONS,
   canonical,
   checkAuthorization,
+  checkOwnerApproval,
   sha256hex,
   type Authorization,
   type ElevatedRequest,
@@ -17,6 +18,7 @@ import {
   type Evidence,
   type ExecutorStatus,
   type OperationName,
+  type OwnerKey,
   type Params,
 } from "./protocol";
 import {
@@ -70,6 +72,11 @@ export interface ExecutorConfig {
   stateDir: string;
   auditLog: string;
   keyFile: string;
+  /**
+   * The passkeys the owner trusted for root actions (F31), written only by the root setup step.
+   * Every operation that changes something needs a signature from one of them.
+   */
+  ownerKeysFile?: string;
   /** RAID operations may use loop devices: only for throwaway test arrays. */
   raidAllowLoop?: boolean;
   /**
@@ -150,6 +157,9 @@ export async function loadConfig(file: string): Promise<ExecutorConfig> {
     stateDir: str(raw.stateDir, "stateDir"),
     auditLog: str(raw.auditLog, "auditLog"),
     keyFile: str(raw.keyFile, "keyFile"),
+    ...(raw.ownerKeysFile !== undefined
+      ? { ownerKeysFile: str(raw.ownerKeysFile, "ownerKeysFile") }
+      : {}),
     ...(raw.raidAllowLoop === true ? { raidAllowLoop: true } : {}),
     ...(typeof raw.serviceUser === "string" && /^[a-z_][a-z0-9_-]{0,31}$/.test(raw.serviceUser)
       ? { serviceUser: raw.serviceUser }
@@ -196,6 +206,9 @@ export async function setupProblems(
           })),
           { path: cfgFile, label: "The scope file" },
           { path: cfg.keyFile, label: "The key file", readers },
+          ...(cfg.ownerKeysFile
+            ? [{ path: cfg.ownerKeysFile, label: "The trusted passkeys file", readers }]
+            : []),
           { path: cfg.stateDir, label: "The state folder", readers: [] },
           { path: path.dirname(cfg.auditLog), label: "The log folder", readers },
           { path: cfg.backupRoot, label: "The backup folder", readers },
@@ -231,6 +244,7 @@ export async function setupProblems(
   };
   await rootOwned(cfgFile, "The scope file");
   await rootOwned(cfg.keyFile, "The key file");
+  if (cfg.ownerKeysFile) await rootOwned(cfg.ownerKeysFile, "The trusted passkeys file");
   const key = await fs.lstat(cfg.keyFile).catch(() => undefined);
   if (key && key.mode & 0o004)
     problems.push(`The key file (${cfg.keyFile}) is readable by everyone.`);
@@ -1458,6 +1472,7 @@ export async function status(
     backupRoot: cfg.backupRoot,
     auditLog: cfg.auditLog,
     problems: await setupProblems(cfg, cfgFile, deps),
+    ownerKeys: (await ownerKeys(cfg)).map((k) => ({ id: k.id, name: k.name, rpId: k.rpId })),
   };
 }
 
@@ -1539,6 +1554,28 @@ async function smartRead(
   };
 }
 
+/* ---------- the owner's passkeys ---------- */
+
+/** The passkeys trusted for root actions; none when the file is missing or unreadable. */
+export async function ownerKeys(cfg: ExecutorConfig): Promise<OwnerKey[]> {
+  if (!cfg.ownerKeysFile) return [];
+  try {
+    const list = JSON.parse(await fs.readFile(cfg.ownerKeysFile, "utf8")) as unknown;
+    if (!Array.isArray(list)) return [];
+    return list.filter(
+      (k): k is OwnerKey =>
+        Boolean(k) &&
+        typeof k.id === "string" &&
+        typeof k.rpId === "string" &&
+        typeof k.alg === "number" &&
+        Boolean(k.jwk) &&
+        typeof k.jwk === "object",
+    );
+  } catch {
+    return [];
+  }
+}
+
 /* ---------- the request ---------- */
 
 /** Handles one request (the text the client sent) and answers it. Never throws. */
@@ -1615,6 +1652,11 @@ export async function handleRequest(
   if (!key || key.length < 32) return refuse("The executor has no signing key.");
   const why = checkAuthorization(key, auth, op, params, deps.now());
   if (why) return refuse(why);
+  // F31: Hearth's key alone is not enough. Hearth's account (and the AI's shell, which runs as
+  // it) can read that key, but only the owner's passkey can sign the action itself.
+  const keys = await ownerKeys(cfg);
+  const signed = checkOwnerApproval(keys, req.owner, auth!, deps.now());
+  if ("why" in signed) return refuse(signed.why);
   base = { at: base.at, op, ...fields };
   try {
     return await withLock(cfg, deps, async () => {
@@ -1624,6 +1666,14 @@ export async function handleRequest(
         await (await fs.open(path.join(cfg.stateDir, "used", auth!.id), "wx", 0o600)).close();
       } catch {
         return refuse("This authorization was already used.");
+      }
+      // ...and each action the owner's passkey signed runs once.
+      try {
+        await (
+          await fs.open(path.join(cfg.stateDir, "used", `owner-${signed.spend}`), "wx", 0o600)
+        ).close();
+      } catch {
+        return refuse("Your passkey's approval for this action was already used.");
       }
       const ctx: Ctx = { cfg, deps, auth: auth!, op, params };
       // Nothing is done unless it was recorded first: the log fails closed.

@@ -125,8 +125,22 @@ export function drivesAnalyzer(read: () => Promise<SmartReport[] | undefined>): 
           });
         }
       }
+      // Not one drive could be read (smartctl missing, the helper refusing every read): say so,
+      // instead of an "ok" with nothing in it.
+      const awake = reports.filter((r) => !r.asleep);
+      const unread = awake.filter((r) => r.unavailable);
+      if (awake.length && unread.length === awake.length)
+        return {
+          status: "unavailable",
+          note: `No drive's health could be read: ${unread[0]!.unavailable}`,
+          drafts,
+          covered: () => false,
+        };
       return {
-        status: "ok",
+        status: unread.length ? "partial" : "ok",
+        ...(unread.length
+          ? { note: `${unread.length} of ${awake.length} drives could not be read.` }
+          : {}),
         drafts,
         covered: (key) => {
           const m = /^drive:(?:bad|caution|hot):(.+)$/.exec(key);

@@ -44,7 +44,9 @@ export function exposureAnalyzer(read: () => DirectReach | undefined = directRea
       }
       return {
         status: "ok",
-        note: "Watches for connections from the internet that come with no proxy.",
+        // Behind Docker's bridge network or another NAT every connection looks local, so this
+        // can only see what reaches Hearth's own socket.
+        note: "Watches for connections from the internet straight to Hearth. Behind Docker's bridge network or other address translation, those can't be told apart from home.",
         drafts,
         covered: (key) => key.startsWith("exposure:"),
       };

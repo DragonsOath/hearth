@@ -1757,18 +1757,27 @@ export async function handleRequest(
           op === "revert"
             ? await revert(ctx)
             : await OPERATIONS[op as keyof typeof OPERATIONS](ctx);
-        await audit(cfg, {
-          ...base,
-          outcome: "done",
-          target: r.target,
-          result: r.result.slice(0, 500),
-          backup: r.backup,
-          receipt: r.receipt,
-        });
+        // The change is made: it is reported as done even if its "done" line can't be written
+        // (the "begin" line is already in the log). Never say "failed" for work that happened.
+        let unlogged = "";
+        try {
+          await audit(cfg, {
+            ...base,
+            outcome: "done",
+            target: r.target,
+            result: r.result.slice(0, 500),
+            backup: r.backup,
+            receipt: r.receipt,
+          });
+        } catch (error) {
+          const why = error instanceof Error ? error.message : String(error);
+          console.error(`hearth-executor: ${op} done, but its log line failed: ${why}`);
+          unlogged = ` (Done, but the executor could not log that it finished: ${why}.)`;
+        }
         return {
           ok: true,
           outcome: "done",
-          result: r.result,
+          result: r.result + unlogged,
           ...(r.data !== undefined ? { data: r.data } : {}),
           ...(r.evidence ? { evidence: r.evidence } : {}),
           ...(r.receipt ? { receipt: r.receipt } : {}),
@@ -1784,7 +1793,11 @@ export async function handleRequest(
           target: extra.target,
           result: msg.slice(0, 500),
           backup: extra.backup,
-        }).catch(() => undefined);
+        }).catch((e: unknown) =>
+          console.error(
+            `hearth-executor: ${op} failed, and its log line failed too: ${e instanceof Error ? e.message : String(e)}`,
+          ),
+        );
         return {
           ok: false,
           outcome: "failed",

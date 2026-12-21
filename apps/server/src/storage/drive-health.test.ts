@@ -336,6 +336,22 @@ describe("early warnings", () => {
       memo: undefined,
     });
 
+  it("no drive could be read: unavailable with the reason, never an empty ok", async () => {
+    const unread = (device: string) =>
+      ({
+        device,
+        verdict: "unknown",
+        attributes: [],
+        unavailable: "smartctl is missing.",
+      }) as never;
+    const none = await run([unread("/dev/sda"), unread("/dev/sdb")]);
+    expect(none.status).toBe("unavailable");
+    expect(none.note).toMatch(/smartctl is missing/);
+    const some = await run([unread("/dev/sda"), report(SATA_HEALTHY, "/dev/sdb")]);
+    expect(some.status).toBe("partial");
+    expect(some.note).toMatch(/1 of 2 drives could not be read/);
+  });
+
   it("a Bad drive: critical, back it up first, a link straight to its card", async () => {
     const r = { ...report(SATA_FAILING, "/dev/sdd"), mounts: ["/mnt/e"] };
     const out = await run([r]);

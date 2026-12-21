@@ -1458,7 +1458,13 @@ export async function buildApp({
         createdAt: tables.passkeys.createdAt,
       })
       .from(tables.passkeys);
-    await writeRootPasskeys(config.dataDir, rows).catch(() => undefined);
+    // The root setup step reads this list: a failed write would leave it offering a stale one.
+    await writeRootPasskeys(config.dataDir, rows).catch((e: unknown) =>
+      app.log.warn(
+        { err: e instanceof Error ? e.message : String(e) },
+        "Could not write the passkey list for the root setup step",
+      ),
+    );
   };
   app.addHook("onReady", exportRootPasskeys);
   app.addHook("onResponse", async (request, reply) => {

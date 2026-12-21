@@ -226,6 +226,25 @@ describe("Drive Health verdicts, from real and documented smartctl answers", () 
     });
   });
 
+  it("an enclosure with no pass/fail check at all is Unknown, however clean the log (a clean log can't vouch)", () => {
+    const { smart_status: _drop, ...noCheck } = USB_HIDDEN as Record<string, unknown>;
+    const r = parseSmart(
+      "/dev/sda",
+      {
+        ...noCheck,
+        hearth: {
+          via: "sat",
+          hidden: true,
+          transport: "usb",
+          kernel: { since: "boot", errors: 0, resets: 0 },
+        },
+      },
+      AT,
+    );
+    expect(r.verdict).toBe("unknown");
+    expect(r.limited ?? r.unavailable).toBeTruthy();
+  });
+
   it("the same enclosure with read errors in the system log is Caution", () => {
     const r = parseSmart(
       "/dev/sda",

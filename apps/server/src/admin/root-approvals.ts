@@ -268,7 +268,13 @@ export class RootApprovals {
         counter: row.counter,
         transports: row.transports as never,
       },
-    }).catch(() => ({ verified: false as const, authenticationInfo: undefined }));
+    }).catch((e: unknown) => {
+      // Shown to the owner as "could not be verified"; the reason (origin, counter) is logged.
+      console.warn(
+        `Hearth: a root approval passkey failed to verify: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return { verified: false as const, authenticationInfo: undefined };
+    });
     if (!result.verified)
       throw new InvalidRequestError("The passkey could not be verified. Try again.");
     await db

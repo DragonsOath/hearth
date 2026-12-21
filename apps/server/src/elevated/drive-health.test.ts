@@ -24,6 +24,7 @@ let state: string;
 let calls: { cmd: string; args: string[] }[];
 let smart: (args: string[]) => { code: number; out: string };
 let journal = "";
+let journalCode = 0;
 let clock = Date.parse("2026-12-21T09:00:00Z");
 
 /** sda and sdc sit behind USB bridges: a JMicron (152d) and an ASMedia (174c). */
@@ -40,7 +41,7 @@ const deps = (): DriveDeps => ({
   run: async (cmd, args) => {
     calls.push({ cmd, args });
     if (cmd === "lsblk") return { code: 0, out: JSON.stringify(LSBLK) };
-    if (cmd === "journalctl") return { code: 0, out: journal };
+    if (cmd === "journalctl") return { code: journalCode, out: journal };
     if (cmd.endsWith("smartctl")) return smart(args);
     if (cmd.endsWith("dd")) {
       clock += 2000; // each 512 MB sample takes two seconds: 268 MB/s
@@ -65,6 +66,7 @@ beforeEach(async () => {
   state = await fs.mkdtemp(path.join(tmpdir(), "hearth-drives-"));
   calls = [];
   journal = "";
+  journalCode = 0;
   clock = Date.parse("2026-12-21T09:00:00Z");
   smart = () => json({}, 2);
 });
@@ -216,6 +218,31 @@ describe("drive.health.read", () => {
       "-g",
       "error|reset|fail",
     ]);
+  });
+
+  it('a journal that can\'t be read is unknown, never "no errors"', async () => {
+    const row = { device: "/dev/sda", transport: "usb", usb: { port: "7-1" } };
+    journalCode = 1;
+    journal = "-- No entries --";
+    expect(await kernelErrors(row, deps())).toMatchObject({ errors: 0, resets: 0 });
+    journal = "";
+    expect(await kernelErrors(row, deps())).toMatchObject({ errors: 0, resets: 0 });
+    journal = "Failed to search journal: Operation not permitted";
+    expect(await kernelErrors(row, deps())).toBeUndefined();
+  });
+
+  it("a failed read is a failed read: only a USB bridge 'hides' SMART, and never when smartctl says the command failed", async () => {
+    // An internal SATA drive that answers with its name and check but no attributes.
+    smart = () => json({ ...USB_HIDDEN, device: { name: "/dev/sdb", protocol: "ATA" } });
+    await expect(healthRead({ device: "/dev/sdb" }, deps())).rejects.toThrow(
+      /could not read the health details|no readable answer/,
+    );
+    // The same on USB, but smartctl's "SMART command failed" bit is set: not remembered as hidden.
+    smart = () => json(USB_HIDDEN, 4);
+    await expect(healthRead({ device: "/dev/sda" }, deps())).rejects.toThrow(
+      /could not read the health details|no readable answer/,
+    );
+    await expect(fs.readFile(path.join(state, "drive-types.json"), "utf8")).rejects.toThrow();
   });
 
   it("reads at most 60 drives a minute, whatever asks", async () => {

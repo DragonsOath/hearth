@@ -154,7 +154,20 @@ async function trustPasskeys(cfgFile: string, from: string | undefined): Promise
     out("Give the path of Hearth's passkey list after --trust-passkeys.\n");
     return 2;
   }
-  const offered = passkeyCandidates(await readFile(from, "utf8").catch(() => "[]"));
+  let text: string;
+  try {
+    text = await readFile(from, "utf8");
+  } catch (e) {
+    // Not written yet (no passkeys, or Hearth never started since): the usual "none yet" path.
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") text = "[]";
+    else {
+      out(
+        `Hearth's passkey list can't be read (${e instanceof Error ? e.message : String(e)}). Nothing was changed.\n`,
+      );
+      return 2;
+    }
+  }
+  const offered = passkeyCandidates(text);
   const now = await ownerKeys(cfg);
   const names = (keys: { name: string; id: string }[]) =>
     keys.map((k) => `${k.name} (id ending ${k.id.slice(-8)})`).join(", ");

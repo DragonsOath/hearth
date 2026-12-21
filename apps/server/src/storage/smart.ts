@@ -261,11 +261,13 @@ export function parseSmart(device: string, raw: unknown, at: string): SmartRepor
   for (const row of table.map(obj)) {
     const id = num(row?.id);
     if (id === undefined) continue;
-    const rawValue = num(obj(row?.raw)?.value) ?? 0;
+    const raw = num(obj(row?.raw)?.value);
+    const rawValue = raw ?? 0;
     // Temperature and power-on hours pack extra data in the high bytes: use the low ones.
     const value =
       id === 194 || id === 190 ? rawValue & 0xff : id === 9 ? rawValue & 0xffffffff : rawValue;
-    rawOf.set(id, value);
+    // A figure smartctl didn't give is never read as 0 ("no bad spots").
+    if (raw !== undefined) rawOf.set(id, value);
     const failed = str(row?.when_failed);
     if (failed === "now") {
       worse("failing");
@@ -409,8 +411,8 @@ export function parseSmart(device: string, raw: unknown, at: string): SmartRepor
       ? "This enclosure doesn't pass health data through, so Hearth can't see this drive's warning signs. It watches the system log for read errors instead."
       : "This enclosure doesn't pass health data through. Only the drive's own pass/fail check comes through, so the verdict rests on that and on the system log; early warning signs like bad spots can't be seen."
     : undefined;
-  if (verdict === "healthy" && status?.passed === undefined)
-    verdict = hidden && base.kernel ? "healthy" : "unknown";
+  // No pass/fail check at all: a clean system log alone can't vouch for a drive.
+  if (verdict === "healthy" && status?.passed === undefined) verdict = "unknown";
 
   const temperatureC =
     num(obj(j.temperature)?.current) ?? (rawOf.has(194) ? rawOf.get(194) : undefined);

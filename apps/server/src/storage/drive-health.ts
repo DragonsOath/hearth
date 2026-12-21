@@ -265,7 +265,12 @@ export class DriveHealthService {
     if (await this.reader.blocker()) return undefined;
     const reports = await this.reader.read(await this.layout());
     await this.record(reports);
-    await this.importAttrlogs().catch(() => undefined);
+    await this.importAttrlogs().catch((e: unknown) => {
+      this.importedAt = 0; // tried again next time, not tomorrow
+      console.warn(
+        `Hearth: could not import smartd's history: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    });
     const history = await this.history(reports);
     const now = this.now();
     return reports.map((r) => (r.driveKey ? withTrends(r, history[r.driveKey] ?? [], now) : r));

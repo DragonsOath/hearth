@@ -5,12 +5,16 @@ import { directReach, forgetDirectReach, noteDirectReach } from "./exposure";
 afterEach(() => forgetDirectReach());
 
 describe("reached straight from the internet (security checklist F10)", () => {
-  it("notes a public address with no proxy, and never a home one or a proxied one", () => {
+  it("notes a public address connecting straight in, never a home one or the owner's proxy", () => {
     noteDirectReach("192.168.1.20", { host: "hearth.local:7700" });
     noteDirectReach("100.64.1.2", { host: "hearth:7700" });
-    noteDirectReach("203.0.113.9", { "x-forwarded-for": "203.0.113.9", host: "x:7700" });
-    noteDirectReach("203.0.113.9", { "cf-connecting-ip": "203.0.113.9", host: "x:7700" });
+    // The owner's own proxy connects from home: never noted, whatever it forwards.
+    noteDirectReach("192.168.1.5", { host: "hearth.example.com" });
     expect(directReach()).toBeUndefined();
+    // A public address that writes its own forwarding header is still a direct connection.
+    noteDirectReach("203.0.113.9", { host: "x:7700" }, 500);
+    expect(directReach()?.count).toBe(1);
+    forgetDirectReach();
     noteDirectReach("::ffff:203.0.113.9", { host: "203.0.113.1:7700" }, 1000);
     noteDirectReach("198.51.100.4", { host: "203.0.113.1:7700" }, 2000);
     expect(directReach()).toEqual({ first: 1000, last: 2000, count: 2, port: 7700 });

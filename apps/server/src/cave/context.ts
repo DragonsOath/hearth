@@ -544,8 +544,20 @@ export async function gatherContext(input: {
     // Drive Health: every drive's verdict as last read (Storage > Drive Health), so "how are my
     // drives?" has a real answer; drive_health has the rest.
     for (const r of input.drives?.() ?? []) {
-      if (r.unavailable && !r.asleep) continue;
       const where = r.mounts?.length ? r.mounts.join(", ") : r.device;
+      // A drive that couldn't be read is said so, never left out (so the answer isn't "all fine").
+      if (r.unavailable && !r.asleep) {
+        const line = `Drive ${where}: could not be read (${r.unavailable})`;
+        const id = cite({
+          label: `Drive ${where}`,
+          ref: `drive:${r.driveKey ?? r.device}`,
+          kind: "live",
+          at: r.readAt,
+        });
+        lines.push(`[${id}] ${line}`);
+        plain.push(line);
+        continue;
+      }
       const word =
         r.verdict === "healthy"
           ? "Good"

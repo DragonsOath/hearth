@@ -17,13 +17,14 @@ let reached: DirectReach | undefined;
 
 export function noteDirectReach(
   peer: string | undefined,
-  headers: { "x-forwarded-for"?: unknown; "cf-connecting-ip"?: unknown; host?: unknown },
+  headers: { host?: unknown },
   now = Date.now(),
 ): void {
   const ip = normalize(peer);
-  // A proxy or tunnel in between is the owner's choice; this is only for no proxy at all.
+  // The connection itself is what counts: a proxy or tunnel the owner runs connects from home or
+  // this machine. A public address connecting straight in is noted even if it sends forwarding
+  // headers (anyone can write those).
   if (!ip || isPrivateAddress(ip)) return;
-  if (headers["x-forwarded-for"] !== undefined || headers["cf-connecting-ip"] !== undefined) return;
   const host = typeof headers.host === "string" ? headers.host : "";
   const port = /:(\d+)$/.exec(host.trim())?.[1];
   reached = {

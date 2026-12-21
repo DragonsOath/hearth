@@ -843,7 +843,12 @@ export class Auth {
     }
     throttle.succeed();
     const privateKey = await this.privateFromPassword(password);
-    await this.strengthen(password, privateKey, owner).catch(() => undefined);
+    // Never blocks a sign-in; a failure is logged so a password doesn't stay weak unnoticed.
+    await this.strengthen(password, privateKey, owner).catch((e: unknown) =>
+      console.warn(
+        `Hearth: could not strengthen the stored password: ${e instanceof Error ? e.message : String(e)}`,
+      ),
+    );
     if (current) {
       await this.markVerified(current.id);
       this.unlock(current.id, privateKey);

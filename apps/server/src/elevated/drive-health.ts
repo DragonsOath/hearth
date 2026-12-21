@@ -291,6 +291,9 @@ export async function kernelErrors(row: DriveRow, deps: DriveDeps) {
     ["-k", "-b", "-o", "short-iso", "--no-pager", "-n", "5000", "-g", "error|reset|fail"],
     { timeoutMs: 20_000 },
   );
+  // 1 is "no matching entries" only when it says so; any other 1 (no journal access, no -g
+  // support) is a failed read, shown as unavailable rather than as "no errors".
+  if (r.code === 1 && r.out.trim() !== "" && !/^-- No entries --$/m.test(r.out)) return undefined;
   if (r.code !== 0 && r.code !== 1) return undefined;
   const name = row.device.slice("/dev/".length);
   const port = row.usb?.port;
@@ -375,7 +378,10 @@ export async function healthRead(params: Params, deps: DriveDeps) {
         await remember(deps, row, { type: via, at: new Date(now).toISOString() });
         break;
       }
-      if (r.kind === "hidden" && !hiddenAt) hiddenAt = { r, type: type ?? "direct" };
+      // Only a USB bridge "hides" SMART; on any other drive, or when smartctl says the SMART
+      // command itself failed (exit bit 2), a missing table is a failed read, never an enclosure.
+      if (r.kind === "hidden" && !hiddenAt && row.transport === "usb" && !(r.code & 4))
+        hiddenAt = { r, type: type ?? "direct" };
     }
     if (!best || best.kind === "none") {
       if (hiddenAt) {
@@ -386,6 +392,8 @@ export async function healthRead(params: Params, deps: DriveDeps) {
     }
   }
   if (!best?.json) throw new DriveFailed(`smartctl gave no readable answer for ${row.device}.`);
+  if (best.kind === "hidden" && (row.transport !== "usb" || best.code & 4))
+    throw new DriveFailed(`smartctl could not read the health details of ${row.device}.`);
   const kernel = await kernelErrors(row, deps).catch(() => undefined);
   const hidden = best.kind === "hidden";
   return {

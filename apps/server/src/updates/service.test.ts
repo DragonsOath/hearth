@@ -4,6 +4,7 @@ import {
   compareVersions,
   githubReleases,
   onChannel,
+  outLongEnough,
   plainNotes,
   updatePlan,
   type Release,
@@ -303,5 +304,36 @@ describe("Updates", () => {
     expect(launched.length).toBe(0);
     expect(await u.install({ anyway: true })).toMatchObject({ ok: true });
     expect(launched.length).toBe(1);
+  });
+});
+
+describe("Careful updates (Settings > Security, Updates)", () => {
+  it("a release is offered only once it has been out the chosen number of days", () => {
+    const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+    expect(outLongEnough(daysAgo(1), 0)).toBe(true);
+    expect(outLongEnough(daysAgo(1), 3)).toBe(false);
+    expect(outLongEnough(daysAgo(4), 3)).toBe(true);
+    // No date known: never held back (Easy's behaviour, so updates can't silently stop).
+    expect(outLongEnough(undefined, 3)).toBe(true);
+  });
+
+  it("the updater asks for releases with Careful's wait", async () => {
+    const asked: (number | undefined)[] = [];
+    const u = new Updates({
+      current: () => "0.87.1",
+      install: () => ({ kind: "linux-user-service", home: "/home/alex/hearth", service: "hearth" }),
+      source: async (_channel, waitDays) => {
+        asked.push(waitDays);
+        return null;
+      },
+      announce: async () => {},
+      announced: async () => undefined,
+      remember: async () => {},
+      launch: () => undefined,
+      platform: "linux",
+      waitDays: async () => 3,
+    });
+    await u.check();
+    expect(asked).toEqual([3]);
   });
 });

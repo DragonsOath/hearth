@@ -104,6 +104,23 @@ const ROWS: RowDef[] = [
     ],
   },
   {
+    key: "updates",
+    title: "Updates",
+    recommended: "easy",
+    options: [
+      {
+        value: "easy",
+        label: "Easy",
+        hint: "A new release is offered as soon as it is out. Every update is checked before it runs.",
+      },
+      {
+        value: "careful",
+        label: "Careful",
+        hint: "A release is offered only after it has been out 3 days, so others find any problem first.",
+      },
+    ],
+  },
+  {
     key: "sessionDays",
     title: "Stay signed in",
     recommended: 90,

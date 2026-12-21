@@ -50,4 +50,12 @@ describe("the Security page's presets", () => {
     for (const a of ALWAYS_ON) expect(a.why.length).toBeGreaterThan(20);
     expect(JSON.stringify(ALWAYS_ON)).not.toMatch(/—/);
   });
+
+  it("Careful updates come with a 3-day wait, and Easy has none", () => {
+    const careful = changeRow(withDefaults(undefined), "updates", "careful");
+    expect(careful.updateWaitDays).toBe(3);
+    const easy = changeRow(careful, "updates", "easy");
+    expect(easy.updateWaitDays).toBe(0);
+    expect(presetOf(easy)).toBe("balanced");
+  });
 });

@@ -3059,7 +3059,7 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   **Strict**, sets every row below it; change any single row and it shows **Custom**. Rows: **What
   Ember does on its own** (Watch only, Diagnose, Ask before fixing, Fix small things), **Ember's
   commands** (ask before every change, or before risky steps) and **Full access** (not allowed, or
-  allowed for an hour or 8 hours, after which it turns itself off), **Stay signed in** (90, 30 or 7
+  allowed for an hour or 8 hours, after which it turns itself off), **Updates** (Easy, or Careful: a release is offered only after it has been out 3 days), **Stay signed in** (90, 30 or 7
   days on a remembered device), **Signing in on a new device** (passkey or password, or passkey
   only; only once you have a passkey, and your recovery key still gets you in) and **Wrong
   passwords** (Standard, or Strong: 3 tries, then a pause of up to an hour). The recommended choice is

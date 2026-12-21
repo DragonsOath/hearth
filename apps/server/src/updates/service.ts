@@ -57,7 +57,18 @@ export interface UpdateState {
 }
 
 /** Where the newest release on a channel comes from (GitHub; a stand-in in tests). */
-export type ReleaseSource = (channel: ReleaseChannel) => Promise<Release | null>;
+export type ReleaseSource = (
+  channel: ReleaseChannel,
+  /** Settings > Security, Updates: Careful offers only releases out at least this many days. */
+  waitDays?: number,
+) => Promise<Release | null>;
+
+/** Out long enough for Careful updates (a release with no date is never held back). */
+export function outLongEnough(publishedAt: string | null | undefined, waitDays: number): boolean {
+  if (!waitDays || !publishedAt) return true;
+  const at = Date.parse(publishedAt);
+  return Number.isNaN(at) || Date.now() - at >= waitDays * 86_400_000;
+}
 
 /** Whether a release belongs on the channel: stable takes only releases marked stable. */
 export function onChannel(
@@ -98,6 +109,7 @@ interface ApiRelease {
   prerelease?: boolean;
   body?: string | null;
   html_url?: string;
+  published_at?: string | null;
 }
 
 /**
@@ -105,7 +117,7 @@ interface ApiRelease {
  * in (60 questions an hour per address; Hearth asks every few hours). If it can't (no internet
  * that way, the limit reached), the GitHub CLI is tried, when it is installed and signed in.
  */
-export const githubReleases: ReleaseSource = async (channel) => {
+export const githubReleases: ReleaseSource = async (channel, waitDays = 0) => {
   try {
     const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100`, {
       headers: { Accept: "application/vnd.github+json", "User-Agent": "Hearth updates" },
@@ -114,11 +126,12 @@ export const githubReleases: ReleaseSource = async (channel) => {
     if (r.ok) {
       const list = (await r.json()) as ApiRelease[];
       const newest = list
-        .filter((x) =>
-          onChannel(
-            { draft: x.draft, prerelease: Boolean(x.prerelease), tag: x.tag_name },
-            channel,
-          ),
+        .filter(
+          (x) =>
+            onChannel(
+              { draft: x.draft, prerelease: Boolean(x.prerelease), tag: x.tag_name },
+              channel,
+            ) && outLongEnough(x.published_at, waitDays),
         )
         .sort((a, b) => compareVersions(b.tag_name, a.tag_name))[0];
       if (!newest) return null;
@@ -131,11 +144,11 @@ export const githubReleases: ReleaseSource = async (channel) => {
   } catch {
     /* fall back to the GitHub CLI below */
   }
-  return cliReleases(channel);
+  return cliReleases(channel, waitDays);
 };
 
 /** The same, through the GitHub CLI (signed in), when GitHub's API can't be asked directly. */
-async function cliReleases(channel: ReleaseChannel): Promise<Release | null> {
+async function cliReleases(channel: ReleaseChannel, waitDays = 0): Promise<Release | null> {
   const list = JSON.parse(
     await run("gh", [
       "release",
@@ -145,13 +158,17 @@ async function cliReleases(channel: ReleaseChannel): Promise<Release | null> {
       "--limit",
       "100",
       "--json",
-      "tagName,isDraft,isPrerelease",
+      "tagName,isDraft,isPrerelease,publishedAt",
     ]),
-  ) as { tagName: string; isDraft: boolean; isPrerelease?: boolean }[];
+  ) as { tagName: string; isDraft: boolean; isPrerelease?: boolean; publishedAt?: string }[];
   // The highest version, not the first listed (GitHub's order is by when a release was made).
   const tag = list
-    .filter((r) =>
-      onChannel({ draft: r.isDraft, prerelease: Boolean(r.isPrerelease), tag: r.tagName }, channel),
+    .filter(
+      (r) =>
+        onChannel(
+          { draft: r.isDraft, prerelease: Boolean(r.isPrerelease), tag: r.tagName },
+          channel,
+        ) && outLongEnough(r.publishedAt, waitDays),
     )
     .map((r) => r.tagName)
     .sort((a, b) => compareVersions(b, a))[0];
@@ -303,6 +320,8 @@ export class Updates {
       auto?: () => Promise<boolean>;
       /** The channel it follows (Settings, About); stable when not given. */
       channel?: () => Promise<ReleaseChannel>;
+      /** Settings > Security, Updates: Careful's wait in days (0: Easy). */
+      waitDays?: () => Promise<number>;
       /**
        * Security checklist F24: downloads the release and checks it against GitHub's build
        * attestation before anything runs. Always on; tests replace it.
@@ -339,7 +358,8 @@ export class Updates {
   async check(): Promise<void> {
     this.checking ??= (async () => {
       try {
-        this.latest = await this.opts.source(await this.channel());
+        const wait = this.opts.waitDays ? await this.opts.waitDays().catch(() => 0) : 0;
+        this.latest = await this.opts.source(await this.channel(), wait);
         this.problem = null;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);

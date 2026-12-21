@@ -102,6 +102,13 @@ export function changeRow<K extends keyof SecurityRows>(
 ): SecurityRows {
   if (!(key in ALLOWED)) throw new Error("That isn't a security setting.");
   if (!ALLOWED[key](value)) throw new Error(`That isn't a value "${key}" takes.`);
+  // Careful comes with its wait (3 days unless one was chosen); Easy has none.
+  if (key === "updates")
+    return {
+      ...rows,
+      updates: value as SecurityRows["updates"],
+      updateWaitDays: value === "easy" ? 0 : rows.updateWaitDays || PRESETS.strict.updateWaitDays,
+    };
   return { ...rows, [key]: value as SecurityRows[K] };
 }
 

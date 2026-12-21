@@ -27,10 +27,12 @@ Status: design (owner's brief 12-21). Follows docs/design/NATIVE_PANELS_UX.md. F
 | **Sign-in: lockout** | 5 wrong tries, then a pause | Standard | Standard | Strong (3 tries, longer pause) |
 | **Sign-in: stay signed in** (a remembered device, extended while used) | 90 days (`REMEMBER_DAYS`) | 90 days | 90 days | 7 days |
 | **Remote access** | Home network or this machine (installer question), Tailscale when joined | Home and Tailscale | Home and Tailscale | Home only |
-| **Invite links** (Add a PC codes, Shared Vault joins) | fixed per feature | 7 days | 24 hours | 1 hour |
+| **Invite links** (Shared Vault joins, once that branch lands) | fixed per feature | 7 days | 24 hours | 1 hour |
 | **Vault: what Hearth may use on its own** | app keys yes; protected entries need unlocking | App keys and logins | App keys; logins need unlocking | Only the keys monitoring needs; everything else needs unlocking |
 | **Names used at home / My proxy's address** (F8) | new | not set by presets (facts about the network, not a strength) | | |
 | **Browser protection** (F5) | strict policy reported | Reported | Reported | Reported (enforced for everyone in step two; then it moves to Always on) |
+
+Sign-in codes for a device (10 minutes) and a new PC (30 minutes) stay as they are at every preset: they are already shorter than any invite choice.
 
 Internet access is never set by a preset: choosing it is its own row action with a clear warning.
 

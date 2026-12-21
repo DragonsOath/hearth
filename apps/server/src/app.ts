@@ -1261,6 +1261,11 @@ export async function buildApp({
     channel: async () =>
       (await getSetting(db, "update_channel")) ?? readInstallInfo()?.channel ?? "stable",
     remember: (v) => setSetting(db, "update_announced", v),
+    // Settings > Security, Updates: Careful waits until a release has been out a few days.
+    waitDays: async () => {
+      const r = withDefaults(await getSetting(db, "security"));
+      return r.updates === "careful" ? r.updateWaitDays : 0;
+    },
     ...(fakeUpdate ? { launch: () => undefined } : {}),
     busy: () => busyWork(),
   });
@@ -1543,6 +1548,7 @@ export async function buildApp({
     "sessionDays",
     "lockout",
     "passkey",
+    "updates",
   ];
   app.get("/api/security", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");

@@ -187,3 +187,24 @@ describe("checking a release against GitHub's build attestation", () => {
     await expect(prepareRelease("../1", "linux", dir, deps({}))).rejects.toThrow(/not valid/);
   });
 });
+
+describe("which builds count as Hearth's (12-21)", () => {
+  it("the release workflow at exactly this version's tag, or at main; nothing else", async () => {
+    const { file, digest } = await fileWith("the archive");
+    // The real sigstore check accepts one identity: stand in for a bundle signed at a given ref.
+    const signedAs = (ref: string) => async (_b: unknown, identity: string) => {
+      if (identity !== `https://github.com/DragonsOath/hearth/.github/workflows/release.yml@${ref}`)
+        throw new Error("certificate identity mismatch");
+    };
+    const at = (ref: string, version?: string) =>
+      checkAttested(file, deps({ bundles: [bundleFor(digest)], verify: signedAs(ref) }), version);
+    // How releases are cut: the tag. v0.117.0 was signed exactly like this.
+    await expect(at("refs/tags/v0.117.0", "0.117.0")).resolves.toBeUndefined();
+    // Run by hand from main.
+    await expect(at("refs/heads/main", "0.117.0")).resolves.toBeUndefined();
+    // Another version's tag, another branch, or a tag with no version to match: refused.
+    await expect(at("refs/tags/v0.116.0", "0.117.0")).rejects.toThrow(/did not check out/);
+    await expect(at("refs/heads/feature", "0.117.0")).rejects.toThrow(/did not check out/);
+    await expect(at("refs/tags/v0.117.0")).rejects.toThrow(/did not check out/);
+  });
+});

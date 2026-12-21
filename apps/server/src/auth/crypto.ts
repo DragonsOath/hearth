@@ -108,7 +108,11 @@ export function seal(key: Buffer, plaintext: Buffer, aad = ""): string {
 
 export function open(key: Buffer, blob: string, aad = ""): Buffer {
   const raw = unb64(blob);
-  const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+  // 12-byte nonce + 16-byte tag at least; the tag length is fixed so a cut-short value is refused.
+  if (raw.length < 28) throw new Error("Stored secret is damaged");
+  const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12), {
+    authTagLength: 16,
+  });
   decipher.setAAD(Buffer.from(aad));
   decipher.setAuthTag(raw.subarray(12, 28));
   return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]);

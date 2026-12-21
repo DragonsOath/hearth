@@ -8352,8 +8352,12 @@ export async function buildApp({
   // other site may frame Hearth: sibling homelab apps on the same domain count as the same site
   // for cookies, so they could otherwise put Hearth's approve buttons under a trick page.
   // A response that set its own policy (sandboxed previews and file views) keeps it.
-  app.addHook("onSend", async (_request, reply, payload) => {
+  app.addHook("onSend", async (request, reply, payload) => {
     reply.header("x-frame-options", "SAMEORIGIN");
+    // API answers carry the owner's data: never kept by the browser or a proxy, unless the route
+    // chose its own lifetime (pictures keep their private caching).
+    if (request.url.startsWith("/api/") && !reply.hasHeader("cache-control"))
+      reply.header("cache-control", "no-store");
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "same-origin");
     if (!reply.hasHeader("content-security-policy"))

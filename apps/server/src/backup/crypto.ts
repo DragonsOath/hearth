@@ -69,7 +69,7 @@ export async function decryptFile(src: string, dst: string, key: Buffer): Promis
   } finally {
     await input.close();
   }
-  const decipher = createDecipheriv("aes-256-gcm", key, nonce);
+  const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: TAG });
   decipher.setAuthTag(tag);
   const out = await open(dst, "w", 0o600);
   try {

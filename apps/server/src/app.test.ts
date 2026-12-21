@@ -15931,6 +15931,14 @@ describe("security headers", () => {
       );
     }
   });
+
+  it("API answers are never kept by the browser or a proxy (security checklist F9)", async () => {
+    const { call } = await makeApp({});
+    for (const url of ["/api/health", "/api/auth/status", "/api/workspace"]) {
+      const res = await call("GET", url);
+      expect(res.headers["cache-control"], url).toBe("no-store");
+    }
+  });
 });
 
 describe("the chaotic user (12-13)", () => {

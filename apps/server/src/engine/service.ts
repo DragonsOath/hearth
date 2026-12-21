@@ -1376,7 +1376,8 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
   });
 
   // The live connection: the owner's page only (session cookie and same origin).
-  const wss = new WebSocketServer({ noServer: true });
+  // The War Room sends prompts and pictures of a few MB at most; ws would otherwise take 100 MiB.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   app.server.on("upgrade", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     const [url, search] = (req.url ?? "").split("?") as [string, string | undefined];
     if (url !== "/api/engine/ws" && url !== "/api/engine/ws/term") {

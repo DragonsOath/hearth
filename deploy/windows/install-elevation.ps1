@@ -18,6 +18,8 @@
 #   powershell -ExecutionPolicy Bypass -File deploy\windows\install-elevation.ps1 -Operations storage
 #   ... -DryRun       says what it would do, changes nothing
 #   ... -Verify       checks it is installed and answering
+#   ... -TrustPasskeys  chooses which of your Hearth passkeys may approve its changes (each change
+#                     needs a tap of one); install asks too. Run it again after adding a passkey.
 #   ... -Uninstall    removes it (its log is kept)
 param(
   [ValidateSet("storage")][string]$Operations = "storage",
@@ -25,6 +27,7 @@ param(
   [string]$HearthUser,
   [switch]$Uninstall,
   [switch]$Verify,
+  [switch]$TrustPasskeys,
   [switch]$DryRun
 )
 $ErrorActionPreference = "Stop"
@@ -42,6 +45,24 @@ $Pipe = "\\.\pipe\hearth-elevated"
 $Ops = @("spaces.member", "spaces.repair", "spaces.grow", "spaces.create")
 $Scope = Join-Path $Data "elevation.json"
 $Key = Join-Path $Data "elevation.key"
+$OwnerKeys = Join-Path $Data "owner-keys.json"
+
+# Where Hearth keeps its data: it writes the passkeys it offers there (root-passkeys.json).
+function HearthData {
+  if ($env:DC_DATA_DIR) { return $env:DC_DATA_DIR }
+  foreach ($d in @((Join-Path $HearthHome "data"), (Join-Path $HearthHome "app\data"))) {
+    if (Test-Path (Join-Path $d "root-passkeys.json")) { return $d }
+  }
+  return (Join-Path $HearthHome "data")
+}
+
+# Security checklist F31: you pick, at this window, which passkeys may approve its changes.
+# Hearth's own account can offer passkeys but never trust one.
+function Trust {
+  Say ""
+  Say "Passkeys that may approve its changes:"
+  & (Join-Path $Prog "node.exe") (Join-Path $Prog "hearth-elevated.mjs") --config $Scope --trust-passkeys (Join-Path (HearthData) "root-passkeys.json")
+}
 
 function StopIt {
   Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue
@@ -55,7 +76,7 @@ if ($Uninstall) {
   StopIt
   Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue
   Remove-Item -Recurse -Force $Prog -ErrorAction SilentlyContinue
-  foreach ($p in @($Key, $Scope, (Join-Path $Data "state"))) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }
+  foreach ($p in @($Key, $Scope, $OwnerKeys, (Join-Path $Data "state"))) { Remove-Item -Recurse -Force $p -ErrorAction SilentlyContinue }
   Say "Removed. Its log is kept: $(Join-Path $Data 'log\elevated.jsonl'). Restart Hearth so it notices."
   exit 0
 }
@@ -66,6 +87,13 @@ if ($Verify) {
   if ($t.State -ne "Running") { Fail "The task is installed but not running ($($t.State))." }
   if (-not (Test-Path $Pipe)) { Fail "The task runs, but the pipe $Pipe is not there." }
   Say "Installed and listening on $Pipe. Hearth shows whether it accepts its setup (Storage > RAID / Arrays)."
+  exit 0
+}
+
+if ($TrustPasskeys) {
+  if (-not (Test-Path $Scope)) { Fail "It is not installed yet; install it first." }
+  if ($DryRun) { Say "(dry run: would ask which passkeys to trust)"; exit 0 }
+  Trust
   exit 0
 }
 
@@ -141,10 +169,14 @@ $scopeJson = [ordered]@{
   stateDir = (Join-Path $Data "state")
   auditLog = (Join-Path $Data "log\elevated.jsonl")
   keyFile = $Key
+  ownerKeysFile = $OwnerKeys
   readerSids = @($Sid)
 } | ConvertTo-Json -Depth 3
 [IO.File]::WriteAllText($Scope, $scopeJson, (New-Object Text.UTF8Encoding($false)))
 Lock $Scope $true
+if (-not (Test-Path $OwnerKeys)) { [IO.File]::WriteAllText($OwnerKeys, "[]", (New-Object Text.UTF8Encoding($false))) }
+Lock $OwnerKeys $true
+Trust
 
 $action = New-ScheduledTaskAction -Execute (Join-Path $Prog "node.exe") `
   -Argument "`"$(Join-Path $Prog 'hearth-elevated.mjs')`" --config `"$Scope`" --serve $Pipe"

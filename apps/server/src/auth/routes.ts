@@ -295,8 +295,16 @@ export async function registerAuth(
   app.decorate("apiRoutes", routes);
 
   app.addHook("onRequest", async (request) => {
-    const path = request.url.split("?")[0]!;
-    if (!path.startsWith("/api/")) return;
+    // Every check here uses the decoded address, the one the router matches, and a request that
+    // matched an API route counts as one. An address that can't be decoded is refused.
+    let path: string;
+    try {
+      path = decodeURIComponent(request.url.split("?")[0]!);
+    } catch {
+      throw new ForbiddenAuthError("That address is not valid.");
+    }
+    const matched = request.routeOptions.url;
+    if (!path.startsWith("/api/") && !matched?.startsWith("/api/")) return;
     // Ember using Hearth itself (agent/hearth-api.ts): in-process only, within its rules, and
     // never "it's you just now" (verifiedAt is the epoch).
     if (request.headers[EMBER_HEADER] !== undefined) {

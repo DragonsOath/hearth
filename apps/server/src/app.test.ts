@@ -8445,7 +8445,13 @@ describe("sign-in, sessions, and the vault", () => {
   });
 
   it("security checklist: a body carrying __proto__ or constructor.prototype is refused by every route", async () => {
-    const { app, send, cookie } = await makeApp({ scenario: "calm" });
+    // A clock an hour later on every request: F4's limits never trip, so each route's own
+    // checking is what answers.
+    let clock = 0;
+    const { app, send, cookie } = await makeApp({
+      scenario: "calm",
+      rateLimiter: new RateLimiter(() => (clock += 3_600_000)),
+    });
     const changing = app.apiRoutes.filter(
       (r) => r.split(" ")[1]!.startsWith("/api/") && !/^(GET|HEAD|OPTIONS) /.test(r),
     );

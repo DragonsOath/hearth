@@ -14,9 +14,9 @@ import {
 // docs/SECURITY_CHECKLIST.md, section 2: what the sign-in building blocks promise.
 describe("security checklist: passwords, tokens and codes", () => {
   it("hashes a password alone with scrypt and a random salt, never joined to a name", async () => {
-    const a = await hashSecret("correct horse battery staple", 1 << 10);
-    const b = await hashSecret("correct horse battery staple", 1 << 10);
-    expect(a).toMatch(/^scrypt\$1024\$[\w-]{22}\$[\w-]{43}$/);
+    const a = await hashSecret("correct horse battery staple", { N: 1 << 10, p: 1 });
+    const b = await hashSecret("correct horse battery staple", { N: 1 << 10, p: 1 });
+    expect(a).toMatch(/^scrypt\$1024\$1\$[\w-]{22}\$[\w-]{43}$/);
     // A fresh salt each time: the same password never gives the same hash.
     expect(a).not.toBe(b);
     expect(await verifySecret("correct horse battery staple", a)).toBe(true);

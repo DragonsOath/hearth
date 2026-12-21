@@ -18,6 +18,9 @@ import { VaultJoinRefused, type SharedVault } from "./service";
 /** The Android app's address inside a link the page opens once it is installed. */
 export const HEARTH_CAMERA_SCHEME = "hearthcamera";
 const ANDROID_PACKAGE = "com.dragonsoath.hearthcamera";
+/** Where Hearth Camera downloads from: every Hearth release carries it under this one name. */
+export const HEARTH_CAMERA_DOWNLOAD =
+  "https://github.com/DragonsOath/hearth/releases/latest/download/hearth-camera.apk";
 /** Immich's iPhone app (Get the photo app). */
 const IMMICH_IOS = "https://apps.apple.com/app/immich/id1613945652";
 
@@ -123,6 +126,8 @@ export function joinPage(p: {
   device: VaultDevice;
   token: string;
   link?: string;
+  /** This invite page's own address (https://join.example.com): the app accepts the invite here. */
+  origin: string;
   androidApp?: string;
   nonce: string;
 }): string {
@@ -149,7 +154,8 @@ export function joinPage(p: {
     lead = `Hi ${esc(info.person)}. Photos and videos you put in one folder on your phone are shared with everyone in ${esc(info.folder)}.`;
     if (device === "android") {
       progress = 3;
-      const open = `intent://join/${token}#Intent;scheme=${HEARTH_CAMERA_SCHEME};package=${ANDROID_PACKAGE};end`;
+      // hearthcamera://<this page's address>/join/<token>: the app accepts it at the same address.
+      const open = `intent://${new URL(p.origin).host}/join/${token}#Intent;scheme=${HEARTH_CAMERA_SCHEME};package=${ANDROID_PACKAGE};end`;
       main =
         step(
           1,
@@ -271,6 +277,11 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
       if (!(await limit(request, reply))) return reply;
       const { token } = request.params;
       const info = await vault.joinInfo(token);
+      // Hearth Camera asks first, to show who is inviting the person before they accept.
+      if (/application\/json/.test(request.headers.accept ?? ""))
+        return info
+          ? reply.send(info)
+          : reply.code(404).send({ message: "This invite link doesn't work." });
       const as = request.query.as;
       const device: VaultDevice =
         as === "android" || as === "iphone" || as === "computer"
@@ -278,11 +289,15 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
           : vaultDeviceOf(request.headers["user-agent"]);
       const base = await opts.inviteBase();
       const nonce = randomBytes(16).toString("base64");
+      const origin = base
+        ? new URL(base).origin
+        : `https://${hostName(request.headers.host) || "localhost"}`;
       const html = joinPage({
         info,
         device,
         token,
         nonce,
+        origin,
         ...(base ? { link: `${base.replace(/\/+$/, "")}/join/${token}` } : {}),
         ...((await opts.androidApp?.()) ? { androidApp: (await opts.androidApp!())! } : {}),
       });

@@ -515,7 +515,9 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     expect(android.statusCode).toBe(200);
     expect(android.body).toContain("Alex invited you to Lake trip");
     expect(android.body).toContain('data-device="android"');
-    expect(android.body).toContain(`intent://join/${token}#Intent;scheme=hearthcamera`);
+    expect(android.body).toContain(
+      `intent://join.example.com/join/${token}#Intent;scheme=hearthcamera;package=com.dragonsoath.hearthcamera;end`,
+    );
     expect(android.body).toContain("Not your phone? Switch");
     const iphone = await server.inject({ url: `/join/${token}?as=iphone` });
     expect(iphone.body).toContain("Get the photo app");
@@ -525,6 +527,29 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     expect(computer.body).toContain("<svg");
     // A messaging app previewing the link (any number of times) leaves it working.
     expect((await vault.joinInfo(token))?.status).toBe("ready");
+  });
+
+  it("tells Hearth Camera who is inviting, before it accepts, without using the invite up", async () => {
+    const { server, vault, token } = await page();
+    const r = await server.inject({
+      url: `/join/${token}`,
+      headers: { accept: "application/json" },
+    });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({
+      status: "ready",
+      owner: "Alex",
+      person: "Mindy",
+      folder: "Lake trip",
+    });
+    expect(r.headers["cache-control"]).toBe("no-store");
+    expect((await vault.joinInfo(token))?.status).toBe("ready");
+    const none = await server.inject({
+      url: `/join/${"z".repeat(43)}`,
+      headers: { accept: "application/json" },
+    });
+    expect(none.statusCode).toBe(404);
+    expect(none.json().message).toMatch(/doesn't work/);
   });
 
   it("keeps the token private and runs no scripts", async () => {

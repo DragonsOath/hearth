@@ -256,7 +256,7 @@ import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
 import { OWNER_FALLBACK, SharedVault } from "./vault/service";
 import { vaultTunnelHooks as cloudflareVault } from "./apps/cloudflare-control";
-import { buildJoinServer } from "./vault/join-server";
+import { buildJoinServer, HEARTH_CAMERA_DOWNLOAD } from "./vault/join-server";
 import { tokenFileOf, vaultTunnelHooks } from "./vault/tunnel";
 import { registerSharedVaultRoutes } from "./vault/routes";
 import { DockerTools } from "./importer/tools";
@@ -8243,6 +8243,7 @@ export async function buildApp({
     if (joinPort && config.mode !== "test") {
       const join = buildJoinServer(vault, {
         inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
+        androidApp: async () => HEARTH_CAMERA_DOWNLOAD,
         // The invite address the owner set up: from Hearth's own tunnel settings and invite base.
         hosts: async () => {
           const names: string[] = [];

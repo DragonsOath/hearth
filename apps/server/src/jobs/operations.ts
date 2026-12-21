@@ -222,6 +222,8 @@ export const VERIFY_TEXT: Record<ActionKind, string> = {
     "Each document change is read back from Paperless-ngx (it applies bulk edits a moment later): out of the inbox, tagged or not, its correspondent or type, in the trash or back; a new tag listed; a failed import gone from the list. Maintenance reports that Paperless started it.",
   "app-vaultwarden-control":
     "Each change is read back from Vaultwarden's admin view: the account off or on, its two-step sign-in off, the invitation listed, the account gone. Signing out everywhere and sending an invitation again report Vaultwarden's answer.",
+  "app-cloudflare-control":
+    "Read back from Cloudflare's API: the tunnel's addresses lead to the invite page and Immich and nothing else, and both addresses point at the tunnel; turning it off, that the tunnel is gone.",
   "app-tailscale-control":
     "Each change is read back from Tailscale's API: the device approved or not, its key expiry, the exit node or subnet routes approved or withdrawn, its new name, or gone.",
   "app-wgeasy-control":
@@ -442,6 +444,8 @@ export const ROLLBACK_TEXT: Record<ActionKind, string> = {
     "Document changes are undone by putting the old values back (back in the inbox, the old tags, correspondent or type, out of the trash); a new tag with no documents is removed. Processing again, maintenance and dismissing a failed import are not undone.",
   "app-vaultwarden-control":
     "Turning an account off is undone by turning it on (and back), and an invitation by withdrawing it. Signing out, turning off two-step sign-in and deleting are not undone: deleting removes the whole vault.",
+  "app-cloudflare-control":
+    "Setting up outside access is undone by turning it off: Hearth removes its tunnel and only the addresses it made. Turning it off is not undone; set it up again from the Shared Vault panel.",
   "app-tailscale-control":
     "Every change is undone by putting the old value back (approval, key expiry, exit node, routes, name). Removing a device is not undone: it signs in and is approved again.",
   "app-wgeasy-control":

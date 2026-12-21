@@ -181,6 +181,43 @@ export const VAULT_APP_PERMISSIONS = [
   "albumAsset.create",
 ] as const;
 
+/**
+ * Shared Vault's outside access: a tunnel on the owner's own Cloudflare account that reaches the
+ * invite page and Immich, and nothing else. Hearth keeps what it made so it can take it away.
+ */
+export interface VaultTunnelState {
+  accountId: string;
+  zoneId: string;
+  /** The domain ("example.com"). */
+  zone: string;
+  tunnelId: string;
+  /** The invite page's address ("join.example.com"). */
+  joinHost: string;
+  /** Immich's address, which joined phones upload to ("photos.example.com"). */
+  photosHost: string;
+  /** DNS records Hearth made (it removes only these). */
+  records: string[];
+  at: string;
+}
+
+/** The ops a Cloudflare plan (app-cloudflare-control) carries for Shared Vault. */
+export const CLOUDFLARE_OPS = ["vault-tunnel-up", "vault-tunnel-down"] as const;
+export type CloudflareOp = (typeof CLOUDFLARE_OPS)[number];
+
+/** The tunnel app's own Compose project (cloudflared, reading the token Hearth wrote). */
+export const VAULT_TUNNEL_PROJECT = "hearth-vault-tunnel";
+/** cloudflared's release the tunnel app runs (cloudflare/cloudflared on Docker Hub). */
+export const VAULT_TUNNEL_IMAGE = "cloudflare/cloudflared:2026.12.2";
+
+/** An address under the domain: letters, digits and dashes, then the domain itself. */
+export function vaultHostOk(host: string, zone: string): boolean {
+  const h = host.toLowerCase();
+  const z = zone.toLowerCase();
+  if (!h.endsWith(`.${z}`)) return false;
+  const label = h.slice(0, -(z.length + 1));
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label);
+}
+
 /** The phone or computer an invite is opened on (the page shows only its steps). */
 export type VaultDevice = "android" | "iphone" | "computer";
 

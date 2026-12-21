@@ -2744,3 +2744,31 @@ export function sampleHolyArrs(now = Date.now()): import("@dragon-control/core")
     jobs: [{ label: "Refresh titles", running: true, progressPct: 40 }],
   };
 }
+
+/** Sample Cloudflare account for demo services: one domain, Shared Vault's tunnel and another. */
+export function sampleCloudflare(): import("@dragon-control/core").CloudflareDashboard {
+  return {
+    app: "cloudflare",
+    zones: [{ id: "zone-sample", name: "example.com", status: "active" }],
+    tunnels: [
+      {
+        id: "tunnel-vault",
+        name: "hearth-shared-vault",
+        status: "healthy",
+        connections: 4,
+        vault: true,
+        routes: [
+          { hostname: "join.example.com", service: "http://127.0.0.1:7461" },
+          { hostname: "photos.example.com", service: "http://192.168.1.20:2283" },
+        ],
+      },
+      {
+        id: "tunnel-pc",
+        name: "home-pc",
+        status: "healthy",
+        connections: 2,
+        routes: [{ hostname: "pc.example.com", service: "ssh://localhost:22" }],
+      },
+    ],
+  };
+}

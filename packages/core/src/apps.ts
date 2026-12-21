@@ -38,6 +38,7 @@ export type AppKind =
   | "paperless"
   | "vaultwarden"
   | "tailscale"
+  | "cloudflare"
   | "wgeasy"
   | "navidrome"
   | "komga"
@@ -529,6 +530,19 @@ export const APP_INTEGRATIONS: Record<AppKind, AppIntegration> = {
       "Tailscale's admin console: Settings > Keys > Generate access token (tskey-api-...; it lasts up to 90 days). In Hearth's vault, give it the address https://api.tailscale.com: Tailscale keeps your devices in its own service, so that is where Hearth sends it",
     topics:
       /\b(tailscale|tailnet|exit nodes?|subnet routes?|magicdns|vpn|devices? (offline|online))\b/i,
+  },
+  cloudflare: {
+    name: "Cloudflare",
+    // Cloudflare's own service, reached at its API: never a container (cloudflared is the tunnel's
+    // connector, which Hearth runs for Shared Vault; it is not where the key goes).
+    image: /^(?!)/,
+    reads:
+      "your domains on Cloudflare, your tunnels (up or down, how many connections, and which addresses each sends where); read from Cloudflare's own API, never a key or a tunnel token",
+    credential: "api-key",
+    keyLabel: "API token",
+    where:
+      "Cloudflare's dashboard: My Profile > API Tokens > Create Token, with Account: Cloudflare Tunnel: Edit, Zone: DNS: Edit and Zone: Zone: Read for your domain. In Hearth's vault, give it the address https://api.cloudflare.com: Cloudflare keeps your domains and tunnels in its own service, so that is where Hearth sends it",
+    topics: /(cloudflare|cloudflared|tunnels?|dns records?|domains?|outside access)/i,
   },
   wgeasy: {
     name: "wg-easy",

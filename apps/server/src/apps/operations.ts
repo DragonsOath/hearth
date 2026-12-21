@@ -58,6 +58,7 @@ import { KumaOperations } from "./uptimekuma-control";
 import { NextcloudOperations } from "./nextcloud-control";
 import { PaperlessOperations } from "./paperless-control";
 import { VaultwardenOperations } from "./vaultwarden-control";
+import { CloudflareOperations } from "./cloudflare-control";
 import { TailscaleOperations } from "./tailscale-control";
 import { WgEasyOperations } from "./wgeasy-control";
 import { NavidromeOperations } from "./navidrome-control";
@@ -160,6 +161,7 @@ export class AppOperations {
   private readonly paperless: PaperlessOperations;
   private readonly vaultwarden: VaultwardenOperations;
   private readonly tailscale: TailscaleOperations;
+  private readonly cloudflare: CloudflareOperations;
   private readonly wgeasy: WgEasyOperations;
   private readonly navidrome: NavidromeOperations;
   private readonly komga: KomgaOperations;
@@ -232,6 +234,7 @@ export class AppOperations {
     this.paperless = new PaperlessOperations(handle, this.broker, fetchImpl);
     this.vaultwarden = new VaultwardenOperations(handle, this.broker, fetchImpl);
     this.tailscale = new TailscaleOperations(handle, this.broker, fetchImpl);
+    this.cloudflare = new CloudflareOperations(handle, this.broker, fetchImpl);
     this.wgeasy = new WgEasyOperations(handle, this.broker, fetchImpl);
     this.navidrome = new NavidromeOperations(handle, this.broker, fetchImpl);
     this.komga = new KomgaOperations(handle, this.broker, fetchImpl);
@@ -299,91 +302,94 @@ export class AppOperations {
                     ? "vaultwarden"
                     : kind === "app-tailscale-control"
                       ? "tailscale"
-                      : kind === "app-wgeasy-control"
-                        ? "wgeasy"
-                        : kind === "app-navidrome-control"
-                          ? "navidrome"
-                          : kind === "app-komga-control"
-                            ? "komga"
-                            : kind === "app-mealie-control"
-                              ? "mealie"
-                              : kind === "app-authentik-control"
-                                ? "authentik"
-                                : kind === "app-frigate-control"
-                                  ? "frigate"
-                                  : kind === "app-gitea-control"
-                                    ? "gitea"
-                                    : kind === "app-npm-control"
-                                      ? "npm"
-                                      : kind === "app-proxmox-control"
-                                        ? "proxmox"
-                                        : kind === "app-pihole-control"
-                                          ? "pihole"
-                                          : kind === "app-adguard-control"
-                                            ? "adguard"
-                                            : kind === "app-romm-control"
-                                              ? "romm"
-                                              : kind === "app-audiobookshelf-control"
-                                                ? "audiobookshelf"
-                                                : kind === "app-immich-control"
-                                                  ? "immich"
-                                                  : kind === "app-deluge-control"
-                                                    ? "deluge"
-                                                    : kind === "app-transmission-control"
-                                                      ? "transmission"
-                                                      : kind === "app-nzbget-control"
-                                                        ? "nzbget"
-                                                        : kind === "app-jellyfin-control"
-                                                          ? "jellyfin"
-                                                          : kind === "app-lidarr-control"
-                                                            ? "lidarr"
-                                                            : kind === "app-chaptarr-control"
-                                                              ? "chaptarr"
-                                                              : kind === "app-syncthing-control"
-                                                                ? "syncthing"
-                                                                : kind ===
-                                                                    "app-homeassistant-control"
-                                                                  ? "homeassistant"
-                                                                  : kind === "app-bazarr-subtitles"
-                                                                    ? "bazarr"
+                      : kind === "app-cloudflare-control"
+                        ? "cloudflare"
+                        : kind === "app-wgeasy-control"
+                          ? "wgeasy"
+                          : kind === "app-navidrome-control"
+                            ? "navidrome"
+                            : kind === "app-komga-control"
+                              ? "komga"
+                              : kind === "app-mealie-control"
+                                ? "mealie"
+                                : kind === "app-authentik-control"
+                                  ? "authentik"
+                                  : kind === "app-frigate-control"
+                                    ? "frigate"
+                                    : kind === "app-gitea-control"
+                                      ? "gitea"
+                                      : kind === "app-npm-control"
+                                        ? "npm"
+                                        : kind === "app-proxmox-control"
+                                          ? "proxmox"
+                                          : kind === "app-pihole-control"
+                                            ? "pihole"
+                                            : kind === "app-adguard-control"
+                                              ? "adguard"
+                                              : kind === "app-romm-control"
+                                                ? "romm"
+                                                : kind === "app-audiobookshelf-control"
+                                                  ? "audiobookshelf"
+                                                  : kind === "app-immich-control"
+                                                    ? "immich"
+                                                    : kind === "app-deluge-control"
+                                                      ? "deluge"
+                                                      : kind === "app-transmission-control"
+                                                        ? "transmission"
+                                                        : kind === "app-nzbget-control"
+                                                          ? "nzbget"
+                                                          : kind === "app-jellyfin-control"
+                                                            ? "jellyfin"
+                                                            : kind === "app-lidarr-control"
+                                                              ? "lidarr"
+                                                              : kind === "app-chaptarr-control"
+                                                                ? "chaptarr"
+                                                                : kind === "app-syncthing-control"
+                                                                  ? "syncthing"
+                                                                  : kind ===
+                                                                      "app-homeassistant-control"
+                                                                    ? "homeassistant"
                                                                     : kind ===
-                                                                        "app-prowlarr-indexer"
-                                                                      ? "prowlarr"
+                                                                        "app-bazarr-subtitles"
+                                                                      ? "bazarr"
                                                                       : kind ===
-                                                                          "app-sabnzbd-control"
-                                                                        ? "sabnzbd"
+                                                                          "app-prowlarr-indexer"
+                                                                        ? "prowlarr"
                                                                         : kind ===
-                                                                              "app-tautulli-stop-stream" ||
-                                                                            kind ===
-                                                                              "app-tautulli-control"
-                                                                          ? "tautulli"
+                                                                            "app-sabnzbd-control"
+                                                                          ? "sabnzbd"
                                                                           : kind ===
-                                                                              "app-radarr-set-root-folder"
-                                                                            ? "radarr"
-                                                                            : SEERR_ACTIONS.includes(
-                                                                                  kind,
-                                                                                )
-                                                                              ? "seerr"
-                                                                              : WIZARR_ACTIONS.includes(
+                                                                                "app-tautulli-stop-stream" ||
+                                                                              kind ===
+                                                                                "app-tautulli-control"
+                                                                            ? "tautulli"
+                                                                            : kind ===
+                                                                                "app-radarr-set-root-folder"
+                                                                              ? "radarr"
+                                                                              : SEERR_ACTIONS.includes(
                                                                                     kind,
                                                                                   )
-                                                                                ? "wizarr"
-                                                                                : torrent
-                                                                                  ? "qbittorrent"
-                                                                                  : kind ===
-                                                                                        "app-plex-delete-media" ||
-                                                                                      kind ===
-                                                                                        "app-plex-control"
-                                                                                    ? "plex"
-                                                                                    : arrApp
-                                                                                      ? arrApp
-                                                                                      : kind.startsWith(
-                                                                                            "app-sonarr-",
-                                                                                          )
-                                                                                        ? "sonarr"
-                                                                                        : media
-                                                                                          ? "radarr"
-                                                                                          : "prowlarr";
+                                                                                ? "seerr"
+                                                                                : WIZARR_ACTIONS.includes(
+                                                                                      kind,
+                                                                                    )
+                                                                                  ? "wizarr"
+                                                                                  : torrent
+                                                                                    ? "qbittorrent"
+                                                                                    : kind ===
+                                                                                          "app-plex-delete-media" ||
+                                                                                        kind ===
+                                                                                          "app-plex-control"
+                                                                                      ? "plex"
+                                                                                      : arrApp
+                                                                                        ? arrApp
+                                                                                        : kind.startsWith(
+                                                                                              "app-sonarr-",
+                                                                                            )
+                                                                                          ? "sonarr"
+                                                                                          : media
+                                                                                            ? "radarr"
+                                                                                            : "prowlarr";
     const APP_NAME = {
       qbittorrent: "qBittorrent",
       deluge: "Deluge",
@@ -414,6 +420,7 @@ export class AppOperations {
       paperless: "Paperless-ngx",
       vaultwarden: "Vaultwarden",
       tailscale: "Tailscale",
+      cloudflare: "Cloudflare",
       wgeasy: "wg-easy",
       navidrome: "Navidrome",
       komga: "Komga",
@@ -447,6 +454,7 @@ export class AppOperations {
       kind !== "app-adguard-control" &&
       kind !== "app-npm-control" &&
       kind !== "app-tailscale-control" &&
+      kind !== "app-cloudflare-control" &&
       kind !== "app-wgeasy-control"
     ) {
       throw new PlanError(
@@ -464,7 +472,7 @@ export class AppOperations {
       throw new PlanError(`Sample data: there is no real ${service.name} to change.`);
     }
     // Tailscale is changed through its own cloud API, not at the service's address.
-    if (!service.localUrl && kind !== "app-tailscale-control")
+    if (!service.localUrl && kind !== "app-tailscale-control" && kind !== "app-cloudflare-control")
       throw new PlanError(`Hearth does not know ${service.name}'s address.`);
     if (torrent || media) {
       // The Web UI login, through the broker; every torrent repair is a change, so its scope must allow approved changes.
@@ -785,6 +793,14 @@ export class AppOperations {
       if (step.kind === "app-tailscale-control") {
         const planned = await this.tailscale.plan(
           { id: service.id, name: service.name, localUrl: service.localUrl ?? "" },
+          step.params,
+          { ...base, serviceName: service.name },
+        );
+        return { ...planned, policy: decision.outcome, policyReason: decision.reason };
+      }
+      if (step.kind === "app-cloudflare-control") {
+        const planned = await this.cloudflare.plan(
+          { id: service.id, name: service.name },
           step.params,
           { ...base, serviceName: service.name },
         );
@@ -1170,6 +1186,9 @@ export class AppOperations {
       if (step.kind === "app-tailscale-control") {
         return await this.tailscale.run(step, { ...service, localUrl: service.localUrl ?? "" });
       }
+      if (step.kind === "app-cloudflare-control") {
+        return await this.cloudflare.run(step, service);
+      }
       if (step.kind === "app-wgeasy-control") {
         return await this.wgeasy.run(step, { ...service, localUrl: service.localUrl! });
       }
@@ -1445,6 +1464,14 @@ export class AppOperations {
       try {
         const { service } = await this.target(step.kind, step.serviceId);
         return await this.tailscale.undo(step, { ...service, localUrl: service.localUrl ?? "" });
+      } catch (error) {
+        return { ok: false, result: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    if (step.kind === "app-cloudflare-control") {
+      try {
+        const { service } = await this.target(step.kind, step.serviceId);
+        return await this.cloudflare.undo(step, service);
       } catch (error) {
         return { ok: false, result: error instanceof Error ? error.message : String(error) };
       }

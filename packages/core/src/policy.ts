@@ -100,6 +100,7 @@ export type ActionKind =
   | "app-paperless-control"
   | "app-vaultwarden-control"
   | "app-tailscale-control"
+  | "app-cloudflare-control"
   | "app-wgeasy-control"
   | "app-navidrome-control"
   | "app-komga-control"
@@ -218,6 +219,7 @@ export const ACTION_KINDS: readonly ActionKind[] = [
   "app-paperless-control",
   "app-vaultwarden-control",
   "app-tailscale-control",
+  "app-cloudflare-control",
   "app-wgeasy-control",
   "app-navidrome-control",
   "app-komga-control",
@@ -325,6 +327,7 @@ export const APP_ACTIONS: readonly ActionKind[] = [
   "app-paperless-control",
   "app-vaultwarden-control",
   "app-tailscale-control",
+  "app-cloudflare-control",
   "app-wgeasy-control",
   "app-navidrome-control",
   "app-komga-control",
@@ -986,6 +989,13 @@ export const ACTIONS: Record<ActionKind, ActionDefinition> = {
     kind: "app-tailscale-control",
     describe: (name) =>
       `Approve a device or take its access away, turn key expiry off or on, approve or withdraw an exit node or subnet routes, rename or remove a device on ${name}'s tailnet (protected: approving asks you to confirm it is you)`,
+    changes: true,
+    guardrail: true,
+  },
+  "app-cloudflare-control": {
+    kind: "app-cloudflare-control",
+    describe: (name) =>
+      `Set up or turn off Shared Vault's outside access through a tunnel on ${name} (protected: approving asks you to confirm it is you)`,
     changes: true,
     guardrail: true,
   },

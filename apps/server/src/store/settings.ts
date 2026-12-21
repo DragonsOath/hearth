@@ -95,6 +95,8 @@ export interface SettingValues {
   shared_vault_invite_base: string;
   /** Immich's outside address through the tunnel (joined phones upload there). */
   shared_vault_photos_base: string;
+  /** Shared Vault's tunnel on Cloudflare (VaultTunnelState as JSON), what Hearth made there. */
+  shared_vault_tunnel: string;
   /** How each Immich panel shows photos (blurred, hidden, Recent photos off), by service id. */
   immich_photo_prefs: Record<string, import("@dragon-control/core").ImmichPhotoPrefs>;
   /** Seeding rules per qBittorrent (11-11), and what they have noted. */

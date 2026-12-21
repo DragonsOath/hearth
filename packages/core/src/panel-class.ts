@@ -50,6 +50,7 @@ export function panelClassOf(service: ServiceLike): PanelClass {
  */
 const LOCKED_APPS = new Set<string>([
   "tailscale",
+  "cloudflare",
   "wgeasy",
   "traefik",
   "npm",

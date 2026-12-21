@@ -1,10 +1,12 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { VAULT_COLORS } from "@dragon-control/core";
+import { VAULT_COLORS, type VaultTunnelState } from "@dragon-control/core";
 import { ForbiddenAuthError } from "../auth/service";
+import { InvalidRequestError } from "../store/errors";
 import { joinUrl } from "../apps/http";
 import type { SharedVault } from "./service";
+import { outsideDownSteps, outsideUpSteps } from "./tunnel";
 
 /**
  * Shared Vault's API for the owner (never a home tablet: it invites people and shows everyone's
@@ -16,6 +18,12 @@ export function registerSharedVaultRoutes(
   app: FastifyInstance,
   vault: SharedVault,
   opts: {
+    /** Where the tunnel app reads its token (never the token itself). */
+    tokenFile: string;
+    /** What Hearth made on Cloudflare for Shared Vault, when outside access is on. */
+    tunnel: () => Promise<VaultTunnelState | undefined>;
+    /** The Cloudflare accounts Hearth has (services with an API token). */
+    cloudflareServices: () => Promise<{ id: string; name: string }[]>;
     /** Immich's address and key for one request (the key stays on the server). */
     immichFetch: (
       serviceId: string,
@@ -35,6 +43,59 @@ export function registerSharedVaultRoutes(
   app.get("/api/shared-vault", async (request) => {
     owner(request);
     return vault.view();
+  });
+
+  // Outside access: what is set up, and the steps (protected plans) that set it up or turn it off.
+  // These only describe the steps; the owner approves them where they asked (ApproveHere).
+  app.get("/api/shared-vault/outside", async (request) => {
+    owner(request);
+    const [state, cloudflare] = await Promise.all([opts.tunnel(), opts.cloudflareServices()]);
+    return {
+      ...(state
+        ? {
+            on: {
+              zone: state.zone,
+              joinHost: state.joinHost,
+              photosHost: state.photosHost,
+              at: state.at,
+            },
+          }
+        : {}),
+      cloudflare,
+    };
+  });
+
+  app.post("/api/shared-vault/outside/steps", async (request) => {
+    owner(request);
+    const host = z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(253)
+      .regex(/^[a-z0-9.-]+$/);
+    const b = z
+      .object({
+        serviceId: z.string().min(1).max(64),
+        turn: z.enum(["on", "off"]),
+        zone: host.optional(),
+        joinHost: host.optional(),
+        photosHost: host.optional(),
+      })
+      .strict()
+      .parse(request.body);
+    if (!(await opts.cloudflareServices()).some((x) => x.id === b.serviceId))
+      throw new InvalidRequestError("That isn't a Cloudflare account Hearth has.");
+    if (b.turn === "off") return { steps: outsideDownSteps(b.serviceId) };
+    if (!b.zone) throw new InvalidRequestError("Choose the domain to use.");
+    return {
+      steps: outsideUpSteps({
+        cloudflareId: b.serviceId,
+        zone: b.zone,
+        ...(b.joinHost ? { joinHost: b.joinHost } : {}),
+        ...(b.photosHost ? { photosHost: b.photosHost } : {}),
+        tokenFile: opts.tokenFile,
+      }),
+    };
   });
 
   app.get("/api/shared-vault/space", async (request) => {

@@ -255,7 +255,9 @@ import { MusicBrainz } from "./importer/musicbrainz";
 import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
 import { SharedVault } from "./vault/service";
+import { vaultTunnelHooks as cloudflareVault } from "./apps/cloudflare-control";
 import { buildJoinServer } from "./vault/join-server";
+import { tokenFileOf, vaultTunnelHooks } from "./vault/tunnel";
 import { registerSharedVaultRoutes } from "./vault/routes";
 import { DockerTools } from "./importer/tools";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
@@ -8192,6 +8194,34 @@ export async function buildApp({
     });
     // The invite page, on its own loopback port: what the tunnel reaches (vault/join-server.ts).
     const joinPort = config.vaultJoinPort;
+    // Its tunnel on the owner's Cloudflare (apps/cloudflare-control.ts): where the addresses
+    // lead, what Hearth made there, and the token file the tunnel app reads.
+    const tokenFile = tokenFileOf(config.dataDir ?? config.keyDir);
+    cloudflareVault.current = vaultTunnelHooks({
+      store: {
+        get: async () => (await getSetting(db, "shared_vault_tunnel")) || undefined,
+        set: async (v) =>
+          v ? setSetting(db, "shared_vault_tunnel", v) : deleteSetting(db, "shared_vault_tunnel"),
+        setBases: async (invite, photos) => {
+          if (invite) await setSetting(db, "shared_vault_invite_base", invite);
+          else await deleteSetting(db, "shared_vault_invite_base");
+          if (photos) await setSetting(db, "shared_vault_photos_base", photos);
+          else await deleteSetting(db, "shared_vault_photos_base");
+        },
+      },
+      dataDir: config.dataDir ?? config.keyDir,
+      joinPort,
+      immichOrigin: async () => {
+        const first = (await apps.immichServices())[0];
+        if (!first) return undefined;
+        const row = await db
+          .select()
+          .from(tables.services)
+          .where(eq(tables.services.id, first.id))
+          .get();
+        return row?.localUrl ?? undefined;
+      },
+    });
     if (joinPort && config.mode !== "test") {
       const join = buildJoinServer(vault, {
         inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
@@ -8209,6 +8239,12 @@ export async function buildApp({
       });
     }
     registerSharedVaultRoutes(app, vault, {
+      tokenFile,
+      tunnel: () => cloudflareVault.current!.current(),
+      cloudflareServices: async () =>
+        (await db.select().from(tables.services).all())
+          .filter((r) => appOf(r) === "cloudflare" && r.lifecycle === "active")
+          .map((r) => ({ id: r.id, name: r.name })),
       immichFetch: (serviceId, purpose, fn) =>
         apps.immichWith(serviceId, purpose, (_f, base, key) => fn(base, key)),
     });

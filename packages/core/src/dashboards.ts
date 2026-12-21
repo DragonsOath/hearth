@@ -2177,6 +2177,30 @@ export interface TailscaleDashboard {
   dns: { magicDns?: boolean; nameservers: string[] };
 }
 
+/** A tunnel on Cloudflare: where its addresses lead, and whether its connector is up. */
+export interface CloudflareTunnel {
+  id: string;
+  name: string;
+  /** Cloudflare's word: healthy, degraded, down (no connector), or inactive (never run). */
+  status: "healthy" | "degraded" | "down" | "inactive";
+  /** How many connections its connectors hold open (two or more is normal). */
+  connections: number;
+  /** Its public addresses and what each one reaches; empty when it is set up elsewhere. */
+  routes: { hostname: string; service: string }[];
+  /** Hearth's own tunnel for Shared Vault. */
+  vault?: boolean;
+  createdAt?: string;
+}
+
+/** Cloudflare's view, from its API: your domains and tunnels. Never a key or a tunnel token. */
+export interface CloudflareDashboard {
+  app: "cloudflare";
+  zones: { id: string; name: string; status: string }[];
+  tunnels: CloudflareTunnel[];
+  /** When the API token stops working, if it has an end date. */
+  tokenExpires?: string;
+}
+
 /** A Vaultwarden account: who, never anything from their vault. */
 export interface VaultwardenUser {
   id: string;
@@ -2492,6 +2516,7 @@ export type AppDashboardData =
   | PaperlessDashboard
   | VaultwardenDashboard
   | TailscaleDashboard
+  | CloudflareDashboard
   | WgEasyDashboard
   | NavidromeDashboard
   | KomgaDashboard
@@ -2573,6 +2598,7 @@ export const DASHBOARD_APPS = [
   "paperless",
   "vaultwarden",
   "tailscale",
+  "cloudflare",
   "wgeasy",
   "navidrome",
   "komga",

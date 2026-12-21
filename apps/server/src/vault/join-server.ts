@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import qrcode from "qrcode-generator";
 import { vaultDeviceOf, type VaultDevice, type VaultJoinInfo } from "@dragon-control/core";
+import { trustedHost } from "../auth/network";
 import { VaultJoinRefused, type SharedVault } from "./service";
 
 /**
@@ -22,6 +23,12 @@ const IMMICH_IOS = "https://apps.apple.com/app/immich/id1613945652";
 export interface JoinServerOptions {
   /** The outside address invite links use (the tunnel's name), for the QR code and the app. */
   inviteBase: () => Promise<string | undefined>;
+  /**
+   * The names this page answers at besides addresses and the machine's own names: the invite
+   * address the owner set up (from Hearth's own tunnel settings, never from a request), against
+   * DNS rebinding. Nothing is ever learned from a request here.
+   */
+  hosts: () => Promise<readonly string[]>;
   /** Where Hearth Camera downloads from, once it is published. */
   androidApp?: () => Promise<string | undefined>;
   now?: () => number;
@@ -224,6 +231,14 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
     if (seen.size > 10_000) for (const [k, v] of seen) if (t - v.at > WINDOW_MS) seen.delete(k);
     return true;
   };
+
+  // DNS rebinding: a page on someone else's domain that resolves to this machine reaches only a
+  // refusal. The tunnel always sends the invite address the owner chose.
+  app.addHook("onRequest", async (request, reply) => {
+    const names = new Set((await opts.hosts()).map((h) => h.trim().toLowerCase()).filter(Boolean));
+    if (!trustedHost(request.headers.host, names))
+      return reply.code(403).type("text/plain; charset=utf-8").send("Not this address.");
+  });
 
   app.addHook("onSend", async (_request, reply, payload) => {
     // The token is in the address: it never goes to another site, a cache or a search engine.

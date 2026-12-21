@@ -501,6 +501,7 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     const token = made.link!.split("/join/")[1]!;
     const server = buildJoinServer(x.vault, {
       inviteBase: async () => "https://join.example.com",
+      hosts: async () => ["join.example.com"],
     });
     return { ...x, server, token };
   }
@@ -545,6 +546,28 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
       expect(r.statusCode, url).toBe(404);
     }
     expect((await server.inject({ url: `/join/${"x".repeat(43)}` })).statusCode).toBe(404);
+  });
+
+  it("answers only at the invite address the owner set up (DNS rebinding)", async () => {
+    const { server, vault, token } = await page();
+    // Someone else's domain that resolves to this machine: refused before anything is read.
+    for (const host of ["evil.example.net", "join.example.com.evil.example.net"]) {
+      const r = await server.inject({ url: `/join/${token}`, headers: { host } });
+      expect(r.statusCode, host).toBe(403);
+      expect(r.body).not.toContain("Lake trip");
+      const post = await server.inject({
+        method: "POST",
+        url: `/join/${token}/accept`,
+        headers: { host },
+      });
+      expect(post.statusCode, host).toBe(403);
+    }
+    expect((await vault.joinInfo(token))?.status).toBe("ready");
+    // The tunnel's name (the owner's own setting) and this machine's own addresses answer.
+    for (const host of ["join.example.com", "JOIN.example.com:443", "127.0.0.1:7461"]) {
+      const r = await server.inject({ url: `/join/${token}`, headers: { host } });
+      expect(r.statusCode, host).toBe(200);
+    }
   });
 
   it("the app accepts the invite once", async () => {

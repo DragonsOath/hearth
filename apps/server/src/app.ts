@@ -8239,6 +8239,19 @@ export async function buildApp({
     if (joinPort && config.mode !== "test") {
       const join = buildJoinServer(vault, {
         inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
+        // The invite address the owner set up: from Hearth's own tunnel settings and invite base.
+        hosts: async () => {
+          const names: string[] = [];
+          const on = await cloudflareVault.current?.current().catch(() => undefined);
+          if (on?.joinHost) names.push(on.joinHost);
+          const base = await getSetting(db, "shared_vault_invite_base").catch(() => undefined);
+          try {
+            if (base) names.push(new URL(base).hostname);
+          } catch {
+            // Not an address: nothing to trust.
+          }
+          return names;
+        },
       });
       app.addHook("onListen", async () => {
         await join.listen({ host: "127.0.0.1", port: joinPort }).catch((error: unknown) => {

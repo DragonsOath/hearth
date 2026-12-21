@@ -367,6 +367,10 @@ const LONG_PARAMS = new Map([
   ["setup", 50_000],
   // A book to add to Chaptarr (the Curator's request): Chaptarr's own lookup record.
   ["book", 50_000],
+  // A new app's Compose file (compose-install). Installs planned on the web page were refused
+  // once their file passed 200 characters. The approval shows the whole file (secrets masked);
+  // compose-ops.ts caps the file itself at 64 KB too.
+  ["compose", 65_536],
 ]);
 const LONG_PARAM_MAX = 6_000_000;
 

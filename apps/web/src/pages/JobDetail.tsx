@@ -108,8 +108,8 @@ function Steps({ job }: { job: Job }) {
                   {step.change.settings.map((c) => (
                     <tr key={c.name} className="border-t border-line">
                       <td className="py-1.5 pr-3 text-muted">{c.name}</td>
-                      <td className="py-1.5 pr-3 text-ink">{c.before}</td>
-                      <td className="py-1.5 text-gold">{c.after}</td>
+                      <td className="py-1.5 pr-3 whitespace-pre-wrap text-ink">{c.before}</td>
+                      <td className="py-1.5 whitespace-pre-wrap text-gold">{c.after}</td>
                     </tr>
                   ))}
                 </tbody>

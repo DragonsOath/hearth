@@ -1206,6 +1206,17 @@ describe("jobs (Cave 2)", () => {
       steps: [{ ...step, params: { urls: "x".repeat(20_001) } }],
     });
     expect(tooMany.statusCode).toBe(400);
+    // A new app's Compose file: a real one passes, one past its 64 KB limit is refused.
+    const compose = await call("POST", "/api/jobs", {
+      ...plan,
+      steps: [{ ...step, params: { compose: long } }],
+    });
+    expect(compose.statusCode, compose.body).not.toBe(400);
+    const hugeCompose = await call("POST", "/api/jobs", {
+      ...plan,
+      steps: [{ ...step, params: { compose: "x".repeat(70_000) } }],
+    });
+    expect(hugeCompose.statusCode).toBe(400);
   });
 });
 

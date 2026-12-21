@@ -181,9 +181,9 @@ export function ChangeCard({
                   <div key={`${s.seq}-${x.name}`} className="grid gap-0.5">
                     <dt className="text-[0.74rem] text-muted">{x.name}</dt>
                     <dd className="text-muted">
-                      <span className="break-words">{x.before}</span>
+                      <span className="break-words whitespace-pre-wrap">{x.before}</span>
                       <span className="mx-1.5 text-faint">→</span>
-                      <span className="break-words text-gold">{x.after}</span>
+                      <span className="break-words whitespace-pre-wrap text-gold">{x.after}</span>
                     </dd>
                   </div>
                 )),

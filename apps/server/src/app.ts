@@ -1507,7 +1507,11 @@ export async function buildApp({
   // Settings > Security's sign-in rows, applied where sign-in enforces them.
   const applySignInRules = async () => {
     const r = withDefaults(await getSetting(db, "security"));
-    setSignInRules({ rememberDays: r.sessionDays, lockout: r.lockout });
+    setSignInRules({
+      rememberDays: r.sessionDays,
+      lockout: r.lockout,
+      passkeyRequired: r.passkey === "required",
+    });
   };
   app.addHook("onReady", applySignInRules);
   app.get("/api/security/network", async (request) => {
@@ -1538,6 +1542,7 @@ export async function buildApp({
     "fullAccessHours",
     "sessionDays",
     "lockout",
+    "passkey",
   ];
   app.get("/api/security", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
@@ -1573,6 +1578,17 @@ export async function buildApp({
     } catch (e) {
       throw new InvalidRequestError((e as Error).message);
     }
+    // Never a sign-in rule the owner can't meet: a passkey is required only once there is one.
+    if (
+      next.passkey === "required" &&
+      before.passkey !== "required" &&
+      !(await auth.passkeyList()).length
+    )
+      throw new InvalidRequestError(
+        body.preset
+          ? "Strict asks for a passkey to sign in, and you don't have one yet. Add a passkey first (Security, Passkeys), then choose Strict."
+          : "Add a passkey first (Security, Passkeys), then require it.",
+      );
     await setSetting(db, "security", next);
     await applySignInRules();
     // Written through to where each value lives.

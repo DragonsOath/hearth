@@ -97,6 +97,8 @@ export interface SignInRules {
   rememberDays: number;
   /** "strong": 3 free tries, then a pause starting at a minute, up to an hour. */
   lockout: "standard" | "strong";
+  /** A new sign-in needs a passkey; the recovery key still works if it is lost. */
+  passkeyRequired?: boolean;
 }
 let rules: SignInRules = { rememberDays: REMEMBER_DAYS, lockout: "standard" };
 export function setSignInRules(r: SignInRules) {
@@ -867,6 +869,12 @@ export class Auth {
   ): Promise<{ token?: string; session: string; persistent: boolean }> {
     const throttle = this.throttleFor(ctx);
     throttle.check();
+    // Settings > Security, passkey required: a new sign-in is the passkey's (confirming it's you
+    // inside a session still takes the password). A lost passkey: the recovery key.
+    if (!current && rules.passkeyRequired && (await this.passkeyList()).length)
+      throw new UnauthorizedError(
+        "Sign in with your passkey. Lost it? Use your recovery key to get back in.",
+      );
     const owner = await this.ownerRow();
     // With a sign-in name set, a new sign-in needs it too (confirming inside a session does not).
     const nameOk =
@@ -1297,6 +1305,10 @@ export class Auth {
     this.requireRecent(session);
     const row = await this.db.select().from(t.passkeys).where(eq(t.passkeys.id, id)).get();
     if (!row) throw new NotFoundError("No such passkey.");
+    if (rules.passkeyRequired && (await this.passkeyList()).length <= 1)
+      throw new InvalidRequestError(
+        "This is your only passkey, and Settings, Security asks for a passkey to sign in. Add another passkey first, or set that to optional.",
+      );
     await withTransaction(this.handle, async () => {
       await this.db.delete(t.passkeys).where(eq(t.passkeys.id, id));
       await recordAudit(this.db, {

@@ -122,6 +122,23 @@ const ROWS: RowDef[] = [
     ],
   },
   {
+    key: "passkey",
+    title: "Signing in on a new device",
+    recommended: "optional",
+    options: [
+      {
+        value: "optional",
+        label: "Passkey or password",
+        hint: "Either works. A passkey is safer and quicker.",
+      },
+      {
+        value: "required",
+        label: "Passkey only",
+        hint: "The password still confirms it's you once signed in. Lost your passkey? Your recovery key gets you back in.",
+      },
+    ],
+  },
+  {
     key: "lockout",
     title: "Wrong passwords",
     recommended: "standard",

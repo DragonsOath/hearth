@@ -31,22 +31,27 @@ test("one dial sets every row, a single change is Custom, and always-on protecti
     "Every update is checked before it runs",
   );
 
-  // Strict: every row follows.
+  // Strict asks for a passkey to sign in; with none yet, it says so and changes nothing.
   await page.getByTestId("security-preset-strict").click();
   await confirmIfAsked(page);
-  await expect(page.getByTestId("security-preset-strict")).toHaveAttribute("aria-checked", "true", {
+  await expect(posture.getByRole("alert")).toContainText("Add a passkey first", {
     timeout: 15_000,
   });
-  const autonomy = page.getByTestId("security-row-emberAutonomy");
-  await expect(autonomy.getByRole("radio", { name: /Diagnose/ })).toHaveAttribute(
+  await expect(page.getByTestId("security-preset-balanced")).toHaveAttribute(
     "aria-checked",
     "true",
   );
 
   // One row changed: Custom.
-  await autonomy.getByRole("radio", { name: /Watch only/ }).click();
+  const autonomy = page.getByTestId("security-row-emberAutonomy");
+  await autonomy.getByRole("radio", { name: /Diagnose/ }).click();
   await confirmIfAsked(page);
-  await expect(page.getByTestId("security-custom")).toBeVisible({ timeout: 15_000 });
+  await expect(autonomy.getByRole("radio", { name: /Diagnose/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+    { timeout: 15_000 },
+  );
+  await expect(page.getByTestId("security-custom")).toBeVisible();
 
   await posture.screenshot({
     path: `test-results/screens/${testInfo.project.name}/security-page.png`,

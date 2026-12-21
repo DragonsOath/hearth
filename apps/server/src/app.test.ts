@@ -154,6 +154,7 @@ import {
   conversations as conversationsTable,
   conversationMessages as conversationMessagesTable,
   memoryEntries as memoryEntriesTable,
+  passkeys as passkeysTable,
 } from "./db/schema";
 import { eq, sql } from "drizzle-orm";
 
@@ -16536,7 +16537,7 @@ describe("Ember's shell commands go through Hearth first (security checklist F20
 
 describe("Settings > Security (one page, three presets)", () => {
   it("presets write through to the real settings, Strict blocks Full access, one change is Custom, all audited", async () => {
-    const { call, audit } = await makeApp({
+    const { call, audit, handle } = await makeApp({
       engine: (handle, auth, dir) => {
         const e = new Engine({
           db: handle.sqlite,
@@ -16560,6 +16561,19 @@ describe("Settings > Security (one page, three presets)", () => {
       }>();
     expect((await get()).preset).toBe("balanced");
     expect((await get()).alwaysOn.length).toBeGreaterThan(4);
+    // Strict asks for a passkey to sign in: never chosen before there is one (no lockout).
+    const noPasskey = await call("PUT", "/api/security", { preset: "strict" });
+    expect(noPasskey.statusCode).toBe(400);
+    expect(noPasskey.json<{ message: string }>().message).toMatch(/Add a passkey first/);
+    await handle.db.insert(passkeysTable).values({
+      id: "test-passkey",
+      name: "Phone",
+      publicKey: "x",
+      counter: 0,
+      transports: [],
+      rpId: "localhost",
+      createdAt: new Date().toISOString(),
+    });
     expect((await call("PUT", "/api/security", { preset: "strict" })).statusCode).toBe(200);
     const strict = await get();
     expect(strict.preset).toBe("strict");

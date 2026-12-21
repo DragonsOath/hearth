@@ -83,4 +83,32 @@ describe("Settings > Security, sign-in rows", () => {
     setSignInRules({ rememberDays: 7, lockout: "standard" });
     expect(await auth.session(token)).toBeNull();
   });
+
+  it("passkey only: a new password sign-in is refused, the recovery key still gets you in, and the last passkey stays", async () => {
+    const handle = openDatabase(":memory:");
+    await runMigrations(handle, path.join(SERVER_ROOT, "drizzle"));
+    handles.push(handle);
+    const auth = new Auth(handle, { keyGuard: memoryKeyGuard(), kdfCost: { N: 1 << 14, p: 1 } });
+    const password = "correct horse battery staple";
+    const { token, recoveryKey } = await auth.setup({ code: (await auth.setupCode())!, password });
+    await handle.db.insert(t.passkeys).values({
+      id: "only-passkey",
+      name: "Phone",
+      publicKey: "x",
+      counter: 0,
+      transports: [],
+      rpId: "localhost",
+      createdAt: new Date().toISOString(),
+    });
+    setSignInRules({ rememberDays: REMEMBER_DAYS, lockout: "standard", passkeyRequired: true });
+    await expect(auth.withPassword(password, null)).rejects.toThrow(/Sign in with your passkey/);
+    // Confirming it's you inside a session still takes the password.
+    const session = (await auth.session(token))!;
+    await expect(auth.withPassword(password, session)).resolves.toBeTruthy();
+    await expect(auth.removePasskey(session, "only-passkey")).rejects.toThrow(/only passkey/);
+    // A lost passkey: the recovery key.
+    await expect(
+      auth.recover({ recoveryKey, newPassword: "another long password here" }),
+    ).resolves.toBeTruthy();
+  });
 });

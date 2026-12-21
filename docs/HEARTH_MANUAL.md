@@ -3055,6 +3055,13 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
 
 <!-- feature: security -->
 
+- **Security, How careful Hearth is**: one choice, **Relaxed**, **Balanced** (the default) or
+  **Strict**, sets every row below it; change any single row and it shows **Custom**. Rows: **What
+  Ember does on its own** (Watch only, Diagnose, Ask before fixing, Fix small things), **Ember's
+  commands** (ask before every change, or before risky steps) and **Full access** (not allowed, or
+  allowed for an hour or 8 hours, after which it turns itself off). The recommended choice is
+  marked. **Always on** lists what protects you whatever you choose. Every change asks you to
+  confirm it's you and is in the audit trail; Ember can explain these, never change them.
 - **Security**: **Passkeys** (fingerprint, face or Windows Hello; they need a secure https
   address, such as your Tailscale one), **Password** (change it), **Sign-in name and new
   password** (for signing in elsewhere without the old password), **Signed-in devices** (**Sign

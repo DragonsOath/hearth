@@ -5361,12 +5361,16 @@ export const FEATURES: Feature[] = [
     id: "security",
     name: "Security settings",
     summary:
-      "Passkeys, password, signed-in devices, recovery key, access keys for other software, your passkey for administrator steps, and a warning when Hearth is reached straight from the internet.",
+      "One dial for how careful Hearth is (Relaxed, Balanced, Strict), what Ember may do on its own, which of its commands wait for you, Full access, what is always on, plus passkeys, password, signed-in devices, recovery key, access keys, your passkey for administrator steps, and a warning when Hearth is reached straight from the internet.",
     aliases: [
       "passkey",
       "needs your passkey",
       "administrator steps",
       "reached from the internet",
+      "how careful",
+      "security preset",
+      "ember wants to run a command",
+      "always on",
       "change password",
       "recovery key",
       "sign out everywhere",
@@ -5374,7 +5378,13 @@ export const FEATURES: Feature[] = [
       "forgot password",
     ],
     where: { route: "/settings#security", path: "Settings, Security" },
-    labels: ["Make a new recovery key", "Sign out on every device", "Approve with your passkey"],
+    labels: [
+      "How careful Hearth is",
+      "Always on",
+      "Make a new recovery key",
+      "Sign out on every device",
+      "Approve with your passkey",
+    ],
     status: "working",
     evidence: [
       {
@@ -5384,6 +5394,10 @@ export const FEATURES: Feature[] = [
       {
         file: E2E("root-approval.spec.ts"),
         test: "a root step waits for the passkey, says what it will do, and Decline changes nothing",
+      },
+      {
+        file: E2E("security-page.spec.ts"),
+        test: "one dial sets every row, a single change is Custom, and always-on protections are listed",
       },
       { file: SMOKE, test: "create an access key for Home Assistant, shown once, then revoke it" },
     ],

@@ -9938,6 +9938,7 @@ describe("the AI operator", () => {
         "hearth_help",
         "homelab_build",
         "open_panel",
+        "draft_vault_invite",
         "get_incident",
         "get_overview",
         "get_service",

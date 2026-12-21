@@ -3,11 +3,15 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 import type { CaveMessage } from "@dragon-control/core";
 import { deskSearch, keyOf, panelsFrom, withPanel, type Panel } from "./layout";
 
-/** "open:service:<id>@<tab>", the step Ember's open_panel tool leaves in the conversation. */
+/**
+ * "open:service:<id>@<tab>", the step Ember's open_panel tool leaves in the conversation, or
+ * "open:tool:shared-vault@invite:..." from draft_vault_invite (a tool panel Ember may open).
+ */
 export function openedPanel(ref: string | undefined): Panel | undefined {
-  const m = /^open:service:([^@]+)(?:@(.+))?$/.exec(ref ?? "");
+  const m = /^open:(service|tool):([^@]+)(?:@(.+))?$/.exec(ref ?? "");
   if (!m) return undefined;
-  return { kind: "service", id: m[1]!, ...(m[2] ? { tab: m[2] } : {}) };
+  if (m[1] === "tool" && m[2] !== "shared-vault") return undefined;
+  return { kind: m[1] as "service" | "tool", id: m[2]!, ...(m[3] ? { tab: m[3] } : {}) };
 }
 
 /**

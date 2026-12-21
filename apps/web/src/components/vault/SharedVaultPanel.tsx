@@ -77,8 +77,28 @@ const bytes = (b?: number) =>
       ? `${(b / 1024 ** 3).toFixed(1)} GB`
       : `${Math.round(b / 1024 ** 2)} MB`;
 
-export function SharedVaultPanel({ onClose }: { onClose: () => void }) {
+/** Ember's draft_vault_invite: "invite:<folderId>:p:<personId>" or "invite:<folderId>:n:<name>". */
+export function inviteDraft(
+  tab: string | undefined,
+): { folderId: string; personId?: string; name?: string } | undefined {
+  const m = /^invite:([0-9a-f-]{36}):(p|n):(.*)$/.exec(tab ?? "");
+  if (!m) return undefined;
+  const value = (() => {
+    try {
+      return decodeURIComponent(m[3]!);
+    } catch {
+      return "";
+    }
+  })();
+  return {
+    folderId: m[1]!,
+    ...(m[2] === "p" ? { personId: value } : { name: value.slice(0, VAULT_NAME_MAX) }),
+  };
+}
+
+export function SharedVaultPanel({ onClose, draft }: { onClose: () => void; draft?: string }) {
   const q = useSharedVault();
+  const [drafted, setDrafted] = useState(() => inviteDraft(draft));
   const [tab, setTab] = useState<Tab>("folders");
   const [open, setOpen] = useState<string>();
   const v = q.data;
@@ -126,6 +146,18 @@ export function SharedVaultPanel({ onClose }: { onClose: () => void }) {
           onOpen={setOpen}
           onPeople={() => setTab("people")}
           onSpace={() => setTab("space")}
+        />
+      )}
+      {v?.immich && drafted && (
+        <InviteDialog
+          view={v}
+          folderId={drafted.folderId}
+          {...(drafted.personId && v.people.some((p) => p.id === drafted.personId)
+            ? { personId: drafted.personId }
+            : {})}
+          {...(drafted.name ? { initialName: drafted.name } : {})}
+          fromEmber
+          onClose={() => setDrafted(undefined)}
         />
       )}
     </WorkspaceFrame>
@@ -924,16 +956,23 @@ function InviteDialog({
   view,
   folderId,
   personId,
+  initialName = "",
+  fromEmber = false,
   onClose,
 }: {
   view: SharedVaultView;
   folderId?: string;
   personId?: string;
+  initialName?: string;
+  /** Ember filled it in; the owner still makes the link. */
+  fromEmber?: boolean;
   onClose: () => void;
 }) {
   const active = view.folders.filter((f) => f.status === "active");
-  const [folder, setFolder] = useState(folderId ?? active[0]?.id ?? "");
-  const [name, setName] = useState("");
+  const [folder, setFolder] = useState(
+    folderId && active.some((f) => f.id === folderId) ? folderId : (active[0]?.id ?? ""),
+  );
+  const [name, setName] = useState(initialName);
   const [made, setMade] = useState<VaultInviteMade>();
   const [copied, setCopied] = useState(false);
   const act = useVaultActions();
@@ -992,6 +1031,11 @@ function InviteDialog({
               ))}
             </select>
           </label>
+          {fromEmber && (
+            <p className="text-[0.84rem] text-gold" data-testid="vault-invite-from-ember">
+              Ember got this ready. Check it, then make the invite: only you see the link.
+            </p>
+          )}
           <p className="text-[0.8rem] text-muted">
             The link is for this one person, works once, and stops working after 7 days.
           </p>

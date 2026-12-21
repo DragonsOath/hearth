@@ -486,7 +486,11 @@ export function Desk({ ws }: { ws: Workspace }) {
           ) : p.kind === "tool" && p.id === "importer" ? (
             <MediaImporterPanel onClose={() => close(keyOf(p))} />
           ) : p.kind === "tool" && p.id === "shared-vault" ? (
-            <SharedVaultPanel onClose={() => close(keyOf(p))} />
+            <SharedVaultPanel
+              key={p.tab ?? ""}
+              {...(p.tab ? { draft: p.tab } : {})}
+              onClose={() => close(keyOf(p))}
+            />
           ) : p.kind === "tool" && p.id === "home-rows" ? (
             <HomeRowsPanel
               tab={p.tab ?? null}

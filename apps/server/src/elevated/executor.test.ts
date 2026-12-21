@@ -3,7 +3,13 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { handleRequest, verifyAudit, type ExecutorConfig, type ExecutorDeps } from "./executor";
+import {
+  handleRequest,
+  passkeyCandidates,
+  verifyAudit,
+  type ExecutorConfig,
+  type ExecutorDeps,
+} from "./executor";
 import {
   PROTOCOL_VERSION,
   fingerprint,
@@ -275,6 +281,23 @@ describe("the elevated executor", () => {
       await fs.writeFile(cfgFile, JSON.stringify({ ...cfg, ownerKeysFile: undefined }));
       refused(await call("file.write", writeParams()), /No passkey is trusted/);
       expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("checks every passkey Hearth's account offers for trusting", () => {
+      const good = testPasskey("hearth.example", "Phone").key;
+      const { privateKey } = testPasskey();
+      const withSecret = { ...good, id: "B".repeat(22), jwk: privateKey.export({ format: "jwk" }) };
+      const wrongKind = { ...good, id: "C".repeat(22), alg: -8 };
+      const badId = { ...good, id: "../../etc" };
+      const badSite = { ...good, id: "D".repeat(22), rpId: "evil site" };
+      const named = { ...good, id: "E".repeat(22), name: "Lap\u001b[31mtop" };
+      const got = passkeyCandidates(
+        JSON.stringify([good, withSecret, wrongKind, badId, badSite, named, null, 7]),
+      );
+      expect(got.map((k) => k.id)).toEqual([good.id, "E".repeat(22)]);
+      expect(got[1]!.name).toBe("Lap[31mtop");
+      expect(got.every((k) => !("d" in k.jwk))).toBe(true);
+      expect(passkeyCandidates("not json")).toEqual([]);
     });
 
     it("lists the trusted passkeys in its status, by name", async () => {

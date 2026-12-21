@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createPublicKey, randomBytes } from "node:crypto";
 import { constants as fsc } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -1574,6 +1574,59 @@ export async function ownerKeys(cfg: ExecutorConfig): Promise<OwnerKey[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * The passkeys Hearth offers for trusting (its export, which Hearth's account wrote, so each is
+ * checked): a real public key of an allowed kind, never a private part, with a plain name.
+ */
+export function passkeyCandidates(raw: string): OwnerKey[] {
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  const out: OwnerKey[] = [];
+  for (const c of list.slice(0, 50) as Partial<OwnerKey>[]) {
+    if (!c || typeof c !== "object") continue;
+    if (typeof c.id !== "string" || !/^[A-Za-z0-9_-]{16,1024}$/.test(c.id)) continue;
+    if (typeof c.rpId !== "string" || !/^[a-z0-9.-]{1,253}$/i.test(c.rpId)) continue;
+    if (c.alg !== -7 && c.alg !== -8 && c.alg !== -257) continue;
+    if (!c.jwk || typeof c.jwk !== "object" || "d" in c.jwk) continue;
+    let jwk: Record<string, unknown>;
+    try {
+      const pub = createPublicKey({ key: c.jwk as never, format: "jwk" });
+      const kind = pub.asymmetricKeyType;
+      const fits =
+        (c.alg === -7 && kind === "ec" && pub.asymmetricKeyDetails?.namedCurve === "prime256v1") ||
+        (c.alg === -8 && kind === "ed25519") ||
+        (c.alg === -257 && kind === "rsa");
+      if (!fits) continue;
+      jwk = pub.export({ format: "jwk" }) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    out.push({
+      id: c.id,
+      // eslint-disable-next-line no-control-regex
+      name: String(c.name ?? "Passkey").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 60) || "Passkey",
+      rpId: c.rpId.toLowerCase(),
+      alg: c.alg,
+      jwk,
+      addedAt: typeof c.addedAt === "string" ? c.addedAt.slice(0, 40) : "",
+    });
+  }
+  return out;
+}
+
+/** Writes the trusted passkeys whole, readable by all, changeable by root alone. */
+export async function writeOwnerKeys(cfg: ExecutorConfig, keys: OwnerKey[]): Promise<void> {
+  if (!cfg.ownerKeysFile) throw new Error("The scope has no ownerKeysFile.");
+  const tmp = `${cfg.ownerKeysFile}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify(keys, null, 2)}\n`, { mode: 0o644, flag: "wx" });
+  await fs.rename(tmp, cfg.ownerKeysFile);
 }
 
 /* ---------- the request ---------- */

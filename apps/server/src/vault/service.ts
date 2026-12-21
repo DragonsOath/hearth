@@ -227,6 +227,20 @@ export class SharedVault {
         await this.withImmich("read Shared Vault", async (c) => {
           users = await vaultUsers(c);
           me = await vaultMe(c);
+          // How full the photos' drive is (a warning on the panel that links to Free up space).
+          const disk = await immichCall<{ diskUsagePercentage?: number; diskAvailable?: string }>(
+            c.fetchImpl,
+            c.base,
+            c.key,
+            "GET",
+            "/server/storage",
+          ).catch(() => undefined);
+          const pct = Number(disk?.data?.diskUsagePercentage);
+          if (disk?.ok && Number.isFinite(pct))
+            base.disk = {
+              usedPercent: Math.round(pct),
+              ...(disk.data?.diskAvailable ? { available: disk.data.diskAvailable } : {}),
+            };
           const names = new Map(users.map((u) => [u.id, u.name ?? "Someone"]));
           const personOf = new Map(
             peopleRows.filter((p) => p.userId).map((p) => [p.userId!, p.id]),

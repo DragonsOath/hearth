@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   VAULT_COLORS,
+  VAULT_DISK_WARN_PERCENT,
   VAULT_ITEM_NAME_MAX,
   VAULT_NAME_MAX,
   vaultActivityWords,
@@ -154,6 +155,23 @@ function Folders({
         <p className="rounded-xl border border-warn/40 p-3 text-[0.84rem] text-warn" role="alert">
           Immich did not answer just now: {view.problem}
         </p>
+      )}
+      {view.disk && view.disk.usedPercent >= VAULT_DISK_WARN_PERCENT && (
+        <div
+          className="flex flex-wrap items-center gap-3 rounded-xl border border-warn/40 p-3"
+          role="alert"
+          data-testid="vault-disk-warning"
+        >
+          <HardDrive strokeWidth={1.5} className="h-5 w-5 shrink-0 text-warn" aria-hidden />
+          <p className="min-w-0 flex-1 text-[0.86rem] text-ink">
+            The drive the photos are kept on is {view.disk.usedPercent}% full
+            {view.disk.available ? ` (${view.disk.available} left)` : ""}. When it fills, nobody can
+            add photos.
+          </p>
+          <Button tone="primary" onClick={onSpace} data-testid="vault-disk-fix">
+            Free up space
+          </Button>
+        </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button

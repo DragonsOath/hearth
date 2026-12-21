@@ -129,6 +129,8 @@ describe("Shared Vault folders", () => {
     expect(rows).toMatchObject([{ name: "Lake trip", color: "sky", status: "active" }]);
     const view = await vault.view();
     expect(view.immich).toEqual({ serviceId: "im", name: "Immich" });
+    // The stand-in's drive is about half full: read, and no warning yet.
+    expect(view.disk).toEqual({ usedPercent: 52, available: "1.7 TiB" });
     expect(view.folders).toHaveLength(1);
     expect(view.folders[0]!.members.map((m) => m.name)).toEqual(["Alex", "Sam", "Jordan"]);
     expect(view.folders[0]!.members[0]!.owner).toBe(true);

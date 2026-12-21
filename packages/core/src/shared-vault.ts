@@ -13,6 +13,9 @@ export type VaultColor = (typeof VAULT_COLORS)[number];
 export const VAULT_DEFAULT_QUOTA_GB = 50;
 /** How long an invite link works. */
 export const VAULT_INVITE_DAYS = 7;
+/** From this full, the panel warns about the photos' drive and links to Free up space. */
+export const VAULT_DISK_WARN_PERCENT = 85;
+
 /** Longest folder or person name. */
 export const VAULT_NAME_MAX = 60;
 
@@ -105,6 +108,8 @@ export interface SharedVaultView {
   problem?: string;
   /** The address invite links open; undefined until outside access is set up. */
   inviteBase?: string;
+  /** The drive Immich keeps photos on, as Immich reports it. */
+  disk?: { usedPercent: number; available?: string };
   folders: VaultFolder[];
   people: VaultPerson[];
   invites: VaultInvite[];

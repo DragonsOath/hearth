@@ -40,6 +40,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             watchForChanges(applicationContext)
             return@withContext Result.success()
         }
+        // Folders others made and shared with this person arrive here too; a failure waits for next time.
+        runCatching { store.refresh() }
         var failed = false
         var sent = 0
         var waiting = 0

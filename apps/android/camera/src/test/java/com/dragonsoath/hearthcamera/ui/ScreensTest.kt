@@ -3,6 +3,8 @@ package com.dragonsoath.hearthcamera.ui
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.dragonsoath.hearthcamera.Folder
+import com.dragonsoath.hearthcamera.core.AppPeople
+import com.dragonsoath.hearthcamera.core.AppPerson
 import com.dragonsoath.hearthcamera.core.Invite
 import com.dragonsoath.hearthcamera.core.JoinInfo
 import androidx.compose.foundation.background
@@ -50,6 +52,28 @@ class ScreensTest {
     }
 
     @Test fun cameraInAnEvent() = camera(folder("Lake trip", false))
+
+    /** A folder made with the +: its own colour, and "Who can see this" under the label. */
+    @Test fun cameraInAFolderTheyMade() = camera(folder("Beach day", false).copy(color = "sky", mine = true))
+
+    @Test fun newFolder() = paparazzi.snapshot {
+        HearthTheme {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(Hearth.Night)) {
+                NewFolderDialog("Lake trip", { null }) {}
+            }
+        }
+    }
+
+    @Test fun whoCanSeeThis() = paparazzi.snapshot {
+        HearthTheme {
+            PeopleScreen(
+                folder("Beach day", false),
+                load = { AppPeople(listOf(AppPerson("u-sam", "Sam")), listOf(AppPerson("u-jordan", "Jordan"))) },
+                save = { AppPeople(emptyList(), emptyList()) },
+                onDone = {},
+            )
+        }
+    }
 
     @Test fun cameraAfterAnOwnerDelete() = camera(
         folder("Family", true),

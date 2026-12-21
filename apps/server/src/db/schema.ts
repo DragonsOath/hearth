@@ -2010,8 +2010,24 @@ export const vaultFolders = sqliteTable(
     isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull(),
     doneAt: text("done_at"),
+    /** The person (Immich user id) who made it from Hearth Camera; null when the owner made it. */
+    createdBy: text("created_by"),
   },
   (x) => [uniqueIndex("vault_folders_album").on(x.serviceId, x.albumId)],
+);
+
+/**
+ * Shared Vault: the keys people's apps use for the invite page's folder routes (making a folder
+ * from the camera). Only each key's SHA-256 is kept. A person's keys go when they are removed.
+ */
+export const vaultAppKeys = sqliteTable(
+  "vault_app_keys",
+  {
+    keyHash: text("key_hash").primaryKey(),
+    personId: text("person_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (x) => [index("vault_app_keys_person").on(x.personId)],
 );
 
 export const vaultPeople = sqliteTable(

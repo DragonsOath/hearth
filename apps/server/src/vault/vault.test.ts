@@ -657,3 +657,193 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     expect(other.statusCode).toBe(404);
   });
 });
+
+describe("Hearth Camera's folders (the + in the camera, and Who can see this)", () => {
+  async function joined() {
+    const x = await setup({
+      inviteBase: "https://join.example.com",
+      photosBase: "https://photos.example.com",
+    });
+    await x.go({ op: "vault-folder-create", name: "Lake trip", body: FAKE_SAM });
+    const lake = (await x.handle.db.select().from(t.vaultFolders).get())!;
+    // Sam is someone Hearth invited earlier, so the app may show their name.
+    await x.handle.db
+      .insert(t.vaultPeople)
+      .values({
+        id: "p-sam",
+        name: "Sam",
+        status: "active",
+        userId: FAKE_SAM,
+        quotaGb: 50,
+        createdAt: NOW.toISOString(),
+      })
+      .run();
+    const made = await x.vault.invite({ name: "Mindy", folderId: lake.id }, "you");
+    const server = buildJoinServer(x.vault, {
+      inviteBase: async () => "https://join.example.com",
+      hosts: async () => ["join.example.com"],
+    });
+    const accept = await server.inject({
+      method: "POST",
+      url: `/join/${made.link!.split("/join/")[1]!}/accept`,
+    });
+    const me = accept.json() as { appKey: string; userId: string };
+    const as = (key: string) => ({ authorization: `Bearer ${key}` });
+    return { ...x, lake, server, me, auth: as(me.appKey), as };
+  }
+
+  it("answers only to the app key it gave when the invite was accepted, and keeps only its hash", async () => {
+    const { server, handle, me, auth, as } = await joined();
+    expect(me.appKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const kept = await handle.db.select().from(t.vaultAppKeys).all();
+    expect(kept).toEqual([expect.objectContaining({ keyHash: hashToken(me.appKey) })]);
+    expect(JSON.stringify(kept)).not.toContain(me.appKey);
+
+    expect((await server.inject({ url: "/vault/folders" })).statusCode).toBe(401);
+    expect(
+      (await server.inject({ url: "/vault/folders", headers: as("z".repeat(43)) })).statusCode,
+    ).toBe(401);
+    const r = await server.inject({ url: "/vault/folders", headers: auth });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().folders).toEqual([
+      expect.objectContaining({ name: "Lake trip", mine: false, done: false }),
+    ]);
+  });
+
+  it("+ makes a folder with the same people as the one they were in, once per name", async () => {
+    const { server, im, handle, vault, lake, me, auth } = await joined();
+    const r = await server.inject({
+      method: "POST",
+      url: "/vault/folders",
+      headers: auth,
+      payload: { name: "  Beach   day ", from: lake.albumId },
+    });
+    expect(r.statusCode).toBe(200);
+    const beach = r.json();
+    expect(beach).toMatchObject({ name: "Beach day", mine: true, done: false, isDefault: false });
+    expect(beach.color).not.toBe("plain");
+    expect(im.albumMembers(beach.albumId).sort()).toEqual([FAKE_SAM, me.userId].sort());
+    const row = (await handle.db.select().from(t.vaultFolders).all()).find(
+      (f) => f.albumId === beach.albumId,
+    )!;
+    expect(row.createdBy).toBe(me.userId);
+    const card = (await vault.view()).folders.find((f) => f.albumId === beach.albumId)!;
+    expect(card.madeBy).toBe("Mindy");
+    expect(
+      (await vault.view()).folders.find((f) => f.albumId === lake.albumId)!.madeBy,
+    ).toBeUndefined();
+    const audit = await handle.db.select().from(t.auditLog).all();
+    expect(audit.map((a) => a.action)).toContain(
+      'Shared Vault: Mindy made the folder "Beach day" from Hearth Camera, shared with 2 people',
+    );
+
+    // Tapping + again with the same name gives the same folder, not a second one.
+    const again = await server.inject({
+      method: "POST",
+      url: "/vault/folders",
+      headers: auth,
+      payload: { name: "beach DAY", from: lake.albumId },
+    });
+    expect(again.json().albumId).toBe(beach.albumId);
+    expect((await handle.db.select().from(t.vaultFolders).all()).length).toBe(2);
+  });
+
+  it("refuses a name someone else's folder has, a folder they're not in, and too many in a day", async () => {
+    const { server, go, handle, vault, lake, auth, me } = await joined();
+    await go({ op: "vault-folder-create", name: "Private" });
+    const priv = (await handle.db.select().from(t.vaultFolders).all()).find(
+      (f) => f.name === "Private",
+    )!;
+    const taken = await server.inject({
+      method: "POST",
+      url: "/vault/folders",
+      headers: auth,
+      payload: { name: "private", from: lake.albumId },
+    });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().message).toMatch(/already a folder called "private"/);
+    const notIn = await server.inject({
+      method: "POST",
+      url: "/vault/folders",
+      headers: auth,
+      payload: { name: "Sneaky", from: priv.albumId },
+    });
+    expect(notIn.statusCode).toBe(403);
+    const blank = await server.inject({
+      method: "POST",
+      url: "/vault/folders",
+      headers: auth,
+      payload: { name: "   ", from: lake.albumId },
+    });
+    expect(blank.statusCode).toBe(400);
+
+    const person = (await vault.appPerson(me.appKey))!;
+    for (let i = 0; i < 10; i++) await vault.appMakeFolder(person, `Day ${i}`, lake.albumId);
+    await expect(vault.appMakeFolder(person, "Day 11", lake.albumId)).rejects.toThrow(
+      /10 new folders today/,
+    );
+  });
+
+  it("Who can see this: the maker chooses from people they already share with, and stays in", async () => {
+    const { server, im, lake, me, auth } = await joined();
+    const beach = (
+      await server.inject({
+        method: "POST",
+        url: "/vault/folders",
+        headers: auth,
+        payload: { name: "Beach day", from: lake.albumId },
+      })
+    ).json();
+    const url = `/vault/folders/${beach.albumId}/people`;
+    expect((await server.inject({ url, headers: auth })).json()).toEqual({
+      members: [{ userId: FAKE_SAM, name: "Sam" }],
+      others: [],
+    });
+
+    const just = await server.inject({
+      method: "PUT",
+      url,
+      headers: auth,
+      payload: { userIds: [] },
+    });
+    expect(just.json()).toEqual({ members: [], others: [{ userId: FAKE_SAM, name: "Sam" }] });
+    expect(im.albumMembers(beach.albumId)).toEqual([me.userId]);
+
+    // Jordan has never shared a folder with Mindy: not someone she can add.
+    const stranger = await server.inject({
+      method: "PUT",
+      url,
+      headers: auth,
+      payload: { userIds: [FAKE_JORDAN] },
+    });
+    expect(stranger.statusCode).toBe(400);
+
+    const back = await server.inject({
+      method: "PUT",
+      url,
+      headers: auth,
+      payload: { userIds: [FAKE_SAM] },
+    });
+    expect(back.json().members).toEqual([{ userId: FAKE_SAM, name: "Sam" }]);
+
+    // The owner's folder is not hers to change.
+    const notHers = await server.inject({
+      method: "PUT",
+      url: `/vault/folders/${lake.albumId}/people`,
+      headers: auth,
+      payload: { userIds: [] },
+    });
+    expect(notHers.statusCode).toBe(403);
+    expect(im.albumMembers(lake.albumId)).toContain(FAKE_SAM);
+  });
+
+  it("a person the owner removes loses their app key too", async () => {
+    const { server, go, me, auth } = await joined();
+    expect((await go({ op: "vault-person-remove", userId: me.userId })).outcome).toMatchObject({
+      ok: true,
+    });
+    const r = await server.inject({ url: "/vault/folders", headers: auth });
+    expect(r.statusCode).toBe(401);
+    expect(r.json().message).toBe("This phone isn't in the vault any more.");
+  });
+});

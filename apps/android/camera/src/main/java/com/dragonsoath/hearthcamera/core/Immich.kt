@@ -16,6 +16,10 @@ data class JoinInfo(val status: String, val owner: String, val person: String, v
 data class Joined(
     val server: String,
     val apiKey: String,
+    /** The app's key for the invite page's folder routes (making a folder from the camera). */
+    val appKey: String,
+    /** The invite page's address, where those routes are. */
+    val hearth: String,
     val userId: String,
     val name: String,
     val albumId: String,
@@ -44,7 +48,10 @@ object Joining {
         if (!server.startsWith("https://") && !(allowPlain && server.startsWith("http://")))
             throw HearthCameraError("This vault isn't set up for sharing from outside yet. Ask the person who invited you.", retry = false)
         val folder = o.getJSONObject("folder")
-        return Joined(server, o.getString("apiKey"), o.getString("userId"), o.getString("name"), folder.getString("albumId"), folder.getString("name"))
+        return Joined(
+            server, o.getString("apiKey"), o.optString("appKey"), invite.origin,
+            o.getString("userId"), o.getString("name"), folder.getString("albumId"), folder.getString("name"),
+        )
     }
 }
 

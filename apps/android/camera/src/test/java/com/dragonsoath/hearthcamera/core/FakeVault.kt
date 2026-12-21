@@ -39,6 +39,7 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
         calls += "$method $path"
         failNext?.let { failNext = null; return Response(it, "{\"message\":\"Internal server error\"}") }
         if (path.startsWith("/join/")) return join(method, path)
+        if (path.startsWith("/vault/")) return hearthFolders(method, path, headers, body)
         val user = keys[headers["x-api-key"]] ?: return Response(401, "{\"message\":\"Invalid API key\"}")
         return when {
             method == "POST" && path == "/api/assets" -> upload(user, headers, body as Body.Form)
@@ -123,13 +124,49 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
         if (path == "/join/$token/accept" && method == "POST") {
             if (inviteUsed) return Response(409, "{\"message\":\"This invite was already used.\"}")
             inviteUsed = true
-            return Response(200, JSONObject().put("server", "https://photos.example.com").put("apiKey", "key-mindy").put("userId", "u-mindy").put("name", "Mindy")
+            return Response(200, JSONObject().put("server", "https://photos.example.com").put("apiKey", "key-mindy").put("appKey", APP_KEY).put("userId", "u-mindy").put("name", "Mindy")
                 .put("folder", JSONObject().put("albumId", albumId).put("name", "Lake trip")).toString())
         }
         return Response(404, "Not found")
     }
 
+    // Hearth Camera's folder routes on the invite page (the app key, never the Immich key).
+    data class HFolder(val albumId: String, var name: String, val color: String, var done: Boolean, val mine: Boolean, val members: MutableSet<String>)
+    val hearthFolders = mutableListOf(HFolder(albumId, "Lake trip", "plain", false, false, mutableSetOf("u-sam")))
+    val names = mapOf("u-sam" to "Sam", "u-jordan" to "Jordan")
+
+    private fun hearthFolders(method: String, path: String, headers: Map<String, String>, body: Body?): Response {
+        if (headers["Authorization"] != "Bearer $APP_KEY") return Response(401, "{\"message\":\"This phone isn't in the vault any more.\"}")
+        fun json(f: HFolder) = JSONObject().put("albumId", f.albumId).put("name", f.name).put("color", f.color).put("done", f.done).put("isDefault", false).put("mine", f.mine)
+        fun people(f: HFolder): Response {
+            fun arr(ids: Collection<String>) = JSONArray(ids.sorted().map { JSONObject().put("userId", it).put("name", names[it]) })
+            return Response(200, JSONObject().put("members", arr(f.members)).put("others", arr(names.keys - f.members - "u-jordan")).toString())
+        }
+        if (path == "/vault/folders" && method == "GET")
+            return Response(200, JSONObject().put("folders", JSONArray(hearthFolders.map(::json))).toString())
+        if (path == "/vault/folders" && method == "POST") {
+            val o = JSONObject((body as Body.Json).text)
+            val name = o.getString("name").trim()
+            hearthFolders.firstOrNull { it.name.equals(name, true) }?.let { return Response(200, json(it).toString()) }
+            val from = hearthFolders.firstOrNull { it.albumId == o.getString("from") } ?: return Response(403, "{\"message\":\"Start from a folder you're in.\"}")
+            val f = HFolder("a1b2c3d4-0000-4000-8000-00000000000${hearthFolders.size + 1}", name, "sky", false, true, from.members.toMutableSet())
+            hearthFolders += f
+            return Response(200, json(f).toString())
+        }
+        val m = Regex("^/vault/folders/([^/]+)/people$").find(path) ?: return Response(404, "Not found")
+        val f = hearthFolders.firstOrNull { it.albumId == m.groupValues[1] } ?: return Response(404, "{}")
+        if (!f.mine) return Response(403, "{\"message\":\"Only the person who made a folder chooses who sees it.\"}")
+        if (method == "PUT") {
+            val ids = JSONObject((body as Body.Json).text).getJSONArray("userIds")
+            f.members.clear()
+            for (i in 0 until ids.length()) f.members += ids.getString(i)
+        }
+        return people(f)
+    }
+
     companion object {
+        val APP_KEY = "A".repeat(43)
+
         fun file(dir: File, name: String, content: String): File = File(dir, name).apply { writeText(content) }
     }
 }

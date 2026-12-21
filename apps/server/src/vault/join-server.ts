@@ -12,7 +12,8 @@ import { VaultJoinRefused, type SharedVault } from "./service";
  * the rest of Hearth. It listens on loopback only (the tunnel runs on the same machine).
  *
  * GET shows the page and never uses the invite up (messaging apps open links to preview them);
- * only the app's POST accepts it, once.
+ * only the app's POST accepts it, once. Hearth Camera's folder routes (/vault/folders) answer only
+ * to the app key it got then.
  */
 
 /** The Android app's address inside a link the page opens once it is installed. */
@@ -225,7 +226,8 @@ function clientOf(request: FastifyRequest, tunnelNames: ReadonlySet<string>): st
 }
 
 export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): FastifyInstance {
-  const app = Fastify({ logger: false, bodyLimit: 1024, trustProxy: false });
+  // Small bodies only: an accept has none, a folder's people are a short list of ids.
+  const app = Fastify({ logger: false, bodyLimit: 4096, trustProxy: false });
   const now = opts.now ?? Date.now;
   const seen = new Map<string, { at: number; n: number }>();
 
@@ -233,7 +235,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
     new Set((await opts.hosts()).map((h) => h.trim().toLowerCase()).filter(Boolean));
 
   const limit = async (request: FastifyRequest, reply: FastifyReply) => {
-    const kind = request.method === "POST" ? "POST" : "GET";
+    const kind = request.method === "GET" ? "GET" : "POST";
     const key = `${kind} ${clientOf(request, await names())}`;
     const t = now();
     const s = seen.get(key);
@@ -328,6 +330,69 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
         .send({ message: "Joining didn't work just now. Try again in a minute." });
     }
   });
+
+  /* Hearth Camera's folder routes: the app's own key (given once, when it accepted the invite). */
+
+  const refused = (request: FastifyRequest, reply: FastifyReply, error: unknown) => {
+    if (error instanceof VaultJoinRefused)
+      return reply.code(error.statusCode).send({ message: error.message });
+    request.server.log.warn({ err: error }, "Shared Vault app request failed");
+    return reply.code(502).send({ message: "That didn't work just now. Try again in a minute." });
+  };
+
+  const who = async (request: FastifyRequest) => {
+    const auth = request.headers.authorization ?? "";
+    const person = await vault.appPerson(auth.startsWith("Bearer ") ? auth.slice(7) : undefined);
+    if (!person) throw new VaultJoinRefused("This phone isn't in the vault any more.", 401);
+    return person;
+  };
+
+  app.get("/vault/folders", async (request, reply) => {
+    if (!(await limit(request, reply))) return reply;
+    try {
+      return { folders: await vault.appFolders(await who(request)) };
+    } catch (error) {
+      return refused(request, reply, error);
+    }
+  });
+
+  app.post<{ Body: { name?: unknown; from?: unknown } }>(
+    "/vault/folders",
+    async (request, reply) => {
+      if (!(await limit(request, reply))) return reply;
+      try {
+        const body = request.body ?? {};
+        return await vault.appMakeFolder(await who(request), body.name, body.from);
+      } catch (error) {
+        return refused(request, reply, error);
+      }
+    },
+  );
+
+  app.get<{ Params: { album: string } }>("/vault/folders/:album/people", async (request, reply) => {
+    if (!(await limit(request, reply))) return reply;
+    try {
+      return await vault.appPeople(await who(request), request.params.album);
+    } catch (error) {
+      return refused(request, reply, error);
+    }
+  });
+
+  app.put<{ Params: { album: string }; Body: { userIds?: unknown } }>(
+    "/vault/folders/:album/people",
+    async (request, reply) => {
+      if (!(await limit(request, reply))) return reply;
+      try {
+        return await vault.appSetPeople(
+          await who(request),
+          request.params.album,
+          request.body?.userIds,
+        );
+      } catch (error) {
+        return refused(request, reply, error);
+      }
+    },
+  );
 
   // Everything else: nothing here.
   app.setNotFoundHandler((_request, reply) =>

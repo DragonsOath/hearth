@@ -19,6 +19,17 @@ object Hearth {
     val Muted = Color(0xFFB9BFCC)
     val Line = Color(0x38F08A3C)
     val Flame = Brush.linearGradient(listOf(Color(0xFFD9622B), Ember, Brass))
+
+    /** A folder's colour, as the Shared Vault panel shows it; the everyday folder is plain. */
+    fun tint(color: String): Color = when (color) {
+        "ember" -> Color(0xFFFF7A1A)
+        "gold" -> Brass
+        "rose" -> Color(0xFFF06292)
+        "sky" -> Color(0xFF4FA3FF)
+        "leaf" -> Color(0xFF3DDC97)
+        "violet" -> Color(0xFFB39DDB)
+        else -> Ember
+    }
 }
 
 private val scheme = darkColorScheme(

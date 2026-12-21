@@ -1573,7 +1573,14 @@ In the phone's gallery, **Share** then **Move to a shared folder** moves photos 
 from everyone, **Send now**, and **Leave**, which removes everything that person shared there.
 The app checks for a newer version on its own and offers **Get it**.
 
-Still to come: making a new folder from the camera, and the setup for iPhones.
+In the folder picker, **New folder** makes a folder by name and the camera saves there straight
+away. It is shared with the same people as the folder they were in, and **Who can see this** under
+the label lets them tick who else sees it (only people they already share a folder with). Hearth
+writes each one to its log, shows **Made by <name>** on the folder's card, and allows ten a day per
+person. Folders others make and share with someone, and your renames and finished events, reach
+their app by themselves; a renamed folder keeps its old name on the phone, so nothing moves.
+
+Still to come: the setup for iPhones.
 
 <!-- feature: cloudflare-panel -->
 

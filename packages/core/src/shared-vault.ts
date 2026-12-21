@@ -55,6 +55,8 @@ export interface VaultFolder {
   doneAt?: string;
   /** When anything was last added (ISO), for ordering. */
   lastAddedAt?: string;
+  /** Who made it from Hearth Camera (their name); absent when the owner made it. */
+  madeBy?: string;
 }
 
 export interface VaultInvite {
@@ -244,10 +246,41 @@ export interface VaultJoinInfo {
 export interface VaultJoined {
   server: string;
   apiKey: string;
+  /**
+   * The app's own key for the invite page's folder routes (make a folder from the camera, choose
+   * who sees it). Hearth keeps only its SHA-256; it is not an Immich key.
+   */
+  appKey: string;
   userId: string;
   name: string;
   folder: { albumId: string; name: string };
 }
+
+/** A folder as a person's app sees it (Hearth Camera asks the invite page with its app key). */
+export interface VaultAppFolder {
+  albumId: string;
+  name: string;
+  color: VaultColor;
+  done: boolean;
+  isDefault: boolean;
+  /** This person made it from the camera, so they choose who sees it. */
+  mine: boolean;
+}
+
+export interface VaultAppPerson {
+  /** Their Immich user id. */
+  userId: string;
+  name: string;
+}
+
+/** "Who can see this": who is in a folder, and who else the person could add. */
+export interface VaultAppPeople {
+  members: VaultAppPerson[];
+  others: VaultAppPerson[];
+}
+
+/** Folders one person may make from the camera in a day. */
+export const VAULT_APP_FOLDERS_PER_DAY = 10;
 
 /** The message sent with an invite. */
 export function vaultInviteMessage(owner: string, folder: string, link: string): string {

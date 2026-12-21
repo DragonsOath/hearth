@@ -45,6 +45,7 @@ import com.dragonsoath.hearthcamera.ui.Lead
 import com.dragonsoath.hearthcamera.ui.Mark
 import com.dragonsoath.hearthcamera.ui.MoveScreen
 import com.dragonsoath.hearthcamera.ui.Page
+import com.dragonsoath.hearthcamera.ui.PeopleScreen
 import com.dragonsoath.hearthcamera.ui.PhotoPermission
 import com.dragonsoath.hearthcamera.ui.Primary
 import com.dragonsoath.hearthcamera.ui.Title
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
     private var invite by mutableStateOf<Invite?>(null)
     private var incoming by mutableStateOf<List<Uri>>(emptyList())
     private var refresh by mutableIntStateOf(0)
+    private var resumed by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +76,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh++
+        resumed++
     }
 
     private fun read(i: Intent?) {
@@ -97,6 +100,13 @@ class MainActivity : ComponentActivity() {
         val bump = { tick++; refresh++ }
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { bump() }
         val removeOriginals = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { bump() }
+
+        var whoSees by remember { mutableStateOf<Folder?>(null) }
+        // Hearth's list of this person's folders: ones others made and shared, renames, finished events.
+        LaunchedEffect(resumed) {
+            withContext(Dispatchers.IO) { runCatching { store.refresh() } }
+            tick++
+        }
 
         LaunchedEffect(Unit) {
             update = withContext(Dispatchers.IO) {
@@ -162,6 +172,17 @@ class MainActivity : ComponentActivity() {
                     }
                 })
             }
+            whoSees != null -> {
+                val f = whoSees!!
+                val hearth = store.hearth(f)
+                if (hearth == null) whoSees = null
+                else PeopleScreen(
+                    f,
+                    load = { withContext(Dispatchers.IO) { hearth.people(f.albumId) } },
+                    save = { ids -> withContext(Dispatchers.IO) { hearth.setPeople(f.albumId, ids) } },
+                    onDone = { whoSees = null },
+                )
+            }
             !Permissions.camera(this) -> Page {
                 Mark()
                 Eyebrow("Camera")
@@ -183,7 +204,7 @@ class MainActivity : ComponentActivity() {
                 val pulse = remember(tick) { Days.pulse(today, store.lastOpened, !current.isDefault) }
                 LaunchedEffect(Unit) { store.lastOpened = today }
                 CameraScreen(
-                    CameraState(current, default, store.active(), pulse, store.status, store.notes, store.held(), update),
+                    CameraState(current, default, store.active(), pulse, store.status, store.notes, store.held(), update, canMake = store.hearth(current) != null),
                     CameraActions(
                         switchTo = { store.setCurrent(it.albumId); bump() },
                         markDone = { store.markDone(it.albumId); bump() },
@@ -192,6 +213,15 @@ class MainActivity : ComponentActivity() {
                         dismissNote = { n -> store.notes = store.notes - n; bump() },
                         removeHeld = { id -> store.allowRemove = store.allowRemove + id; store.setHeld(id, 0); SyncWorker.now(this); bump() },
                         getUpdate = { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.DOWNLOAD))) },
+                        newFolder = { name ->
+                            val hearth = store.hearth(current)
+                            if (hearth == null) "This vault can't make folders from the camera yet."
+                            else withContext(Dispatchers.IO) { runCatching { hearth.make(name, current.albumId) } }.fold(
+                                onSuccess = { made -> store.made(made, current); SyncWorker.now(this); bump(); null },
+                                onFailure = { it.message ?: "That didn't work just now." },
+                            )
+                        },
+                        whoCanSee = { whoSees = it },
                     ),
                 )
             }
@@ -209,7 +239,7 @@ class MainActivity : ComponentActivity() {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, PhoneFolders.relativePath(folder.name))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, PhoneFolders.relativePath(folder.phoneName))
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val target = r.insert(if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)

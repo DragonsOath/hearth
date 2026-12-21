@@ -111,8 +111,51 @@ export async function vaultMe(c: VaultCtx): Promise<{ id: string; name?: string 
   return r.data;
 }
 
-const memberIds = (a: RawAlbum) =>
+export const memberIds = (a: RawAlbum) =>
   new Set((a.albumUsers ?? []).map((u) => u.user?.id).filter((x): x is string => Boolean(x)));
+
+/**
+ * A new Immich shared album with these people as editors (they add and remove their own photos),
+ * read back. Shared by the owner's plans and by Hearth Camera's + (vault/service.ts).
+ */
+export async function makeVaultAlbum(
+  c: VaultCtx,
+  name: string,
+  members: string[],
+): Promise<{ ok: true; album: RawAlbum } | { ok: false; result: string }> {
+  const made = await call<{ id?: string }>(c, "POST", "/albums", {
+    albumName: name,
+    description: "A Shared Vault folder, made by Hearth.",
+    albumUsers: members.map((id) => ({ userId: id, role: "editor" })),
+  });
+  if (!made.ok || !made.data?.id)
+    return { ok: false, result: `${c.service.name} did not make the folder (${made.status}).` };
+  const back = await vaultAlbum(c, made.data.id);
+  const missing = members.filter((id) => !back || !memberIds(back).has(id));
+  if (!back || missing.length)
+    return {
+      ok: false,
+      result: `Immich made "${name}", but it does not read back with everyone in it.`,
+    };
+  return { ok: true, album: back };
+}
+
+/** Adds and removes a folder's people in Immich, then reads who is in it back. */
+export async function setVaultAlbumPeople(
+  c: VaultCtx,
+  albumId: string,
+  add: string[],
+  remove: string[],
+): Promise<Set<string> | undefined> {
+  if (add.length)
+    await call<unknown>(c, "PUT", `/albums/${albumId}/users`, {
+      albumUsers: add.map((userId) => ({ userId, role: "editor" })),
+    });
+  for (const userId of remove)
+    await call<unknown>(c, "DELETE", `/albums/${albumId}/user/${userId}`);
+  const back = await vaultAlbum(c, albumId);
+  return back ? memberIds(back) : undefined;
+}
 
 export interface VaultAsset {
   id: string;
@@ -413,20 +456,9 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
   if (op === "vault-folder-create") {
     const name = String(p.name);
     const members = ids(p.body);
-    const made = await call<{ id?: string }>(c, "POST", "/albums", {
-      albumName: name,
-      description: "A Shared Vault folder, made by Hearth.",
-      albumUsers: members.map((id) => ({ userId: id, role: "editor" })),
-    });
-    if (!made.ok || !made.data?.id)
-      return { ok: false, result: `${c.service.name} did not make the folder (${made.status}).` };
-    const back = await vaultAlbum(c, made.data.id);
-    const missing = members.filter((id) => !back || !memberIds(back).has(id));
-    if (!back || missing.length)
-      return {
-        ok: false,
-        result: `Immich made "${name}", but it does not read back with everyone in it.`,
-      };
+    const made = await makeVaultAlbum(c, name, members);
+    if (!made.ok) return made;
+    const back = made.album;
     if (p.isDefault)
       await handle.db
         .update(t.vaultFolders)
@@ -552,12 +584,21 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
   const r = await call<unknown>(c, "DELETE", `/admin/users/${userId}`, { force: false });
   if (!r.ok && r.status !== 404) return { ok: false, result: `Immich refused it (${r.status}).` };
   const still = (await vaultUsers(c)).some((u) => u.id === userId);
-  if (!still)
+  if (!still) {
+    const gone = await handle.db
+      .select()
+      .from(t.vaultPeople)
+      .where(eq(t.vaultPeople.userId, userId))
+      .all();
     await handle.db
       .update(t.vaultPeople)
       .set({ status: "removed", removedAt: now })
       .where(eq(t.vaultPeople.userId, userId))
       .run();
+    // Their app's key for the invite page goes with them.
+    for (const person of gone)
+      await handle.db.delete(t.vaultAppKeys).where(eq(t.vaultAppKeys.personId, person.id)).run();
+  }
   return still
     ? { ok: false, result: "Immich answered, but the account is still there." }
     : { ok: true, verified: true, result: `${p.who} is removed. Immich confirms it.` };

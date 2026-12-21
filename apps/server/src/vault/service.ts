@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import {
   sortVaultFolders,
+  VAULT_APP_FOLDERS_PER_DAY,
   VAULT_COLORS,
   VAULT_DEFAULT_QUOTA_GB,
   VAULT_INVITE_DAYS,
@@ -9,6 +10,9 @@ import {
   vaultInviteMessage,
   type SharedVaultView,
   type VaultActivity,
+  type VaultAppFolder,
+  type VaultAppPeople,
+  type VaultAppPerson,
   type VaultColor,
   type VaultFolder,
   type VaultInvite,
@@ -28,6 +32,9 @@ import { IMMICH_ASSET, immichCall } from "../apps/immich";
 import type { Fetch } from "../apps/http";
 import { joinInImmich } from "./join";
 import {
+  makeVaultAlbum,
+  memberIds,
+  setVaultAlbumPeople,
   vaultAlbum,
   vaultAssets,
   vaultMe,
@@ -85,7 +92,7 @@ type Actor = "you" | "dragon-control" | "agent";
 export class VaultJoinRefused extends Error {
   constructor(
     message: string,
-    readonly statusCode: 404 | 409,
+    readonly statusCode: 400 | 401 | 403 | 404 | 409 | 429,
   ) {
     super(message);
     this.name = "VaultJoinRefused";
@@ -131,12 +138,19 @@ export class SharedVault {
     return (await this.deps.immichServices())[0];
   }
 
-  private async withImmich<T>(purpose: string, fn: (c: VaultCtx) => Promise<T>) {
+  private async withImmich<T>(
+    purpose: string,
+    fn: (c: VaultCtx) => Promise<T>,
+    access: "read" | "change" = "read",
+  ) {
     const svc = await this.immich();
     if (!svc)
       throw new ConflictError("Shared Vault keeps photos in Immich. Add Immich to Hearth first.");
-    return this.deps.immichWith(svc.id, purpose, (fetchImpl, base, key) =>
-      fn({ fetchImpl, base, key, service: svc }),
+    return this.deps.immichWith(
+      svc.id,
+      purpose,
+      (fetchImpl, base, key) => fn({ fetchImpl, base, key, service: svc }),
+      access,
     );
   }
 
@@ -258,6 +272,14 @@ export class SharedVault {
       members,
       ...(latest ? { latest } : {}),
       createdAt: row.createdAt,
+      ...(row.createdBy
+        ? {
+            madeBy:
+              members.find((m) => m.userId === row.createdBy)?.name ??
+              names.get(row.createdBy) ??
+              "Someone",
+          }
+        : {}),
       ...(row.doneAt ? { doneAt: row.doneAt } : {}),
       ...(latest?.at || album.lastModifiedAssetTimestamp
         ? { lastAddedAt: latest?.at ?? album.lastModifiedAssetTimestamp! }
@@ -741,6 +763,12 @@ export class SharedVault {
         .set({ userId: out.userId, status: "active" })
         .where(eq(t.vaultPeople.id, person.id))
         .run();
+      // The app's own key for the invite page's folder routes; only its hash is kept.
+      const appKey = randomBytes(32).toString("base64url");
+      await db
+        .insert(t.vaultAppKeys)
+        .values({ keyHash: hashToken(appKey), personId: person.id, createdAt: now })
+        .run();
       await db
         .update(t.vaultInvites)
         .set({ usedAt: now })
@@ -755,6 +783,7 @@ export class SharedVault {
       return {
         server,
         apiKey: out.apiKey,
+        appKey,
         userId: out.userId,
         name: person.name,
         folder: { albumId: folder.albumId, name: folder.name },
@@ -773,4 +802,199 @@ export class SharedVault {
       this.joining.delete(row.id);
     }
   }
+
+  /* ---------- Hearth Camera's folder routes (the invite page, with the app's key) ---------- */
+
+  /** The person an app key belongs to, while they are still in the vault. */
+  async appPerson(appKey: string | undefined) {
+    if (!appKey || !/^[A-Za-z0-9_-]{43}$/.test(appKey)) return undefined;
+    const db = this.deps.handle.db;
+    const key = await db
+      .select()
+      .from(t.vaultAppKeys)
+      .where(eq(t.vaultAppKeys.keyHash, hashToken(appKey)))
+      .get();
+    if (!key) return undefined;
+    const person = await db
+      .select()
+      .from(t.vaultPeople)
+      .where(eq(t.vaultPeople.id, key.personId))
+      .get();
+    return person?.status === "active" && person.userId
+      ? { id: person.id, name: person.name, userId: person.userId }
+      : undefined;
+  }
+
+  private async vaultFolderRows(serviceId: string) {
+    return this.deps.handle.db
+      .select()
+      .from(t.vaultFolders)
+      .where(eq(t.vaultFolders.serviceId, serviceId))
+      .all();
+  }
+
+  /** The folders a person is in, as their app shows them. */
+  async appFolders(person: AppPerson): Promise<VaultAppFolder[]> {
+    return this.withImmich(`list ${person.name}'s folders for Hearth Camera`, async (c) => {
+      const out: VaultAppFolder[] = [];
+      for (const f of await this.vaultFolderRows(c.service.id)) {
+        const album = await vaultAlbum(c, f.albumId);
+        if (!album || !memberIds(album).has(person.userId)) continue;
+        out.push(appFolder(f, person));
+      }
+      return out;
+    });
+  }
+
+  /**
+   * Hearth Camera's +: a new folder, shared with the same people as the folder the person was in
+   * (they change that with "Who can see this"). Asking again for a name they already have gives
+   * that folder back. The owner allowed this by inviting the person (the spec: anyone in the vault
+   * may start an event folder); it is capped per day and written to the audit log.
+   */
+  async appMakeFolder(person: AppPerson, rawName: unknown, from: unknown): Promise<VaultAppFolder> {
+    const name = String(rawName ?? "")
+      .trim()
+      .replace(/\s+/g, " ");
+    if (!name || name.length > VAULT_NAME_MAX)
+      throw new VaultJoinRefused(`A folder name is 1 to ${VAULT_NAME_MAX} characters.`, 400);
+    const fromId = String(from ?? "").toLowerCase();
+    return this.withImmich(
+      `make the folder "${name}" from ${person.name}'s Hearth Camera`,
+      async (c) => {
+        const db = this.deps.handle.db;
+        const rows = await this.vaultFolderRows(c.service.id);
+        const same = rows.find((f) => f.name.toLowerCase() === name.toLowerCase());
+        if (same) {
+          const album = await vaultAlbum(c, same.albumId);
+          if (album && memberIds(album).has(person.userId)) return appFolder(same, person);
+          throw new VaultJoinRefused(
+            `There is already a folder called "${name}". Choose another name.`,
+            409,
+          );
+        }
+        const source = rows.find((f) => f.albumId === fromId);
+        const sourceAlbum = source ? await vaultAlbum(c, source.albumId) : undefined;
+        if (!sourceAlbum || !memberIds(sourceAlbum).has(person.userId))
+          throw new VaultJoinRefused("Start from a folder you're in.", 403);
+        const since = this.now().getTime() - 24 * 3_600_000;
+        const today = rows.filter(
+          (f) => f.createdBy === person.userId && Date.parse(f.createdAt) > since,
+        ).length;
+        if (today >= VAULT_APP_FOLDERS_PER_DAY)
+          throw new VaultJoinRefused(
+            `That's ${VAULT_APP_FOLDERS_PER_DAY} new folders today. Try again tomorrow.`,
+            429,
+          );
+        const members = [...memberIds(sourceAlbum)];
+        const made = await makeVaultAlbum(c, name, members);
+        if (!made.ok) throw new Error(made.result);
+        // Event folders are coloured: the next colour round the wheel.
+        const colors = VAULT_COLORS.filter((x) => x !== "plain");
+        const row = {
+          id: randomUUID(),
+          serviceId: c.service.id,
+          albumId: made.album.id,
+          name,
+          color: colors[rows.length % colors.length]!,
+          status: "active" as const,
+          isDefault: false,
+          createdAt: this.now().toISOString(),
+          createdBy: person.userId,
+        };
+        await db.insert(t.vaultFolders).values(row).run();
+        await recordAudit(db, {
+          actor: "you",
+          action: `Shared Vault: ${person.name} made the folder "${name}" from Hearth Camera, shared with ${members.length} ${members.length === 1 ? "person" : "people"}`,
+          target: `vault-folder:${row.id}`,
+          detail: { albumId: row.albumId, from: source!.albumId },
+        });
+        return appFolder({ ...row, doneAt: null }, person);
+      },
+      "change",
+    );
+  }
+
+  /** A folder the person made, and the people they could add: those who share a folder with them. */
+  private async ownFolder(c: VaultCtx, person: AppPerson, albumId: string) {
+    const rows = await this.vaultFolderRows(c.service.id);
+    const folder = rows.find((f) => f.albumId === albumId.toLowerCase());
+    if (!folder || folder.createdBy !== person.userId)
+      throw new VaultJoinRefused("Only the person who made a folder chooses who sees it.", 403);
+    const album = await vaultAlbum(c, folder.albumId);
+    if (!album) throw new VaultJoinRefused("That folder is gone.", 404);
+    const known = new Set<string>();
+    for (const f of rows) {
+      const a = f.albumId === album.id ? album : await vaultAlbum(c, f.albumId);
+      if (a && memberIds(a).has(person.userId)) for (const id of memberIds(a)) known.add(id);
+    }
+    const people = (await this.deps.handle.db.select().from(t.vaultPeople).all()).filter(
+      (p) => p.status === "active" && p.userId,
+    );
+    const named = (id: string): VaultAppPerson | undefined => {
+      const p = people.find((x) => x.userId === id);
+      return p ? { userId: id, name: p.name } : undefined;
+    };
+    return { folder, album, known, named };
+  }
+
+  async appPeople(person: AppPerson, albumId: string): Promise<VaultAppPeople> {
+    return this.withImmich(`show who sees one of ${person.name}'s folders`, async (c) => {
+      const { album, known, named } = await this.ownFolder(c, person, albumId);
+      const inIt = memberIds(album);
+      const list = (ids: Iterable<string>) =>
+        [...ids]
+          .filter((id) => id !== person.userId)
+          .map(named)
+          .filter((x): x is VaultAppPerson => Boolean(x))
+          .sort((a, b) => a.name.localeCompare(b.name));
+      return { members: list(inIt), others: list([...known].filter((id) => !inIt.has(id))) };
+    });
+  }
+
+  /** "Who can see this": the person always stays in; others only from people they share with. */
+  async appSetPeople(person: AppPerson, albumId: string, want: unknown): Promise<VaultAppPeople> {
+    const asked = Array.isArray(want) ? want.map((x) => String(x).toLowerCase()) : [];
+    const result = await this.withImmich(
+      `change who sees one of ${person.name}'s folders`,
+      async (c) => {
+        const { folder, album, known, named } = await this.ownFolder(c, person, albumId);
+        if (asked.some((id) => !known.has(id) || !named(id)))
+          throw new VaultJoinRefused("Some of those people aren't in your folders.", 400);
+        const target = new Set([...asked, person.userId]);
+        const now = memberIds(album);
+        const add = [...target].filter((id) => !now.has(id));
+        const remove = [...now].filter((id) => !target.has(id));
+        const back = await setVaultAlbumPeople(c, album.id, add, remove);
+        const ok =
+          back && [...target].every((id) => back.has(id)) && remove.every((id) => !back.has(id));
+        if (!ok)
+          throw new Error("Immich answered, but the folder's people do not read back that way.");
+        await recordAudit(this.deps.handle.db, {
+          actor: "you",
+          action: `Shared Vault: ${person.name} changed who sees "${folder.name}" from Hearth Camera`,
+          target: `vault-folder:${folder.id}`,
+          detail: { added: add, removed: remove },
+        });
+        return folder.albumId;
+      },
+      "change",
+    );
+    return this.appPeople(person, result);
+  }
+}
+
+type AppPerson = { id: string; name: string; userId: string };
+
+function appFolder(f: typeof t.vaultFolders.$inferSelect, person: AppPerson): VaultAppFolder {
+  return {
+    albumId: f.albumId,
+    name: f.name,
+    color: (VAULT_COLORS as readonly string[]).includes(f.color)
+      ? (f.color as VaultColor)
+      : "plain",
+    done: f.status === "done",
+    isDefault: f.isDefault,
+    mine: f.createdBy === person.userId,
+  };
 }

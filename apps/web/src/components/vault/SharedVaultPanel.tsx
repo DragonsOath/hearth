@@ -291,6 +291,7 @@ function FolderCard({
           <span className="absolute top-2 left-2 flex gap-1.5">
             {f.isDefault && <Tag>Everyday</Tag>}
             {f.status === "done" && <Tag>Done</Tag>}
+            {f.madeBy && <Tag>Made by {f.madeBy}</Tag>}
           </span>
         </div>
         <div className="space-y-2 p-3">

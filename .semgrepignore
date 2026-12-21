@@ -1,0 +1,9 @@
+# Semgrep (security.yml). Only test code is left out; every shipped file is scanned, and a single
+# finding judged not to apply is dismissed with its reason in docs/SECURITY_CHECKLIST.md.
+
+# Unit tests: run by vitest only, never shipped or started by Hearth.
+**/*.test.ts
+**/*.test.tsx
+
+# Browser and speed tests (tests/e2e, tests/perf) and their fixtures: run by Playwright in CI only.
+tests/

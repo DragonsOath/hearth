@@ -402,6 +402,17 @@ describe("engine", () => {
     expect(e.previewFile("wrong", "CLAUDE.md")).toBeNull();
   });
 
+  it("security checklist: an uploaded file's name can't leave its folder", () => {
+    const { e } = engine();
+    const names = ["../../evil.txt", "..", ".", "..\\..\\evil.txt", "/etc/passwd", "a/../../b.txt"];
+    for (const name of names) {
+      const rel = e.projects.saveUpload("sandbox", name, Buffer.from("x"));
+      expect(rel, name).toMatch(/^attachments\/\d{4}-\d{2}-\d{2}\/[^/\\]+$/);
+      const held = e.holdUpload("sandbox", name, Buffer.from("x"));
+      expect(held.path, name).toMatch(/^uploads\/\d{4}-\d{2}-\d{2}\/[0-9a-f]{8}-[^/\\]+$/);
+    }
+  });
+
   it("a preview never serves hidden files or secrets, even inside the project", () => {
     const { e } = engine();
     const root = e.projects.get("sandbox").path;

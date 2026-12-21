@@ -93,6 +93,16 @@ export async function verifySecret(secret: string, stored: string): Promise<bool
 }
 
 export const randomToken = (bytes = 32) => b64(randomBytes(bytes));
+
+/**
+ * Whether two secrets (or their hashes) match, in constant time. Both are hashed first, so
+ * neither their contents nor their lengths change how long the check takes.
+ */
+export function sameSecret(a: string, b: string): boolean {
+  const x = createHash("sha256").update(a).digest();
+  const y = createHash("sha256").update(b).digest();
+  return timingSafeEqual(x, y);
+}
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("base64url");
 export const newSalt = () => b64(randomBytes(16));
 export const saltBytes = (s: string) => unb64(s);

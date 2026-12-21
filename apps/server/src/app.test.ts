@@ -63,6 +63,7 @@ import type {
   AgentSetupInfo,
 } from "@dragon-control/core";
 import { buildApp } from "./app";
+import { logRequest } from "./log-redact";
 import { redactTranscript } from "./memory/redact";
 import { deleteSetting, getSetting, setSetting } from "./store/settings";
 import {
@@ -474,6 +475,8 @@ async function makeApp(
     restartSelf?: () => boolean;
     /** F4's limits, with the test's own clock. */
     rateLimiter?: RateLimiter;
+    /** Capture the server's log (production's redaction, at trace level) to check it. */
+    logStream?: { write(line: string): void };
   } = {},
 ) {
   const handle = opts.handle ?? (await freshDb());
@@ -525,6 +528,15 @@ async function makeApp(
     ...(opts.licenceService ? { licenceService: opts.licenceService } : {}),
     ...(opts.premiumPackageKeys ? { premiumPackageKeys: opts.premiumPackageKeys } : {}),
     ...(opts.restartSelf ? { restartSelf: opts.restartSelf } : {}),
+    ...(opts.logStream
+      ? {
+          logger: {
+            level: "trace",
+            serializers: { req: logRequest },
+            stream: opts.logStream,
+          },
+        }
+      : {}),
     config: {
       webDir: tempDir(),
       mode: "test",
@@ -5662,6 +5674,30 @@ describe("the public address: sign-in name, remembered devices, and what the int
     expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(200);
   });
 
+  it("security checklist: joining a PC, linking and pairing are refused from the internet, even signed in", async () => {
+    const { send, owner } = await owned();
+    for (const route of [
+      "POST /api/pcs/join",
+      "POST /api/pcs/join-hub",
+      "GET /api/pcs/hello",
+      "POST /api/pcs/link",
+      "POST /api/pcs/link-start",
+      "POST /api/pcs/find",
+      "POST /api/pcs/setup-add",
+      "POST /api/pcs/leave-hub",
+      "POST /api/auth/pair",
+      "POST /api/auth/tv/start",
+      "POST /api/layout/share",
+    ]) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const body = method === "GET" ? undefined : {};
+      for (const cookie of [undefined, owner]) {
+        const res = await send(method, url, body, cookie, PUBLIC);
+        expect(res.statusCode, `${route} ${cookie ? "signed in" : ""}`).toBe(403);
+      }
+    }
+  });
+
   it("behind anyone's reverse proxy (no Hearth header), the internet still can't set up, pair or use keys", async () => {
     const { send, owner } = await owned();
     const key = (
@@ -5930,10 +5966,10 @@ describe("the public address: sign-in name, remembered devices, and what the int
     ).json<{ code: string }>();
     const tablet = app.cookieOf(await app.send("POST", "/api/auth/pair", { code }))!;
     const base = `http://127.0.0.1:${(app.app.server.address() as AddressInfo).port}`;
-    const open = (cookie: string, path: string) =>
+    const open = (cookie: string, path: string, origin = base) =>
       new Promise<number>((resolve) => {
         const ws = new WebSocket(`${base.replace("http", "ws")}${path}`, {
-          headers: { cookie, origin: base },
+          headers: { cookie, origin },
         });
         ws.on("open", () => {
           ws.close();
@@ -5945,6 +5981,14 @@ describe("the public address: sign-in name, remembered devices, and what the int
     expect(await open(owner, "/api/engine/ws")).toBe(101);
     expect(await open(tablet, "/api/engine/ws")).toBe(403);
     expect(await open(tablet, "/api/engine/ws/term?project=sandbox")).toBe(403);
+    // Security checklist 3: a page on another site, or nobody signed in, gets no socket.
+    expect(await open(owner, "/api/engine/ws", "https://evil.example")).toBe(403);
+    expect(await open(owner, "/api/engine/ws/term?project=sandbox", "https://evil.example")).toBe(
+      403,
+    );
+    expect(await open("", "/api/engine/ws")).toBe(401);
+    // A joined PC's link needs that PC's own token: the owner's browser session is not enough.
+    expect(await open(owner, "/api/link")).toBe(401);
   });
 
   it("a TV: shows a code, you approve it on your phone, it signs in once and reaches the TV screens only", async () => {
@@ -6123,6 +6167,93 @@ describe("the public address: sign-in name, remembered devices, and what the int
     });
     expect(ok.statusCode).toBe(204);
     expect((await send("GET", "/api/vault", undefined, cookieOf(ok))).statusCode).toBe(200);
+  });
+
+  it("security checklist: wrong passwords lock sign-in for a while, even for the right one", async () => {
+    const { send } = await owned();
+    for (let i = 0; i < 5; i++) {
+      const wrong = await send("POST", "/api/auth/login", { password: "wrong password here" });
+      expect(wrong.statusCode).toBe(401);
+    }
+    const locked = await send("POST", "/api/auth/login", { password: TEST_PASSWORD });
+    expect(locked.statusCode).toBe(429);
+    expect(locked.json<{ message: string }>().message).toMatch(/Try again in \d+ seconds/);
+  });
+
+  it("security checklist: a one-time code sent twice at the same moment signs in only once", async () => {
+    const { send, owner } = await owned();
+    const { code } = (await send("POST", "/api/devices/codes", { purpose: "device" }, owner)).json<{
+      code: string;
+    }>();
+    const tries = await Promise.all(
+      Array.from({ length: 4 }, () => send("POST", "/api/auth/pair", { code })),
+    );
+    expect(tries.filter((r) => r.statusCode === 204)).toHaveLength(1);
+    expect(tries.filter((r) => r.statusCode === 401)).toHaveLength(3);
+  });
+
+  it("security checklist: a passkey challenge works once, and only for five minutes", async () => {
+    const { auth } = await owned();
+    // The two halves the passkey sign-in uses (auth/service.ts): issue, then check while verifying.
+    const challenges = auth as unknown as {
+      remember(c: string): void;
+      consume(c: string): boolean;
+    };
+    challenges.remember("first");
+    expect(challenges.consume("first")).toBe(true);
+    expect(challenges.consume("first")).toBe(false);
+    expect(challenges.consume("never-issued")).toBe(false);
+    vi.useFakeTimers({ now: Date.now() });
+    try {
+      challenges.remember("late");
+      vi.setSystemTime(Date.now() + 5 * 60_000 + 1);
+      expect(challenges.consume("late")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("security checklist: sign-in names are plain letters, so a look-alike name never matches", async () => {
+    const { send, owner } = await owned();
+    expect(
+      (await send("POST", "/api/auth/login", { password: TEST_PASSWORD }, owner)).statusCode,
+    ).toBe(204);
+    // "Alex" spelled with a Cyrillic A, and with a full-width A: refused when the name is set.
+    for (const lookalike of ["\u0410lex", "\uff21lex"]) {
+      const res = await send(
+        "POST",
+        "/api/auth/credentials",
+        { username: lookalike, password: "a new long passphrase" },
+        owner,
+      );
+      expect(res.statusCode, lookalike).toBe(400);
+    }
+    expect(
+      (
+        await send(
+          "POST",
+          "/api/auth/credentials",
+          { username: "Alex", password: "a new long passphrase" },
+          owner,
+        )
+      ).statusCode,
+    ).toBe(204);
+    // The same name in any case signs in; its look-alikes do not.
+    for (const lookalike of ["\u0410lex", "\uff21lex", "A\u200blex"]) {
+      const res = await send("POST", "/api/auth/login", {
+        username: lookalike,
+        password: "a new long passphrase",
+      });
+      expect(res.statusCode, lookalike).toBe(401);
+    }
+    expect(
+      (
+        await send("POST", "/api/auth/login", {
+          username: "ALEX",
+          password: "a new long passphrase",
+        })
+      ).statusCode,
+    ).toBe(204);
   });
 
   it("guessing from the internet slows that address down and never locks you out at home", async () => {
@@ -8297,6 +8428,91 @@ describe("sign-in, sessions, and the vault", () => {
     expect([400, 403]).toContain((await send("GET", "/api/%E0%A4%A", {})).statusCode);
   });
 
+  it("security checklist: every route that changes something refuses a page on another site, even signed in", async () => {
+    const { app, send, cookie } = await makeApp({ scenario: "calm" });
+    const changing = app.apiRoutes.filter(
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !/^(GET|HEAD|OPTIONS) /.test(r),
+    );
+    expect(changing.length).toBeGreaterThan(100);
+    for (const route of changing) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const res = await send(method, url.replace(/:[a-z]+/gi, "x"), {}, cookie(), {
+        origin: "https://evil.example",
+        host: "localhost",
+      });
+      expect(res.statusCode, route).toBe(403);
+    }
+  });
+
+  it("security checklist: a body carrying __proto__ or constructor.prototype is refused by every route", async () => {
+    // A clock an hour later on every request: F4's limits never trip, so each route's own
+    // checking is what answers.
+    let clock = 0;
+    const { app, send, cookie } = await makeApp({
+      scenario: "calm",
+      rateLimiter: new RateLimiter(() => (clock += 3_600_000)),
+    });
+    const changing = app.apiRoutes.filter(
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !/^(GET|HEAD|OPTIONS) /.test(r),
+    );
+    const bodies = [
+      '{"__proto__":{"polluted":"yes"}}',
+      '{"a":{"__proto__":{"polluted":"yes"}}}',
+      '{"constructor":{"prototype":{"polluted":"yes"}}}',
+    ];
+    for (const route of changing) {
+      const [method, url] = route.split(" ") as [Method, string];
+      for (const body of bodies) {
+        const res = await send(method, url.replace(/:[a-z]+/gi, "x"), body, cookie(), {
+          "content-type": "application/json",
+        });
+        expect(res.statusCode, `${route} ${body}`).toBe(400);
+      }
+    }
+    expect(({} as { polluted?: string }).polluted).toBeUndefined();
+  });
+
+  it("security checklist: an extra field is refused on the vault and access keys", async () => {
+    const { call } = await makeApp({ scenario: "calm" });
+    const secret = { name: "Sonarr", kind: "api-key", tier: "automation", serviceId: "sonarr" };
+    const extra = await call("POST", "/api/vault/secrets", {
+      ...secret,
+      value: "abc123",
+      tier2: "protected",
+    });
+    expect(extra.statusCode).toBe(400);
+    const key = await call("POST", "/api/keys", {
+      name: "companion",
+      scopes: ["read"],
+      admin: true,
+    });
+    expect(key.statusCode).toBe(400);
+    // The same bodies without the extra field are accepted.
+    expect(
+      (await call("POST", "/api/vault/secrets", { ...secret, value: "abc123" })).statusCode,
+    ).toBe(200);
+    expect(
+      (await call("POST", "/api/keys", { name: "companion", scopes: ["read"] })).statusCode,
+    ).toBe(200);
+  });
+
+  it("security checklist: the audit trail can only be read; no route changes or removes a record", async () => {
+    const { app } = await makeApp({ scenario: "calm" });
+    const audit = app.apiRoutes.filter((r) => /^\S+ \/api\/audit(\/|$)/.test(r));
+    expect(audit.length).toBeGreaterThan(0);
+    for (const route of audit) expect(route, route).toMatch(/^(GET|HEAD) /);
+  });
+
+  it("security checklist: a body over the size limit is refused before any route reads it", async () => {
+    const { send, cookie } = await makeApp({ scenario: "calm" });
+    const big = JSON.stringify({ name: "x".repeat(1024 * 1024 + 10) });
+    for (const route of ["POST /api/monitor/run", "POST /api/vault/secrets", "POST /api/keys"]) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const res = await send(method, url, big, cookie(), { "content-type": "application/json" });
+      expect(res.statusCode, route).toBe(413);
+    }
+  });
+
   it("can only be claimed with the setup code, once, and slows down guessing", async () => {
     const { send, auth } = await makeApp({ signedIn: false });
     expect((await send("GET", "/api/auth/status")).json<Status>()).toEqual({
@@ -9616,12 +9832,17 @@ describe("the AI operator", () => {
   afterEach(() => fakeOutages.restoreAll());
 
   async function connected(
-    opts: { scenario?: "calm"; stagedFetch?: typeof fetch } = { scenario: "calm" },
+    opts: {
+      scenario?: "calm";
+      stagedFetch?: typeof fetch;
+      logStream?: { write(line: string): void };
+    } = { scenario: "calm" },
   ) {
     const app = await makeApp({
       scenario: opts.scenario,
       listen: true,
       ...(opts.stagedFetch ? { stagedFetch: opts.stagedFetch } : {}),
+      ...(opts.logStream ? { logStream: opts.logStream } : {}),
     });
     expect(
       (await app.call("POST", "/api/agent/providers/claude-code/connect", {})).statusCode,
@@ -10651,6 +10872,88 @@ describe("the AI operator", () => {
     }
     const all = (await app.call("GET", "/api/agent/conversations")).body;
     expect(all).not.toContain("sonarr-secret-value-987");
+  });
+
+  it("security checklist: a vault value never reaches the log, an error, the AI or a screen", async () => {
+    const value = "sk-checklist-5f1e9a7c3b2d-never-shown";
+    const log: string[] = [];
+    // What reached the app: the key must get there, and nowhere else.
+    const sentToApp: string[] = [];
+    const app = await makeApp({
+      scenario: "calm",
+      listen: true,
+      logStream: { write: (l) => log.push(l) },
+      appFetch: async (url, init) => {
+        sentToApp.push(JSON.stringify(init.headers ?? {}));
+        return fakeAppFetch(url, init);
+      },
+    });
+    // A discovered (not sample) Prowlarr, so the broker really calls it.
+    const report = (await app.call("POST", "/api/discovery/scan")).json<DiscoveryReport>();
+    await app.call("POST", "/api/discovery/adopt", {
+      reportId: report.id,
+      selections: report.findings
+        .filter((f) => f.selectedByDefault && f.sourceName !== "photos_db")
+        .map((f) => ({ key: f.key, name: f.name })),
+    });
+    expect(
+      (await app.call("POST", "/api/agent/providers/claude-code/connect", {})).statusCode,
+    ).toBe(204);
+    const prowlarr = (await app.workspace()).services.find((s) => s.name === "Prowlarr")!;
+    await app.vault.add({
+      name: "Prowlarr API key",
+      kind: "api-key",
+      tier: "automation",
+      serviceId: prowlarr.id,
+      value,
+    });
+    fakeAppApi.data = { "/api/v1/system/status": { version: "1.24.3" } };
+    // The AI uses the key through the broker: a read, a missing page, a change, a status check.
+    const seen: string[] = [];
+    agentScript = async ({ call }) => {
+      seen.push(await call("vault_status", { serviceId: prowlarr.id }));
+      seen.push(await call("app_api", { serviceId: prowlarr.id, path: "/api/v1/system/status" }));
+      seen.push(await call("app_api", { serviceId: prowlarr.id, path: "/api/v1/nothing-here" }));
+      seen.push(
+        await call("app_api", {
+          serviceId: prowlarr.id,
+          method: "DELETE",
+          path: "/api/v1/indexer/7",
+        }),
+      );
+      return "Done.";
+    };
+    await app.call("POST", "/api/agent/conversations", { text: "Check Prowlarr." });
+    await app.apps.check();
+    expect(sentToApp.join("\n")).toContain(value);
+    // Errors that carry the value in their request.
+    const errors = [
+      await app.call("POST", "/api/vault/secrets", {
+        name: "Bad",
+        kind: "api-key",
+        tier: "nope",
+        value,
+      }),
+      await app.call("POST", "/api/vault/secrets", { name: "Bad", value, extra: value }),
+    ];
+    for (const e of errors) expect(e.statusCode).toBe(400);
+    const everything = [
+      ...log,
+      ...seen,
+      ...errors.map((e) => e.body),
+      ...agentPrompts,
+      ...agentRuns.map((r) => r.system ?? ""),
+      (await app.call("GET", "/api/agent/conversations")).body,
+      (await app.call("GET", "/api/vault")).body,
+      (await app.call("GET", "/api/audit?limit=200")).body,
+      JSON.stringify(await app.workspace()),
+    ].join("\n");
+    expect(log.length).toBeGreaterThan(5);
+    expect(seen.join("\n")).toContain("1.24.3");
+    expect(everything).not.toContain(value);
+    expect(everything).not.toContain("5f1e9a7c3b2d");
+    fakeAppApi.data = {};
+    fakeAppApi.calls = [];
   });
 
   it("asking about a selected torrent: the server reads it fresh, 'that' means it, nothing on screen is trusted", async () => {
@@ -15938,6 +16241,26 @@ describe("security headers", () => {
       const res = await call("GET", url);
       expect(res.headers["cache-control"], url).toBe("no-store");
     }
+  });
+
+  it("security checklist: no other site is given CORS access, for reads or a preflight", async () => {
+    const { app, send, cookie } = await makeApp({});
+    const evil = "https://evil.example";
+    const read = await send("GET", "/api/workspace", undefined, cookie(), { origin: evil });
+    expect(read.statusCode).toBe(200);
+    expect(read.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(read.headers["access-control-allow-credentials"]).toBeUndefined();
+    const preflight = await app.inject({
+      method: "OPTIONS",
+      url: "/api/vault/secrets",
+      headers: {
+        origin: evil,
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "content-type",
+      },
+    });
+    expect(preflight.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(preflight.headers["access-control-allow-methods"]).toBeUndefined();
   });
 });
 

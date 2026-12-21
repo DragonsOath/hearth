@@ -17,3 +17,16 @@ supportedArchitectures:
 overrides:
   body-parser@>=2.0.0 <2.4.0: ">=2.4.0 <3"
   cross-spawn@>=7.0.0 <7.1.0: ">=7.1.0 <8"
+  # 2026-12-20 security checklist (docs/SECURITY_CHECKLIST.md, section 1): every high and the
+  # moderates with a patch in the same major. glob, minimatch (only @fastify/static's own fixed
+  # patterns) and the old esbuild (drizzle-kit, a build tool) are written down there instead.
+  zod@<4.6.6: ">=4.6.6 <5"
+  source-map-js@>=1.0.0 <1.2.2: ">=1.2.2 <2"
+  hono@<4.13.16: ">=4.13.16 <5"
+  "@hono/node-server@>=2.0.0 <2.1.6": ">=2.1.6 <3"
+  fast-uri@>=3.0.0 <3.1.9: ">=3.1.9 <4"
+  fast-uri@>=4.0.0 <4.2.3: ">=4.2.3 <5"
+  qs@>=6.7.0 <=6.16.0: ">=6.16.1 <7"
+  ip-address@<=10.7.3: ">=10.7.4 <11"
+  semver@>=6.0.0 <6.3.2: ">=6.3.2 <7"
+  semver@>=7.0.0 <7.8.6: ">=7.8.6 <8"

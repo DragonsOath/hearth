@@ -1,0 +1,197 @@
+# Security scanners (docs/SECURITY_CHECKLIST.md, section 1). Each one fails the build on a high or
+# critical finding; lower ones are reported (the Security tab, or the job's log) and triaged in
+# the checklist. Every action is pinned to a commit and every image to its digest, so a scanner
+# that is replaced upstream cannot run here without a change to this file.
+#
+# The repository is public, so these minutes are free. Still: not on draft pull requests, and a
+# newer push replaces the run still going.
+name: Security
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  schedule:
+    # Mondays, so a new advisory against something already merged is found within a week.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  SEMGREP_IMAGE: semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  ZAP_IMAGE: zaproxy/zap-stable:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+
+jobs:
+  codeql:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - "**/node_modules"
+              - "**/dist"
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: codeql
+          output: sarif
+      - name: Fail on a high or critical finding
+        run: python3 .github/scripts/sarif-gate.py sarif/*.sarif
+
+  semgrep:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Semgrep's default rules, the OWASP Top 10 and the Node.js rules. ERROR is Semgrep's top
+      # severity; .semgrepignore keeps tests, stand-in apps and built files out.
+      - name: Scan
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$SEMGREP_IMAGE" semgrep scan \
+            --config p/default --config p/owasp-top-ten --config p/nodejs \
+            --metrics off --sarif --output semgrep.sarif
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always()
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+      - name: Fail on a high or critical finding
+        run: python3 .github/scripts/sarif-gate.py semgrep.sarif
+
+  dependencies:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.15.1
+      # The whole tree, development tools included. Moderate and low ones print here and are
+      # written down in the checklist; Dependabot opens the pull requests that fix them.
+      - name: Known vulnerabilities in dependencies
+        run: |
+          pnpm audit || true
+          pnpm audit --audit-level high
+
+  secrets:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Every commit ever made, not only the latest. --redact keeps anything found out of the log.
+      - name: Secrets in the full git history
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo "$GITLEAKS_IMAGE" \
+            git /repo --config /repo/.gitleaks.toml --redact --verbose --exit-code 1
+
+  trivy:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The install scripts, the Dockerfile and compose files, and the lockfile.
+      - name: The repository (installers, Dockerfile, lockfile)
+        run: |
+          docker run --rm -v "$PWD:/src" "$TRIVY_IMAGE" fs \
+            --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 \
+            --skip-dirs /src/node_modules --ignorefile /src/.trivyignore.yaml /src
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The same image release.yml publishes, built here and never pushed.
+      - name: The Docker image
+        run: |
+          bash scripts/pack-release.sh 0.0.0
+          docker build -f deploy/docker/Dockerfile --build-arg VERSION=0.0.0 -t hearth:scan .
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src" \
+            "$TRIVY_IMAGE" image --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 \
+            --ignore-unfixed --ignorefile /src/.trivyignore.yaml hearth:scan
+
+  zap:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # A throwaway test copy with sample data: stand-in apps and AI, nothing on this machine
+      # scanned or changed. It is claimed with its own setup code, so ZAP sees the signed-in app.
+      - name: Start a test copy of Hearth
+        run: |
+          mkdir -p /tmp/hearth-zap
+          DC_PORT=7990 DC_DATA_DIR=/tmp/hearth-zap NODE_ENV=production DC_FAKE_DISCOVERY=1 \
+            DC_FAKE_AGENT=1 DC_MONITOR=off DC_BACKUPS=off DC_UPDATE_CHECK=off \
+            nohup node apps/server/dist/index.js > /tmp/hearth-zap.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:7990/api/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:7990/api/health || { cat /tmp/hearth-zap.log; exit 1; }
+          code="$(cat /tmp/hearth-zap/setup-code.txt)"
+          password="zap-$(openssl rand -hex 12)"
+          curl -sf -c /tmp/zap-cookies -H 'content-type: application/json' \
+            -d "{\"code\":\"$code\",\"password\":\"$password\"}" \
+            http://127.0.0.1:7990/api/auth/setup > /dev/null
+          session="$(awk '$6 == "dc_session" {print $7}' /tmp/zap-cookies)"
+          test -n "$session"
+          echo "::add-mask::$session"
+          echo "ZAP_SESSION=$session" >> "$GITHUB_ENV"
+      # The baseline scan: spiders the app and reports what passive rules see. The session goes
+      # in as a header on every request ZAP sends. Signing out is left out of the spider.
+      - name: ZAP baseline scan
+        run: |
+          mkdir -p zap && chmod 777 zap
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk" "$ZAP_IMAGE" zap-baseline.py \
+            -t http://127.0.0.1:7990/ -m 3 -I -J report.json -r report.html \
+            -z "-config replacer.full_list(0).description=session \
+                -config replacer.full_list(0).enabled=true \
+                -config replacer.full_list(0).matchtype=REQ_HEADER \
+                -config replacer.full_list(0).matchstr=Cookie \
+                -config replacer.full_list(0).replacement=dc_session=$ZAP_SESSION \
+                -config spider.excludedParamsList(0).name=logout" || true
+          test -s zap/report.json
+      - name: Fail on a high-risk alert
+        run: python3 .github/scripts/zap-gate.py zap/report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: zap-report
+          path: zap/
+          retention-days: 14

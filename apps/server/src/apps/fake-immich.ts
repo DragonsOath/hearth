@@ -19,7 +19,9 @@ export interface FakeImmich {
    */
   seedVault(now?: Date, name?: string): string;
   /** A key a joined person's app got: whose it is and what it may do (undefined: none). */
-  appKey(secret: string): { userId: string; permissions: string[]; id: string; name?: string } | undefined;
+  appKey(
+    secret: string,
+  ): { userId: string; permissions: string[]; id: string; name?: string } | undefined;
   /** Who is in an album, by Immich user id. */
   albumMembers(albumId: string): string[];
   /** The photos in an album. */

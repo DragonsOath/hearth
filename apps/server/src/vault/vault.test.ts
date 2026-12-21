@@ -570,6 +570,26 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     }
   });
 
+  it("believes Cloudflare's address only through the tunnel, so a faked one can't dodge the limit", async () => {
+    const { server } = await page();
+    const tries = (host: string, n: number, fake: boolean) =>
+      Promise.all(
+        Array.from({ length: n }, (_, i) =>
+          server.inject({
+            method: "POST",
+            url: `/join/${"y".repeat(43)}/accept`,
+            headers: { host, ...(fake ? { "cf-connecting-ip": `198.51.100.${i}` } : {}) },
+          }),
+        ),
+      );
+    // Another program on this machine, writing a new cf-connecting-ip each time: still one caller.
+    const local = await tries("127.0.0.1:7461", 12, true);
+    expect(local.filter((r) => r.statusCode === 429).length).toBe(2);
+    // Through the tunnel, each person is counted on their own.
+    const tunnel = await tries("join.example.com", 12, true);
+    expect(tunnel.every((r) => r.statusCode !== 429)).toBe(true);
+  });
+
   it("the app accepts the invite once", async () => {
     const { server, token } = await page();
     const r = await server.inject({ method: "POST", url: `/join/${token}/accept` });
@@ -599,7 +619,7 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
         await server.inject({
           method: "POST",
           url: `/join/${"y".repeat(43)}/accept`,
-          headers: { "cf-connecting-ip": "203.0.113.9" },
+          headers: { host: "join.example.com", "cf-connecting-ip": "203.0.113.9" },
         })
       ).statusCode;
     expect(last).toBe(429);
@@ -607,7 +627,7 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     const other = await server.inject({
       method: "POST",
       url: `/join/${"y".repeat(43)}/accept`,
-      headers: { "cf-connecting-ip": "203.0.113.10" },
+      headers: { host: "join.example.com", "cf-connecting-ip": "203.0.113.10" },
     });
     expect(other.statusCode).toBe(404);
   });

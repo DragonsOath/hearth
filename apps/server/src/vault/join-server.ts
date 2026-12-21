@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import qrcode from "qrcode-generator";
 import { vaultDeviceOf, type VaultDevice, type VaultJoinInfo } from "@dragon-control/core";
-import { trustedHost } from "../auth/network";
+import { isIP } from "node:net";
+import { hostName, trustedHost } from "../auth/network";
 import { VaultJoinRefused, type SharedVault } from "./service";
 
 /**
@@ -204,10 +205,17 @@ export function joinPage(p: {
 <body><main class="shell" data-device="${device}"><div class="content"><header class="hero"><div class="mark">${MARK}</div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1><p class="lead">${lead}</p></header>${bars}${main}<p class="foot">Shared through Hearth, on ${info ? `${esc(info.owner)}'s` : "a"} own computer at home.${info?.status === "ready" ? " Please don't pass this link on: it's just for you." : ""}</p></div></main></body></html>`;
 }
 
-/** The address a request came from: Cloudflare's header when it came through the tunnel. */
-function clientOf(request: FastifyRequest): string {
+/**
+ * Who is asking, for the rate limit. Cloudflare's cf-connecting-ip is believed only on a request
+ * to the tunnel's own invite address (what cloudflared sends); anything else, such as another
+ * program on this machine writing that header itself, counts as the address it really came from.
+ */
+function clientOf(request: FastifyRequest, tunnelNames: ReadonlySet<string>): string {
+  const host = hostName(request.headers.host);
+  const viaTunnel = Boolean(host) && !isIP(host) && host !== "localhost" && tunnelNames.has(host);
   const cf = request.headers["cf-connecting-ip"];
-  return (Array.isArray(cf) ? cf[0] : cf) ?? request.ip;
+  const said = Array.isArray(cf) ? cf[0] : cf;
+  return viaTunnel && said ? said : request.ip;
 }
 
 export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): FastifyInstance {
@@ -215,9 +223,12 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
   const now = opts.now ?? Date.now;
   const seen = new Map<string, { at: number; n: number }>();
 
-  const limit = (request: FastifyRequest, reply: FastifyReply) => {
+  const names = async () =>
+    new Set((await opts.hosts()).map((h) => h.trim().toLowerCase()).filter(Boolean));
+
+  const limit = async (request: FastifyRequest, reply: FastifyReply) => {
     const kind = request.method === "POST" ? "POST" : "GET";
-    const key = `${kind} ${clientOf(request)}`;
+    const key = `${kind} ${clientOf(request, await names())}`;
     const t = now();
     const s = seen.get(key);
     if (!s || t - s.at > WINDOW_MS) seen.set(key, { at: t, n: 1 });
@@ -235,8 +246,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
   // DNS rebinding: a page on someone else's domain that resolves to this machine reaches only a
   // refusal. The tunnel always sends the invite address the owner chose.
   app.addHook("onRequest", async (request, reply) => {
-    const names = new Set((await opts.hosts()).map((h) => h.trim().toLowerCase()).filter(Boolean));
-    if (!trustedHost(request.headers.host, names))
+    if (!trustedHost(request.headers.host, await names()))
       return reply.code(403).type("text/plain; charset=utf-8").send("Not this address.");
   });
 
@@ -258,7 +268,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
   app.get<{ Params: { token: string }; Querystring: { as?: string } }>(
     "/join/:token",
     async (request, reply) => {
-      if (!limit(request, reply)) return reply;
+      if (!(await limit(request, reply))) return reply;
       const { token } = request.params;
       const info = await vault.joinInfo(token);
       const as = request.query.as;
@@ -289,7 +299,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
 
   // The app accepts the invite: the person's Immich account and their app's key, once.
   app.post<{ Params: { token: string } }>("/join/:token/accept", async (request, reply) => {
-    if (!limit(request, reply)) return reply;
+    if (!(await limit(request, reply))) return reply;
     try {
       return await vault.redeem(request.params.token);
     } catch (error) {

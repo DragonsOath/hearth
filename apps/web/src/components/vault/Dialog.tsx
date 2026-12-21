@@ -15,14 +15,14 @@ export function Dialog({
 }) {
   return createPortal(
     <div
-      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/60 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="max-h-[92vh] w-full max-w-lg overflow-auto rounded-t-2xl border border-line-strong bg-panel p-4 shadow-2xl sm:rounded-2xl"
+        className="max-h-[92vh] w-full max-w-lg overflow-auto rounded-t-2xl border border-line-strong bg-panel p-4 shadow-2xl backdrop-blur-2xl backdrop-saturate-150 sm:rounded-2xl"
         data-testid={testId}
       >
         <div className="flex items-start justify-between gap-3">

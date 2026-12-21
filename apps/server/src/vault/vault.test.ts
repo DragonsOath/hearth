@@ -214,7 +214,7 @@ describe("Shared Vault folders", () => {
     const f = (await vault.view()).folders[0]!;
     const first = (await vault.items(f.id, { userId: FAKE_JORDAN })).items[0]!;
     expect(first.title).toMatch(
-      /^\d{4}-\d{2}-\d{2} \w{3} \d{1,2}\.\d{2}(am|pm) · Jordan · (Photo|Video)/,
+      /^\d{4}-\d{2}-\d{2} \w{3} \d{1,2}\.\d{2}(am|pm) · Jordan · (Photo|Video|Lakeside)/,
     );
     expect(first.named).toBeUndefined();
 
@@ -230,6 +230,36 @@ describe("Shared Vault folders", () => {
     await expect(
       vault.setItemName(f.id, "99999999-0000-4000-8000-000000000999", "x", "you"),
     ).rejects.toThrow(/No such photo/);
+  });
+
+  it("groups a folder into events in Hearth, saved images apart, and an event's name sticks", async () => {
+    const { vault, im, handle } = await setup();
+    const albumId = im.seedVault(NOW);
+    await handle.db
+      .insert(t.vaultFolders)
+      .values({
+        id: crypto.randomUUID(),
+        serviceId: "im",
+        albumId,
+        name: "Family",
+        isDefault: true,
+        createdAt: NOW.toISOString(),
+      })
+      .run();
+    const f = (await vault.view()).folders[0]!;
+    const { events } = await vault.events(f.id);
+    // The stand-in's photos are hours apart: Everyday by month, and its PNGs as saved images.
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.reduce((n, e) => n + e.count, 0)).toBe(f.photos + f.videos);
+    expect(events.at(-1)).toMatchObject({ kind: "saved", name: "Screenshots and saved" });
+    expect(events[0]!.name).toMatch(/^Everyday · \w+$/);
+
+    await vault.setEventName(events[0]!.id, "  Autumn  at home ", "you");
+    const again = (await vault.events(f.id)).events[0]!;
+    expect(again).toMatchObject({ id: events[0]!.id, name: "Autumn at home", named: true });
+    await vault.setEventName(events[0]!.id, null, "you");
+    expect((await vault.events(f.id)).events[0]!.name).toBe(events[0]!.name);
+    await expect(vault.setEventName("ev-../x", "x", "you")).rejects.toThrow(/No such event/);
   });
 
   it("marks a folder done and back, and orders active folders first", async () => {

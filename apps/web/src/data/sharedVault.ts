@@ -4,6 +4,7 @@ import type {
   SharedVaultView,
   StepParams,
   VaultColor,
+  VaultEventView,
   VaultInviteMade,
   VaultItemPage,
 } from "@dragon-control/core";
@@ -31,6 +32,19 @@ export function useVaultItems(folderId: string, filter: { userId?: string; video
   });
 }
 
+/** The everyday folder grouped into events (Hearth only). */
+export function useVaultEvents(folderId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["shared-vault", "events", folderId],
+    queryFn: () =>
+      api<{ events: VaultEventView[]; partial: boolean }>(
+        "GET",
+        `/api/shared-vault/folders/${encodeURIComponent(folderId)}/events`,
+      ),
+    enabled,
+  });
+}
+
 export function useVaultActions() {
   const qc = useQueryClient();
   const done = () => void qc.invalidateQueries({ queryKey: ["shared-vault"] });
@@ -46,6 +60,13 @@ export function useVaultActions() {
       mutationFn: (b: { folderId: string; color: VaultColor }) =>
         api("PUT", `/api/shared-vault/folders/${encodeURIComponent(b.folderId)}/color`, {
           color: b.color,
+        }),
+      onSuccess: done,
+    }),
+    nameEvent: useMutation({
+      mutationFn: (b: { eventId: string; name: string | null }) =>
+        api("PUT", `/api/shared-vault/events/${encodeURIComponent(b.eventId)}/name`, {
+          name: b.name,
         }),
       onSuccess: done,
     }),

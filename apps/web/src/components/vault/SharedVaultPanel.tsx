@@ -27,6 +27,7 @@ import {
   vaultActivityWords,
   type SharedVaultView,
   type VaultColor,
+  type VaultEventView,
   type VaultFolder,
   type VaultInviteMade,
   type VaultItem,
@@ -35,6 +36,7 @@ import {
 import {
   useSharedVault,
   useVaultActions,
+  useVaultEvents,
   useVaultItems,
   vaultOriginal,
   vaultThumb,
@@ -378,7 +380,7 @@ function FolderView({
   onBack: () => void;
 }) {
   const [who, setWho] = useState("");
-  const [kind, setKind] = useState<"all" | "videos">("all");
+  const [kind, setKind] = useState<"all" | "videos" | "events">("all");
   const [viewing, setViewing] = useState<number>();
   const [menu, setMenu] = useState(false);
   const [members, setMembers] = useState(false);
@@ -532,12 +534,15 @@ function FolderView({
           options={[
             { value: "all", label: "Everything" },
             { value: "videos", label: "Videos only" },
+            ...(folder.isDefault ? [{ value: "events" as const, label: "Events" }] : []),
           ]}
           onChange={setKind}
         />
       </div>
 
-      {items.isLoading ? (
+      {kind === "events" ? (
+        <EventsView serviceId={serviceId} folder={folder} />
+      ) : items.isLoading ? (
         <Skeleton className="h-64" />
       ) : !list.length ? (
         <EmptyState title="Nothing here yet">
@@ -779,6 +784,7 @@ function Viewer({
           initial={item.title.replace(/\.[A-Za-z0-9]{1,5}$/, "")}
           action="Save"
           max={VAULT_ITEM_NAME_MAX}
+          above
           onSave={(name) =>
             act.nameItem.mutate(
               { folderId: folder.id, assetId: item.id, name },
@@ -793,6 +799,114 @@ function Viewer({
   );
 }
 
+/** The everyday folder by event (Hearth only: nothing is made or moved in Immich). */
+function EventsView({ serviceId, folder }: { serviceId: string; folder: VaultFolder }) {
+  const q = useVaultEvents(folder.id, true);
+  const act = useVaultActions();
+  const [open, setOpen] = useState<string>();
+  const [naming, setNaming] = useState<VaultEventView>();
+  if (q.isLoading) return <Skeleton className="h-64" />;
+  const events = q.data?.events ?? [];
+  if (!events.length)
+    return (
+      <EmptyState title="No events yet">Photos added here are grouped by day and place.</EmptyState>
+    );
+  const years = [...new Set(events.map((e) => e.year))].sort((a, b) => b - a);
+  return (
+    <div className="space-y-5" data-testid="vault-events">
+      <p className="text-[0.8rem] text-muted">
+        Grouped here by time and place. Nothing moves in Immich; renaming changes only what Hearth
+        shows.
+      </p>
+      {years.map((y) => (
+        <section key={y} aria-label={String(y)} className="space-y-2">
+          <h4 className="text-[0.86rem] text-muted">{y}</h4>
+          <ul className="space-y-2">
+            {events
+              .filter((e) => e.year === y)
+              .map((e) => (
+                <li
+                  key={e.id}
+                  className="rounded-xl border border-line bg-panel"
+                  data-testid="vault-event"
+                >
+                  <div className="flex items-center gap-3 p-2">
+                    <button
+                      type="button"
+                      onClick={() => setOpen(open === e.id ? undefined : e.id)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      aria-expanded={open === e.id}
+                    >
+                      <img
+                        src={vaultThumb(serviceId, e.coverId)}
+                        alt=""
+                        loading="lazy"
+                        className="h-14 w-14 shrink-0 rounded-md object-cover"
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate text-[0.95rem] text-ink">{e.name}</span>
+                        <span className="block text-[0.8rem] text-muted">
+                          {count(e.count, e.kind === "saved" ? "image" : "photo or video").replace(
+                            "photo or videos",
+                            "photos and videos",
+                          )}
+                          {e.looksLike && ` · same time as ${e.looksLike.name}`}
+                        </span>
+                      </span>
+                    </button>
+                    <Button
+                      tone="quiet"
+                      onClick={() => setNaming(e)}
+                      data-testid="vault-event-rename"
+                    >
+                      <Pencil strokeWidth={1.5} className="h-4 w-4" aria-hidden />
+                      <span className="sr-only">Rename {e.name}</span>
+                    </Button>
+                  </div>
+                  {open === e.id && (
+                    <ul className="grid grid-cols-3 gap-1 p-2 pt-0 @md:grid-cols-4 @2xl:grid-cols-6">
+                      {e.ids.map((id) => (
+                        <li key={id}>
+                          <a
+                            href={vaultOriginal(folder.id, id)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block aspect-square overflow-hidden rounded-md bg-raised"
+                          >
+                            <img
+                              src={vaultThumb(serviceId, id)}
+                              alt=""
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                            />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+          </ul>
+        </section>
+      ))}
+      {naming && (
+        <NameDialog
+          title={`Rename "${naming.name}"`}
+          initial={naming.name}
+          action="Save"
+          onSave={(name) =>
+            act.nameEvent.mutate(
+              { eventId: naming.id, name },
+              { onSuccess: () => setNaming(undefined) },
+            )
+          }
+          onClose={() => setNaming(undefined)}
+        />
+      )}
+    </div>
+  );
+}
+
 /* ---------- Dialogs ---------- */
 
 function NameDialog({
@@ -802,6 +916,7 @@ function NameDialog({
   onSave,
   onClose,
   max = VAULT_NAME_MAX,
+  above = false,
 }: {
   title: string;
   initial?: string;
@@ -809,11 +924,12 @@ function NameDialog({
   onSave: (name: string) => void;
   onClose: () => void;
   max?: number;
+  above?: boolean;
 }) {
   const [name, setName] = useState(initial);
   const clean = name.trim().replace(/\s+/g, " ");
   return (
-    <Dialog title={title} onClose={onClose} testId="vault-name-dialog">
+    <Dialog title={title} onClose={onClose} testId="vault-name-dialog" above={above}>
       <form
         onSubmit={(e) => {
           e.preventDefault();

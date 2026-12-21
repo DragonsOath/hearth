@@ -387,7 +387,16 @@ export function fakeImmich(): FakeImmich {
         createdAt: added.get(a.id)?.createdAt ?? "2026-01-01T00:00:00.000Z",
         checksum: Buffer.from(`sum-${a.id}`).toString("base64"),
         ...((want as { withExif?: boolean }).withExif
-          ? { exifInfo: { fileSizeInByte: sizeOf(a.id) } }
+          ? {
+              exifInfo: {
+                fileSizeInByte: sizeOf(a.id),
+                // Camera photos have camera details (PNGs here stand in for screenshots).
+                ...(/\.png$/i.test(a.originalFileName ?? "")
+                  ? {}
+                  : { make: "Google", model: "Pixel 9" }),
+                ...(Number(a.id.slice(-2)) % 3 === 0 ? { city: "Lakeside" } : {}),
+              },
+            }
           : {}),
         isExternal: false,
         libraryId: null,

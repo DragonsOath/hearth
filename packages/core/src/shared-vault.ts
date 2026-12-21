@@ -426,3 +426,149 @@ export function vaultReadableName(
   parts.push(p.what + (p.length ? ` (${p.length})` : ""));
   return parts.join(" · ") + (ext ? `.${ext}` : "");
 }
+
+/* ---------- Events: the everyday folder grouped by time and place (shown in Hearth only) ---------- */
+
+/** A photo or video as event grouping reads it. */
+export interface VaultMoment {
+  id: string;
+  takenAt: string;
+  /** The town Immich found from its location, when it had one. */
+  place?: string;
+  /** Taken by a camera (it has camera details); screenshots and saved images don't. */
+  camera: boolean;
+}
+
+export interface VaultEvent {
+  /** Stable while its first photo stays: "ev-<that photo's id>". */
+  id: string;
+  kind: "event" | "everyday" | "saved";
+  /** "Dec 15 Tue · Lakeside", "Dec 15 Tue · Evening", "Everyday · December", "Screenshots and saved". */
+  name: string;
+  year: number;
+  start: string;
+  end: string;
+  ids: string[];
+}
+
+/** A gap this long starts a new event. */
+export const VAULT_EVENT_GAP_MS = 4 * 3_600_000;
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function localParts(iso: string, timeZone?: string) {
+  const f = new Intl.DateTimeFormat("en-US", {
+    ...(timeZone ? { timeZone } : {}),
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    hourCycle: "h23",
+    weekday: "short",
+  }).formatToParts(new Date(iso));
+  const v = (t: string) => f.find((x) => x.type === t)?.value ?? "";
+  return {
+    year: Number(v("year")),
+    month: Number(v("month")) - 1,
+    day: Number(v("day")),
+    hour: Number(v("hour")) % 24,
+    weekday: DAYS.indexOf(v("weekday")),
+  };
+}
+
+const partOfDay = (h: number) =>
+  h < 5 ? "Night" : h < 12 ? "Morning" : h < 17 ? "Afternoon" : h < 21 ? "Evening" : "Night";
+
+/**
+ * Groups a folder's photos into events: a gap of four hours starts a new one. An event of a single
+ * photo joins "Everyday · <Month>"; screenshots and saved images go to their own group. Events are
+ * named "<Mon DD Day> · <place>" (the place most of them share), or by time of day without one.
+ */
+export function vaultEvents(moments: readonly VaultMoment[], timeZone?: string): VaultEvent[] {
+  const timed = moments
+    .filter((m) => !Number.isNaN(Date.parse(m.takenAt)))
+    .sort((a, b) => Date.parse(a.takenAt) - Date.parse(b.takenAt));
+  const saved = timed.filter((m) => !m.camera);
+  const runs: VaultMoment[][] = [];
+  for (const m of timed.filter((x) => x.camera)) {
+    const last = runs.at(-1);
+    if (last && Date.parse(m.takenAt) - Date.parse(last.at(-1)!.takenAt) <= VAULT_EVENT_GAP_MS)
+      last.push(m);
+    else runs.push([m]);
+  }
+  const out: VaultEvent[] = [];
+  const everyday = new Map<string, VaultMoment[]>();
+  for (const run of runs) {
+    const first = run[0]!;
+    const p = localParts(first.takenAt, timeZone);
+    if (run.length === 1) {
+      const key = `${p.year}-${p.month}`;
+      everyday.set(key, [...(everyday.get(key) ?? []), first]);
+      continue;
+    }
+    const places = new Map<string, number>();
+    for (const m of run) if (m.place) places.set(m.place, (places.get(m.place) ?? 0) + 1);
+    const place = [...places].sort((a, b) => b[1] - a[1])[0]?.[0];
+    out.push({
+      id: `ev-${first.id}`,
+      kind: "event",
+      name: `${MONTHS[p.month]} ${p.day} ${DAYS[p.weekday]} · ${place ?? partOfDay(p.hour)}`,
+      year: p.year,
+      start: first.takenAt,
+      end: run.at(-1)!.takenAt,
+      ids: run.map((m) => m.id),
+    });
+  }
+  for (const [, list] of everyday) {
+    const p = localParts(list[0]!.takenAt, timeZone);
+    out.push({
+      id: `ev-${list[0]!.id}`,
+      kind: "everyday",
+      name: `Everyday · ${MONTH_NAMES[p.month]}`,
+      year: p.year,
+      start: list[0]!.takenAt,
+      end: list.at(-1)!.takenAt,
+      ids: list.map((m) => m.id),
+    });
+  }
+  if (saved.length)
+    out.push({
+      id: "ev-saved",
+      kind: "saved",
+      name: "Screenshots and saved",
+      year: localParts(saved.at(-1)!.takenAt, timeZone).year,
+      start: saved[0]!.takenAt,
+      end: saved.at(-1)!.takenAt,
+      ids: saved.map((m) => m.id),
+    });
+  // Newest first, the saved group last.
+  return out.sort((a, b) =>
+    a.kind === "saved" ? 1 : b.kind === "saved" ? -1 : Date.parse(b.start) - Date.parse(a.start),
+  );
+}
+
+/** A folder's events as the panel shows them: the owner's names, a cover, and a likely match. */
+export interface VaultEventView extends Omit<VaultEvent, "ids"> {
+  count: number;
+  coverId: string;
+  /** The owner named it. */
+  named?: boolean;
+  /** Another folder with photos from the same time ("Looks like Lake trip"). */
+  looksLike?: { folderId: string; name: string };
+  ids: string[];
+}

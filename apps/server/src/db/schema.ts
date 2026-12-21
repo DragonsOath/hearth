@@ -2016,6 +2016,13 @@ export const vaultFolders = sqliteTable(
   (x) => [uniqueIndex("vault_folders_album").on(x.serviceId, x.albumId)],
 );
 
+/** Shared Vault: names the owner gave events in the everyday folder (they stick). */
+export const vaultEventNames = sqliteTable("vault_event_names", {
+  eventId: text("event_id").primaryKey(),
+  name: text("name").notNull(),
+  at: text("at").notNull(),
+});
+
 /** Shared Vault: names the owner gave photos and videos in the panel (they stick). */
 export const vaultNames = sqliteTable("vault_names", {
   assetId: text("asset_id").primaryKey(),

@@ -165,7 +165,12 @@ export interface VaultAsset {
   createdAt?: string;
   checksum?: string;
   isTrashed?: boolean;
-  exifInfo?: { fileSizeInByte?: number | null } | null;
+  exifInfo?: {
+    fileSizeInByte?: number | null;
+    make?: string | null;
+    model?: string | null;
+    city?: string | null;
+  } | null;
   /** The Shared Vault folder it is in (Hearth's id). */
   folderId: string;
 }

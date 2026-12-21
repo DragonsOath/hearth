@@ -9,6 +9,7 @@ import {
   VAULT_IPHONE_ALBUM,
   VAULT_ITEM_NAME_MAX,
   vaultCleanName,
+  vaultEvents,
   vaultLength,
   vaultReadableName,
   vaultWhatItIs,
@@ -20,6 +21,8 @@ import {
   type VaultAppPeople,
   type VaultAppPerson,
   type VaultColor,
+  type VaultEventView,
+  type VaultMoment,
   type VaultFolder,
   type VaultInvite,
   type VaultInviteMade,
@@ -599,6 +602,82 @@ export class SharedVault {
       target: `vault-folder:${row.id}`,
     });
     return { id: row.id, status: done ? "done" : "active" };
+  }
+
+  /**
+   * A folder's photos grouped into events by time and place (shown in Hearth; nothing changes in
+   * Immich). An event with photos from the same time in another folder says which one it looks like.
+   */
+  async events(folderId: string): Promise<{ events: VaultEventView[]; partial: boolean }> {
+    const row = await this.folderRow(folderId);
+    return this.withImmich("group a Shared Vault folder into events", async (c) => {
+      const { assets, partial } = await vaultAssets(c, this.deps.handle);
+      const mine = [...assets.values()].filter((a) => a.folderId === row.id && a.fileCreatedAt);
+      const moments: VaultMoment[] = mine.map((a) => ({
+        id: a.id,
+        takenAt: a.fileCreatedAt!,
+        camera: Boolean(a.exifInfo?.make || a.exifInfo?.model),
+        ...(a.exifInfo?.city ? { place: a.exifInfo.city } : {}),
+      }));
+      const names = new Map(
+        (await this.deps.handle.db.select().from(t.vaultEventNames).all()).map((n) => [
+          n.eventId,
+          n.name,
+        ]),
+      );
+      const folders = await this.deps.handle.db.select().from(t.vaultFolders).all();
+      const others = [...assets.values()].filter((a) => a.folderId !== row.id && a.fileCreatedAt);
+      const HOUR = 3_600_000;
+      const events = vaultEvents(moments).map((e): VaultEventView => {
+        const from = Date.parse(e.start) - HOUR;
+        const to = Date.parse(e.end) + HOUR;
+        const hit =
+          e.kind === "event"
+            ? others.find((a) => {
+                const at = Date.parse(a.fileCreatedAt!);
+                return at >= from && at <= to;
+              })
+            : undefined;
+        const other = hit ? folders.find((f) => f.id === hit.folderId) : undefined;
+        const given = names.get(e.id);
+        return {
+          ...e,
+          ...(given ? { name: given, named: true } : {}),
+          count: e.ids.length,
+          coverId: e.ids[0]!,
+          ...(other ? { looksLike: { folderId: other.id, name: other.name } } : {}),
+        };
+      });
+      return { events, partial };
+    });
+  }
+
+  /** The owner's name for an event (Hearth only); null brings the automatic one back. */
+  async setEventName(eventId: string, name: string | null, actor: Actor) {
+    if (!/^ev-(saved|[0-9a-f-]{36})$/.test(eventId)) throw new NotFoundError("No such event.");
+    const db = this.deps.handle.db;
+    const clean = vaultCleanName(name);
+    if (clean.length > VAULT_NAME_MAX)
+      throw new InvalidRequestError(`A name is at most ${VAULT_NAME_MAX} characters.`);
+    if (!clean)
+      await db.delete(t.vaultEventNames).where(eq(t.vaultEventNames.eventId, eventId)).run();
+    else
+      await db
+        .insert(t.vaultEventNames)
+        .values({ eventId, name: clean, at: this.now().toISOString() })
+        .onConflictDoUpdate({
+          target: t.vaultEventNames.eventId,
+          set: { name: clean, at: this.now().toISOString() },
+        })
+        .run();
+    await recordAudit(db, {
+      actor,
+      action: clean
+        ? `Shared Vault: named an event "${clean}"`
+        : "Shared Vault: an event has its own name again",
+      target: `vault-event:${eventId}`,
+    });
+    return { id: eventId, ...(clean ? { name: clean } : {}) };
   }
 
   /** The owner's own name for a photo or video (Hearth only; the file keeps its name). */

@@ -7,15 +7,18 @@ export function Dialog({
   onClose,
   children,
   testId,
+  above = false,
 }: {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
   testId: string;
+  /** Over the full-screen viewer (renaming the photo being looked at). */
+  above?: boolean;
 }) {
   return createPortal(
     <div
-      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4"
+      className={`fixed inset-0 ${above ? "z-[80]" : "z-[75]"} flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4`}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div

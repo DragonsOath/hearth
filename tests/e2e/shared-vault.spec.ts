@@ -99,7 +99,21 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   const viewer = page.getByTestId("vault-viewer");
   await expect(viewer.getByTestId("vault-viewer-who")).toContainText("Shared by Jordan");
   await expect(viewer.getByTestId("vault-download")).toHaveAttribute("href", /\/original\//);
+  // A readable name, and the owner's own one sticks.
+  await expect(viewer.getByTestId("vault-viewer-title")).toContainText(/ · Jordan · /);
   await shot(page, "shared-vault-viewer");
+  await viewer.getByTestId("vault-rename-item").click();
+  const naming = page.getByTestId("vault-name-dialog");
+  await naming.getByLabel("Name").fill("Jordan at the lake");
+  await naming.getByRole("button", { name: "Save" }).click();
+  await expect(naming).toBeHidden();
+  await expect(viewer.getByTestId("vault-viewer-title")).toHaveText("Jordan at the lake");
+  // Back to its readable name (the other device's run sees the same photo).
+  const href = String(await viewer.getByTestId("vault-download").getAttribute("href"));
+  const reset = await page.request.put(href.replace(/\/original\/([^/]+)$/, "/items/$1/name"), {
+    data: { name: null },
+  });
+  expect(reset.ok()).toBe(true);
   await page.keyboard.press("Escape");
   await expect(viewer).toBeHidden();
 

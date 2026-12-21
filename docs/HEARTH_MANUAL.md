@@ -1523,6 +1523,17 @@ their folders, how much they have shared and their space (50 GB each unless you 
 **Resend** and **Cancel** for invites nobody has used yet, and **Remove person**. Every change to
 Immich is a plan you approve, and each is read back from Immich before it counts as done.
 
+Photos get readable names in Hearth, like "2026-12-15 Tue 4.53pm · Jon · Mindy and Sam.jpg": when,
+who shared it, and who Immich recognised in it (or the town it was taken in), videos with their
+length. **Rename** in the viewer gives one your own name, which sticks; the file in Immich keeps
+its own name. In the everyday folder, **Events** groups everything by time and place ("Dec 15 Tue
+· Lakeside", "Everyday · December", with screenshots and saved images on their own) and says when
+an event was taken at the same time as another folder's photos. Renaming an event changes only
+what Hearth shows; nothing moves in Immich. When the drive the photos are on passes 85%, the
+Folders tab says so with a **Free up space** button. Ember can get an invite ready for you
+(who and which folder): Shared Vault opens with it filled in, and you tap **Make the invite**, so
+only you ever see the link.
+
 **Free up space** shows how much the vault holds and how full Immich's drive is. **Quick wins**
 lists the duplicates Immich found (**Keep one copy of each**) and the biggest files; **Browse**
 sorts everything by size or date and filters by person, folder, type or date; **Usage** shows a

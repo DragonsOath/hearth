@@ -1,7 +1,12 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { VAULT_COLORS, VAULT_ITEM_NAME_MAX, type VaultTunnelState } from "@dragon-control/core";
+import {
+  VAULT_COLORS,
+  VAULT_ITEM_NAME_MAX,
+  VAULT_NAME_MAX,
+  type VaultTunnelState,
+} from "@dragon-control/core";
 import { ForbiddenAuthError } from "../auth/service";
 import { InvalidRequestError } from "../store/errors";
 import { joinUrl } from "../apps/http";
@@ -135,6 +140,23 @@ export function registerSharedVaultRoutes(
       .strict()
       .parse(request.body);
     return vault.setColor(id, color, actor);
+  });
+
+  // A folder grouped into events (Hearth only), and the owner's names for them.
+  app.get("/api/shared-vault/folders/:id/events", async (request) => {
+    owner(request);
+    const { id } = Id.parse(request.params);
+    return vault.events(id);
+  });
+
+  app.put("/api/shared-vault/events/:event/name", async (request) => {
+    const actor = owner(request);
+    const { event } = z.object({ event: z.string().max(40) }).parse(request.params);
+    const { name } = z
+      .object({ name: z.string().max(VAULT_NAME_MAX).nullable() })
+      .strict()
+      .parse(request.body);
+    return vault.setEventName(event, name, actor);
   });
 
   // A photo's name in Hearth (the file in Immich keeps its own); null brings the readable one back.

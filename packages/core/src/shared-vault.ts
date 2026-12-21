@@ -166,6 +166,52 @@ export interface VaultSpace {
 }
 export type VaultOp = (typeof VAULT_OPS)[number];
 
+/**
+ * What a person's app may do in Immich with the key it gets when they join: upload, see the
+ * folders they are in, and delete what they shared (removing it from their phone folder).
+ * Nothing else: no settings, no other people, no admin.
+ */
+export const VAULT_APP_PERMISSIONS = [
+  "asset.upload",
+  "asset.read",
+  "asset.view",
+  "asset.download",
+  "asset.delete",
+  "album.read",
+  "albumAsset.create",
+] as const;
+
+/** The phone or computer an invite is opened on (the page shows only its steps). */
+export type VaultDevice = "android" | "iphone" | "computer";
+
+export function vaultDeviceOf(userAgent: string | undefined): VaultDevice {
+  const ua = userAgent ?? "";
+  if (/android/i.test(ua)) return "android";
+  if (/iphone|ipad|ipod/i.test(ua)) return "iphone";
+  return "computer";
+}
+
+/** What the invite page shows: never anything secret, and nothing about other people. */
+export interface VaultJoinInfo {
+  status: "ready" | "used" | "expired" | "cancelled";
+  /** The owner's first name, for "Alex invited you". */
+  owner: string;
+  person: string;
+  folder: string;
+}
+
+/**
+ * What a person's app gets once, when it accepts the invite: where the photos are (the outside
+ * address of Immich) and a key limited to VAULT_APP_PERMISSIONS for their own Immich account.
+ */
+export interface VaultJoined {
+  server: string;
+  apiKey: string;
+  userId: string;
+  name: string;
+  folder: { albumId: string; name: string };
+}
+
 /** The message sent with an invite. */
 export function vaultInviteMessage(owner: string, folder: string, link: string): string {
   return `${owner} invited you to ${folder}. Tap to join: ${link}`;

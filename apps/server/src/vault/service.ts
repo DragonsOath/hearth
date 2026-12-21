@@ -15,6 +15,8 @@ import {
   type VaultInviteMade,
   type VaultItem,
   type VaultItemPage,
+  type VaultJoined,
+  type VaultJoinInfo,
   type VaultPerson,
   type VaultSpace,
 } from "@dragon-control/core";
@@ -24,6 +26,7 @@ import { recordAudit } from "../store/audit";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
 import { IMMICH_ASSET, immichCall } from "../apps/immich";
 import type { Fetch } from "../apps/http";
+import { joinInImmich } from "./join";
 import {
   vaultAlbum,
   vaultAssets,
@@ -44,6 +47,7 @@ type ImmichWith = <T>(
   serviceId: string,
   purpose: string,
   fn: (fetchImpl: Fetch, base: string, key: string) => Promise<T>,
+  access?: "read" | "change",
 ) => Promise<T>;
 
 export interface SharedVaultDeps {
@@ -55,6 +59,8 @@ export interface SharedVaultDeps {
   inviteBase: () => Promise<string | undefined>;
   /** The owner's name, for the invite message. */
   ownerName: () => Promise<string>;
+  /** Immich's outside address (through the tunnel), which joined phones upload to. */
+  photosBase: () => Promise<string | undefined>;
   now?: () => Date;
 }
 
@@ -74,6 +80,17 @@ const RECENT = 100;
 const BATCH_MS = 6 * 3_600_000;
 const PAGE = 60;
 type Actor = "you" | "dragon-control" | "agent";
+
+/** A refusal the invite page and the app may show as written (nothing internal in it). */
+export class VaultJoinRefused extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: 404 | 409,
+  ) {
+    super(message);
+    this.name = "VaultJoinRefused";
+  }
+}
 
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -615,5 +632,140 @@ export class SharedVault {
       target: `vault-person:${row.personId}`,
     });
     return { id: inviteId, status: "cancelled" as const };
+  }
+
+  /* ---------- Accepting an invite (the invite page and the app, from outside) ---------- */
+
+  /** Invites being accepted right now: a second tap while the first is still going waits its turn. */
+  private joining = new Set<string>();
+
+  private async inviteByToken(token: string) {
+    // Tokens are 32 random bytes (43 characters); anything else is not one, and is not looked up.
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return undefined;
+    const db = this.deps.handle.db;
+    const row = await db
+      .select()
+      .from(t.vaultInvites)
+      .where(eq(t.vaultInvites.tokenHash, hashToken(token)))
+      .get();
+    if (!row) return undefined;
+    const person = await db
+      .select()
+      .from(t.vaultPeople)
+      .where(eq(t.vaultPeople.id, row.personId))
+      .get();
+    const folder = await db
+      .select()
+      .from(t.vaultFolders)
+      .where(eq(t.vaultFolders.id, row.folderId))
+      .get();
+    if (!person || !folder) return undefined;
+    const status: VaultJoinInfo["status"] = row.usedAt
+      ? "used"
+      : row.cancelledAt || person.status === "removed"
+        ? "cancelled"
+        : Date.parse(row.expiresAt) <= this.now().getTime()
+          ? "expired"
+          : "ready";
+    return { row, person, folder, status };
+  }
+
+  /** What the invite page shows for a link; undefined for a link that was never an invite. */
+  async joinInfo(token: string): Promise<VaultJoinInfo | undefined> {
+    const found = await this.inviteByToken(token);
+    if (!found) return undefined;
+    const owner = (await this.deps.ownerName()).trim().split(/\s+/)[0] || "Someone";
+    return {
+      status: found.status,
+      owner,
+      person: found.person.name,
+      folder: found.folder.name,
+    };
+  }
+
+  /**
+   * Accept an invite, once: the person's Immich account and their app's key (vault/join.ts). The
+   * link stops working when this succeeds; when it fails part way, it still works, and a second
+   * try picks up the account already made.
+   */
+  async redeem(token: string): Promise<VaultJoined> {
+    const found = await this.inviteByToken(token);
+    if (!found) throw new VaultJoinRefused("That invite link isn't one Hearth made.", 404);
+    const { row, person, folder, status } = found;
+    if (status !== "ready")
+      throw new VaultJoinRefused(
+        status === "used"
+          ? "This invite was already used. Ask for a new one."
+          : status === "expired"
+            ? "This invite has expired. Ask for a new one."
+            : "This invite was cancelled.",
+        409,
+      );
+    const server = (await this.deps.photosBase())?.replace(/\/+$/, "");
+    if (!server)
+      throw new VaultJoinRefused(
+        "Outside access to the photos isn't set up yet. Try again later.",
+        409,
+      );
+    if (this.joining.has(row.id))
+      throw new VaultJoinRefused("Already joining. Wait a moment.", 409);
+    this.joining.add(row.id);
+    try {
+      const db = this.deps.handle.db;
+      const svc = await this.immich();
+      if (!svc) throw new ConflictError("This Hearth's photo library isn't ready.");
+      const out = await this.deps.immichWith(
+        svc.id,
+        `let ${person.name} join "${folder.name}" (an invite the owner made)`,
+        (fetchImpl, base, key) =>
+          joinInImmich(
+            { fetchImpl, base, key, service: svc },
+            {
+              ...(person.userId ? { userId: person.userId } : {}),
+              name: person.name,
+              personId: person.id,
+              quotaGb: person.quotaGb,
+              albumId: folder.albumId,
+            },
+          ),
+        "change",
+      );
+      const now = this.now().toISOString();
+      await db
+        .update(t.vaultPeople)
+        .set({ userId: out.userId, status: "active" })
+        .where(eq(t.vaultPeople.id, person.id))
+        .run();
+      await db
+        .update(t.vaultInvites)
+        .set({ usedAt: now })
+        .where(eq(t.vaultInvites.id, row.id))
+        .run();
+      await recordAudit(db, {
+        actor: "you",
+        action: `Shared Vault: ${person.name} joined "${folder.name}"${out.created ? " (Immich account made)" : ""}`,
+        target: `vault-person:${person.id}`,
+        detail: { inviteId: row.id, userId: out.userId },
+      });
+      return {
+        server,
+        apiKey: out.apiKey,
+        userId: out.userId,
+        name: person.name,
+        folder: { albumId: folder.albumId, name: folder.name },
+      };
+    } catch (error) {
+      // A half-made account is kept, so the next try reuses it instead of making another.
+      const made = (error as { userId?: string }).userId;
+      if (made && !person.userId)
+        await this.deps.handle.db
+          .update(t.vaultPeople)
+          .set({ userId: made })
+          .where(eq(t.vaultPeople.id, person.id))
+          .run();
+      throw error;
+    } finally {
+      this.joining.delete(row.id);
+    }
   }
 }

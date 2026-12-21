@@ -18,6 +18,12 @@ export interface FakeImmich {
    * hours ago), with Sam and Jordan in it. Returns the album's id.
    */
   seedVault(now?: Date, name?: string): string;
+  /** A key a joined person's app got: whose it is and what it may do (undefined: none). */
+  appKey(secret: string): { userId: string; permissions: string[] } | undefined;
+  /** Who is in an album, by Immich user id. */
+  albumMembers(albumId: string): string[];
+  /** Sign-ins still open (Hearth ends its own after making a key). */
+  openSessions(): number;
 }
 
 /** The stand-in's other people (Shared Vault): Sam and Jordan, as Immich users. */
@@ -155,6 +161,11 @@ export function fakeImmich(): FakeImmich {
     quotaUsageInBytes: number;
   }[] = PEOPLE();
   let added = new Map<string, { ownerId: string; createdAt: string; video?: boolean }>();
+  // People Hearth made accounts for: their passwords, sign-ins, and their apps' keys.
+  const passwords = new Map<string, string>();
+  const sessions = new Map<string, string>();
+  const appKeys = new Map<string, { userId: string; permissions: string[] }>();
+  let sessionSeq = 0;
   let trashed = new Set<string>();
   /** A file's size: photos 2 to 6 MB, videos 80 to 300 MB, the same every time. */
   const sizeOf = (id: string) => {
@@ -199,7 +210,41 @@ export function fakeImmich(): FakeImmich {
     const u = new URL(url);
     const p = u.pathname.replace(/^\/api/, "");
     const method = init.method ?? "GET";
-    const key = ((init.headers ?? {}) as Record<string, string>)["x-api-key"] ?? "";
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    // Shared Vault's join: Hearth signs in as the new person once, makes their app's key, and
+    // signs out. Those calls carry the person's sign-in token, not an API key.
+    if (p === "/auth/login" && method === "POST") {
+      const b = JSON.parse(String(init.body ?? "{}")) as { email?: string; password?: string };
+      const user = people.find((x) => x.email === b.email);
+      if (!user || passwords.get(user.id) !== b.password)
+        return reply(401, { message: "Incorrect email or password" });
+      const token = `session-${user.id}-${++sessionSeq}`;
+      sessions.set(token, user.id);
+      return reply(201, { accessToken: token, userId: user.id, name: user.name });
+    }
+    const bearer = /^Bearer (.+)$/.exec(headers.Authorization ?? "")?.[1];
+    if (bearer) {
+      const userId = sessions.get(bearer);
+      if (!userId) return reply(401, { message: "Invalid user token" });
+      if (p === "/auth/logout" && method === "POST") {
+        sessions.delete(bearer);
+        return reply(200, { successful: true });
+      }
+      if (p === "/api-keys" && method === "POST") {
+        const b = JSON.parse(String(init.body ?? "{}")) as {
+          name?: string;
+          permissions?: string[];
+        };
+        const secret = `e2e-app-${userId}-${++sessionSeq}`;
+        appKeys.set(secret, { userId, permissions: b.permissions ?? [] });
+        return reply(201, {
+          secret,
+          apiKey: { id: `key-${sessionSeq}`, name: b.name, permissions: b.permissions },
+        });
+      }
+      return reply(404, {});
+    }
+    const key = headers["x-api-key"] ?? "";
     if (!key.startsWith("e2e-")) return reply(401, { message: "Invalid API key" });
     const body = init.body
       ? (JSON.parse(String(init.body)) as { isPaused?: boolean; command?: string; name?: string })
@@ -354,12 +399,35 @@ export function fakeImmich(): FakeImmich {
         pair.length > 1 ? [{ duplicateId: "dup-1", assets: pair.map((id) => ({ id })) }] : [],
       );
     }
+    if (p === "/admin/users" && method === "POST") {
+      const b = body as unknown as {
+        email?: string;
+        name?: string;
+        password?: string;
+        quotaSizeInBytes?: number;
+      };
+      if (!b.email || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(b.email) || !b.name || !b.password)
+        return reply(400, { message: "email, name and password are required" });
+      if (people.some((x) => x.email === b.email)) return reply(400, { message: "User exists" });
+      const user = {
+        id: `22222222-0000-4000-8000-${String(people.length + 1).padStart(12, "0")}`,
+        name: b.name,
+        email: b.email,
+        quotaSizeInBytes: b.quotaSizeInBytes ?? null,
+        quotaUsageInBytes: 0,
+      };
+      people.push(user);
+      passwords.set(user.id, b.password);
+      return reply(201, user);
+    }
     const adminUser = /^\/admin\/users\/([0-9a-f-]{36})$/.exec(p);
     if (adminUser && method === "PUT") {
       const user = people.find((x) => x.id === adminUser[1]);
       if (!user) return reply(404, {});
       const q = (body as { quotaSizeInBytes?: number }).quotaSizeInBytes;
       if (q !== undefined) user.quotaSizeInBytes = q;
+      const pw = (body as { password?: string }).password;
+      if (pw) passwords.set(user.id, pw);
       return reply(200, user);
     }
     if (adminUser && method === "DELETE") {
@@ -604,7 +672,13 @@ export function fakeImmich(): FakeImmich {
       });
       return id;
     },
+    appKey: (secret) => appKeys.get(secret),
+    albumMembers: (albumId) => [...(albums.find((a) => a.id === albumId)?.users?.keys() ?? [])],
+    openSessions: () => sessions.size,
     reset: () => {
+      passwords.clear();
+      sessions.clear();
+      appKeys.clear();
       queues = QUEUES();
       links = [];
       albums = [];

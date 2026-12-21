@@ -1,0 +1,148 @@
+import { randomBytes } from "node:crypto";
+import { VAULT_APP_PERMISSIONS } from "@dragon-control/core";
+import { immichCall } from "../apps/immich";
+import { AppUnreachableError, joinUrl } from "../apps/http";
+import { vaultAlbum, type VaultCtx } from "./ops";
+
+/**
+ * Accepting an invite, in Immich: the person's own account (made once, with their space limit),
+ * them added to the folder's album as an editor, and a key for their app limited to
+ * VAULT_APP_PERMISSIONS. Hearth signs in as them only to make that key, then signs out; their
+ * password is random, never stored and never shown.
+ *
+ * The owner approved all of this when they made the invite (the invite is owner-only and says
+ * what accepting does), so it runs without another plan. It is written to the audit log.
+ */
+
+const GB = 1024 ** 3;
+
+/** A sign-in address Immich accepts that can never reach anyone (.invalid is reserved). */
+export function vaultEmail(name: string, personId: string): string {
+  const slug =
+    name
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 24) || "person";
+  return `${slug}-${personId.replace(/-/g, "").slice(0, 8)}@hearth.invalid`;
+}
+
+const fail = (what: string, status: number, data: unknown) => {
+  const message = (data as { message?: unknown } | null)?.message;
+  return new AppUnreachableError(
+    `Immich could not ${what} (${status}${typeof message === "string" ? `: ${message}` : ""}).`,
+  );
+};
+
+/** One call as the person (their sign-in token), not with the owner's key. */
+async function asPerson<T>(
+  c: VaultCtx,
+  token: string | undefined,
+  method: "POST",
+  path: string,
+  body: unknown,
+): Promise<{ ok: boolean; status: number; data: T }> {
+  const res = await c.fetchImpl(joinUrl(c.base, `/api${path}`), {
+    method,
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const data = (await res.json().catch(() => null)) as T;
+  return { ok: res.ok, status: res.status, data };
+}
+
+export interface JoinInImmich {
+  /** Their Immich account when an earlier invite (or a half-finished join) already made it. */
+  userId?: string;
+  name: string;
+  personId: string;
+  quotaGb: number;
+  albumId: string;
+}
+
+export async function joinInImmich(
+  c: VaultCtx,
+  p: JoinInImmich,
+): Promise<{ userId: string; apiKey: string; created: boolean }> {
+  const made: { userId?: string } = {};
+  try {
+    return await steps(c, p, made);
+  } catch (error) {
+    // The account made before the failure goes with the error, so the next try reuses it.
+    if (made.userId && error instanceof Error) Object.assign(error, { userId: made.userId });
+    throw error;
+  }
+}
+
+async function steps(
+  c: VaultCtx,
+  p: JoinInImmich,
+  made: { userId?: string },
+): Promise<{ userId: string; apiKey: string; created: boolean }> {
+  const email = vaultEmail(p.name, p.personId);
+  const password = randomBytes(24).toString("base64url");
+  let userId = p.userId;
+  let created = false;
+  if (!userId) {
+    const r = await immichCall<{ id?: string }>(
+      c.fetchImpl,
+      c.base,
+      c.key,
+      "POST",
+      "/admin/users",
+      {
+        email,
+        name: p.name,
+        password,
+        quotaSizeInBytes: Math.round(p.quotaGb * GB),
+        shouldChangePassword: false,
+        notify: false,
+      },
+    );
+    if (!r.ok || !r.data?.id) throw fail("make their account", r.status, r.data);
+    userId = r.data.id;
+    made.userId = userId;
+    created = true;
+  } else {
+    // An account made before: a fresh random password, so Hearth can sign in once to make the key.
+    const r = await immichCall(c.fetchImpl, c.base, c.key, "PUT", `/admin/users/${userId}`, {
+      password,
+      shouldChangePassword: false,
+    });
+    if (!r.ok) throw fail("get their account ready", r.status, r.data);
+  }
+
+  const album = await vaultAlbum(c, p.albumId);
+  if (!album) throw new AppUnreachableError("The folder's album is gone from Immich.");
+  const inAlbum = (album.albumUsers ?? []).some((u) => u.user?.id === userId);
+  if (!inAlbum && album.ownerId !== userId) {
+    const r = await immichCall(c.fetchImpl, c.base, c.key, "PUT", `/albums/${p.albumId}/users`, {
+      albumUsers: [{ userId, role: "editor" }],
+    });
+    if (!r.ok) throw fail("add them to the folder", r.status, r.data);
+  }
+
+  const login = await asPerson<{ accessToken?: string }>(c, undefined, "POST", "/auth/login", {
+    email,
+    password,
+  });
+  const token = login.data?.accessToken;
+  if (!login.ok || !token) throw fail("sign them in", login.status, null);
+  try {
+    const key = await asPerson<{ secret?: string }>(c, token, "POST", "/api-keys", {
+      name: "Hearth Camera",
+      permissions: [...VAULT_APP_PERMISSIONS],
+    });
+    if (!key.ok || !key.data?.secret) throw fail("make their app's key", key.status, key.data);
+    return { userId: userId!, apiKey: key.data.secret, created };
+  } finally {
+    // Hearth's sign-in as them ends here; only the limited key goes on.
+    await asPerson(c, token, "POST", "/auth/logout", {}).catch(() => undefined);
+  }
+}

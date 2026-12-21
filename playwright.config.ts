@@ -24,6 +24,9 @@ process.env.DC_E2E_WELCOME_MOBILE = `${onboardPorts.mobile}|${onboardDirs.mobile
 
 // Another PC, not set up, that joins the main installation (devices.spec.ts: one account).
 const pcPort = port + 4;
+// Shared Vault's invite page (its own server, what the tunnel reaches), on the main server only.
+const joinPort = port + 5;
+process.env.DC_E2E_JOIN = String(joinPort);
 const pcDir = path.join(tmpdir(), `dragon-control-e2e-pc-${stamp}`);
 process.env.DC_E2E_PC = `${pcPort}|${pcDir}`;
 
@@ -38,6 +41,7 @@ const serverEnv = (p: number, dir: string) => ({
   NODE_ENV: "production",
   DC_PORT: String(p),
   DC_DATA_DIR: dir,
+  DC_VAULT_JOIN_PORT: p === port ? String(joinPort) : "off",
   // A stand-in add-on (the Premium split): one screen in Settings > Premium, nothing else.
   // The Premium repo runs its own browser tests against this core with DC_E2E_ADDONS_DIR set to a
   // folder holding its built package (and this stand-in).

@@ -783,6 +783,7 @@ export class AppWatcher {
     serviceId: string,
     purpose: string,
     read: (fetchImpl: Fetch, base: string, key: string) => Promise<T>,
+    access: "read" | "change" = "read",
   ): Promise<T> {
     const target = (await this.targets([serviceId]))[0];
     if (!target || target.app !== "immich") throw new NotFoundError("Not a watched Immich.");
@@ -794,7 +795,7 @@ export class AppWatcher {
     if (!service.localUrl)
       throw new ConflictError(`Hearth does not know ${service.name}'s address.`);
     const base = service.localUrl;
-    return this.broker.use({ serviceId, purpose, access: "read", destination: base }, ({ value }) =>
+    return this.broker.use({ serviceId, purpose, access, destination: base }, ({ value }) =>
       read(this.fetchImpl ?? (fetch as unknown as Fetch), base, value),
     );
   }
@@ -810,13 +811,17 @@ export class AppWatcher {
       .map((x) => ({ id: x.service.id, name: x.service.name }));
   }
 
-  /** One read or change in an Immich with its key (Shared Vault); the key never leaves Hearth. */
+  /**
+   * One read or change in an Immich with its key (Shared Vault); the key never leaves Hearth. A
+   * change here is one the owner already approved another way (an invite they made being accepted).
+   */
   immichWith<T>(
     serviceId: string,
     purpose: string,
     fn: (fetchImpl: Fetch, base: string, key: string) => Promise<T>,
+    access: "read" | "change" = "read",
   ): Promise<T> {
-    return this.immichRead(serviceId, purpose, fn);
+    return this.immichRead(serviceId, purpose, fn, access);
   }
 
   /** A photo's picture for the Immich panel, through Immich (its key stays here). */

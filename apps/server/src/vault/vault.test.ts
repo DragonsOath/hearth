@@ -4,6 +4,8 @@ import { eq } from "drizzle-orm";
 import {
   sortVaultFolders,
   vaultActivityWords,
+  VAULT_APP_PERMISSIONS,
+  vaultDeviceOf,
   vaultInviteMessage,
   type VaultFolder,
 } from "@dragon-control/core";
@@ -14,6 +16,8 @@ import * as t from "../db/schema";
 import type { PlannedStep } from "../jobs/operations";
 import { FAKE_JORDAN, FAKE_SAM, fakeImmich } from "../apps/fake-immich";
 import { ImmichOperations } from "../apps/immich";
+import { buildJoinServer } from "./join-server";
+import { vaultEmail } from "./join";
 import { hashToken, latestActivity, SharedVault } from "./service";
 
 /**
@@ -37,18 +41,29 @@ const base: PlannedStep = {
   policyReason: "",
 };
 
-async function setup(opts: { inviteBase?: string } = {}) {
+async function setup(opts: { inviteBase?: string; photosBase?: string; breakKeys?: number } = {}) {
   const handle = openDatabase(":memory:");
   await runMigrations(handle, path.join(SERVER_ROOT, "drizzle"));
+  const clock = { now: NOW };
   const im = fakeImmich();
+  // Immich failing part way through a join (making the app's key), as many times as asked.
+  let broken = opts.breakKeys ?? 0;
+  const fetchImpl: typeof im.fetch = async (url, init) => {
+    if (broken > 0 && url.endsWith("/api/api-keys")) {
+      broken--;
+      return im.fetch(url.replace("/api/api-keys", "/api/nowhere"), init);
+    }
+    return im.fetch(url, init);
+  };
   const ops = new ImmichOperations(handle, broker, im.fetch);
   const vault = new SharedVault({
     handle,
     immichServices: async () => [{ id: service.id, name: service.name }],
-    immichWith: (_id, _purpose, fn) => fn(im.fetch, BASE, KEY),
+    immichWith: (_id, _purpose, fn) => fn(fetchImpl, BASE, KEY),
     inviteBase: async () => opts.inviteBase,
     ownerName: async () => "Alex",
-    now: () => NOW,
+    photosBase: async () => opts.photosBase,
+    now: () => clock.now,
   });
   const go = async (params: PlannedStep["params"]) => {
     const planned = await ops.plan(service, params, base);
@@ -58,7 +73,7 @@ async function setup(opts: { inviteBase?: string } = {}) {
     );
     return { planned, outcome };
   };
-  return { handle, im, ops, vault, go };
+  return { handle, im, ops, vault, go, clock };
 }
 
 describe("Shared Vault folders", () => {
@@ -343,5 +358,234 @@ describe("Shared Vault: Free up space", () => {
     expect(removed.every((r) => r.checksum && r.ownerId === FAKE_SAM)).toBe(true);
     expect((await vault.space()).files).toHaveLength(15);
     expect((await vault.view()).folders[0]).toMatchObject({ videos: 0 });
+  });
+});
+
+describe("Shared Vault: accepting an invite", () => {
+  const PHOTOS = "https://photos.example.com";
+  async function invited(opts: { photosBase?: string; breakKeys?: number } = {}) {
+    const x = await setup({ inviteBase: "https://join.example.com", photosBase: PHOTOS, ...opts });
+    await x.go({ op: "vault-folder-create", name: "Lake trip" });
+    const folder = (await x.handle.db.select().from(t.vaultFolders).get())!;
+    const made = await x.vault.invite({ name: "Mindy", folderId: folder.id }, "you");
+    const token = made.link!.split("/join/")[1]!;
+    return { ...x, folder, made, token };
+  }
+
+  it("makes their Immich account and a limited key once, then the link stops working", async () => {
+    const { vault, im, handle, folder, made, token } = await invited();
+    expect(await vault.joinInfo(token)).toEqual({
+      status: "ready",
+      owner: "Alex",
+      person: "Mindy",
+      folder: "Lake trip",
+    });
+    const joined = await vault.redeem(token);
+    expect(joined).toMatchObject({
+      server: PHOTOS,
+      name: "Mindy",
+      folder: { albumId: folder.albumId, name: "Lake trip" },
+    });
+    // The key is the person's own, limited to the app's permissions; Hearth signed out again.
+    expect(im.appKey(joined.apiKey)).toEqual({
+      userId: joined.userId,
+      permissions: [...VAULT_APP_PERMISSIONS],
+    });
+    expect(im.openSessions()).toBe(0);
+    expect(im.albumMembers(folder.albumId)).toContain(joined.userId);
+    const person = (await handle.db
+      .select()
+      .from(t.vaultPeople)
+      .where(eq(t.vaultPeople.id, made.person.id))
+      .get())!;
+    expect(person).toMatchObject({ status: "active", userId: joined.userId });
+    const users = await (
+      await im.fetch(`${BASE}/api/admin/users`, {
+        method: "GET",
+        headers: { "x-api-key": KEY },
+        signal: AbortSignal.timeout(5_000),
+      })
+    ).json();
+    expect(users).toContainEqual(
+      expect.objectContaining({
+        id: joined.userId,
+        email: vaultEmail("Mindy", made.person.id),
+        quotaSizeInBytes: 50 * 1024 ** 3,
+      }),
+    );
+    // Once only.
+    expect((await vault.joinInfo(token))?.status).toBe("used");
+    await expect(vault.redeem(token)).rejects.toThrow(/already used/);
+    // Nothing secret in Hearth's records.
+    const audit = JSON.stringify(await handle.db.select().from(t.auditLog).all());
+    expect(audit).toContain("Mindy joined");
+    expect(audit).not.toContain(joined.apiKey);
+    expect(audit).not.toContain(token);
+  });
+
+  it("refuses expired, cancelled and made-up links", async () => {
+    const { vault, clock, made, token } = await invited();
+    expect(await vault.joinInfo("x".repeat(43))).toBeUndefined();
+    expect(await vault.joinInfo("../../etc")).toBeUndefined();
+    await expect(vault.redeem("x".repeat(43))).rejects.toMatchObject({ statusCode: 404 });
+    clock.now = new Date(NOW.getTime() + 8 * 86_400_000);
+    expect((await vault.joinInfo(token))?.status).toBe("expired");
+    await expect(vault.redeem(token)).rejects.toThrow(/expired/);
+    clock.now = NOW;
+    await vault.cancelInvite(made.invite.id, "you");
+    expect((await vault.joinInfo(token))?.status).toBe("cancelled");
+    await expect(vault.redeem(token)).rejects.toThrow(/cancelled/);
+  });
+
+  it("waits for outside access, and the link still works once it is set up", async () => {
+    const { vault, token } = await invited({ photosBase: "" });
+    await expect(vault.redeem(token)).rejects.toThrow(/isn't set up yet/);
+    expect((await vault.joinInfo(token))?.status).toBe("ready");
+  });
+
+  it("after a failure part way, a second try reuses the account instead of making another", async () => {
+    const { vault, im, handle, made, token } = await invited({ breakKeys: 1 });
+    await expect(vault.redeem(token)).rejects.toThrow();
+    const half = (await handle.db
+      .select()
+      .from(t.vaultPeople)
+      .where(eq(t.vaultPeople.id, made.person.id))
+      .get())!;
+    expect(half.userId).toBeTruthy();
+    expect(half.status).toBe("invited");
+    expect((await vault.joinInfo(token))?.status).toBe("ready");
+    const joined = await vault.redeem(token);
+    expect(joined.userId).toBe(half.userId);
+    const users = (await (
+      await im.fetch(`${BASE}/api/admin/users`, {
+        method: "GET",
+        headers: { "x-api-key": KEY },
+        signal: AbortSignal.timeout(5_000),
+      })
+    ).json()) as { email: string }[];
+    expect(users.filter((u) => u.email === vaultEmail("Mindy", made.person.id))).toHaveLength(1);
+  });
+
+  it("someone already in the vault invited to another folder keeps their one account", async () => {
+    const { vault, go, im, handle, made, token } = await invited();
+    const first = await vault.redeem(token);
+    await go({ op: "vault-folder-create", name: "Birthday" });
+    const birthday = (await handle.db.select().from(t.vaultFolders).all()).find(
+      (f) => f.name === "Birthday",
+    )!;
+    const again = await vault.invite({ personId: made.person.id, folderId: birthday.id }, "you");
+    const second = await vault.redeem(again.link!.split("/join/")[1]!);
+    expect(second.userId).toBe(first.userId);
+    expect(im.albumMembers(birthday.albumId)).toContain(first.userId);
+  });
+
+  it("reads which phone opened the link", () => {
+    expect(vaultDeviceOf("Mozilla/5.0 (Linux; Android 15; Pixel 9)")).toBe("android");
+    expect(vaultDeviceOf("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)")).toBe("iphone");
+    expect(vaultDeviceOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("computer");
+    expect(vaultDeviceOf(undefined)).toBe("computer");
+  });
+});
+
+describe("Shared Vault's invite page (its own server, what the tunnel reaches)", () => {
+  const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile";
+  async function page(opts: { photosBase?: string } = {}) {
+    const x = await setup({
+      inviteBase: "https://join.example.com",
+      photosBase: "https://photos.example.com",
+      ...opts,
+    });
+    await x.go({ op: "vault-folder-create", name: "Lake trip" });
+    const folder = (await x.handle.db.select().from(t.vaultFolders).get())!;
+    const made = await x.vault.invite({ name: "Mindy", folderId: folder.id }, "you");
+    const token = made.link!.split("/join/")[1]!;
+    const server = buildJoinServer(x.vault, {
+      inviteBase: async () => "https://join.example.com",
+    });
+    return { ...x, server, token };
+  }
+
+  it("shows the right steps for the phone, and opening it never uses the invite up", async () => {
+    const { server, vault, token } = await page();
+    const android = await server.inject({
+      url: `/join/${token}`,
+      headers: { "user-agent": ANDROID },
+    });
+    expect(android.statusCode).toBe(200);
+    expect(android.body).toContain("Alex invited you to Lake trip");
+    expect(android.body).toContain('data-device="android"');
+    expect(android.body).toContain(`intent://join/${token}#Intent;scheme=hearthcamera`);
+    expect(android.body).toContain("Not your phone? Switch");
+    const iphone = await server.inject({ url: `/join/${token}?as=iphone` });
+    expect(iphone.body).toContain("Get the photo app");
+    expect(iphone.body).not.toContain("intent://");
+    const computer = await server.inject({ url: `/join/${token}` });
+    expect(computer.body).toContain("Scan this with your phone");
+    expect(computer.body).toContain("<svg");
+    // A messaging app previewing the link (any number of times) leaves it working.
+    expect((await vault.joinInfo(token))?.status).toBe("ready");
+  });
+
+  it("keeps the token private and runs no scripts", async () => {
+    const { server, token } = await page();
+    const r = await server.inject({ url: `/join/${token}` });
+    expect(r.headers["referrer-policy"]).toBe("no-referrer");
+    expect(r.headers["cache-control"]).toBe("no-store");
+    expect(r.headers["x-robots-tag"]).toMatch(/noindex/);
+    const csp = String(r.headers["content-security-policy"]);
+    expect(csp).toMatch(/default-src 'none'/);
+    expect(csp).not.toMatch(/script-src/);
+    expect(r.body).not.toMatch(/<script/i);
+  });
+
+  it("has nothing but the invite: Hearth's own pages and API are not here", async () => {
+    const { server } = await page();
+    for (const url of ["/", "/api/health", "/api/auth/status", "/api/shared-vault", "/join"]) {
+      const r = await server.inject({ url });
+      expect(r.statusCode, url).toBe(404);
+    }
+    expect((await server.inject({ url: `/join/${"x".repeat(43)}` })).statusCode).toBe(404);
+  });
+
+  it("the app accepts the invite once", async () => {
+    const { server, token } = await page();
+    const r = await server.inject({ method: "POST", url: `/join/${token}/accept` });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ server: "https://photos.example.com", name: "Mindy" });
+    const again = await server.inject({ method: "POST", url: `/join/${token}/accept` });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().message).toMatch(/already used/);
+    const page2 = await server.inject({ url: `/join/${token}` });
+    expect(page2.body).toContain("already used");
+  });
+
+  it("never shows Hearth's or Immich's own errors to the person joining", async () => {
+    const { server, token, im } = await page();
+    // Immich no longer has the folder's album: an internal problem, said plainly and generally.
+    im.reset();
+    const r = await server.inject({ method: "POST", url: `/join/${token}/accept` });
+    expect(r.statusCode).toBe(502);
+    expect(r.json()).toEqual({ message: "Joining didn't work just now. Try again in a minute." });
+  });
+
+  it("slows down anyone trying link after link", async () => {
+    const { server } = await page();
+    let last = 0;
+    for (let i = 0; i < 12; i++)
+      last = (
+        await server.inject({
+          method: "POST",
+          url: `/join/${"y".repeat(43)}/accept`,
+          headers: { "cf-connecting-ip": "203.0.113.9" },
+        })
+      ).statusCode;
+    expect(last).toBe(429);
+    // Someone else is not held up by it.
+    const other = await server.inject({
+      method: "POST",
+      url: `/join/${"y".repeat(43)}/accept`,
+      headers: { "cf-connecting-ip": "203.0.113.10" },
+    });
+    expect(other.statusCode).toBe(404);
   });
 });

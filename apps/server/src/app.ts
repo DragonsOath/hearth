@@ -255,6 +255,7 @@ import { MusicBrainz } from "./importer/musicbrainz";
 import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
 import { SharedVault } from "./vault/service";
+import { buildJoinServer } from "./vault/join-server";
 import { registerSharedVaultRoutes } from "./vault/routes";
 import { DockerTools } from "./importer/tools";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
@@ -377,6 +378,7 @@ export interface AppDeps {
     addonsDir?: string;
     /** The custom panel submission service (Panel Builder); unset: none. */
     panelIntakeUrl?: string;
+    vaultJoinPort?: number;
     /** Where Hearth listens, for the addresses other devices can open it at. */
     host?: string;
     port?: number;
@@ -8182,10 +8184,30 @@ export async function buildApp({
     const vault = new SharedVault({
       handle,
       immichServices: () => apps.immichServices(),
-      immichWith: (serviceId, purpose, fn) => apps.immichWith(serviceId, purpose, fn),
+      immichWith: (serviceId, purpose, fn, access) =>
+        apps.immichWith(serviceId, purpose, fn, access),
       inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
       ownerName: async () => (await getSetting(db, "owner_name")) || "Your host",
+      photosBase: async () => (await getSetting(db, "shared_vault_photos_base")) || undefined,
     });
+    // The invite page, on its own loopback port: what the tunnel reaches (vault/join-server.ts).
+    const joinPort = config.vaultJoinPort;
+    if (joinPort && config.mode !== "test") {
+      const join = buildJoinServer(vault, {
+        inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
+      });
+      app.addHook("onListen", async () => {
+        await join.listen({ host: "127.0.0.1", port: joinPort }).catch((error: unknown) => {
+          app.log.warn(
+            { err: error, port: joinPort },
+            "Shared Vault's invite page could not start",
+          );
+        });
+      });
+      app.addHook("onClose", async () => {
+        await join.close();
+      });
+    }
     registerSharedVaultRoutes(app, vault, {
       immichFetch: (serviceId, purpose, fn) =>
         apps.immichWith(serviceId, purpose, (_f, base, key) => fn(base, key)),

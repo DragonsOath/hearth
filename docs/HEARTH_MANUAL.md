@@ -2603,10 +2603,46 @@ every tab to another PC in your Hearth (read only from here; changes are made on
 
 <!-- feature: drive-health -->
 
-- **Drives**: each drive's own health verdict and what the system shares (type, connection,
-  size, temperature, powered on, rated life used, read and write errors, self-test, firmware).
-  Hard drives have no single health percentage, so none is shown. Rename a drive (its name
-  becomes the card title). Reading full drive health may need the elevated executor.
+- **Drive Health**: a card for every drive, like CrystalDiskInfo, in plain words. Each card has:
+  - a big **Good**, **Caution** or **Bad** verdict, with what to do about it;
+  - temperature, hours powered on and age, power cycles, how full, connection (SATA, USB, NVMe),
+    model, serial and firmware;
+  - its **Warning signs**, each with how it moved, like "3 bad spots found and swapped for
+    spares, up from 0 last week": bad, unreadable and lost spots, read errors, connection
+    errors, NVMe wear and data errors, and read errors in the system log;
+  - graphs of the last 30 days;
+  - **All of its figures**, the drive's full attribute table.
+
+  How the verdict is decided:
+  - **Bad**: the drive's own check says FAILED, a figure is past the drive's own limit, an NVMe
+    drive raised a critical warning or used up its rated life, a self-test hit a spot it could not
+    read, or the damage is heavy (100 or more bad spots, or 10 or more unreadable ones).
+  - **Caution**: any bad, unreadable or lost spot, NVMe data errors, under 10% of rated life
+    left, read errors in the system log since the last restart, or new connection errors this
+    week.
+  - Running hot (hard drives from 50 °C, SSDs from 70 °C) is its own warning.
+  - Hard drives have no single health percentage, so none is shown.
+
+  Some USB enclosures hide a drive's health figures; the card says so plainly. Its verdict then
+  rests on the drive's own pass/fail check and the system log.
+
+  Tests and setup:
+  - **Quick test** (about 2 minutes) and **Full surface test** (hours) run the drive's own
+    self-test. Each is a plan you approve with your passkey; the card shows its progress and
+    result.
+  - Under **Advanced**, a read speed test reads the start, middle and end of the drive, writing
+    nothing.
+  - If smartd (the system's own drive monitor) isn't on, **Set up smartd** installs and switches
+    it on, as a step you approve.
+
+  When a drive turns Caution or Bad, or runs hot, Home and the bell say so, with a link to its
+  card and a plain suggestion ("Back up what's on it, then plan to replace it"). Ember reads the
+  same cards.
+
+  Rename a drive under **Holds** on its card; its name becomes the card title. Reading SMART needs
+  Hearth's admin helper with Drive Health switched on. Hearth itself never runs as root:
+  `sudo bash deploy/linux/install-elevation.sh --service hearth --add-operation drive-health`.
+  Without it, the tab says so and lists the drives the system shares.
 
 <!-- feature: file-manager -->
 

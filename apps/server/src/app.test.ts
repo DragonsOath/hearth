@@ -9683,6 +9683,7 @@ describe("the AI operator", () => {
         "restart_service",
         "run_check",
         "storage_raid",
+        "drive_health",
         "files_browse",
         "storage_overview",
         "test_endpoint",

@@ -379,6 +379,8 @@ async function main() {
   const stagedChanges = new StagedChanges();
   // The homelab plan's build steps: buildApp sets up the builder, the jobs below share it.
   const homelabSteps: { current?: import("./build/service").HomelabBuilder } = {};
+  // Drive Health's plan steps: buildApp sets up the service, the jobs below share it.
+  const driveSteps: { current?: import("./storage/drive-health").DriveHealthService } = {};
   const app = await buildApp({
     handle,
     config,
@@ -433,12 +435,14 @@ async function main() {
               memoryOps,
               browserChangeOperations(handle, stagedChanges),
               homelabSteps,
+              driveSteps,
             ),
           ),
         }
       : {}),
     stagedChanges,
     homelabSteps,
+    driveSteps,
     memoryOps,
     fileOps,
     raidOps,

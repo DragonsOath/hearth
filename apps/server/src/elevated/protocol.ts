@@ -53,7 +53,12 @@ export type OperationName =
   | "spaces.create"
   | "storage.read"
   | "docker.install"
-  | "tailscale.install";
+  | "tailscale.install"
+  | "drive.health.read"
+  | "drive.health.list"
+  | "drive.test"
+  | "drive.speed"
+  | "drive.monitor";
 
 export const OPERATION_NAMES: readonly OperationName[] = [
   "file.write",
@@ -92,6 +97,11 @@ export const OPERATION_NAMES: readonly OperationName[] = [
   "storage.read",
   "docker.install",
   "tailscale.install",
+  "drive.health.read",
+  "drive.health.list",
+  "drive.test",
+  "drive.speed",
+  "drive.monitor",
 ];
 
 /**
@@ -142,7 +152,25 @@ export const WINDOWS_RAID_OPERATIONS: readonly OperationName[] = [
  * Operations that only read, so they need no per-request authorization: switching one on in the
  * root-owned scope file is the owner's approval. Each read is still recorded in the log.
  */
-export const READ_OPERATIONS: readonly OperationName[] = ["smart.read", "storage.read"];
+export const READ_OPERATIONS: readonly OperationName[] = [
+  "smart.read",
+  "storage.read",
+  "drive.health.read",
+  "drive.health.list",
+];
+
+/**
+ * Drive Health ("--add-operation drive-health"): reading every drive's SMART (the two reads), and
+ * the approved plan steps that start a drive's own self-test, run a read-only speed test, or set up
+ * smartd. smart.read is the older name of drive.health.read, still honoured.
+ */
+export const DRIVE_OPERATIONS: readonly OperationName[] = [
+  "drive.health.read",
+  "drive.health.list",
+  "drive.test",
+  "drive.speed",
+  "drive.monitor",
+];
 
 export type Params = Record<string, unknown>;
 

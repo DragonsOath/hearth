@@ -126,6 +126,19 @@ grep -qF -- "$passkey_id" /etc/hearth/owner-keys.json || fail "the owner's passk
 [[ "$("$node_bin" -p 'JSON.parse(require("fs").readFileSync("/etc/hearth/owner-keys.json","utf8")).length')" == 1 ]] || fail "a passkey was added without the owner"
 pass "scope widened, still only the owner's passkey"
 
+echo "== Drive Health: switched on together, drives readable only, and only then"
+unit=/etc/systemd/system/hearth-elevated@.service
+grep -q "DeviceAllow=block-sd" "$unit" && fail "drive access before Drive Health was on"
+bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --add-operation drive-health </dev/null >/dev/null
+for op in drive.health.read drive.health.list drive.test drive.speed drive.monitor; do
+  grep -q "\"$op\"" /etc/hearth/elevation.json || fail "$op not switched on"
+done
+grep -q "DevicePolicy=closed" "$unit" || fail "Drive Health unit does not close other devices"
+grep -q "DeviceAllow=block-sd r$" "$unit" || fail "Drive Health unit may do more than read drives"
+grep -q "CAP_SYS_RAWIO" "$unit" || fail "Drive Health unit cannot send SMART commands"
+grep -q "DevicePolicy=auto" "$unit" && fail "Drive Health gave write access to drives"
+pass "Drive Health on, drives read-only"
+
 echo "== RAID operations: switched on together, and only then may the unit write to drives"
 grep -q "DevicePolicy=auto" /etc/systemd/system/hearth-elevated@.service && fail "drive access before RAID was on"
 bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --add-operation raid >/dev/null

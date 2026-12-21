@@ -117,6 +117,8 @@ export async function gatherContext(input: {
   lastVisit?: string;
   /** What the owner has open on screen; "this" means it unless they name something else. */
   focus?: CaveFocus;
+  /** Drive Health's last reading of each drive (no drive is read for this). */
+  drives?: () => import("@dragon-control/core").SmartReport[];
   /** Reads an item selected inside a service, fresh (the browser only sends its identity). */
   selected?: (
     serviceId: string,
@@ -538,6 +540,42 @@ export async function gatherContext(input: {
         lines.push(`[${id}] ${line}`);
         plain.push(line);
       }
+    }
+    // Drive Health: every drive's verdict as last read (Storage > Drive Health), so "how are my
+    // drives?" has a real answer; drive_health has the rest.
+    for (const r of input.drives?.() ?? []) {
+      if (r.unavailable && !r.asleep) continue;
+      const where = r.mounts?.length ? r.mounts.join(", ") : r.device;
+      const word =
+        r.verdict === "healthy"
+          ? "Good"
+          : r.verdict === "warning"
+            ? "Caution"
+            : r.verdict === "failing"
+              ? "Bad"
+              : "Unknown";
+      const signs = r.signs?.filter((x) => x.tone !== "good").map((x) => x.words) ?? [];
+      const years = r.powerOnHours ? (r.powerOnHours / 8766).toFixed(1) : undefined;
+      const id = cite({
+        label: `Drive ${where}`,
+        ref: `drive:${r.driveKey ?? r.device}`,
+        kind: "live",
+        at: r.readAt,
+      });
+      const line = [
+        `Drive ${where} (${[r.model, r.connection].filter(Boolean).join(", ")}): ${word}.`,
+        signs.length ? signs.join(" ") : "",
+        r.limited
+          ? "Its enclosure hides most of its health; the verdict rests on its own pass/fail check and the system log."
+          : "",
+        r.temperatureC !== undefined ? `${r.temperatureC} C${r.hot ? " (running hot)" : ""}.` : "",
+        years ? `${years} years powered on.` : "",
+        r.asleep ? "Asleep at the last check." : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      lines.push(`[${id}] ${line}`);
+      plain.push(line);
     }
   }
 

@@ -35,9 +35,24 @@ import { btrfsBalance, btrfsClear, btrfsCreate, btrfsMember, btrfsScrub } from "
 import { snapraidRun } from "./snapraid";
 import { spacesCreate, spacesGrow, spacesMember, spacesRepair } from "./spaces";
 import { storageRead } from "./storage-read";
+import {
+  DriveFailed,
+  DriveRefused,
+  type DriveDeps,
+  driveSpeed,
+  driveTest,
+  healthList,
+  healthRead,
+} from "./drive-health";
 import { ancestors, windowsProblems } from "./windows";
 import { resolvesToItself } from "./links";
-import { InstallFailed, InstallRefused, dockerInstall, tailscaleInstall } from "./install-software";
+import {
+  InstallFailed,
+  InstallRefused,
+  dockerInstall,
+  smartdInstall,
+  tailscaleInstall,
+} from "./install-software";
 
 /**
  * Hearth's elevated executor (private/docs/HEARTH_COMPOSE_ACCESS_PROPOSAL.md). It runs as root,
@@ -114,6 +129,10 @@ export interface ExecutorDeps {
   afterOpen?(p: string): Promise<void>;
   /** Whether a path is a block device (a drive). Tests stand in for it. */
   isBlockDevice?(p: string): Promise<boolean>;
+  /** sysfs for the drive operations (which USB bridge a drive is behind). Tests stand in. */
+  driveSys?: DriveDeps["sys"];
+  /** Whether a program exists (smartctl, dd). Tests stand in. */
+  programExists?(p: string): Promise<boolean>;
   /** The kernel's md files (/sys, /proc), for RAID operations. Tests stand in for them. */
   raidSys?: {
     read(p: string): Promise<string | undefined>;
@@ -704,7 +723,10 @@ const keyOf = (v: unknown) => {
  * and transport stay as they are.
  */
 const OPERATIONS: Record<
-  Exclude<OperationName, "revert" | "smart.read" | "storage.read">,
+  Exclude<
+    OperationName,
+    "revert" | "smart.read" | "storage.read" | "drive.health.read" | "drive.health.list"
+  >,
   (ctx: Ctx) => Promise<OpResult>
 > = {
   /** Writes a file (new or replacing one) exactly as approved. */
@@ -1093,6 +1115,12 @@ const OPERATIONS: Record<
   "docker.install": (ctx) => install(ctx, dockerInstall),
   /** Installs Tailscale from its repository and makes the scope's account its operator. */
   "tailscale.install": (ctx) => install(ctx, tailscaleInstall),
+  /** Starts or stops a drive's own self-test; nothing on the drive changes. */
+  "drive.test": (ctx) => drive(ctx, driveTest),
+  /** A read-only speed test of one drive (direct reads; nothing is written). */
+  "drive.speed": (ctx) => drive(ctx, driveSpeed),
+  /** smartmontools installed and smartd on at boot. */
+  "drive.monitor": (ctx) => install(ctx, (params, deps) => smartdInstall(params, deps)),
 
   /** Starts, stops, restarts, reloads, enables, or disables one listed systemd unit. */
   async "unit.control"(ctx) {
@@ -1152,6 +1180,34 @@ async function install(
   } catch (error) {
     if (error instanceof InstallRefused) throw new Refused(error.message);
     if (error instanceof InstallFailed) throw new Failed(error.message);
+    throw error;
+  }
+}
+
+/** The executor's sandbox for the drive operations (src/elevated/drive-health.ts). */
+function driveDeps(deps: ExecutorDeps, cfg: ExecutorConfig): DriveDeps {
+  return {
+    run: (cmd, args, opts) => deps.run(cmd, args, opts),
+    now: () => deps.now(),
+    stateDir: cfg.stateDir,
+    ...(deps.driveSys ? { sys: deps.driveSys } : {}),
+    ...(deps.programExists ? { exists: deps.programExists } : {}),
+  };
+}
+
+/** A drive operation, with its refusals and failures in the catalog's terms. */
+async function drive(
+  ctx: Ctx,
+  fn: (
+    params: Params,
+    deps: DriveDeps,
+  ) => Promise<{ target: string; result: string; data?: unknown }>,
+): Promise<OpResult> {
+  try {
+    return await fn(ctx.params, driveDeps(ctx.deps, ctx.cfg));
+  } catch (error) {
+    if (error instanceof DriveRefused) throw new Refused(error.message);
+    if (error instanceof DriveFailed) throw new Failed(error.message);
     throw error;
   }
 }
@@ -1488,70 +1544,24 @@ async function treeSize(p: string): Promise<number> {
 
 /* ---------- reads ---------- */
 
-/** A whole drive by its kernel name, nothing else: no partitions, no paths, no options. */
-const DRIVE = /^\/dev\/(sd[a-z]{1,3}|nvme\d{1,2}n\d{1,2}|vd[a-z]{1,2}|hd[a-z])$/;
-/** smartctl's largest answer we pass on (a full ATA report is about 30 KB). */
-const MAX_READ_BYTES = 512 * 1024;
-
-async function smartctlPath(): Promise<string> {
-  for (const p of ["/usr/sbin/smartctl", "/usr/bin/smartctl", "/usr/local/sbin/smartctl"])
-    if (
-      await fs.access(p, fsc.X_OK).then(
-        () => true,
-        () => false,
-      )
-    )
-      return p;
-  return "smartctl";
-}
-
 /**
- * smart.read: smartctl's read-only report for one drive. The command is fixed (`-a`, JSON out);
- * only the drive name comes from the request, and only as a whole block device. A USB enclosure
- * that hides the drive is asked once more through SAT passthrough, which is how most USB bridges
- * carry SMART; if that fails too, smartctl's own words say why.
+ * The drive reads (src/elevated/drive-health.ts): drive.health.list, and drive.health.read (or
+ * smart.read, its older name). Only whole drives the kernel lists, fixed commands, no shell.
  */
-async function smartRead(
+async function driveRead(
+  op: OperationName,
   params: Params,
+  cfg: ExecutorConfig,
   deps: ExecutorDeps,
 ): Promise<{ target: string; result: string; data: unknown }> {
-  const dev = params.device;
-  if (typeof dev !== "string" || !DRIVE.test(dev))
-    throw new Refused("smart.read takes a whole drive by its name, like /dev/sda or /dev/nvme0n1.");
-  const isBlock =
-    deps.isBlockDevice ??
-    (async (p: string) => (await fs.stat(p).catch(() => undefined))?.isBlockDevice() === true);
-  if (!(await isBlock(dev))) throw new Refused(`${dev} is not a drive on this machine.`);
-  const bin = await smartctlPath();
-  const ask = async (extra: string[]) => {
-    // -n standby,0: a sleeping drive is left asleep (smartctl says so and stops), never spun up.
-    const r = await deps.run(bin, ["--json=c", "-a", "-n", "standby,0", ...extra, dev], {
-      timeoutMs: 60_000,
-    });
-    if (r.out.length > MAX_READ_BYTES) throw new Refused("smartctl's answer was too large.");
-    try {
-      return { code: r.code, json: JSON.parse(r.out) as Record<string, unknown> };
-    } catch {
-      return { code: r.code, json: undefined };
-    }
-  };
-  // smartctl's exit status is a bit mask: bit 1 means the device could not be opened or
-  // identified (a USB bridge it does not recognise); higher bits are the drive's own findings.
-  let r = await ask([]);
-  let via = "direct";
-  if (r.code & 2 || !r.json) {
-    const sat = await ask(["-d", "sat"]);
-    if (sat.json && !(sat.code & 2)) {
-      r = sat;
-      via = "sat";
-    } else if (!r.json) r = sat;
+  try {
+    const d = driveDeps(deps, cfg);
+    return op === "drive.health.list" ? await healthList(d) : await healthRead(params, d);
+  } catch (error) {
+    if (error instanceof DriveRefused || error instanceof DriveFailed)
+      throw new Refused(error.message);
+    throw error;
   }
-  if (!r.json) throw new Refused(`smartctl gave no readable answer for ${dev}.`);
-  return {
-    target: dev,
-    result: `Read SMART for ${dev}${via === "sat" ? " through SAT passthrough" : ""}.`,
-    data: { ...r.json, hearth: { via, exitStatus: r.code } },
-  };
 }
 
 /* ---------- the owner's passkeys ---------- */
@@ -1673,7 +1683,7 @@ export async function handleRequest(
   }
   const op = req.op;
   const params = req.params && typeof req.params === "object" ? req.params : {};
-  if (op === "smart.read" || (READ_OPERATIONS as readonly string[]).includes(op))
+  if ((READ_OPERATIONS as readonly string[]).includes(op))
     return read(op as OperationName, params, cfg, cfgFile, deps);
   const auth = req.auth;
   const fields = {
@@ -1822,7 +1832,7 @@ async function read(
             if (error instanceof RaidRefused) throw new Refused(error.message);
             throw error;
           })
-        : await smartRead(params, deps);
+        : await driveRead(op, params, cfg, deps);
     await audit(cfg, { at, op, outcome: "read", target: r.target, result: r.result });
     return { ok: true, outcome: "done", result: r.result, data: r.data };
   } catch (error) {

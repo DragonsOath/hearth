@@ -153,6 +153,7 @@ const JOB_STEP = z.object({
     "app-ersatztv-control",
     "file-manage",
     "storage-raid",
+    "storage-drive",
     "app-api-call",
     "hearth-api-call",
     "browser-change",
@@ -161,7 +162,7 @@ const JOB_STEP = z.object({
   serviceId: z
     .string()
     .describe(
-      'The service the step acts on; "this-host" for compose-install (a new app), file-manage, storage-raid and free-memory; "hearth" for hearth-api-call (a change to Hearth itself: params method, path, body, why).',
+      'The service the step acts on; "this-host" for compose-install (a new app), file-manage, storage-raid, storage-drive and free-memory; "hearth" for hearth-api-call (a change to Hearth itself: params method, path, body, why).',
     ),
   params: z
     .object({
@@ -1450,10 +1451,14 @@ const JOB_STEP = z.object({
           "sync",
           "fix",
           "create",
+          "test-short",
+          "test-long",
+          "test-abort",
+          "monitor-setup",
         ])
         .optional()
         .describe(
-          "For storage-raid: the action, one the storage_raid tool lists as available for that array (or create).",
+          "For storage-raid: the action, one the storage_raid tool lists as available for that array (or create). For storage-drive: test-short (the drive's quick self-test), test-long (its full surface test), test-abort (stop a running one), speed (a read-only speed test), or monitor-setup (install smartmontools and switch on smartd).",
         ),
       arrayId: z
         .string()
@@ -1467,7 +1472,7 @@ const JOB_STEP = z.object({
         .max(60)
         .optional()
         .describe(
-          "For storage-raid: the drive or member exactly as storage_raid lists it (/dev/sdb, /dev/sdb1, a ZFS GUID, devid:3 for a missing Btrfs drive, \\\\.\\PHYSICALDRIVE2 on Windows).",
+          "For storage-drive: the whole drive as drive_health lists it (/dev/sda, /dev/nvme0n1). For storage-raid: the drive or member exactly as storage_raid lists it (/dev/sdb, /dev/sdb1, a ZFS GUID, devid:3 for a missing Btrfs drive, \\\\.\\PHYSICALDRIVE2 on Windows).",
         ),
       replaces: z
         .string()
@@ -2214,6 +2219,8 @@ export function registerTools(
       files?: import("../storage/files").FileManager;
       /** RAID / Arrays: arrays, drives, and what can be done (read; changes are storage-raid plans). */
       raid?: import("../storage/raid/service").RaidService;
+      /** Drive Health: every drive's SMART verdict and history (read; tests are storage-drive plans). */
+      drives?: import("../storage/drive-health").DriveHealthService;
       homeAssistant?: (serviceId: string, q: HaQuery) => Promise<unknown>;
       torrents?: (serviceId: string, hash?: string) => Promise<unknown>;
       qbtSettings?: (serviceId: string) => Promise<unknown>;
@@ -2628,6 +2635,58 @@ export function registerTools(
       if (!raid) return text({ note: "RAID reading is not available here." });
       const r = await raid.report(refresh === true);
       return text(r);
+    },
+  );
+
+  server.registerTool(
+    "drive_health",
+    {
+      description:
+        "Every drive's health on this machine as Storage > Drive Health shows it (read only, no approval: the admin helper reads SMART read-only, and Hearth never opens a drive itself). Each drive: its verdict (healthy = Good, warning = Caution, failing = Bad) with the reasons, its warning signs in plain words with how they moved since last week (bad spots, unreadable spots, lost spots, connection errors, NVMe wear and data errors, read errors in the system log), temperature and whether it runs hot, power-on hours, power cycles, model, serial, firmware, connection (SATA, USB, NVMe), size, the folders on it, its last self-test or the one running now, and a plain note when its enclosure hides part of its health. With history: true, each drive's figures over the last 30 days. Also whether smartd (the system's drive monitor) is on, and which drive actions can run here. Use it for any question about drives (how are my drives, is this drive dying, why is it hot). To act, propose a storage-drive plan step (serviceId this-host, params.action test-short, test-long, test-abort, speed or monitor-setup, params.device from here); the owner approves it and taps their passkey. Back up a failing drive before suggesting a full surface test. Never propose a self-test on a drive whose enclosure hides its health: say why instead.",
+      inputSchema: { refresh: z.boolean().optional(), history: z.boolean().optional() },
+    },
+    async ({ refresh, history }) => {
+      const drives = deps.cave?.drives;
+      if (!drives) return text({ note: "Drive Health is not available here." });
+      const v = await drives.view(refresh === true);
+      return text({
+        ...(v.blocker ? { blocker: v.blocker } : {}),
+        monitor: v.monitor,
+        actions: v.actions,
+        drives: v.reports.map((r) => ({
+          device: r.device,
+          folders: r.mounts,
+          verdict:
+            r.verdict === "healthy"
+              ? "Good"
+              : r.verdict === "warning"
+                ? "Caution"
+                : r.verdict === "failing"
+                  ? "Bad"
+                  : "Unknown",
+          reasons: r.reasons,
+          signs: r.signs?.map((x) => ({ sign: x.label, words: x.words, tone: x.tone })),
+          model: r.model,
+          serial: r.serial,
+          firmware: r.firmware,
+          connection: r.connection,
+          via: r.via,
+          sizeBytes: r.sizeBytes,
+          temperatureC: r.temperatureC,
+          hot: r.hot,
+          powerOnHours: r.powerOnHours,
+          powerCycles: r.powerCycles,
+          wearPercent: r.wearPercent,
+          lastSelfTest: r.lastSelfTest,
+          testRunning: r.testRunning,
+          limited: r.limited,
+          asleep: r.asleep,
+          unavailable: r.unavailable,
+          readAt: r.readAt,
+          ...(history && r.driveKey ? { history: v.history?.[r.driveKey] } : {}),
+          ...(r.driveKey && v.speed?.[r.driveKey] ? { lastSpeedTest: v.speed[r.driveKey] } : {}),
+        })),
+      });
     },
   );
 

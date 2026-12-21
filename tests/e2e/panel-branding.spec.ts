@@ -227,8 +227,8 @@ test("Hearth's own panels (Storage & Files) wear Hearth's frame with branding on
   await expect(layer).toBeVisible();
   await expect(storage.locator('[aria-hidden="true"]').first()).toHaveCSS("pointer-events", "none");
   // Its own controls still work through the decoration.
-  await storage.getByRole("tab", { name: /Drives/ }).click();
-  await expect(storage.getByRole("tab", { name: /Drives/ })).toHaveAttribute(
+  await storage.getByRole("tab", { name: /Drive Health/ }).click();
+  await expect(storage.getByRole("tab", { name: /Drive Health/ })).toHaveAttribute(
     "aria-selected",
     "true",
   );

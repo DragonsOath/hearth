@@ -21,6 +21,8 @@ const HEAVY =
 /** Searches over everything Hearth keeps. */
 const SEARCH =
   /^GET \/api\/(files\/search|memory\/search|agent\/conversations\/search|forge\/request-search|premieres\/videos\/:id\/scan)$/;
+/** Reads that reach the drives themselves (Drive Health's SMART): counted as heavy work. */
+const DRIVES = /^GET \/api\/storage-center\/(drive-health|smart)$/;
 
 export const LIMITS = {
   heavy: { max: 30, ms: MINUTE },
@@ -35,7 +37,7 @@ export function limitFor(
 ): keyof typeof LIMITS | undefined {
   if (!route?.startsWith("/api/") || route.startsWith("/api/test/")) return undefined;
   const key = `${method === "HEAD" ? "GET" : method} ${route}`;
-  if (HEAVY.test(key)) return "heavy";
+  if (HEAVY.test(key) || DRIVES.test(key)) return "heavy";
   if (SEARCH.test(key)) return "search";
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") return "change";
   return undefined;

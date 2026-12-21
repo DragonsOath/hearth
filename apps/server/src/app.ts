@@ -205,6 +205,9 @@ import { CatalogService } from "./catalog/service";
 import { FileManager } from "./storage/files";
 import { VolumeNames } from "./storage/names";
 import { SmartReader } from "./storage/smart";
+import { DriveHealthService } from "./storage/drive-health";
+import { readLayout } from "./storage/center";
+import { sampleDrives } from "./storage/drive-sample";
 import { FileOperations } from "./storage/file-ops";
 import { RaidService } from "./storage/raid/service";
 import { TinyauthUsers } from "./apps/tinyauth-users";
@@ -437,6 +440,8 @@ export interface AppDeps {
   rateLimiter?: RateLimiter;
   /** Where the homelab plan's build steps go (shared with a Jobs made outside buildApp). */
   homelabSteps?: { current?: HomelabBuilder };
+  /** Where Drive Health's plan steps go (shared with a Jobs made outside buildApp). */
+  driveSteps?: { current?: DriveHealthService };
 }
 
 const autonomyLevel = z.enum(AUTONOMY_LEVELS as [string, ...string[]]);
@@ -834,6 +839,7 @@ export async function buildApp({
   stagedChanges = new StagedChanges(),
   rateLimiter,
   homelabSteps = {} as { current?: HomelabBuilder },
+  driveSteps = {} as { current?: DriveHealthService },
   torrentProtection = new TorrentProtection({
     handle,
     run: realRun,
@@ -855,6 +861,7 @@ export async function buildApp({
         memoryOps,
         browserChangeOperations(handle, stagedChanges),
         homelabSteps,
+        driveSteps,
       ),
     ),
   ),
@@ -886,6 +893,8 @@ export async function buildApp({
     containers: runner.containerTools,
     ...(backups ? { backups } : {}),
     raid: () => raidOps.report(),
+    // Drive Health's half-hourly check (it also takes the sample the history graphs use).
+    drives: async () => (driveSteps.current ? driveSteps.current.sample() : undefined),
   }),
 }: AppDeps) {
   const app = Fastify({ logger });
@@ -7988,6 +7997,9 @@ export async function buildApp({
       return volumeNames.set(mount, request.body?.name ?? null);
     },
   );
+  // Drive Health on a simulated machine (demo and browser tests, DC_FAKE_DRIVES=1).
+  const drivesSample = process.env.DC_FAKE_DRIVES === "1" ? sampleDrives() : undefined;
+  const smartReader = new SmartReader(drivesSample?.elevation ?? admin.elevation);
   const storageCenter = new StorageCenterService(
     handle,
     apps,
@@ -7995,9 +8007,34 @@ export async function buildApp({
     runner.containerTools,
     fileManager,
     volumeNames,
-    new SmartReader(admin.elevation),
+    smartReader,
     () => raidOps.report(),
   );
+  // Drive Health: every drive's verdict, history and the drive actions you approve (one reader,
+  // one cache, shared with Storage's overview).
+  const driveHealth = drivesSample
+    ? new DriveHealthService(
+        handle,
+        smartReader,
+        () => drivesSample.layout(handle),
+        drivesSample.elevation,
+        {
+          platform: "linux",
+          sample: drivesSample,
+        },
+      )
+    : new DriveHealthService(
+        handle,
+        smartReader,
+        async () => {
+          const layout = await readLayout();
+          return layout.available ? layout.disks : [];
+        },
+        admin.elevation,
+      );
+  driveSteps.current = driveHealth;
+  // Ember reads the same drive health (read only; tests and speed tests are plans you approve).
+  if (agents.cave) agents.cave.drives = driveHealth;
   const signedIn = (request: { session?: unknown }) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
   };
@@ -8171,6 +8208,15 @@ export async function buildApp({
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     return storageCenter.smart(request.query.refresh === "1");
   });
+  // Drive Health: each drive's verdict in plain words, its warning signs and trends, history, and
+  // which drive actions the admin helper offers. ?refresh=1 reads the drives again now.
+  app.get<{ Querystring: { refresh?: string } }>(
+    "/api/storage-center/drive-health",
+    async (request) => {
+      if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+      return driveHealth.view(request.query.refresh === "1");
+    },
+  );
   // Recent files in the watched folders: on request only, bounded, cached (it touches the disks).
   app.get<{ Querystring: { hours?: string } }>("/api/storage-center/recent", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");

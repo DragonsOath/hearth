@@ -4171,30 +4171,51 @@ export const FEATURES: Feature[] = [
   },
   {
     id: "drive-health",
-    name: "Drive health",
-    summary: "Each drive's health verdict, temperature, errors and life used.",
+    name: "Drive Health",
+    summary:
+      "Every drive's health in plain words, like CrystalDiskInfo: a Good, Caution or Bad verdict from the drive's own figures (SMART), its warning signs and how they moved since last week (bad spots, unreadable spots, connection errors, NVMe wear and data errors), temperature, hours, age, power cycles, model, serial, firmware, connection, size and how full, 30 days of history graphs, and the full attribute table one step away. A quick self-test or a full surface test, a read speed test under Advanced, and setting up smartd are plan steps you approve with your passkey. A USB enclosure that hides SMART is said plainly. Early warnings on the home screen when a drive turns Caution or Bad or runs hot, with a link to its card. Read through Hearth's admin helper; Hearth never runs as root and never opens a drive. Free.",
     aliases: [
       "drive health",
       "smart",
+      "crystaldiskinfo",
       "is my drive dying",
       "drives are failing",
       "drive failing",
       "failing drive",
+      "bad sectors",
       "disk temperature",
+      "drive self-test",
+      "surface test",
+      "drive speed test",
+      "smartd",
       "rename a drive",
     ],
-    where: { route: "/storage", path: "Storage, Drives" },
-    open: { panel: "storage", tab: "drives" },
-    labels: [],
+    where: { route: "/storage", path: "Storage & Files, Drive Health" },
+    open: { panel: "storage", tab: "drive-health" },
+    labels: ["Drive Health", "Quick test", "Full surface test", "Read drives again"],
     status: "working",
-    statusNote: "Full drive health may need the elevated executor installed.",
+    statusNote:
+      "Reading SMART needs Hearth's admin helper with Drive Health switched on (Linux: sudo bash deploy/linux/install-elevation.sh --service hearth --add-operation drive-health). Without it the tab says exactly that, and lists the drives the system shares.",
     evidence: [
       {
-        file: E2E("storage-center.smoke.spec.ts"),
-        test: "Storage & Files opens as a panel with every view, read only",
+        file: E2E("drive-health.smoke.spec.ts"),
+        test: "Drive Health: every drive's verdict, a hidden enclosure said plainly, history, and a quick test approved",
+      },
+      {
+        file: "apps/server/src/storage/smart.test.ts",
+        test: "Drive Health verdicts, from real and documented smartctl answers",
+      },
+      {
+        file: "apps/server/src/elevated/drive-health.test.ts",
+        test: "says plainly when an enclosure hides SMART, after trying only its maker's types, and does not ask again for a week",
       },
     ],
-    ember: { prepare: READS("Read drive health", ["storage_overview"]) },
+    ember: {
+      prepare: READS("Read every drive's health and its history", ["drive_health"]),
+      execute: PLAN_CHANGE("A quick or full self-test, a read speed test, or setting up smartd", [
+        "drive_health",
+      ]),
+    },
   },
   {
     id: "file-manager",

@@ -68,6 +68,7 @@ const serverEnv = (p: number, dir: string) => ({
   DC_FAKE_VOICE: "1",
   // A simulated machine with RAID arrays (Storage > RAID / Arrays), never this machine's drives.
   DC_FAKE_RAID: "1",
+  DC_FAKE_DRIVES: "1",
   // Your Discord bot: a stand-in that answers like Discord (no real bot or token).
   DC_FAKE_DISCORD_BOT: "1",
   // Never asks GitHub for new releases (the update notice is tested with a stand-in).

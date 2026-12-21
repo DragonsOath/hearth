@@ -5,6 +5,7 @@
 
 import type { ActionKind, Requester } from "./policy";
 import type { AppReport } from "./apps";
+import type { Blocker } from "./blockers";
 
 export type Health = "healthy" | "attention" | "offline";
 export type Autonomy = "monitor" | "diagnose" | "ask" | "auto";
@@ -605,6 +606,10 @@ export interface PhysicalDisk {
   checkedAt: IsoTime;
   /** Plain-language reason some details are missing. */
   limitation?: string;
+  /** Drive Health's card for this drive, when its SMART was read (Storage > Drive Health). */
+  driveKey?: string;
+  /** Drive Health's warning signs that are not good, in plain words (for the overview row). */
+  healthNote?: string;
 }
 
 /** One SMART attribute that matters for health, in plain words. */
@@ -620,30 +625,132 @@ export interface SmartAttribute {
   attention?: boolean;
 }
 
+/**
+ * One warning sign on a drive, in plain words, with how it moved (Drive Health). Counts that only
+ * go up (bad spots, read errors) are compared with a week earlier from Hearth's own history.
+ */
+export interface DriveSign {
+  key:
+    | "reallocated"
+    | "pending"
+    | "uncorrectable"
+    | "reported"
+    | "crc"
+    | "media"
+    | "wear"
+    | "kernel"
+    | "selftest"
+    | "spare"
+    | "hot";
+  /** Short name: "Bad spots", "Unreadable spots", "Connection errors", ... */
+  label: string;
+  value: number;
+  /** The whole sign in a sentence ("3 bad spots found, up from 0 last week."). */
+  words: string;
+  /** What it means for the owner's files, in one plain line. */
+  meaning: string;
+  tone: "good" | "caution" | "bad";
+  /** The value a week earlier (or as far back as Hearth's history goes), when it differs. */
+  was?: number;
+  wasAt?: IsoTime;
+}
+
+/** One row of the drive's own full attribute table (the raw report, one step away). */
+export interface SmartTableRow {
+  id?: number;
+  name: string;
+  /** The drive's normalized value, worst and threshold (ATA), when it has them. */
+  value?: number;
+  worst?: number;
+  threshold?: number;
+  raw: string;
+  /** "now" or "past" when the drive itself says this attribute failed. */
+  failed?: string;
+}
+
 /** A drive's SMART report, read through the elevated executor (read only). */
 export interface SmartReport {
   /** The whole drive, e.g. /dev/sda. */
   device: string;
+  /** The drive itself (its serial number), so its history follows it to another port. */
+  driveKey?: string;
   /** Mount points on it, to match Hearth's drive list. */
   mounts?: string[];
   readAt: IsoTime;
+  /** Shown as Good (healthy), Caution (warning) and Bad (failing). */
   verdict: "healthy" | "warning" | "failing" | "unknown";
   /** Why the verdict is what it is, from the drive's own figures. */
   reasons: string[];
   attributes: SmartAttribute[];
+  /** The warning signs, every one, good or not (Drive Health's cards). */
+  signs?: DriveSign[];
+  /** The drive's full attribute table as it reported it. */
+  table?: SmartTableRow[];
   model?: string;
   serial?: string;
   firmware?: string;
+  /** How it is connected: SATA, USB, NVMe, SAS. */
+  connection?: string;
+  sizeBytes?: number;
+  /** A spinning hard drive (false: an SSD or NVMe). */
+  rotational?: boolean;
   /** How it was reached, when not direct (a USB bridge through SAT passthrough). */
   via?: string;
   temperatureC?: number;
+  /** Running hot for its kind (hard drives from 50 C, SSDs from 70 C). */
+  hot?: boolean;
   powerOnHours?: number;
   powerCycles?: number;
+  /** NVMe and SSD: share of the rated life used, and errors in stored data. */
+  wearPercent?: number;
+  mediaErrors?: number;
   lastSelfTest?: { kind: string; result: string; passed: boolean; atHours?: number };
+  /** A self-test running now, and how much of it is left. */
+  testRunning?: { remainingPercent?: number; words: string };
+  /** The kernel's read errors for this drive since the machine last started. */
+  kernel?: { errors: number; resets: number };
+  /**
+   * Its enclosure passes on only part of the drive's health (a USB bridge that blanks the
+   * figures): the verdict rests on what did come through, and this says so in plain words.
+   */
+  limited?: string;
   /** Asleep: not woken to be read. */
   asleep?: boolean;
   /** Why there is no health data, in plain words (a USB enclosure without passthrough, ...). */
   unavailable?: string;
+}
+
+/** A drive's figures over time, for its history graphs (Drive Health). */
+export interface DriveHistoryPoint {
+  at: IsoTime;
+  verdict: SmartReport["verdict"];
+  temperatureC?: number;
+  reallocated?: number;
+  pending?: number;
+  uncorrectable?: number;
+  crcErrors?: number;
+  mediaErrors?: number;
+  wearPercent?: number;
+  kernelErrors?: number;
+  powerOnHours?: number;
+}
+
+/** What the Drive Health tab shows. */
+export interface DriveHealthView {
+  reports: SmartReport[];
+  /** Why health cannot be read yet, and what makes it possible (never a dead end). */
+  blocker?: Blocker;
+  /** smartd, the system's own drive monitor: on, installed but off, or not installed. */
+  monitor?: { state: "on" | "off" | "missing" | "unknown"; words: string };
+  /** The approved drive actions this helper can do (self-test, speed test, smartd setup). */
+  actions?: { test: boolean; speed: boolean; monitor: boolean; why?: string };
+  /** Each drive's recent history (by driveKey), newest last. */
+  history?: Record<string, DriveHistoryPoint[]>;
+  /** The latest read-speed test per drive (by driveKey). */
+  speed?: Record<
+    string,
+    { at: IsoTime; samples: { where: string; mbPerSecond: number; seconds: number }[] }
+  >;
 }
 
 /** One thing that happened to a service, for its History tab (newest first). */

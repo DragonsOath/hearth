@@ -18,6 +18,7 @@ import { hostFiles, type HostFiles } from "../investigation/readings";
 import type { Run } from "../investigation/checks";
 import { securityAnalyzer } from "./analyzers/security";
 import { storageAnalyzer } from "./analyzers/storage";
+import { drivesAnalyzer } from "./analyzers/drives";
 import { raidAnalyzer } from "./analyzers/raid";
 import { FindingsEngine } from "./engine";
 import { Findings } from "./store";
@@ -34,6 +35,8 @@ export function createFindingsEngine(
     backups?: { status(): Promise<BackupStatus> };
     /** RAID arrays (Storage > RAID / Arrays). */
     raid?: () => Promise<import("@dragon-control/core").RaidReport>;
+    /** Drive Health: each drive's report with its trends (undefined: not readable here). */
+    drives?: () => Promise<import("@dragon-control/core").SmartReport[] | undefined>;
     /** What live seeding rules did that the owner hasn't seen (apps/service.ts). */
     seeding?: Parameters<typeof seedingAnalyzer>[0];
     /** The Lab Blueprint failing or going stale (blueprint/service.ts). */
@@ -55,6 +58,7 @@ export function createFindingsEngine(
     dockerAnalyzer(deps.probes),
     storageAnalyzer(deps.probes),
     ...(deps.raid ? [raidAnalyzer(deps.raid)] : []),
+    ...(deps.drives ? [drivesAnalyzer(deps.drives)] : []),
     ...(deps.backups ? [backupAnalyzer(deps.backups)] : []),
     ...(deps.blueprint ? [blueprintAnalyzer(deps.blueprint)] : []),
     securityAnalyzer(deps.containers),

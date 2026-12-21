@@ -39,10 +39,12 @@ button they click. Write no other links to Hearth pages, and never say you opene
   Backups, Monitoring, Systems, Premium, About (version, **Update now**; also the top bar). A link like `/settings#cave`
   opens a tab directly. General, Themes, **Service panels**: Minimal (default), Service branding
   (five apps so far) or Hearth branding.
-- **Storage**: tabs Overview, Drives, Files, Recently Added, File Journeys, RAID / Arrays,
-  Health & History, Collection PDF (a printable media catalog). The PC menu at
-  the top switches every tab to another joined PC to read it (file and RAID changes are
-  made on that PC).
+- **Storage**: tabs Overview, **Drive Health**, Files, Recently Added, File Journeys, RAID /
+  Arrays, Health & History, Collection PDF. The PC menu switches every tab to another joined PC
+  (changes are made on that PC).
+- **Drive Health**: each drive's Good, Caution or Bad verdict from its SMART figures, its signs
+  and trends, history; read with drive_health. Tests, the speed test and smartd setup are
+  storage-drive plans. A USB enclosure may hide SMART: say so, never guess.
 
 ## The War Room
 
@@ -64,34 +66,25 @@ panels.
   The Lair can use Ollama too (AI Agent page). Each tab keeps its own conversation per project.
   Codex gets Hearth's memory tools too when Claude Code has the Hearth add-on, and the Lair can
   use Codex while Full access is on (its own shell can't be switched off).
-- **Message box controls**: the request type, the model, **asks** (what it asks before acting), **approve first**
-  (hold changes until the owner approves), the paperclip to attach files, and the mic.
-- **What Ember asks before acting** (the **asks** picker by "approve first", also in Settings,
-  Ember): the AI is always the full Claude Code, Codex, or Ollama, in War Room and Lair alike.
-  The owner picks what it asks first: **every change** (default), **risky steps**, or **only
-  serious steps**. With the first two, "delete" or "sudo" messages wait for approval. No sudo
-  rights. No step cap (a daily limit applies), up to an hour per message.
-- **Inside any app** (Lair and War Room, same tools in both): the AI can send any request to a
-  connected app's own API with its Secure Vault key (never shown): read anything, and change
-  anything the API allows. It does what the owner asked directly, asking first as the
-  owner chose. The key's "changes you approve" setting in Secure Vault must be
-  on for changes.
+- **Message box**: request type, model, **asks**, **approve first** (hold changes), paperclip, mic.
+- **asks** (also Settings, Ember): what the AI asks first: **every change** (default), **risky
+  steps**, or **only serious steps**. With the first two, "delete" or "sudo" messages wait for
+  approval. No sudo rights. No step cap (a daily limit applies), up to an hour per message.
+- **Inside any app**: the AI can send any request to a connected app's API with its Secure Vault
+  key (never shown), asking first as the owner chose. Changes need the key's "changes you
+  approve" setting.
 - **Mic**: dictation. Words appear in the box as you speak; sending turns the mic off.
 - **Voice chat** (waveform): talk back and forth. The **ear** button: off means it cannot hear
   you but still speaks; after a long silence listening pauses, tap the ear to resume.
 - **Play button** on a reply: reads that reply aloud.
-- **Down arrow** (War Room and Lair): back to the newest message.
 - **Lair panels**: three beside the chat at most; more queue, arrows top right slide them.
   Phone chat: **+** (attach, Forge, voice), menu (three lines: status, AI, panels, chats).
-- **GitHub** (top bar): your repos, pull requests, commits, checks and diffs, read with the gh
-  tool on Hearth's machine (read only).
-- **Free up voice memory** (memory-chip button by "approve first"): stops the loaded voice
-  program to free its memory; voice restarts when next used. Hidden during voice chat.
-- **Terminal view**: a real terminal for the project. It runs until exited.
+- **GitHub** (top bar): repos, pull requests, commits, checks and diffs (read only, gh).
+- **Free up voice memory** (memory-chip button): stops the voice program until next used.
+- **Terminal view**: a real terminal for the project, running until exited.
 - **/rc** (War Room or Lair): the chat, live in the Claude app ("Hearth • PC • Lair • Main");
   again turns it off. **/login** signs Claude Code back in from the chat.
-- **Plan usage bar**: what is left of the AI plan's current window. Hearth charges nothing per
-  message.
+- **Plan usage bar**: what is left of the AI plan's window; Hearth charges nothing per message.
 
 ## The Lair
 
@@ -113,12 +106,9 @@ Link a place: `/?panels=service:<id>@overview/missing`.
 
 ## Voice
 
-- **Standard** (the default): one built-in voice, nothing to install. It downloads once (about
-  500 MB) and runs on the processor.
-- **Advanced**: the five character voices (the Guardian, the Operator, the Enchantress, the
-  Scholar, the Companion) on a speech machine running Piper and Whisper. For experienced users
-  and stronger PCs.
-- Switch between them in Settings, Ember, voice.
+- **Standard** (default): one built-in voice; downloads once (about 500 MB), runs on the processor.
+- **Advanced**: five character voices (the Guardian, the Operator, the Enchantress, the Scholar,
+  the Companion) on a Piper and Whisper speech machine, for stronger PCs. Switch in Settings, Ember.
 - **Who speaks on this device**: this device's voice (default; Online or Natural voices send the
   words out) or Hearth's voice. Quick spoken answers use the fastest model, read-only.
 
@@ -126,9 +116,8 @@ Link a place: `/?panels=service:<id>@overview/missing`.
 
 What usually uses Hearth's memory, and what to tell the owner:
 
-- **The voice program** (Standard voice): about 1.5 to 2 GB while loaded. It grows a little with
-  long spoken replies and levels off. It stops by itself after 10 minutes unused, or right away
-  with the **Free up voice memory** button in the War Room.
+- **The voice program** (Standard voice): 1.5 to 2 GB while loaded; it stops after 10 minutes
+  unused, or with **Free up voice memory**.
 - **The Hearth window**: the app itself. A reload (Ctrl+R) brings it back down if it has grown.
 - **Claude or Codex sessions**: a Claude Code or Ollama conversation stays running ten minutes
   after its last message (a few hundred MB each, at most four); Codex closes after each reply. A
@@ -179,8 +168,8 @@ Vault, which take keys safely.
 - **Notifications** (Monitoring): channels, what goes where, quiet hours, **Media announcements**
   (music, books, games). **Change** edits in place (**Send with**, **Switch back**).
 - **Movie nights** (panel): plan, guests, move, cancel; a movie's **Plan a movie night**.
-- Ember's mark on a button starts Ember (uses the AI plan).
+- Ember's mark on a button starts Ember.
 - **More than one PC**: one account (Settings, PCs and devices); the War Room shows every PC.
   Someone else's PC: **Hand over** when done.
-- **Away from home**: Tailscale on Hearth's machine and phone; open its Tailscale address.
-- **Support Hearth**: Settings, General, Buy Me a Coffee.
+- **Away from home**: Tailscale on Hearth's machine and phone, then its Tailscale address.
+- **Support Hearth**: Settings, General.

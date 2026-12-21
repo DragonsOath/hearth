@@ -22,6 +22,7 @@ import {
   type Params,
   type RootItem,
 } from "./protocol";
+import { LSBLK, SATA_HEALTHY } from "../storage/drive-samples";
 import { testPasskey } from "./test-passkey";
 
 const win = process.platform === "win32";
@@ -629,60 +630,97 @@ describe("the elevated executor", () => {
     expect(u.result).toMatch(/not an operation/);
   });
 
-  describe("smart.read", () => {
-    const read = (device: unknown, blocks = ["/dev/sda", "/dev/sdb"]) =>
-      handleRequest(JSON.stringify({ v: 1, op: "smart.read", params: { device } }), cfgFile, {
-        ...deps(),
-        isBlockDevice: async (p) => blocks.includes(p),
-      });
-    const on = () =>
-      fs.writeFile(
-        cfgFile,
-        JSON.stringify({ ...cfg, operations: [...cfg.operations, "smart.read"] }),
-      );
+  describe("Drive Health (drive.health.*, drive.test, and smart.read, its older name)", () => {
+    const machine = (cmd: string, args: string[]) => {
+      if (cmd === "lsblk") return { code: 0, out: JSON.stringify(LSBLK) };
+      if (cmd === "journalctl") return { code: 0, out: "" };
+      if (cmd.endsWith("smartctl"))
+        return args.includes("-t")
+          ? { code: 0, out: "Testing has begun.\nPlease wait 2 minutes for test to complete." }
+          : { code: 0, out: JSON.stringify(SATA_HEALTHY) };
+      return undefined;
+    };
+    const driveDeps = (): ExecutorDeps => ({
+      ...deps(),
+      programExists: async (p) => p === "/usr/sbin/smartctl",
+      driveSys: { realpath: async () => undefined, read: async () => undefined },
+    });
+    const read = (op: OperationName, params: Params) =>
+      handleRequest(JSON.stringify({ v: 1, op, params }), cfgFile, driveDeps());
+    const on = (ops: string[]) =>
+      fs.writeFile(cfgFile, JSON.stringify({ ...cfg, operations: [...cfg.operations, ...ops] }));
 
     it("does nothing until the owner switches it on in the scope file", async () => {
-      const r = await read("/dev/sda");
+      const r = await read("drive.health.read", { device: "/dev/sdb" });
       expect(r).toMatchObject({ ok: false, outcome: "refused" });
       expect(r.result).toMatch(/not switched on/);
       expect(calls).toEqual([]);
     });
 
     it("reads one whole drive with a fixed command and no authorization, and logs it", async () => {
-      await on();
-      script = () => ({ code: 0, out: JSON.stringify({ smart_status: { passed: true } }) });
-      const r = await read("/dev/sda");
+      await on(["drive.health.read", "drive.health.list"]);
+      script = machine;
+      const r = await read("drive.health.read", { device: "/dev/sdb" });
       expect(r).toMatchObject({ ok: true, outcome: "done" });
       expect(r.data).toMatchObject({ smart_status: { passed: true }, hearth: { via: "direct" } });
-      expect(calls).toHaveLength(1);
-      expect(calls[0]!.args).toEqual(["--json=c", "-a", "-n", "standby,0", "/dev/sda"]);
+      expect(calls.find((c) => c.cmd.endsWith("smartctl"))!.args).toEqual([
+        "--json=c",
+        "-a",
+        "-n",
+        "standby,0",
+        "/dev/sdb",
+      ]);
+      const list = await read("drive.health.list", {});
+      expect((list.data as { drives: unknown[] }).drives).toHaveLength(4);
       const log = await fs.readFile(cfg.auditLog, "utf8");
       expect(log).toMatch(/"outcome":"read"/);
-      expect(log).toMatch(/\/dev\/sda/);
+      expect(log).toMatch(/\/dev\/sdb/);
     });
 
-    it("asks a USB bridge again through SAT passthrough", async () => {
-      await on();
-      script = (_cmd, args) =>
-        args.includes("sat")
-          ? { code: 0, out: JSON.stringify({ smart_status: { passed: true } }) }
-          : {
-              code: 2,
-              out: JSON.stringify({
-                smartctl: { messages: [{ string: "Unknown USB bridge", severity: "error" }] },
-              }),
-            };
-      const r = await read("/dev/sdb");
-      expect(r.data).toMatchObject({ hearth: { via: "sat" } });
-      expect(r.result).toMatch(/SAT passthrough/);
+    it("still answers smart.read, the older name, for helpers set up before Drive Health", async () => {
+      await on(["smart.read"]);
+      script = machine;
+      expect(await read("smart.read", { device: "/dev/sdb" })).toMatchObject({ ok: true });
+      // Switching on the old name does not switch on the new reads.
+      expect((await read("drive.health.list", {})).result).toMatch(/not switched on/);
     });
 
-    it("refuses anything but a whole drive that exists", async () => {
-      await on();
+    it("refuses anything but a whole drive the kernel lists", async () => {
+      await on(["drive.health.read"]);
+      script = machine;
       for (const bad of ["/dev/sda1", "/etc/shadow", "/dev/sda -d test", "-a", 5])
-        expect((await read(bad)).result).toMatch(/whole drive/);
-      expect((await read("/dev/sdz")).result).toMatch(/not a drive/);
-      expect(calls).toEqual([]);
+        expect((await read("drive.health.read", { device: bad })).result).toMatch(/whole drive/);
+      expect((await read("drive.health.read", { device: "/dev/sdz" })).result).toMatch(
+        /not a drive/,
+      );
+      expect(calls.filter((c) => c.cmd.endsWith("smartctl"))).toEqual([]);
+    });
+
+    it("starts a self-test only with an approved authorization and the owner's passkey", async () => {
+      await on(["drive.test"]);
+      script = machine;
+      const params = { device: "/dev/sdb", test: "short" };
+      const unsigned = await call("drive.test", params, auth("drive.test", params), null);
+      expect(unsigned.ok).toBe(false);
+      expect(calls.filter((c) => c.args.includes("-t"))).toEqual([]);
+      // A plain read is not a way in: drive.test is never a read.
+      expect((await read("drive.test", params)).ok).toBe(false);
+      const a = auth("drive.test", params);
+      const r = await handleRequest(
+        JSON.stringify({
+          v: PROTOCOL_VERSION,
+          op: "drive.test",
+          params,
+          auth: a,
+          owner: passkey.approve([itemOf(a)]),
+        }),
+        cfgFile,
+        driveDeps(),
+      );
+      expect(r.result).toMatch(/Started/);
+      expect(r).toMatchObject({ ok: true, outcome: "done" });
+      expect(r.result).toMatch(/Started the short self-test on \/dev\/sdb/);
+      expect(calls.filter((c) => c.args.includes("-t"))).toHaveLength(1);
     });
   });
 

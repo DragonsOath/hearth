@@ -1368,6 +1368,32 @@ export const volumeUsageDaily = sqliteTable(
 );
 
 /**
+ * Drive Health: each drive's figures over time (storage/drive-health.ts), one row every 30 minutes
+ * while the drive is awake, thinned to one a day after two weeks and kept for two years. Keyed by
+ * the drive itself (its serial number), so a drive keeps its history when it changes port.
+ */
+export const driveHealthSamples = sqliteTable(
+  "drive_health_samples",
+  {
+    driveKey: text("drive_key").notNull(),
+    at: text("at").notNull(),
+    verdict: text("verdict", { enum: ["healthy", "warning", "failing", "unknown"] }).notNull(),
+    temperatureC: integer("temperature_c"),
+    powerOnHours: integer("power_on_hours"),
+    powerCycles: integer("power_cycles"),
+    reallocated: integer("reallocated"),
+    pending: integer("pending"),
+    uncorrectable: integer("uncorrectable"),
+    crcErrors: integer("crc_errors"),
+    mediaErrors: integer("media_errors"),
+    wearPercent: integer("wear_percent"),
+    /** Read errors the kernel logged for it since boot (a hidden enclosure's only sign). */
+    kernelErrors: integer("kernel_errors"),
+  },
+  (table) => [primaryKey({ columns: [table.driveKey, table.at] })],
+);
+
+/**
  * Conditions the owner accepted as they are (a container kept stopped on purpose, a setting
  * they chose). Kept apart from any one finding so the acceptance outlives it: the same condition
  * coming back stays accepted; a changed one (a different signature, or more serious) is raised.

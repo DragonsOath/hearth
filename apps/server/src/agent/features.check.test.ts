@@ -66,7 +66,7 @@ describe("the feature list matches the code", () => {
     const routes = new Set(["", ...[...main.matchAll(/path: "([^"]+)"/g)].map((m) => m[1]!)]);
     const storage = read("apps/web/src/components/storage/StorageCenterPanel.tsx");
     const storageTabs = new Set(
-      [...storage.matchAll(/\{ id: "([a-z]+)", label:/g)].map((m) => m[1]!),
+      [...storage.matchAll(/\{ id: "([a-z-]+)", label:/g)].map((m) => m[1]!),
     );
     const wrong: string[] = [];
     for (const f of FEATURES) {

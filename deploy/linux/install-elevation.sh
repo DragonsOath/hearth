@@ -28,7 +28,11 @@
 #                       (raid.*), ZFS (zfs.*), Btrfs (btrfs.*), SnapRAID (snapraid.run), and
 #                       the root-only storage reads (storage.read)); --add-operation build
 #                       switches on installing Docker and Tailscale for a homelab plan
-#                       (docker.install, tailscale.install), which needs no --root
+#                       (docker.install, tailscale.install), which needs no --root;
+#                       --add-operation drive-health switches on Drive Health: reading every
+#                       drive's SMART (drive.health.read, drive.health.list) and the approved
+#                       steps that start a self-test, run a read-only speed test, or set up
+#                       smartd (drive.test, drive.speed, drive.monitor); it needs no --root
 #   --dry-run           changes nothing: prints what it would write and run
 #   --trust-passkeys    chooses which of your Hearth passkeys may approve root actions (each
 #                       change the executor makes needs a tap of one of them). Install runs it
@@ -67,11 +71,13 @@ while (($#)); do
     --remove-unit) remove_units+=("$2"); mode=scope; shift ;;
     --add-operation)
       if [[ "$2" == build ]]; then add_ops+=(docker.install tailscale.install)
+      elif [[ "$2" == drive-health ]]; then add_ops+=(drive.health.read drive.health.list drive.test drive.speed drive.monitor)
       elif [[ "$2" == raid ]]; then add_ops+=(raid.member raid.sync raid.speed raid.grow raid.create zfs.member zfs.scrub zfs.clear zfs.grow zfs.create btrfs.member btrfs.scrub btrfs.balance btrfs.clear btrfs.create snapraid.run storage.read)
       else add_ops+=("$2"); fi
       mode=scope; shift ;;
     --remove-operation)
-      if [[ "$2" == raid ]]; then remove_ops+=(raid.member raid.sync raid.speed raid.grow raid.create zfs.member zfs.scrub zfs.clear zfs.grow zfs.create btrfs.member btrfs.scrub btrfs.balance btrfs.clear btrfs.create snapraid.run storage.read)
+      if [[ "$2" == drive-health ]]; then remove_ops+=(drive.health.read drive.health.list drive.test drive.speed drive.monitor smart.read)
+      elif [[ "$2" == raid ]]; then remove_ops+=(raid.member raid.sync raid.speed raid.grow raid.create zfs.member zfs.scrub zfs.clear zfs.grow zfs.create btrfs.member btrfs.scrub btrfs.balance btrfs.clear btrfs.create snapraid.run storage.read)
       else remove_ops+=("$2"); fi
       mode=scope; shift ;;
     --dry-run) dry_run=1 ;;
@@ -249,9 +255,11 @@ service_unit_text() { # the per-request service, with the kernel holding it to t
   devices="PrivateDevices=yes"
   tunables="ProtectKernelTunables=yes"
   families="AF_UNIX"
-  # smart.read (drive health) asks the drives themselves: read access to whole drives only, and
-  # the two capabilities the kernel requires for SMART commands (ATA passthrough, NVMe logs).
-  if json 'process.exit(JSON.parse(process.argv[1]).operations.includes("smart.read") ? 0 : 1)' "$scope"; then
+  # Drive Health (drive.health.*, drive.test, drive.speed, and smart.read, its older name) asks the
+  # drives themselves: read access to whole drives only (a self-test is a command, not a write; the
+  # speed test only reads), and the two capabilities the kernel requires for SMART commands (ATA
+  # passthrough, NVMe logs).
+  if json 'process.exit(JSON.parse(process.argv[1]).operations.some((o) => o === "smart.read" || /^drive\.(health|test|speed)/.test(o)) ? 0 : 1)' "$scope"; then
     caps="$caps CAP_SYS_RAWIO CAP_SYS_ADMIN"
     devices="DevicePolicy=closed
 DeviceAllow=block-sd r
@@ -427,12 +435,13 @@ case "$mode" in
 esac
 
 # install, or a scope change
-# Folders are needed for the file operations; installing software for a plan needs none.
+# Folders are needed for the file operations; installing software for a plan and Drive Health
+# need none.
 only_build=""
 if [[ -n "$operations" || ${#add_ops[@]} -gt 0 ]]; then
   only_build=1
   for o in ${operations//,/ } "${add_ops[@]}"; do
-    [[ "$o" == docker.install || "$o" == tailscale.install ]] || only_build=""
+    [[ "$o" == docker.install || "$o" == tailscale.install || "$o" == smart.read || "$o" == drive.* ]] || only_build=""
   done
 fi
 if [[ "$mode" == install && ! -f "$cfg" && ${#roots[@]} -eq 0 && -z "$only_build" ]]; then

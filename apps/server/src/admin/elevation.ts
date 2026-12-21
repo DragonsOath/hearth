@@ -255,7 +255,10 @@ export class Elevation {
    * A read-only operation (smart.read). No authorization: the owner approved it by switching it on
    * in the executor's scope, and the executor refuses it otherwise.
    */
-  async read(op: "smart.read" | "storage.read", params: Params): Promise<ElevatedResponse> {
+  async read(
+    op: "smart.read" | "storage.read" | "drive.health.read" | "drive.health.list",
+    params: Params,
+  ): Promise<ElevatedResponse> {
     if (!this.transport)
       return { ok: false, outcome: "refused", result: (await this.state()).summary };
     try {

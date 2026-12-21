@@ -549,6 +549,7 @@ export class Agents {
         files?: import("../storage/files").FileManager;
         /** RAID / Arrays (read; changes are storage-raid plans). */
         raid?: import("../storage/raid/service").RaidService;
+        drives?: import("../storage/drive-health").DriveHealthService;
         /** Build my plan: the saved homelab plan's steps (build/service.ts). */
         homelab?: import("../build/service").HomelabBuilder;
         /** Hearth's own API, used by Ember within its rules (agent/hearth-api.ts). */
@@ -2347,6 +2348,7 @@ export class Agents {
           now: new Date(),
           lastVisit: input.lastVisit,
           focus: focusUsed,
+          ...(cave.drives ? { drives: () => cave.drives!.cached() } : {}),
           ...(cave.selectedItem ? { selected: cave.selectedItem } : {}),
         })
       : undefined;

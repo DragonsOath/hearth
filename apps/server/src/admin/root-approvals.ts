@@ -8,6 +8,7 @@ import {
 import type { RequestOrigin } from "../auth/service";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
+import { type DriveAction, driveRequest } from "../storage/drive-health";
 import {
   fingerprint,
   rootChallenge,
@@ -53,10 +54,18 @@ export const PLAN_SIGN_MS = 60 * 60_000 - 60_000;
  */
 export function rootPreview(
   kind: string,
-  _params?: unknown,
+  params?: unknown,
 ): { op: OperationName; params: Params }[] {
   if (kind === "build-docker") return [{ op: "docker.install", params: {} }];
   if (kind === "build-tailscale") return [{ op: "tailscale.install", params: {} }];
+  if (kind === "storage-drive") {
+    // Known when the plan is approved: exactly the request the step will send.
+    const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
+    const action = p.action as DriveAction;
+    if (!["test-short", "test-long", "test-abort", "speed", "monitor-setup"].includes(action))
+      return [];
+    return [driveRequest(action, typeof p.device === "string" ? p.device : undefined)];
+  }
   return [];
 }
 
@@ -116,7 +125,13 @@ export class RootApprovals {
             ? "Install Docker"
             : r.op === "tailscale.install"
               ? "Install Tailscale"
-              : r.op,
+              : r.op === "drive.test"
+                ? `${r.params.test === "abort" ? "Stop the self-test on" : r.params.test === "long" ? "Full surface test of" : "Quick self-test of"} ${String(r.params.device)}`
+                : r.op === "drive.speed"
+                  ? `Read speed test of ${String(r.params.device)}`
+                  : r.op === "drive.monitor"
+                    ? "Install smartmontools and switch on smartd"
+                    : r.op,
         );
       }
     }

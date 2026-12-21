@@ -111,6 +111,31 @@ tailscale set --operator="$user"
 echo "HEARTH-OK tailscale $(tailscale version | head -1)"
 `;
 
+/**
+ * smartmontools from the distribution's own packages, and its monitor (smartd) on at boot: it
+ * checks every drive every 30 minutes, keeps a log of their figures where the bridge allows it,
+ * and runs while Hearth is stopped. Its settings file is left as the distribution ships it.
+ */
+const SMARTD_SCRIPT = `set -euo pipefail
+${DETECT}
+if command -v smartctl >/dev/null && command -v smartd >/dev/null; then
+  echo "smartmontools was already installed."
+elif [[ "$family" == fedora ]]; then
+  dnf -y -q install smartmontools
+else
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends smartmontools >/dev/null
+fi
+unit=""
+for u in smartmontools smartd; do
+  if systemctl list-unit-files "$u.service" --no-legend 2>/dev/null | grep -q "^$u.service"; then unit="$u"; break; fi
+done
+[[ -n "$unit" ]] || { echo "smartd's service is not on this system."; exit 4; }
+systemctl enable --now "$unit.service" >/dev/null
+systemctl is-active --quiet "$unit.service"
+echo "HEARTH-OK smartd $(smartctl --version | head -1 | awk '{print $2}') $unit"
+`;
+
 async function runOutside(deps: InstallDeps, what: string, script: string, user: string) {
   const args = [
     "--wait",
@@ -181,5 +206,22 @@ export async function tailscaleInstall(
   };
 }
 
+/** drive.monitor: smartmontools installed and smartd on (no settings: the scope's machine only). */
+export async function smartdInstall(params: Record<string, unknown>, deps: InstallDeps) {
+  if (Object.keys(params).length)
+    throw new InstallRefused("Setting up drive monitoring takes no settings.");
+  const r = await runOutside(deps, "drive monitoring (smartmontools)", SMARTD_SCRIPT, "-");
+  const [, version, unit] = r.ok.split(" ");
+  return {
+    target: "smartd",
+    result: `${r.before ? "smartmontools was already installed" : `Installed smartmontools ${version}`}; its monitor (${unit}) is on and starts with the machine. It checks every drive every 30 minutes.`,
+    data: { version, unit },
+  };
+}
+
 /** For tests: the scripts as written. */
-export const SCRIPTS = { docker: DOCKER_SCRIPT, tailscale: TAILSCALE_SCRIPT };
+export const SCRIPTS = {
+  docker: DOCKER_SCRIPT,
+  tailscale: TAILSCALE_SCRIPT,
+  smartd: SMARTD_SCRIPT,
+};

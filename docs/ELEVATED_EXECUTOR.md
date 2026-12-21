@@ -117,22 +117,49 @@ sudo bash deploy/linux/install-elevation.sh --service hearth --remove-root /etc/
 
 `--status` shows the scope and checks the log; Settings > Ember > Administration shows the same.
 
-### Drive health (smart.read)
+### Drive Health (drive.health.read, drive.health.list, drive.test, drive.speed, drive.monitor)
 
-`smart.read` is the one operation that only reads. It returns smartctl's report for one whole
-drive (`/dev/sda`, `/dev/nvme0n1`), with a fixed command (`smartctl --json=c -a`), and asks a USB
-enclosure once more through SAT passthrough when the first answer says the bridge is unknown. It
-needs no per-request authorization, because it changes nothing: switching it on is your approval.
-Every read is still recorded in the log. It is off until you add it:
+Storage's Drive Health tab reads every drive's SMART through these operations. Switch them on
+together (no folders are needed):
 
 ```sh
-sudo bash deploy/linux/install-elevation.sh --service hearth --add-operation smart.read --dry-run
+sudo bash deploy/linux/install-elevation.sh --service hearth --add-operation drive-health --dry-run
 ```
 
-With it on, the executor's unit (and only while it is on) may open whole drives read-only
-(`DeviceAllow=... r`, every other device closed) and holds the two capabilities SMART commands
-need (`CAP_SYS_RAWIO` for ATA passthrough, `CAP_SYS_ADMIN` for NVMe logs). Hearth's own account
-gets nothing: it is not added to the `disk` group and never opens a drive itself.
+The two reads need no per-request authorization, because they change nothing: switching them on
+is your approval, and every read is still recorded in the log.
+
+- `drive.health.list`: the machine's whole drives, from the kernel (`lsblk -J -d -b`), with the
+  USB bridge each sits behind (its maker's id, from sysfs).
+- `drive.health.read`: smartctl's report for one drive (`smartctl --json=c -a -n standby,0`, so a
+  sleeping drive stays asleep). The drive must be a whole drive the kernel lists right now
+  (`/dev/sdX`, `/dev/nvmeXnY`); the executor checks that itself, it never trusts Hearth's word.
+  For a USB drive it finds the bridge type that passes SMART through, trying only the types
+  smartmontools documents for that bridge's maker (JMicron: `sat`, `sat,12`, `usbjmicron,0`,
+  `usbjmicron,1`; Prolific, Sunplus, Cypress: their own type, then `sat`; others: `sat`,
+  `sat,12`), and remembers the one that works in its state folder (`drive-types.json`, by serial
+  number). An enclosure that answers but blanks every figure is remembered as hiding SMART and is
+  asked again at most once a week (or an hour after you press **Read drives again**). It also
+  counts the kernel's read errors for that drive and its USB port's resets since boot
+  (`journalctl -k -b`), the only sign a hiding enclosure leaves. Every answer is size-capped and
+  every command has a timeout. `smart.read` is its older name, still honoured.
+
+The three changes are plan steps (`storage-drive`) you approve, each signed with your passkey
+like every root action. None changes what is stored on a drive.
+
+- `drive.test`: starts the drive's own short or long self-test (`smartctl -t short|long`), or
+  stops the running one (`-X`). Refused for an enclosure that hides SMART.
+- `drive.speed`: reads 512 MB at the start, middle and end of the drive with direct I/O
+  (`dd if=<drive> of=/dev/null iflag=direct`); nothing is written.
+- `drive.monitor`: installs smartmontools from the distribution's own packages if it is missing
+  and switches smartd on at boot (outside the sandbox, through `systemd-run`, like the software
+  installs). smartd's settings file is left as the distribution ships it.
+
+With any drive operation on, the executor's unit (and only then) may open whole drives
+read-only (`DeviceAllow=... r`, every other device closed) and holds the two capabilities SMART
+commands need (`CAP_SYS_RAWIO` for ATA passthrough, `CAP_SYS_ADMIN` for NVMe logs). Hearth's own
+account gets nothing: it is not added to the `disk` group, `/dev` permissions are not opened, and
+it never opens a drive itself, so it can never read a drive's raw contents.
 
 ### RAID / Arrays (raid.*, zfs.*, btrfs.*, snapraid.run, storage.read)
 

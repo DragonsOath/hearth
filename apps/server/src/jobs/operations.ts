@@ -6,6 +6,7 @@ import {
   FILE_ACTIONS,
   MEMORY_ACTIONS,
   RAID_ACTIONS,
+  DRIVE_ACTIONS,
   TRANSFER_ACTIONS,
   type ActionKind,
   type JobStepInput,
@@ -19,6 +20,7 @@ import type { ActionRunner } from "../actions/service";
 import type { KeyImports } from "../credentials/import-step";
 import type { FileOperations } from "../storage/file-ops";
 import type { RaidService } from "../storage/raid/service";
+import type { DriveHealthService } from "../storage/drive-health";
 import type { TinyauthUsers } from "../apps/tinyauth-users";
 import type { HearthSelf } from "../agent/hearth-self";
 import type { MemoryOperations } from "../monitor/memory-ops";
@@ -168,6 +170,8 @@ export const VERIFY_TEXT: Record<ActionKind, string> = {
     "qBittorrent's category list must read back with the category created or gone.",
   "app-qbt-manual-sort":
     "Setting up: the new categories must read back from qBittorrent and the sorter is on. Filing or undoing: the torrent must read back in its new category.",
+  "storage-drive":
+    "The admin helper confirms the drive started (or stopped) its self-test, or reports the read speeds it measured, or that smartd is running; Hearth then reads the drive's health again.",
   "storage-raid":
     "The elevated executor reads the kernel's state back (the drive shows in the array with the expected state, the check is running, the member count or size grew), then Hearth reads the array again and reports where it stands.",
   "file-manage":
@@ -374,6 +378,8 @@ export const ROLLBACK_TEXT: Record<ActionKind, string> = {
     "If a later step fails, a created category is removed again (while still empty), a removed one is created again with its folder.",
   "app-qbt-manual-sort":
     "Switching it off stops sorting; each sort has its own Undo, which puts the torrent back with no category. An app's import is not undone.",
+  "storage-drive":
+    "Nothing to undo: a self-test and a speed test only read the drive, and a running self-test can be stopped. smartd stays installed (switch it off with systemctl if you want).",
   "storage-raid":
     "Not undone automatically. Adding a spare can be undone by removing it, and a check by cancelling it; erasing a drive, creating an array, and growing one cannot be undone.",
   "file-manage":
@@ -515,6 +521,8 @@ export function runnerOperations(
   browser?: ReturnType<typeof import("../browser/staged").browserChangeOperations>,
   /** Building the homelab plan (build/service.ts), once it is set up. */
   build?: { current?: import("../build/service").HomelabBuilder },
+  /** Drive Health's actions (a self-test, a speed test, smartd), once it is set up. */
+  drives?: { current?: DriveHealthService },
 ): JobOperations {
   return {
     async plan(step, requestedBy) {
@@ -557,6 +565,10 @@ export function runnerOperations(
       if (RAID_ACTIONS.includes(step.kind)) {
         if (!raid) return refusedPlan(step, "RAID management is not available here.");
         return raid.plan(step);
+      }
+      if (DRIVE_ACTIONS.includes(step.kind)) {
+        if (!drives?.current) return refusedPlan(step, "Drive Health is not available here.");
+        return drives.current.plan(step);
       }
       if (FILE_ACTIONS.includes(step.kind)) {
         if (!files) return refusedPlan(step, "File operations are not available here.");
@@ -627,6 +639,10 @@ export function runnerOperations(
       if (RAID_ACTIONS.includes(step.kind)) {
         if (!raid) return { ok: false, result: "RAID management is not available here." };
         return raid.run(step);
+      }
+      if (DRIVE_ACTIONS.includes(step.kind)) {
+        if (!drives?.current) return { ok: false, result: "Drive Health is not available here." };
+        return drives.current.run(step);
       }
       if (FILE_ACTIONS.includes(step.kind)) {
         if (!files) return { ok: false, result: "File operations are not available here." };

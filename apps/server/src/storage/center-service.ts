@@ -96,6 +96,27 @@ export interface StorageCenter {
 
 const JOURNEY_APPS = new Set(["radarr", "sonarr", "qbittorrent", "sabnzbd", "plex"]);
 
+/**
+ * Drive Health's verdict, temperature, hours and wear on the overview's drive rows (the same
+ * verdict everywhere: the overview, the alerts, Ember). A drive is matched by its folders.
+ */
+export function overlaySmart(drives: PhysicalDisk[], reports: SmartReport[]) {
+  for (const d of drives) {
+    const r = reports.find((x) => !x.unavailable && x.mounts?.some((m) => d.volumes.includes(m)));
+    if (!r) continue;
+    if (r.verdict !== "unknown") d.health = r.verdict;
+    if (r.temperatureC !== undefined) d.temperatureC = r.temperatureC;
+    if (r.powerOnHours !== undefined) d.powerOnHours = r.powerOnHours;
+    if (r.wearPercent !== undefined) d.wearPct = r.wearPercent;
+    if (r.driveKey) d.driveKey = r.driveKey;
+    const signs = r.signs?.filter((s) => s.tone !== "good").map((s) => s.words) ?? [];
+    if (signs.length) d.healthNote = signs.join(" ");
+    if (r.limited) d.limitation = r.limited;
+    else if (d.limitation && /smartmontools|elevated access/i.test(d.limitation))
+      delete d.limitation;
+  }
+}
+
 export class StorageCenterService {
   private recentCache:
     { key: string; at: number; value: Awaited<ReturnType<typeof recentFiles>> } | undefined;
@@ -171,6 +192,9 @@ export class StorageCenterService {
       checkedAt: d.checkedAt,
       ...(d.limitation ? { limitation: d.limitation } : {}),
     }));
+    // Drive Health's verdicts (SMART, read through the admin helper) on the rows they belong to,
+    // matched by the folders on them; never a read of the drives here, only what was last read.
+    overlaySmart(drives, this.smartReader?.cached() ?? []);
     const layout = await readLayout();
     // The RAID tab's own report when there is one (every technology, both platforms), so the
     // overview and the tab always agree; the older reader otherwise.

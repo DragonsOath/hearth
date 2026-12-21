@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Elevation } from "../admin/elevation";
+import {
+  ASLEEP,
+  NVME,
+  SATA_FAILED,
+  SATA_FAILING,
+  SATA_HEALTHY,
+  USB_HIDDEN,
+  USB_SAT,
+} from "./drive-samples";
 import { SmartReader, drivesOf, parseSmart } from "./smart";
 
 /** SMART in plain words, from the shapes smartctl 7.4 prints with --json. */
@@ -64,15 +73,20 @@ describe("parseSmart", () => {
     expect(r.reasons).toEqual([]);
   });
 
-  it("pending and reallocated sectors are a warning, with the counts as the reason", () => {
+  it("a few bad and unreadable spots are Caution, with the counts in plain words", () => {
     const r = parseSmart(
       "/dev/sdb",
-      seagate([attr(5, "Reallocated_Sector_Ct", 8), attr(197, "Current_Pending_Sector", 16)]),
+      seagate([attr(5, "Reallocated_Sector_Ct", 8), attr(197, "Current_Pending_Sector", 3)]),
       AT,
     );
     expect(r.verdict).toBe("warning");
-    expect(r.reasons).toEqual(["Reallocated sectors: 8.", "Pending sectors: 16."]);
-    expect(r.attributes.every((a) => a.attention)).toBe(true);
+    expect(r.reasons).toEqual([
+      "8 bad spots found and swapped for spares.",
+      "3 spots the drive could not read, waiting to be checked.",
+    ]);
+    expect(r.attributes.filter((a) => a.id === 5 || a.id === 197).every((a) => a.attention)).toBe(
+      true,
+    );
   });
 
   it("the drive's own FAILED, or an attribute past its threshold, is failing", () => {
@@ -130,6 +144,205 @@ describe("parseSmart", () => {
       AT,
     );
     expect(r).toMatchObject({ asleep: true, verdict: "unknown" });
+  });
+});
+
+describe("Drive Health verdicts, from real and documented smartctl answers", () => {
+  it("a healthy SATA drive is Good, with every sign in plain words and the full table", () => {
+    const r = parseSmart(
+      "/dev/sdb",
+      { ...SATA_HEALTHY, hearth: { via: "direct", transport: "sata" } },
+      AT,
+    );
+    expect(r).toMatchObject({
+      verdict: "healthy",
+      connection: "SATA",
+      driveKey: "serial:WD-WCC7K0000002",
+      temperatureC: 36,
+      powerOnHours: 36_210,
+      powerCycles: 398,
+      rotational: true,
+      sizeBytes: 4000787030016,
+      lastSelfTest: { kind: "Short offline", passed: true },
+    });
+    expect(r.hot).toBeUndefined();
+    expect(r.signs?.map((x) => [x.key, x.tone, x.words])).toEqual([
+      ["reallocated", "good", "No bad spots."],
+      ["pending", "good", "No unreadable spots."],
+      ["uncorrectable", "good", "No lost spots."],
+      ["crc", "good", "No connection errors."],
+      ["selftest", "good", "Last self-test passed."],
+    ]);
+    expect(r.table).toHaveLength(11);
+    expect(r.table?.[0]).toEqual({
+      id: 1,
+      name: "Raw Read Error Rate",
+      value: 200,
+      worst: 200,
+      threshold: 51,
+      raw: "0",
+    });
+  });
+
+  it("a USB drive whose bridge passes SMART through: Good, with Seagate's packed values unpacked", () => {
+    const r = parseSmart("/dev/sdc", { ...USB_SAT, hearth: { via: "sat", transport: "usb" } }, AT);
+    expect(r).toMatchObject({
+      verdict: "healthy",
+      connection: "USB",
+      via: "USB (SAT passthrough)",
+      temperatureC: 41,
+      powerOnHours: 13_345,
+    });
+    // Lifetime connection errors are the cable's history: shown, not a warning on their own.
+    expect(r.signs?.find((x) => x.key === "crc")).toMatchObject({ value: 12, tone: "good" });
+    expect(r.signs?.find((x) => x.key === "crc")?.words).toBe(
+      "12 connection errors over its lifetime.",
+    );
+  });
+
+  it("an enclosure that blanks the figures: Good by the drive's own check, said plainly", () => {
+    const r = parseSmart(
+      "/dev/sda",
+      {
+        ...USB_HIDDEN,
+        hearth: {
+          via: "sat",
+          hidden: true,
+          transport: "usb",
+          kernel: { since: "boot", errors: 0, resets: 0 },
+        },
+      },
+      AT,
+    );
+    expect(r.verdict).toBe("healthy");
+    expect(r.limited).toMatch(/enclosure doesn't pass health data through/);
+    expect(r.limited).toMatch(/pass\/fail check/);
+    expect(r.attributes).toEqual([]);
+    expect(r.signs?.map((x) => x.key)).toEqual(["kernel"]);
+    expect(r).toMatchObject({
+      model: "ST22000NT001-3LS101",
+      connection: "USB",
+      sizeBytes: 22000969973760,
+    });
+  });
+
+  it("the same enclosure with read errors in the system log is Caution", () => {
+    const r = parseSmart(
+      "/dev/sda",
+      {
+        ...USB_HIDDEN,
+        hearth: {
+          via: "sat",
+          hidden: true,
+          transport: "usb",
+          kernel: { since: "boot", errors: 4, resets: 1 },
+        },
+      },
+      AT,
+    );
+    expect(r.verdict).toBe("warning");
+    expect(r.reasons).toEqual(["4 read errors in the system log since the last restart."]);
+  });
+
+  it("a real NVMe drive: Good, its wear and spare in plain words", () => {
+    const r = parseSmart(
+      "/dev/nvme0n1",
+      { ...NVME, hearth: { via: "direct", transport: "nvme" } },
+      AT,
+    );
+    expect(r).toMatchObject({
+      verdict: "healthy",
+      connection: "NVMe",
+      rotational: false,
+      wearPercent: 1,
+      mediaErrors: 0,
+      temperatureC: 24,
+      powerOnHours: 7372,
+      powerCycles: 1955,
+    });
+    expect(r.signs?.find((x) => x.key === "wear")?.words).toBe("1% of its rated life used.");
+    expect(r.table?.some((x) => x.name === "Percentage used")).toBe(true);
+  });
+
+  it("a drive on its way out is Bad, even while its own check still says PASSED", () => {
+    const r = parseSmart("/dev/sdd", SATA_FAILING, AT);
+    expect(r.verdict).toBe("failing");
+    expect(r.reasons).toEqual([
+      "248 bad spots found and swapped for spares.",
+      "16 spots the drive could not read, waiting to be checked.",
+      "16 spots that could not be read at all.",
+      "340 read errors the drive could not fix.",
+      "Its last self-test (short offline) ended: completed: read failure.",
+    ]);
+    expect(r.signs?.find((x) => x.key === "reallocated")?.tone).toBe("bad");
+    expect(r.testRunning).toBeUndefined();
+  });
+
+  it("the drive's own FAILED is Bad, with the figure past its threshold named", () => {
+    const r = parseSmart("/dev/sdd", SATA_FAILED, AT);
+    expect(r.verdict).toBe("failing");
+    expect(r.reasons[0]).toBe("The drive's own overall health check says FAILED.");
+    expect(r.reasons).toContain("Reallocated sectors is past the drive's own failure threshold.");
+  });
+
+  it("an NVMe drive gone read-only, worn out, or with data errors", () => {
+    const log = NVME.nvme_smart_health_information_log;
+    const ro = parseSmart(
+      "/dev/nvme0n1",
+      { ...NVME, nvme_smart_health_information_log: { ...log, critical_warning: 0x08 } },
+      AT,
+    );
+    expect(ro.verdict).toBe("failing");
+    expect(ro.reasons[0]).toMatch(/read-only/);
+    const worn = parseSmart(
+      "/dev/nvme0n1",
+      { ...NVME, nvme_smart_health_information_log: { ...log, percentage_used: 93 } },
+      AT,
+    );
+    expect(worn.verdict).toBe("warning");
+    const errors = parseSmart(
+      "/dev/nvme0n1",
+      { ...NVME, nvme_smart_health_information_log: { ...log, media_errors: 2 } },
+      AT,
+    );
+    expect(errors.verdict).toBe("warning");
+    expect(errors.reasons).toEqual(["2 data errors in stored data."]);
+  });
+
+  it("running hot is its own warning, by kind of drive", () => {
+    expect(parseSmart("/dev/sdb", { ...SATA_HEALTHY, temperature: { current: 52 } }, AT).hot).toBe(
+      true,
+    );
+    expect(
+      parseSmart("/dev/nvme0n1", { ...NVME, temperature: { current: 52 } }, AT).hot,
+    ).toBeUndefined();
+    expect(parseSmart("/dev/nvme0n1", { ...NVME, temperature: { current: 71 } }, AT).hot).toBe(
+      true,
+    );
+  });
+
+  it("shows a self-test running, and how much is left", () => {
+    const r = parseSmart(
+      "/dev/sdb",
+      {
+        ...SATA_HEALTHY,
+        ata_smart_data: {
+          ...SATA_HEALTHY.ata_smart_data,
+          self_test: {
+            status: { value: 0xf6, string: "in progress, 60% remaining", remaining_percent: 60 },
+          },
+        },
+      },
+      AT,
+    );
+    expect(r.testRunning).toEqual({
+      remainingPercent: 60,
+      words: "A self-test is running: 60% left.",
+    });
+  });
+
+  it("a sleeping drive is left asleep", () => {
+    expect(parseSmart("/dev/sde", ASLEEP, AT)).toMatchObject({ asleep: true, verdict: "unknown" });
   });
 });
 

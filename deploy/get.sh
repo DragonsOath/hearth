@@ -267,7 +267,12 @@ if [[ -z "${HEARTH_VERSION:-}" && -f "$app/RELEASE" ]]; then
     exit 0
   fi
 fi
-if [[ -n "$use_gh" ]]; then
+if [[ -n "${HEARTH_ARCHIVE:-}" ]]; then
+  # An update Hearth started: the archive it already downloaded and checked against GitHub's
+  # build attestation (security checklist F24). Its checksum is still checked below.
+  [[ -f "$HEARTH_ARCHIVE" && -f "$HEARTH_ARCHIVE.sha256" ]] || fail "The checked archive is missing ($HEARTH_ARCHIVE)."
+  cp "$HEARTH_ARCHIVE" "$HEARTH_ARCHIVE.sha256" "$work/"
+elif [[ -n "$use_gh" ]]; then
   gh release download "$tag" -R "$REPO" -p 'hearth-*-linux.tar.gz*' -D "$work"
 else
   urls="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$tag" 2>/dev/null | grep -o '"browser_download_url": *"[^"]*linux.tar.gz[^"]*"' | cut -d'"' -f4 || true)"

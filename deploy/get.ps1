@@ -235,7 +235,24 @@ try {
   $commit = $release.tag_name
   Write-Host "Hearth $version"
   $srcZip = Join-Path $Work "hearth-src.zip"
-  Invoke-WebRequest "https://api.github.com/repos/$Repo/zipball/$commit" -Headers $headers -OutFile $srcZip -UseBasicParsing
+  $asset = $release.assets | Where-Object { $_.name -eq "hearth-$version-source.zip" } | Select-Object -First 1
+  $assetSum = $release.assets | Where-Object { $_.name -eq "hearth-$version-source.zip.sha256" } | Select-Object -First 1
+  if ($env:HEARTH_SOURCE_ARCHIVE) {
+    # An update Hearth started: the release's source it already downloaded and checked against
+    # GitHub's build attestation (security checklist F24).
+    if (-not (Test-Path $env:HEARTH_SOURCE_ARCHIVE)) { Fail "The checked source archive is missing ($env:HEARTH_SOURCE_ARCHIVE)." }
+    Copy-Item $env:HEARTH_SOURCE_ARCHIVE $srcZip
+  } elseif ($asset -and $assetSum) {
+    # The release's own source archive (attested by release.yml), checked against its checksum.
+    Invoke-WebRequest $asset.browser_download_url -OutFile $srcZip -UseBasicParsing
+    $want = ((Invoke-WebRequest $assetSum.browser_download_url -UseBasicParsing).Content -split "\s+")[0]
+    if ((Get-FileHash $srcZip -Algorithm SHA256).Hash.ToLower() -ne $want.ToLower()) {
+      Fail "The download did not match its checksum; nothing was installed."
+    }
+  } else {
+    # Releases from before the source archive: the tag's code from GitHub.
+    Invoke-WebRequest "https://api.github.com/repos/$Repo/zipball/$commit" -Headers $headers -OutFile $srcZip -UseBasicParsing
+  }
   Expand-Archive $srcZip -DestinationPath (Join-Path $Work "src") -Force
   $Fresh = Get-ChildItem (Join-Path $Work "src") -Directory | Select-Object -First 1
   if (-not $Fresh) { Fail "The download was empty." }

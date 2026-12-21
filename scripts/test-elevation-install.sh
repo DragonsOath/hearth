@@ -2,7 +2,9 @@
 # CI only (a throwaway Linux machine, as root): installs the elevated executor for a stand-in
 # Hearth service, then proves the real mechanism end to end: systemd socket activation, the
 # kernel-enforced scope, the socket's permissions, a signed single-use write the service account
-# could not make itself, replay refusal, revert, the chained log, --verify, and --uninstall.
+# could not make itself, the owner's passkey (F31: trusted at setup, required for every change,
+# never added later by Hearth's account), replay refusal, revert, the chained log, --verify, and
+# --uninstall.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 user_node="$(command -v node)"
@@ -23,7 +25,7 @@ fail() {
 }
 
 id "$user" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$user"
-mkdir -p "$base/compose/app" "$base/backups"
+mkdir -p "$base/compose/app" "$base/backups" "$base/data"
 printf 'services:\n  app:\n    image: nginx:1.27\n' >"$file"
 chown -R root:root "$base"
 chmod 0644 "$file"
@@ -38,6 +40,7 @@ unit_with() {
 User=$user
 WorkingDirectory=$repo
 Environment="DC_SERVICE_BACKUP_DIR=$base/backups"
+Environment="DC_DATA_DIR=$base/data"
 ExecStart=$1 -e "setInterval(() => {}, 1e9)"
 UNIT
   systemctl daemon-reload
@@ -60,16 +63,28 @@ grep -q "would write /etc/hearth/elevation.json" /tmp/dry.txt || fail "dry run d
 [[ ! -e /etc/hearth/elevation.json ]] || fail "dry run wrote the scope"
 pass "dry run"
 
-echo "== install"
-bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --root "$base/compose"
+echo "== install, trusting the owner's passkey that Hearth offers"
+passkey=/tmp/hearth-ci-passkey.json
+passkey_id="$("$node_bin" "$repo/scripts/elevation-ci-client.ts" - - "$passkey" passkey "$base/data/root-passkeys.json")"
+chown "$user" "$passkey"
+bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --root "$base/compose" </dev/null >/tmp/install.txt 2>&1 || { cat /tmp/install.txt; fail "install"; }
+grep -q "Trusted for root actions: CI passkey" /tmp/install.txt || { cat /tmp/install.txt; fail "the passkey was not trusted"; }
+grep -qF -- "$passkey_id" /etc/hearth/owner-keys.json || fail "owner-keys.json lacks the passkey"
+[[ "$(stat -c %U:%a /etc/hearth/owner-keys.json)" == "root:644" ]] || fail "owner-keys.json not root's"
 bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --verify || fail "verify"
-pass "installed and verified"
+pass "installed and verified, passkey trusted"
 
-client() { sudo -u "$user" "$node_bin" "$repo/scripts/elevation-ci-client.ts" /run/hearth/elevated.sock /etc/hearth/elevation.key "$@"; }
+client() { sudo -u "$user" "$node_bin" "$repo/scripts/elevation-ci-client.ts" /run/hearth/elevated.sock /etc/hearth/elevation.key "$passkey" "$@"; }
 
 echo "== the service account cannot write the file itself"
 if sudo -u "$user" bash -c "echo x >> '$file'" 2>/dev/null; then fail "it could write directly"; fi
 pass "direct write refused by the system"
+
+echo "== Hearth's key alone is not enough: no passkey signature, nothing written"
+if out="$(client unsigned "$file" app $'services: {}\n')"; then fail "wrote without the passkey: $out"; fi
+echo "$out" | grep -q "no passkey signature" || fail "unexpected answer: $out"
+grep -q "nginx:1.27" "$file" || fail "the file changed"
+pass "unsigned write refused"
 
 echo "== an approved write through the executor"
 new=$'services:\n  app:\n    image: nginx:1.28\n'
@@ -101,12 +116,15 @@ echo "== the log"
 lsattr /var/log/hearth/elevated.jsonl 2>/dev/null || true
 pass "log chain intact"
 
-echo "== widening the scope"
+echo "== widening the scope; a passkey Hearth's account adds later is not trusted"
 mkdir -p "$base/other"
-bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --add-root "$base/other" >/dev/null
+"$node_bin" "$repo/scripts/elevation-ci-client.ts" - - /tmp/hearth-ci-other.json passkey "$base/data/root-passkeys.json" >/dev/null
+bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --add-root "$base/other" </dev/null >/dev/null
 grep -q "$base/other" /etc/hearth/elevation.json || fail "scope not widened"
 grep -q "$base/other" /etc/systemd/system/hearth-elevated@.service || fail "unit not widened"
-pass "scope widened"
+grep -qF -- "$passkey_id" /etc/hearth/owner-keys.json || fail "the owner's passkey was dropped"
+[[ "$("$node_bin" -p 'JSON.parse(require("fs").readFileSync("/etc/hearth/owner-keys.json","utf8")).length')" == 1 ]] || fail "a passkey was added without the owner"
+pass "scope widened, still only the owner's passkey"
 
 echo "== RAID operations: switched on together, and only then may the unit write to drives"
 grep -q "DevicePolicy=auto" /etc/systemd/system/hearth-elevated@.service && fail "drive access before RAID was on"

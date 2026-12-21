@@ -19,6 +19,10 @@ operation, records it, and exits.
   plan you approved. Each request carries an authorization for exactly that request (its
   fingerprint), valid once, for at most 15 minutes, signed with a key only root and Hearth's
   account can read. A replayed, altered, expired, or forged request does nothing.
+- **Your passkey for every change.** Hearth's account can read that key, and Ember's shell runs
+  as that account, so the key alone is not enough. Every operation that changes something also
+  needs a signature from one of your passkeys over exactly that operation (see "Your passkey"
+  below). Ember can't make one, whatever account it runs as.
 - **Your scope.** It acts only inside the folders, operations, and units in its scope file
   (`/etc/hearth/elevation.json`, owned by root). systemd also makes everything outside those folders
   read-only to it, so the scope is enforced by the kernel too. Only you change the scope, on the
@@ -38,8 +42,39 @@ operation, records it, and exits.
   append-only where the filesystem allows), so a removed or edited record shows.
 
 The AI never sees the key, the socket, or a request, and never gets a shell or credentials.
-Ember plans steps; Hearth's backend computes the exact change; you approve it; the executor
-carries it out.
+Ember plans steps; Hearth's backend computes the exact change; you approve it with your passkey;
+the executor checks your signature and carries it out.
+
+## Your passkey
+
+Each change the executor makes needs a tap of one of your passkeys (with its PIN, face or
+fingerprint), signing exactly that operation: what it does, the exact request, the plan and step,
+and until when (at most an hour). Each signed operation runs once.
+
+- **When you approve a plan,** the root actions Hearth already knows (installing Docker or
+  Tailscale) are signed with that one tap.
+- **A step that only works out its root action while it runs** (a Compose file Hearth writes,
+  RAID changes, undoing an earlier change) shows "A step of your plan needs your passkey", with
+  the action in plain words. Approve it with your passkey, or Decline. If nobody answers within
+  15 minutes, the step stops and nothing is changed.
+- **Which passkeys count** is decided only at the machine, as root: the setup step lists the
+  passkeys you have in Hearth (by name, date and the end of their id, which Settings, Security
+  also shows) and you type the numbers to trust. They are kept in `/etc/hearth/owner-keys.json`
+  (on Windows, `owner-keys.json` beside the scope), owned by root. Hearth's account can offer
+  passkeys but never trust one: without a terminal (Hearth's Install button), the list is trusted
+  only when none is trusted yet.
+- **After adding a passkey in Hearth,** trust it with
+  `sudo bash deploy/linux/install-elevation.sh --service hearth --trust-passkeys`
+  (Windows: `install-elevation.ps1 -TrustPasskeys`, as administrator).
+- **Passkeys need Hearth's name.** Open Hearth at its name (its Tailscale name, `hearth.local`, or
+  your own domain), not at a number address, to approve root actions.
+- **An older executor** (installed before this) keeps working without asking; Hearth says so and
+  running the setup step again updates it.
+- **Reads** (drive health, storage reads) change nothing and need no tap.
+
+What this doesn't cover: a tap approves what Hearth's page shows. If Hearth itself were taken over
+while you approve, it could show one action and ask you to sign another; the executor's own log
+records exactly what was signed and done.
 
 ## What it does not protect against
 
@@ -65,7 +100,8 @@ sudo bash deploy/linux/install-elevation.sh --service hearth --verify
 ```
 
 The installer writes the program, the scope file, the key, the state and log folders, a socket
-and a service unit, and a small drop-in that tells Hearth where the executor is. It restarts
+and a service unit, and a small drop-in that tells Hearth where the executor is. It asks which of
+your passkeys may approve its changes (add one in Hearth first: Settings, Security). It restarts
 Hearth once. It changes nothing in your homelab.
 
 ## Changing the scope

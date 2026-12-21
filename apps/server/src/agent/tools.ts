@@ -1611,6 +1611,90 @@ const JOB_STEP = z.object({
  */
 
 /** Which Premium extras' tools this session gets (absent: all; a Hearth without them: not). */
+/**
+ * Every tool, sorted by whether it can change anything (security checklist F23). Reading tools
+ * carry MCP's readOnlyHint; everything else says it is not read-only. A new tool must be put in
+ * one list or the other (tools.test.ts), so nothing becomes "read only" by default.
+ */
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "get_overview",
+  "list_services",
+  "get_service",
+  "container_config",
+  "resource_history",
+  "get_incident",
+  "storage_raid",
+  "drive_health",
+  "files_browse",
+  "storage_overview",
+  "test_endpoint",
+  "read_logs",
+  "list_incidents",
+  "recent_changes",
+  "recall",
+  "list_findings",
+  "get_finding",
+  "todo_list",
+  "todo_item",
+  "workspace_read",
+  "view_attachment",
+  "watch_video",
+  "unreviewed_notes",
+  "backup_status",
+  "release_watches",
+  "vault_status",
+  "host_scope",
+  "host_list",
+  "host_stat",
+  "host_read",
+  "host_search",
+  "host_disk_usage",
+  "host_diagnose",
+  "host_conventions",
+  "service_files",
+  "recyclarr_status",
+  "config_check",
+  "compose_inspect",
+  "compose_projects",
+  "vpn_servers",
+  "hearth_help",
+  "list_capabilities",
+  "app_health",
+]);
+export const CHANGING_TOOLS: ReadonlySet<string> = new Set([
+  "open_panel",
+  "run_check",
+  "confirm_memory",
+  "long_work",
+  "draft_report",
+  "check_my_setup",
+  "record_finding",
+  "update_finding",
+  "note_finding",
+  "save_todo",
+  "update_todo",
+  "workspace_create",
+  "workspace_update",
+  "suggest_preference",
+  "hearth_api",
+  "app_api",
+  "app_signin",
+  "plex",
+  "radarr",
+  "arr",
+  "sonarr",
+  "qbittorrent",
+  "home_assistant",
+  "movie_requests",
+  "record_missing_capability",
+  "browser",
+  "homelab_build",
+  "propose_job",
+  "propose_workspace_plan",
+  "restart_service",
+  "report",
+]);
+
 export interface PremiumTools {
   show: boolean;
   panelBuilder: boolean;
@@ -2268,9 +2352,16 @@ export function registerTools(
     (server as unknown as { registerTool: Reg }).registerTool = (n, c, cb) =>
       plain(
         n,
-        ALWAYS_LOADED.has(n)
-          ? { ...c, _meta: { ...(c._meta as object), "anthropic/alwaysLoad": true } }
-          : c,
+        {
+          ...c,
+          annotations: {
+            ...(c.annotations as object),
+            readOnlyHint: READ_ONLY_TOOLS.has(n),
+          },
+          ...(ALWAYS_LOADED.has(n)
+            ? { _meta: { ...(c._meta as object), "anthropic/alwaysLoad": true } }
+            : {}),
+        },
         cb,
       );
   }

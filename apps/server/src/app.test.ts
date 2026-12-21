@@ -8056,6 +8056,35 @@ describe("sign-in, sessions, and the vault", () => {
     expect((await send("GET", "/api/health")).statusCode).toBe(200);
   });
 
+  it("an API address in another spelling gets the same checks as the plain one", async () => {
+    const { app, send, cookie } = await makeApp({ scenario: "calm" });
+    const locked = app.apiRoutes.filter(
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r),
+    );
+    // Spellings the router reads as the same address.
+    const spellings = (url: string) => {
+      const rest = url.slice("/api/".length);
+      return [`/%61pi/${rest}`, `/api/%${rest.charCodeAt(0).toString(16)}${rest.slice(1)}`];
+    };
+    for (const route of locked) {
+      const [method, url] = route.split(" ") as [Method, string];
+      for (const spelled of spellings(url.replace(/:[a-z]+/gi, "x"))) {
+        // Nobody signed in: refused, as the plain address is.
+        expect((await send(method, spelled, {})).statusCode, `${route} as ${spelled}`).toBe(401);
+        // Signed in, but from another site: refused before the route runs.
+        if (method !== "GET") {
+          const res = await send(method, spelled, {}, cookie(), {
+            origin: "https://evil.example",
+            host: "localhost",
+          });
+          expect(res.statusCode, `${route} as ${spelled} from another site`).toBe(403);
+        }
+      }
+    }
+    // An address that can't be decoded is refused, not guessed at.
+    expect([400, 403]).toContain((await send("GET", "/api/%E0%A4%A", {})).statusCode);
+  });
+
   it("can only be claimed with the setup code, once, and slows down guessing", async () => {
     const { send, auth } = await makeApp({ signedIn: false });
     expect((await send("GET", "/api/auth/status")).json<Status>()).toEqual({

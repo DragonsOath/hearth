@@ -97,6 +97,7 @@ import { runnerOperations } from "./jobs/operations";
 import { StagedChanges, browserChangeOperations } from "./browser/staged";
 import { fileKeyGuard, memoryKeyGuard } from "./auth/keyguard";
 import { Auth } from "./auth/service";
+import { RateLimiter } from "./auth/rate-limit";
 import { Engine } from "./engine/service";
 import { fakeOllamaFetch, ollamaIsLocalOnly } from "./engine/ollama";
 import WebSocket from "ws";
@@ -471,6 +472,8 @@ async function makeApp(
     licenceService?: import("./premium/service").LicenceService;
     premiumPackageKeys?: Record<string, string>;
     restartSelf?: () => boolean;
+    /** F4's limits, with the test's own clock. */
+    rateLimiter?: RateLimiter;
   } = {},
 ) {
   const handle = opts.handle ?? (await freshDb());
@@ -546,6 +549,7 @@ async function makeApp(
     jobs,
     apps,
     stagedChanges: staged,
+    ...(opts.rateLimiter ? { rateLimiter: opts.rateLimiter } : {}),
     ...(opts.engine ? { engine: opts.engine(handle, auth, backupRoot) } : {}),
     ...(opts.media
       ? {
@@ -8216,6 +8220,24 @@ describe("sign-in, sessions, and the vault", () => {
     expect(planRefusal("PATCH", "/api/settings", '{"liveRepairs":true}')).toBeTruthy();
   });
 
+  it("security checklist (F4): a device asking for heavy work over and over is told to wait", async () => {
+    let now = 0;
+    const { call } = await makeApp({
+      scenario: "calm",
+      rateLimiter: new RateLimiter(() => now),
+    });
+    for (let i = 0; i < 30; i++)
+      expect((await call("POST", "/api/findings/refresh", {})).statusCode).not.toBe(429);
+    const over = await call("POST", "/api/findings/refresh", {});
+    expect(over.statusCode).toBe(429);
+    expect(over.headers["retry-after"]).toBe("60");
+    expect(over.json<{ message: string }>().message).toMatch(/Try again in 60 seconds/);
+    // Everything else keeps working, and a minute later so does this.
+    expect((await call("GET", "/api/workspace")).statusCode).toBe(200);
+    now = 60_000;
+    expect((await call("POST", "/api/findings/refresh", {})).statusCode).not.toBe(429);
+  });
+
   it("security checklist: odd spellings of an address never reach a locked route without sign-in", async () => {
     const { send } = await makeApp({ scenario: "calm" });
     for (const [method, plain] of [
@@ -9661,6 +9683,7 @@ describe("the AI operator", () => {
         "restart_service",
         "run_check",
         "storage_raid",
+        "drive_health",
         "files_browse",
         "storage_overview",
         "test_endpoint",
@@ -15908,6 +15931,14 @@ describe("security headers", () => {
       );
     }
   });
+
+  it("API answers are never kept by the browser or a proxy (security checklist F9)", async () => {
+    const { call } = await makeApp({});
+    for (const url of ["/api/health", "/api/auth/status", "/api/workspace"]) {
+      const res = await call("GET", url);
+      expect(res.headers["cache-control"], url).toBe("no-store");
+    }
+  });
 });
 
 describe("the chaotic user (12-13)", () => {
@@ -15978,5 +16009,57 @@ describe("the chaotic user (12-13)", () => {
       "This plan was already turned down, so nothing ran.",
     );
     expect((await call("GET", `/api/jobs/${job.id}`)).json<Job>().status).toBe("cancelled");
+  });
+});
+
+describe("the AI's ask level (security checklist F22)", () => {
+  it("every change is in the audit trail, with what it was and what it became", async () => {
+    const { call, audit } = await makeApp({
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+    const level = async () => (await call("GET", "/api/engine/access")).json<{ level: string }>();
+    const start = (await level()).level;
+    const to = start === "moderate" ? "strict" : "moderate";
+    expect((await call("POST", `/api/engine/queue/ask-${to}`, {})).statusCode).toBe(200);
+    expect((await call("POST", `/api/engine/queue/ask-${to}`, {})).statusCode).toBe(200);
+    expect((await call("POST", "/api/engine/queue/full-on", {})).statusCode).toBe(200);
+    const changes = (await audit()).filter((a) => a.action === "ai-ask-level");
+    // Two changes; asking again for the same level changes nothing and records nothing.
+    expect(changes.map((a) => a.detail)).toEqual(
+      expect.arrayContaining([
+        { from: start, to },
+        { from: to, to: "free" },
+      ]),
+    );
+    expect(changes).toHaveLength(2);
+    expect(changes.every((a) => a.actor === "you")).toBe(true);
+  });
+});
+
+describe("routes refuse fields they don't take (security checklist F17)", () => {
+  it("an extra or oversized field is a plain 400, not silently ignored", async () => {
+    const { call } = await makeApp({});
+    const cases: [Method, string, Record<string, unknown>][] = [
+      ["PUT", "/api/storage-center/names", { mount: "/", name: "x", sneaky: 1 }],
+      ["PUT", "/api/storage-center/names", { mount: "/", name: "x".repeat(101) }],
+      ["POST", "/api/home-rows/layouts", { serviceId: "s", name: "n", extra: true }],
+      ["PUT", "/api/home-rows/library-order", { serviceId: "s", order: [], more: [] }],
+      ["POST", "/api/agent/claude/sign-in", { console: true, shell: "x" }],
+      ["POST", "/api/services/x/caddy/site", { op: "add", site: "a.example.com", x: 1 }],
+    ];
+    for (const [method, url, body] of cases)
+      expect((await call(method, url, body)).statusCode, `${method} ${url}`).toBe(400);
   });
 });

@@ -19,7 +19,13 @@ import { deleteSetting, getSetting, setSetting } from "../store/settings";
 import { fingerprint } from "../pcs/hearth-key";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
 import {
-  DEFAULT_KDF_COST,
+  DEFAULT_KDF,
+  LEGACY_KDF,
+  hashCost,
+  kdfText,
+  parseKdf,
+  weaker,
+  type KdfCost,
   hashSecret,
   kdf,
   newKeyPair,
@@ -95,7 +101,8 @@ export const MIN_PASSWORD = 12;
 export interface AuthDeps {
   dataDir?: string;
   keyGuard: KeyGuard;
-  kdfCost?: number;
+  /** scrypt's cost; tests pass a low one (a number is N with p=1). */
+  kdfCost?: number | KdfCost;
   rpName?: string;
 }
 
@@ -147,7 +154,7 @@ export class Auth {
     online: boolean;
     pcId?: string;
   } | null>;
-  private readonly cost: number;
+  private readonly cost: KdfCost;
   private readonly throttle = new Throttle();
   /**
    * Sign-ins through the public address are throttled per client address, and all of them
@@ -196,7 +203,8 @@ export class Auth {
     private readonly handle: DbHandle,
     private readonly deps: AuthDeps,
   ) {
-    this.cost = deps.kdfCost ?? DEFAULT_KDF_COST;
+    this.cost =
+      typeof deps.kdfCost === "number" ? { N: deps.kdfCost, p: 1 } : (deps.kdfCost ?? DEFAULT_KDF);
   }
 
   private get db(): Db {
@@ -299,6 +307,8 @@ export class Auth {
         passwordKdfSalt: passwordSalt,
         privateByRecovery: seal(recoveryKek, pair.privateKey, "private-key"),
         recoveryKdfSalt: recoverySalt,
+        passwordKdf: kdfText(this.cost),
+        recoveryKdf: kdfText(this.cost),
         prfSalt: newSalt(),
       });
       token = await this.createSession("setup");
@@ -751,8 +761,45 @@ export class Auth {
 
   private async privateFromPassword(password: string): Promise<Buffer> {
     const keys = await this.keys();
-    const kek = await kdf(password, saltBytes(keys.passwordKdfSalt), this.cost);
+    const kek = await kdf(
+      password,
+      saltBytes(keys.passwordKdfSalt),
+      parseKdf(keys.passwordKdf) ?? LEGACY_KDF,
+    );
     return open(kek, keys.privateByPassword, "private-key");
+  }
+
+  /**
+   * Security checklist F6: a password stored at a lower cost than Hearth uses now is stored again
+   * at the current cost, and the vault key re-wrapped with it, right after it was proven correct.
+   * Nothing else changes (sessions, the recovery key); a failure leaves the old copy working.
+   */
+  private async strengthen(password: string, privateKey: Buffer, owner: { passwordHash: string }) {
+    const keys = await this.keys();
+    const hashed = hashCost(owner.passwordHash) ?? LEGACY_KDF;
+    const wrapped = parseKdf(keys.passwordKdf) ?? LEGACY_KDF;
+    if (!weaker(hashed, this.cost) && !weaker(wrapped, this.cost)) return;
+    const salt = newSalt();
+    const [hash, kek] = await Promise.all([
+      hashSecret(password, this.cost),
+      kdf(password, saltBytes(salt), this.cost),
+    ]);
+    await withTransaction(this.handle, async () => {
+      await this.db.update(t.owner).set({ passwordHash: hash }).where(eq(t.owner.id, 1));
+      await this.db
+        .update(t.vaultKeys)
+        .set({
+          privateByPassword: seal(kek, privateKey, "private-key"),
+          passwordKdfSalt: salt,
+          passwordKdf: kdfText(this.cost),
+        })
+        .where(eq(t.vaultKeys.id, 1));
+      await recordAudit(this.db, {
+        actor: "you",
+        action: "Stored the password at a stronger cost (it signs in the same)",
+        target: "security",
+      });
+    });
   }
 
   /**
@@ -796,6 +843,12 @@ export class Auth {
     }
     throttle.succeed();
     const privateKey = await this.privateFromPassword(password);
+    // Never blocks a sign-in; a failure is logged so a password doesn't stay weak unnoticed.
+    await this.strengthen(password, privateKey, owner).catch((e: unknown) =>
+      console.warn(
+        `Hearth: could not strengthen the stored password: ${e instanceof Error ? e.message : String(e)}`,
+      ),
+    );
     if (current) {
       await this.markVerified(current.id);
       this.unlock(current.id, privateKey);
@@ -819,8 +872,34 @@ export class Auth {
     throttle.succeed();
     checkPassword(input.newPassword);
     const keys = await this.keys();
-    const recoveryKek = await kdf(key, saltBytes(keys.recoveryKdfSalt), this.cost);
+    const recoveryKek = await kdf(
+      key,
+      saltBytes(keys.recoveryKdfSalt),
+      parseKdf(keys.recoveryKdf) ?? LEGACY_KDF,
+    );
     const privateKey = open(recoveryKek, keys.privateByRecovery, "private-key");
+    // The recovery key itself, stored at the current cost too (F6), while it is in hand.
+    if (
+      weaker(hashCost(owner.recoveryHash) ?? LEGACY_KDF, this.cost) ||
+      weaker(parseKdf(keys.recoveryKdf) ?? LEGACY_KDF, this.cost)
+    ) {
+      const salt = newSalt();
+      const [hash, kek] = await Promise.all([
+        hashSecret(key, this.cost),
+        kdf(key, saltBytes(salt), this.cost),
+      ]);
+      await withTransaction(this.handle, async () => {
+        await this.db.update(t.owner).set({ recoveryHash: hash }).where(eq(t.owner.id, 1));
+        await this.db
+          .update(t.vaultKeys)
+          .set({
+            privateByRecovery: seal(kek, privateKey, "private-key"),
+            recoveryKdfSalt: salt,
+            recoveryKdf: kdfText(this.cost),
+          })
+          .where(eq(t.vaultKeys.id, 1));
+      });
+    }
     // Recovery means someone may have had the password: every session ends, devices included.
     await this.setPassword(
       input.newPassword,
@@ -874,7 +953,11 @@ export class Auth {
         .where(eq(t.owner.id, 1));
       await this.db
         .update(t.vaultKeys)
-        .set({ privateByPassword: seal(kek, privateKey, "private-key"), passwordKdfSalt: salt })
+        .set({
+          privateByPassword: seal(kek, privateKey, "private-key"),
+          passwordKdfSalt: salt,
+          passwordKdf: kdfText(this.cost),
+        })
         .where(eq(t.vaultKeys.id, 1));
       const ended = and(
         sessions.keep ? ne(t.sessions.id, sessions.keep) : undefined,
@@ -902,7 +985,11 @@ export class Auth {
       await this.db.update(t.owner).set({ recoveryHash: hash }).where(eq(t.owner.id, 1));
       await this.db
         .update(t.vaultKeys)
-        .set({ privateByRecovery: seal(kek, privateKey, "private-key"), recoveryKdfSalt: salt })
+        .set({
+          privateByRecovery: seal(kek, privateKey, "private-key"),
+          recoveryKdfSalt: salt,
+          recoveryKdf: kdfText(this.cost),
+        })
         .where(eq(t.vaultKeys.id, 1));
       // A new key is shown to save there and then, so the old reminder is no longer true.
       await deleteSetting(this.db, "recovery_key_unsaved");
@@ -942,8 +1029,8 @@ export class Auth {
       : undefined;
   }
 
-  /** How hard the password and recovery key derivations are (saved with sealed copies). */
-  get kdfCost(): number {
+  /** How hard the password and recovery key derivations are. */
+  get kdfCost(): KdfCost {
     return this.cost;
   }
 

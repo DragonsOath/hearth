@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,7 +12,6 @@ import {
   streamSteps,
   type AgentStep,
   codexProvider,
-  needsWindowsShell,
   ollamaProvider,
   parseCodexRun,
   type OllamaBrain,
@@ -62,19 +61,19 @@ describe("Codex in the Lair", () => {
     });
   });
 
-  it("starts Windows .cmd and .bat launchers through the shell, nothing else", () => {
-    expect(needsWindowsShell("C:/Users/x/AppData/Roaming/npm/codex.cmd", "win32")).toBe(true);
-    expect(needsWindowsShell("C:/tools/codex.BAT", "win32")).toBe(true);
-    expect(needsWindowsShell("C:/tools/codex.exe", "win32")).toBe(false);
-    expect(needsWindowsShell("/usr/local/bin/codex.cmd", "linux")).toBe(false);
-  });
-
   it.runIf(process.platform === "win32")(
     "finds Codex installed by npm on Windows (a codex.cmd launcher)",
     async () => {
       const dir = mkdtempSync(path.join(tmpdir(), "dc codex "));
       const launcher = path.join(dir, "codex.cmd");
-      writeFileSync(launcher, "@echo codex-cli 9.9.9\r\n");
+      // npm's launcher only runs Node on Codex's script; Hearth starts that script itself (F3).
+      const bin = path.join(dir, "node_modules", "@openai", "codex", "bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(bin, "codex.js"), 'console.log("codex-cli 9.9.9")');
+      writeFileSync(
+        launcher,
+        '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n',
+      );
       try {
         const r = await codexProvider(launcher).check();
         expect(r).toEqual({ ok: true, detail: "codex-cli 9.9.9 on this machine." });

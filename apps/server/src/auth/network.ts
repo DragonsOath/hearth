@@ -35,7 +35,7 @@ export function isPrivateAddress(raw: string | undefined): boolean {
 }
 
 /** "::ffff:192.168.1.5" -> "192.168.1.5"; "[::1]:443" and "1.2.3.4:80" lose the port. */
-function normalize(raw: string | undefined): string | undefined {
+export function normalize(raw: string | undefined): string | undefined {
   let ip = raw?.trim().replace(/^"|"$/g, "");
   if (!ip) return undefined;
   const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(ip);

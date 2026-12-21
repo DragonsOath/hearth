@@ -11,9 +11,23 @@ export HOME="$data/home"
 export PATH="$HOME/.local/bin:$PATH"
 mkdir -p "$HOME"
 
-# PUID=0 keeps root, for setups that want it.
-if [ "$uid" = "0" ]; then
-  exec "$@"
+# Never as root (security checklist F2): root would hand Hearth, and the AI's shell that runs as
+# its account, the whole machine. Administrator work goes through the elevated executor instead.
+case "$uid" in '' | *[!0-9]*)
+  echo "Hearth: PUID must be a number (an account id like 1000, or 99 on Unraid), not '$uid'." >&2
+  exit 1 ;;
+esac
+case "$gid" in '' | *[!0-9]*)
+  echo "Hearth: PGID must be a number (a group id like 1000, or 100 on Unraid), not '$gid'." >&2
+  exit 1 ;;
+esac
+if [ "$uid" -eq 0 ]; then
+  echo "Hearth: won't run as root (PUID=0): everything Hearth and its AI do would then reach the whole computer. Set PUID and PGID to an ordinary account's ids (for example 1000 and 1000, or 99 and 100 on Unraid)." >&2
+  exit 1
+fi
+if [ "$gid" -eq 0 ]; then
+  echo "Hearth: won't run in the root group (PGID=0): it could read files only root should. Set PGID to an ordinary group's id (for example 1000, or 100 on Unraid)." >&2
+  exit 1
 fi
 
 # The data folder belongs to the account Hearth runs as (changed only when it doesn't already).

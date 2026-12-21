@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createPublicKey, randomBytes } from "node:crypto";
 import { constants as fsc } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -10,6 +10,7 @@ import {
   WINDOWS_RAID_OPERATIONS,
   canonical,
   checkAuthorization,
+  checkOwnerApproval,
   sha256hex,
   type Authorization,
   type ElevatedRequest,
@@ -17,6 +18,7 @@ import {
   type Evidence,
   type ExecutorStatus,
   type OperationName,
+  type OwnerKey,
   type Params,
 } from "./protocol";
 import {
@@ -33,9 +35,24 @@ import { btrfsBalance, btrfsClear, btrfsCreate, btrfsMember, btrfsScrub } from "
 import { snapraidRun } from "./snapraid";
 import { spacesCreate, spacesGrow, spacesMember, spacesRepair } from "./spaces";
 import { storageRead } from "./storage-read";
+import {
+  DriveFailed,
+  DriveRefused,
+  type DriveDeps,
+  driveSpeed,
+  driveTest,
+  healthList,
+  healthRead,
+} from "./drive-health";
 import { ancestors, windowsProblems } from "./windows";
 import { resolvesToItself } from "./links";
-import { InstallFailed, InstallRefused, dockerInstall, tailscaleInstall } from "./install-software";
+import {
+  InstallFailed,
+  InstallRefused,
+  dockerInstall,
+  smartdInstall,
+  tailscaleInstall,
+} from "./install-software";
 
 /**
  * Hearth's elevated executor (private/docs/HEARTH_COMPOSE_ACCESS_PROPOSAL.md). It runs as root,
@@ -70,6 +87,11 @@ export interface ExecutorConfig {
   stateDir: string;
   auditLog: string;
   keyFile: string;
+  /**
+   * The passkeys the owner trusted for root actions (F31), written only by the root setup step.
+   * Every operation that changes something needs a signature from one of them.
+   */
+  ownerKeysFile?: string;
   /** RAID operations may use loop devices: only for throwaway test arrays. */
   raidAllowLoop?: boolean;
   /**
@@ -107,6 +129,10 @@ export interface ExecutorDeps {
   afterOpen?(p: string): Promise<void>;
   /** Whether a path is a block device (a drive). Tests stand in for it. */
   isBlockDevice?(p: string): Promise<boolean>;
+  /** sysfs for the drive operations (which USB bridge a drive is behind). Tests stand in. */
+  driveSys?: DriveDeps["sys"];
+  /** Whether a program exists (smartctl, dd). Tests stand in. */
+  programExists?(p: string): Promise<boolean>;
   /** The kernel's md files (/sys, /proc), for RAID operations. Tests stand in for them. */
   raidSys?: {
     read(p: string): Promise<string | undefined>;
@@ -150,6 +176,9 @@ export async function loadConfig(file: string): Promise<ExecutorConfig> {
     stateDir: str(raw.stateDir, "stateDir"),
     auditLog: str(raw.auditLog, "auditLog"),
     keyFile: str(raw.keyFile, "keyFile"),
+    ...(raw.ownerKeysFile !== undefined
+      ? { ownerKeysFile: str(raw.ownerKeysFile, "ownerKeysFile") }
+      : {}),
     ...(raw.raidAllowLoop === true ? { raidAllowLoop: true } : {}),
     ...(typeof raw.serviceUser === "string" && /^[a-z_][a-z0-9_-]{0,31}$/.test(raw.serviceUser)
       ? { serviceUser: raw.serviceUser }
@@ -196,6 +225,9 @@ export async function setupProblems(
           })),
           { path: cfgFile, label: "The scope file" },
           { path: cfg.keyFile, label: "The key file", readers },
+          ...(cfg.ownerKeysFile
+            ? [{ path: cfg.ownerKeysFile, label: "The trusted passkeys file", readers }]
+            : []),
           { path: cfg.stateDir, label: "The state folder", readers: [] },
           { path: path.dirname(cfg.auditLog), label: "The log folder", readers },
           { path: cfg.backupRoot, label: "The backup folder", readers },
@@ -231,6 +263,7 @@ export async function setupProblems(
   };
   await rootOwned(cfgFile, "The scope file");
   await rootOwned(cfg.keyFile, "The key file");
+  if (cfg.ownerKeysFile) await rootOwned(cfg.ownerKeysFile, "The trusted passkeys file");
   const key = await fs.lstat(cfg.keyFile).catch(() => undefined);
   if (key && key.mode & 0o004)
     problems.push(`The key file (${cfg.keyFile}) is readable by everyone.`);
@@ -690,7 +723,10 @@ const keyOf = (v: unknown) => {
  * and transport stay as they are.
  */
 const OPERATIONS: Record<
-  Exclude<OperationName, "revert" | "smart.read" | "storage.read">,
+  Exclude<
+    OperationName,
+    "revert" | "smart.read" | "storage.read" | "drive.health.read" | "drive.health.list"
+  >,
   (ctx: Ctx) => Promise<OpResult>
 > = {
   /** Writes a file (new or replacing one) exactly as approved. */
@@ -1079,6 +1115,12 @@ const OPERATIONS: Record<
   "docker.install": (ctx) => install(ctx, dockerInstall),
   /** Installs Tailscale from its repository and makes the scope's account its operator. */
   "tailscale.install": (ctx) => install(ctx, tailscaleInstall),
+  /** Starts or stops a drive's own self-test; nothing on the drive changes. */
+  "drive.test": (ctx) => drive(ctx, driveTest),
+  /** A read-only speed test of one drive (direct reads; nothing is written). */
+  "drive.speed": (ctx) => drive(ctx, driveSpeed),
+  /** smartmontools installed and smartd on at boot. */
+  "drive.monitor": (ctx) => install(ctx, (params, deps) => smartdInstall(params, deps)),
 
   /** Starts, stops, restarts, reloads, enables, or disables one listed systemd unit. */
   async "unit.control"(ctx) {
@@ -1138,6 +1180,34 @@ async function install(
   } catch (error) {
     if (error instanceof InstallRefused) throw new Refused(error.message);
     if (error instanceof InstallFailed) throw new Failed(error.message);
+    throw error;
+  }
+}
+
+/** The executor's sandbox for the drive operations (src/elevated/drive-health.ts). */
+function driveDeps(deps: ExecutorDeps, cfg: ExecutorConfig): DriveDeps {
+  return {
+    run: (cmd, args, opts) => deps.run(cmd, args, opts),
+    now: () => deps.now(),
+    stateDir: cfg.stateDir,
+    ...(deps.driveSys ? { sys: deps.driveSys } : {}),
+    ...(deps.programExists ? { exists: deps.programExists } : {}),
+  };
+}
+
+/** A drive operation, with its refusals and failures in the catalog's terms. */
+async function drive(
+  ctx: Ctx,
+  fn: (
+    params: Params,
+    deps: DriveDeps,
+  ) => Promise<{ target: string; result: string; data?: unknown }>,
+): Promise<OpResult> {
+  try {
+    return await fn(ctx.params, driveDeps(ctx.deps, ctx.cfg));
+  } catch (error) {
+    if (error instanceof DriveRefused) throw new Refused(error.message);
+    if (error instanceof DriveFailed) throw new Failed(error.message);
     throw error;
   }
 }
@@ -1458,6 +1528,7 @@ export async function status(
     backupRoot: cfg.backupRoot,
     auditLog: cfg.auditLog,
     problems: await setupProblems(cfg, cfgFile, deps),
+    ownerKeys: (await ownerKeys(cfg)).map((k) => ({ id: k.id, name: k.name, rpId: k.rpId })),
   };
 }
 
@@ -1473,70 +1544,102 @@ async function treeSize(p: string): Promise<number> {
 
 /* ---------- reads ---------- */
 
-/** A whole drive by its kernel name, nothing else: no partitions, no paths, no options. */
-const DRIVE = /^\/dev\/(sd[a-z]{1,3}|nvme\d{1,2}n\d{1,2}|vd[a-z]{1,2}|hd[a-z])$/;
-/** smartctl's largest answer we pass on (a full ATA report is about 30 KB). */
-const MAX_READ_BYTES = 512 * 1024;
+/**
+ * The drive reads (src/elevated/drive-health.ts): drive.health.list, and drive.health.read (or
+ * smart.read, its older name). Only whole drives the kernel lists, fixed commands, no shell.
+ */
+async function driveRead(
+  op: OperationName,
+  params: Params,
+  cfg: ExecutorConfig,
+  deps: ExecutorDeps,
+): Promise<{ target: string; result: string; data: unknown }> {
+  try {
+    const d = driveDeps(deps, cfg);
+    return op === "drive.health.list" ? await healthList(d) : await healthRead(params, d);
+  } catch (error) {
+    if (error instanceof DriveRefused || error instanceof DriveFailed)
+      throw new Refused(error.message);
+    throw error;
+  }
+}
 
-async function smartctlPath(): Promise<string> {
-  for (const p of ["/usr/sbin/smartctl", "/usr/bin/smartctl", "/usr/local/sbin/smartctl"])
-    if (
-      await fs.access(p, fsc.X_OK).then(
-        () => true,
-        () => false,
-      )
-    )
-      return p;
-  return "smartctl";
+/* ---------- the owner's passkeys ---------- */
+
+/** The passkeys trusted for root actions; none when the file is missing or unreadable. */
+export async function ownerKeys(cfg: ExecutorConfig): Promise<OwnerKey[]> {
+  if (!cfg.ownerKeysFile) return [];
+  try {
+    const list = JSON.parse(await fs.readFile(cfg.ownerKeysFile, "utf8")) as unknown;
+    if (!Array.isArray(list)) return [];
+    return list.filter(
+      (k): k is OwnerKey =>
+        Boolean(k) &&
+        typeof k.id === "string" &&
+        typeof k.rpId === "string" &&
+        typeof k.alg === "number" &&
+        Boolean(k.jwk) &&
+        typeof k.jwk === "object",
+    );
+  } catch {
+    return [];
+  }
 }
 
 /**
- * smart.read: smartctl's read-only report for one drive. The command is fixed (`-a`, JSON out);
- * only the drive name comes from the request, and only as a whole block device. A USB enclosure
- * that hides the drive is asked once more through SAT passthrough, which is how most USB bridges
- * carry SMART; if that fails too, smartctl's own words say why.
+ * The passkeys Hearth offers for trusting (its export, which Hearth's account wrote, so each is
+ * checked): a real public key of an allowed kind, never a private part, with a plain name.
  */
-async function smartRead(
-  params: Params,
-  deps: ExecutorDeps,
-): Promise<{ target: string; result: string; data: unknown }> {
-  const dev = params.device;
-  if (typeof dev !== "string" || !DRIVE.test(dev))
-    throw new Refused("smart.read takes a whole drive by its name, like /dev/sda or /dev/nvme0n1.");
-  const isBlock =
-    deps.isBlockDevice ??
-    (async (p: string) => (await fs.stat(p).catch(() => undefined))?.isBlockDevice() === true);
-  if (!(await isBlock(dev))) throw new Refused(`${dev} is not a drive on this machine.`);
-  const bin = await smartctlPath();
-  const ask = async (extra: string[]) => {
-    // -n standby,0: a sleeping drive is left asleep (smartctl says so and stops), never spun up.
-    const r = await deps.run(bin, ["--json=c", "-a", "-n", "standby,0", ...extra, dev], {
-      timeoutMs: 60_000,
-    });
-    if (r.out.length > MAX_READ_BYTES) throw new Refused("smartctl's answer was too large.");
-    try {
-      return { code: r.code, json: JSON.parse(r.out) as Record<string, unknown> };
-    } catch {
-      return { code: r.code, json: undefined };
-    }
-  };
-  // smartctl's exit status is a bit mask: bit 1 means the device could not be opened or
-  // identified (a USB bridge it does not recognise); higher bits are the drive's own findings.
-  let r = await ask([]);
-  let via = "direct";
-  if (r.code & 2 || !r.json) {
-    const sat = await ask(["-d", "sat"]);
-    if (sat.json && !(sat.code & 2)) {
-      r = sat;
-      via = "sat";
-    } else if (!r.json) r = sat;
+export function passkeyCandidates(raw: string): OwnerKey[] {
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return [];
   }
-  if (!r.json) throw new Refused(`smartctl gave no readable answer for ${dev}.`);
-  return {
-    target: dev,
-    result: `Read SMART for ${dev}${via === "sat" ? " through SAT passthrough" : ""}.`,
-    data: { ...r.json, hearth: { via, exitStatus: r.code } },
-  };
+  if (!Array.isArray(list)) return [];
+  const out: OwnerKey[] = [];
+  for (const c of list.slice(0, 50) as Partial<OwnerKey>[]) {
+    if (!c || typeof c !== "object") continue;
+    if (typeof c.id !== "string" || !/^[A-Za-z0-9_-]{16,1024}$/.test(c.id)) continue;
+    if (typeof c.rpId !== "string" || !/^[a-z0-9.-]{1,253}$/i.test(c.rpId)) continue;
+    if (c.alg !== -7 && c.alg !== -8 && c.alg !== -257) continue;
+    if (!c.jwk || typeof c.jwk !== "object" || "d" in c.jwk) continue;
+    let jwk: Record<string, unknown>;
+    try {
+      const pub = createPublicKey({ key: c.jwk as never, format: "jwk" });
+      const kind = pub.asymmetricKeyType;
+      const fits =
+        (c.alg === -7 && kind === "ec" && pub.asymmetricKeyDetails?.namedCurve === "prime256v1") ||
+        (c.alg === -8 && kind === "ed25519") ||
+        (c.alg === -257 && kind === "rsa");
+      if (!fits) continue;
+      jwk = pub.export({ format: "jwk" }) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    out.push({
+      id: c.id,
+      name:
+        [...String(c.name ?? "Passkey")]
+          .filter((ch) => ch.charCodeAt(0) > 0x1f && ch.charCodeAt(0) !== 0x7f)
+          .join("")
+          .slice(0, 60) || "Passkey",
+      rpId: c.rpId.toLowerCase(),
+      alg: c.alg,
+      jwk,
+      addedAt: typeof c.addedAt === "string" ? c.addedAt.slice(0, 40) : "",
+    });
+  }
+  return out;
+}
+
+/** Writes the trusted passkeys whole, readable by all, changeable by root alone. */
+export async function writeOwnerKeys(cfg: ExecutorConfig, keys: OwnerKey[]): Promise<void> {
+  if (!cfg.ownerKeysFile) throw new Error("The scope has no ownerKeysFile.");
+  const tmp = `${cfg.ownerKeysFile}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify(keys, null, 2)}\n`, { mode: 0o644, flag: "wx" });
+  await fs.rename(tmp, cfg.ownerKeysFile);
 }
 
 /* ---------- the request ---------- */
@@ -1580,7 +1683,7 @@ export async function handleRequest(
   }
   const op = req.op;
   const params = req.params && typeof req.params === "object" ? req.params : {};
-  if (op === "smart.read" || (READ_OPERATIONS as readonly string[]).includes(op))
+  if ((READ_OPERATIONS as readonly string[]).includes(op))
     return read(op as OperationName, params, cfg, cfgFile, deps);
   const auth = req.auth;
   const fields = {
@@ -1615,6 +1718,11 @@ export async function handleRequest(
   if (!key || key.length < 32) return refuse("The executor has no signing key.");
   const why = checkAuthorization(key, auth, op, params, deps.now());
   if (why) return refuse(why);
+  // F31: Hearth's key alone is not enough. Hearth's account (and the AI's shell, which runs as
+  // it) can read that key, but only the owner's passkey can sign the action itself.
+  const keys = await ownerKeys(cfg);
+  const signed = checkOwnerApproval(keys, req.owner, auth!, deps.now());
+  if ("why" in signed) return refuse(signed.why);
   base = { at: base.at, op, ...fields };
   try {
     return await withLock(cfg, deps, async () => {
@@ -1624,6 +1732,14 @@ export async function handleRequest(
         await (await fs.open(path.join(cfg.stateDir, "used", auth!.id), "wx", 0o600)).close();
       } catch {
         return refuse("This authorization was already used.");
+      }
+      // ...and each action the owner's passkey signed runs once.
+      try {
+        await (
+          await fs.open(path.join(cfg.stateDir, "used", `owner-${signed.spend}`), "wx", 0o600)
+        ).close();
+      } catch {
+        return refuse("Your passkey's approval for this action was already used.");
       }
       const ctx: Ctx = { cfg, deps, auth: auth!, op, params };
       // Nothing is done unless it was recorded first: the log fails closed.
@@ -1641,18 +1757,27 @@ export async function handleRequest(
           op === "revert"
             ? await revert(ctx)
             : await OPERATIONS[op as keyof typeof OPERATIONS](ctx);
-        await audit(cfg, {
-          ...base,
-          outcome: "done",
-          target: r.target,
-          result: r.result.slice(0, 500),
-          backup: r.backup,
-          receipt: r.receipt,
-        });
+        // The change is made: it is reported as done even if its "done" line can't be written
+        // (the "begin" line is already in the log). Never say "failed" for work that happened.
+        let unlogged = "";
+        try {
+          await audit(cfg, {
+            ...base,
+            outcome: "done",
+            target: r.target,
+            result: r.result.slice(0, 500),
+            backup: r.backup,
+            receipt: r.receipt,
+          });
+        } catch (error) {
+          const why = error instanceof Error ? error.message : String(error);
+          console.error(`hearth-executor: ${op} done, but its log line failed: ${why}`);
+          unlogged = ` (Done, but the executor could not log that it finished: ${why}.)`;
+        }
         return {
           ok: true,
           outcome: "done",
-          result: r.result,
+          result: r.result + unlogged,
           ...(r.data !== undefined ? { data: r.data } : {}),
           ...(r.evidence ? { evidence: r.evidence } : {}),
           ...(r.receipt ? { receipt: r.receipt } : {}),
@@ -1668,7 +1793,11 @@ export async function handleRequest(
           target: extra.target,
           result: msg.slice(0, 500),
           backup: extra.backup,
-        }).catch(() => undefined);
+        }).catch((e: unknown) =>
+          console.error(
+            `hearth-executor: ${op} failed, and its log line failed too: ${e instanceof Error ? e.message : String(e)}`,
+          ),
+        );
         return {
           ok: false,
           outcome: "failed",
@@ -1716,7 +1845,7 @@ async function read(
             if (error instanceof RaidRefused) throw new Refused(error.message);
             throw error;
           })
-        : await smartRead(params, deps);
+        : await driveRead(op, params, cfg, deps);
     await audit(cfg, { at, op, outcome: "read", target: r.target, result: r.result });
     return { ok: true, outcome: "done", result: r.result, data: r.data };
   } catch (error) {

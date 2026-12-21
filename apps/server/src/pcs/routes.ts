@@ -528,7 +528,10 @@ export function registerPcs(app: FastifyInstance, deps: PcsDeps): ConnectedKit {
     linkWithKey: (...a) => auth.linkWithKey(...a),
     fresh,
     // Only a full session: a home tablet's or a TV's is never a socket session (isFullSession).
+    // A browser's socket from another site is refused here, for every user of this hook
+    // (Premium's browser-to-PC socket included), like any other request (security checklist F11).
     socketSession: async (req) => {
+      if (!sameSiteSocket(req.headers)) return null;
       const session = await auth.session(cookieValue(req.headers.cookie)).catch(() => null);
       return session && isFullSession(session) ? session : null;
     },
@@ -540,6 +543,21 @@ export function registerPcs(app: FastifyInstance, deps: PcsDeps): ConnectedKit {
     linkVerifiedHeader: LINK_VERIFIED_HEADER,
     maxBody: MAX_BODY,
   };
+}
+
+/**
+ * A socket opened by a page on another site is refused. Browsers always send Origin on a socket;
+ * a client that sends none is not a browser page, so it can't be a cross-site request.
+ */
+export function sameSiteSocket(headers: http.IncomingHttpHeaders): boolean {
+  const origin = headers.origin;
+  if (origin === undefined) return true;
+  const host = String(headers["x-forwarded-host"] ?? headers.host ?? "");
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false; // "null" (a sandboxed frame or a file) or unreadable
+  }
 }
 
 function cookieValue(header: string | undefined): string | undefined {

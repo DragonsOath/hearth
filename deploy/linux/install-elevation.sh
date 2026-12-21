@@ -28,8 +28,15 @@
 #                       (raid.*), ZFS (zfs.*), Btrfs (btrfs.*), SnapRAID (snapraid.run), and
 #                       the root-only storage reads (storage.read)); --add-operation build
 #                       switches on installing Docker and Tailscale for a homelab plan
-#                       (docker.install, tailscale.install), which needs no --root
+#                       (docker.install, tailscale.install), which needs no --root;
+#                       --add-operation drive-health switches on Drive Health: reading every
+#                       drive's SMART (drive.health.read, drive.health.list) and the approved
+#                       steps that start a self-test, run a read-only speed test, or set up
+#                       smartd (drive.test, drive.speed, drive.monitor); it needs no --root
 #   --dry-run           changes nothing: prints what it would write and run
+#   --trust-passkeys    chooses which of your Hearth passkeys may approve root actions (each
+#                       change the executor makes needs a tap of one of them). Install runs it
+#                       too; run it again after adding a passkey in Hearth.
 #   --status            shows the executor, its scope, and checks its log
 #   --verify            runs the post-install checks (see docs/ELEVATED_EXECUTOR.md)
 #   --uninstall         removes the executor and its units; keeps its log, state, and backups
@@ -64,15 +71,18 @@ while (($#)); do
     --remove-unit) remove_units+=("$2"); mode=scope; shift ;;
     --add-operation)
       if [[ "$2" == build ]]; then add_ops+=(docker.install tailscale.install)
+      elif [[ "$2" == drive-health ]]; then add_ops+=(drive.health.read drive.health.list drive.test drive.speed drive.monitor)
       elif [[ "$2" == raid ]]; then add_ops+=(raid.member raid.sync raid.speed raid.grow raid.create zfs.member zfs.scrub zfs.clear zfs.grow zfs.create btrfs.member btrfs.scrub btrfs.balance btrfs.clear btrfs.create snapraid.run storage.read)
       else add_ops+=("$2"); fi
       mode=scope; shift ;;
     --remove-operation)
-      if [[ "$2" == raid ]]; then remove_ops+=(raid.member raid.sync raid.speed raid.grow raid.create zfs.member zfs.scrub zfs.clear zfs.grow zfs.create btrfs.member btrfs.scrub btrfs.balance btrfs.clear btrfs.create snapraid.run storage.read)
+      if [[ "$2" == drive-health ]]; then remove_ops+=(drive.health.read drive.health.list drive.test drive.speed drive.monitor smart.read)
+      elif [[ "$2" == raid ]]; then remove_ops+=(raid.member raid.sync raid.speed raid.grow raid.create zfs.member zfs.scrub zfs.clear zfs.grow zfs.create btrfs.member btrfs.scrub btrfs.balance btrfs.clear btrfs.create snapraid.run storage.read)
       else remove_ops+=("$2"); fi
       mode=scope; shift ;;
     --dry-run) dry_run=1 ;;
     --status) mode=status ;;
+    --trust-passkeys) mode=trust ;;
     --verify) mode=verify ;;
     --uninstall) mode=uninstall ;;
     *) echo "Unknown option: $1"; exit 2 ;;
@@ -114,6 +124,7 @@ prog="$prog_dir/hearth-elevated.mjs"
 etc=/etc/hearth
 cfg="$etc/elevation.json"
 key="$etc/elevation.key"
+owner_keys="$etc/owner-keys.json"
 state=/var/lib/hearth-elevated
 logdir=/var/log/hearth
 log="$logdir/elevated.jsonl"
@@ -222,7 +233,8 @@ scope_json() { # roots units operations backup_root, from the arguments and the 
       version: 1, roots: r, operations: o, units: u,
       backupRoot: backup || c.backupRoot, backupGid: Number(gid),
       stateDir: "/var/lib/hearth-elevated", auditLog: "/var/log/hearth/elevated.jsonl",
-      keyFile: "/etc/hearth/elevation.key", serviceUser: user,
+      keyFile: "/etc/hearth/elevation.key", ownerKeysFile: "/etc/hearth/owner-keys.json",
+      serviceUser: user,
     }, null, 2));
   ' "$(current_scope)" "$(printf '%s\n' "${roots[@]}")" "$(printf '%s\n' "${units[@]}")" \
     "$operations" "$backup_root" "$gid" "$(printf '%s\n' "${add_roots[@]}")" \
@@ -243,9 +255,11 @@ service_unit_text() { # the per-request service, with the kernel holding it to t
   devices="PrivateDevices=yes"
   tunables="ProtectKernelTunables=yes"
   families="AF_UNIX"
-  # smart.read (drive health) asks the drives themselves: read access to whole drives only, and
-  # the two capabilities the kernel requires for SMART commands (ATA passthrough, NVMe logs).
-  if json 'process.exit(JSON.parse(process.argv[1]).operations.includes("smart.read") ? 0 : 1)' "$scope"; then
+  # Drive Health (drive.health.*, drive.test, drive.speed, and smart.read, its older name) asks the
+  # drives themselves: read access to whole drives only (a self-test is a command, not a write; the
+  # speed test only reads), and the two capabilities the kernel requires for SMART commands (ATA
+  # passthrough, NVMe logs).
+  if json 'process.exit(JSON.parse(process.argv[1]).operations.some((o) => o === "smart.read" || /^drive\.(health|test|speed)/.test(o)) ? 0 : 1)' "$scope"; then
     caps="$caps CAP_SYS_RAWIO CAP_SYS_ADMIN"
     devices="DevicePolicy=closed
 DeviceAllow=block-sd r
@@ -332,6 +346,38 @@ Environment=DC_ELEVATION_KEY=$key
 UNIT
 }
 
+# Where Hearth keeps its data: it writes the passkeys it offers there (root-passkeys.json).
+data_dir_of() {
+  local d
+  d="$(env_of "$unit" DC_DATA_DIR)"
+  if [[ -z "$d" ]]; then
+    local envfile
+    envfile="$(field "$unit" EnvironmentFile)"
+    envfile="${envfile#-}"
+    [[ -n "$envfile" ]] && d="$(grep -m1 '^DC_DATA_DIR=' "$envfile" 2>/dev/null | cut -d= -f2- || true)"
+  fi
+  [[ -z "$d" ]] && d="$app_dir/data"
+  echo "$d"
+}
+
+# F31: which passkeys may approve root actions. The owner picks at this terminal; Hearth's own
+# account can offer passkeys but never trust one.
+trust_passkeys() {
+  say "Passkeys that may approve root actions"
+  if [[ -n "$dry_run" ]]; then
+    echo "  would ask which of Hearth's passkeys to trust ($(data_dir_of)/root-passkeys.json)"
+    return 0
+  fi
+  # A helper from before passkey approvals doesn't know the flag: it would wait for a request on
+  # this terminal instead. Say what to do rather than hang.
+  if [[ -f "$prog" ]] && ! grep -q -- "--trust-passkeys" "$prog"; then
+    echo "  this helper is older than passkey approvals; run this setup step from a current Hearth release to update it"
+    return 0
+  fi
+  [[ -f "$owner_keys" ]] || write "$owner_keys" root:root 0644 <<<"[]"
+  "$node_bin" "$prog" --config "$cfg" --trust-passkeys "$(data_dir_of)/root-passkeys.json"
+}
+
 status() {
   say "Elevated executor for $service"
   echo "program:  $prog $([[ -f "$prog" ]] && echo "(installed)" || echo "(not installed)")"
@@ -345,6 +391,11 @@ status() {
 
 case "$mode" in
   status) status; exit 0 ;;
+  trust)
+    [[ -f "$cfg" && -f "$prog" ]] || { echo "The executor is not installed yet; install it first."; exit 1; }
+    trust_passkeys
+    exit 0
+    ;;
   verify)
     say "Checks"
     fail=0
@@ -368,6 +419,9 @@ case "$mode" in
       exits 3 sudo -u "$user" "$node_bin" -e "$ask" "$sock" revert
     check fail "$user cannot change its scope" sudo -u "$user" test -w "$cfg"
     check fail "$user cannot change its key" sudo -u "$user" test -w "$key"
+    check fail "$user cannot change the trusted passkeys" sudo -u "$user" test -w "$owner_keys"
+    check pass "at least one passkey may approve root actions" \
+      "$node_bin" -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).length?0:1)' "$owner_keys"
     check fail "$user cannot change its program" sudo -u "$user" test -w "$prog"
     check pass "$service is told where it is" grep -q DC_ELEVATION=1 "$dropin"
     exit "$fail"
@@ -376,7 +430,7 @@ case "$mode" in
     say "Removing the elevated executor (its log, state, and backups are kept)"
     run systemctl disable --now hearth-elevated.socket
     run systemctl stop 'hearth-elevated@*.service'
-    run rm -f "$socket_unit" "$service_unit" "$dropin" "$prog" "$cfg" "$key"
+    run rm -f "$socket_unit" "$service_unit" "$dropin" "$prog" "$cfg" "$key" "$owner_keys"
     run rmdir --ignore-fail-on-non-empty "$dropin_dir" "$prog_dir" "$etc"
     run systemctl daemon-reload
     if [[ -n "$user_service" ]]; then user_systemctl daemon-reload; user_systemctl restart "$service"
@@ -387,12 +441,13 @@ case "$mode" in
 esac
 
 # install, or a scope change
-# Folders are needed for the file operations; installing software for a plan needs none.
+# Folders are needed for the file operations; installing software for a plan and Drive Health
+# need none.
 only_build=""
 if [[ -n "$operations" || ${#add_ops[@]} -gt 0 ]]; then
   only_build=1
   for o in ${operations//,/ } "${add_ops[@]}"; do
-    [[ "$o" == docker.install || "$o" == tailscale.install ]] || only_build=""
+    [[ "$o" == docker.install || "$o" == tailscale.install || "$o" == smart.read || "$o" == drive.* ]] || only_build=""
   done
 fi
 if [[ "$mode" == install && ! -f "$cfg" && ${#roots[@]} -eq 0 && -z "$only_build" ]]; then
@@ -444,8 +499,15 @@ if [[ "$mode" == install ]]; then
   [[ -f "$log" ]] || run install -o root -g "$group" -m 0640 /dev/null "$log"
   run bash -c "chattr +a '$log' 2>/dev/null || echo '  (this filesystem cannot make the log append-only; its records are still chained)'"
 fi
+# Adding or removing an operation from a release: the helper program is brought up to this
+# release too, so it knows the new operations and flags (an older one filters them out).
+if [[ "$mode" != install && -f "$built" && -f "$prog" ]] && ! cmp -s "$built" "$prog"; then
+  say "Program (updated to this release)"
+  run install -o root -g root -m 0755 "$built" "$prog"
+fi
 say "Scope"
 write "$cfg" root:root 0644 <<<"$scope"
+trust_passkeys
 say "Units"
 write "$service_unit" root:root 0644 <<<"$(service_unit_text "$scope")"
 write "$socket_unit" root:root 0644 <<<"$(socket_unit_text)"

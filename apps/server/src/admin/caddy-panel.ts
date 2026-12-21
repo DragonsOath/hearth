@@ -194,8 +194,8 @@ function blockOf(file: string, site: string): string | undefined {
 }
 
 /**
- * The edits for a change, in the style the file already uses (tabs, the two header_up lines,
- * `import login` for the shared sign-in). Throws a plain reason when the change does not fit.
+ * The edits for a change, in the style the file already uses (tabs, `import login` for the
+ * shared sign-in), with a plain `reverse_proxy` for a new site. Throws a plain reason when the change does not fit.
  */
 export function siteEdits(file: string, c: SiteChange): { find: string; replace: string }[] {
   const site = c.site.trim().toLowerCase();
@@ -209,10 +209,10 @@ export function siteEdits(file: string, c: SiteChange): { find: string; replace:
     [
       `${site} {`,
       ...(signIn === "sign-in service" ? ["\timport login"] : []),
-      `\treverse_proxy ${upstream} {`,
-      "\t\theader_up X-Forwarded-For 127.0.0.1",
-      "\t\theader_up X-Real-IP 127.0.0.1",
-      "\t}",
+      // A plain proxy: Caddy already passes the visitor's real address. Lines that set it to
+      // 127.0.0.1 would make every internet visitor look like this machine to the app behind it
+      // (security checklist F7), so a new site never gets them; an existing site keeps its own.
+      `\treverse_proxy ${upstream}`,
       "}",
     ].join("\n");
   if (c.op === "add") {

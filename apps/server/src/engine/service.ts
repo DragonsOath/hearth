@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { launchFor } from "./launch";
 import { CLAUDE_MODELS, isProjectColor } from "@dragon-control/core";
 import { randomBytes } from "node:crypto";
 import {
@@ -24,6 +25,7 @@ import {
   findBinary,
   askNote,
   isAskLevel,
+  type AskLevel,
   HEARTH_TOOLS_NOTE,
   killTree,
   SYSTEM_NOTE,
@@ -614,9 +616,18 @@ export class Engine {
     const bin = this.engines["claude-code"]?.binary;
     if (!bin || this.opts.fakeRunner) return Promise.resolve(`Quick answer: ${text}`);
     return new Promise((resolve) => {
+      // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
+      let l: ReturnType<typeof launchFor>;
+      try {
+        l = launchFor(bin);
+      } catch {
+        resolve("Claude Code couldn't be started.");
+        return;
+      }
       const child = spawn(
-        bin,
+        l.command,
         [
+          ...l.prefix,
           "-p",
           "--output-format",
           "json",
@@ -959,7 +970,15 @@ export function sentencesOf(text: string): string[] {
   return parts.length ? parts : [text];
 }
 
-export function registerEngine(app: FastifyInstance, engine: Engine, voice?: EngineVoice) {
+/** A change to what the AI asks before acting, for the audit trail (security checklist F22). */
+export type AskAudit = (from: AskLevel, to: AskLevel) => Promise<void>;
+
+export function registerEngine(
+  app: FastifyInstance,
+  engine: Engine,
+  voice?: EngineVoice,
+  auditAsk?: AskAudit,
+) {
   const fail = (reply: FastifyReply, e: unknown) => {
     if (e instanceof QueueError || e instanceof ProjectError)
       return reply.code(400).send({ error: e.message, message: e.message });
@@ -1059,6 +1078,7 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
   }));
   app.post<{ Params: { action: string } }>("/api/engine/queue/:action", async (r, reply) => {
     const q = engine.queue;
+    const before = q.askLevel;
     switch (r.params.action) {
       case "pause":
         q.setPaused(true, "by you");
@@ -1095,6 +1115,7 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
       default:
         return reply.code(404).send({ error: "unknown queue action" });
     }
+    if (q.askLevel !== before) await auditAsk?.(before, q.askLevel);
     return q.status();
   });
   app.post<{ Body: Record<string, unknown> }>("/api/engine/request", async (r, reply) => {
@@ -1376,7 +1397,8 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
   });
 
   // The live connection: the owner's page only (session cookie and same origin).
-  const wss = new WebSocketServer({ noServer: true });
+  // The War Room sends prompts and pictures of a few MB at most; ws would otherwise take 100 MiB.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   app.server.on("upgrade", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     const [url, search] = (req.url ?? "").split("?") as [string, string | undefined];
     if (url !== "/api/engine/ws" && url !== "/api/engine/ws/term") {

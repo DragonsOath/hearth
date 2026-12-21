@@ -87,7 +87,7 @@ describe("Check my setup", () => {
       host: {
         checks: async () => {
           throw new GapError(
-            "Administering zorin is switched off. The owner can switch it on in Settings > Ember > Administration.",
+            "Administering homelab is switched off. The owner can switch it on in Settings > Ember > Administration.",
             "missing-permission",
           );
         },

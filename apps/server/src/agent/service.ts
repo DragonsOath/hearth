@@ -549,6 +549,7 @@ export class Agents {
         files?: import("../storage/files").FileManager;
         /** RAID / Arrays (read; changes are storage-raid plans). */
         raid?: import("../storage/raid/service").RaidService;
+        drives?: import("../storage/drive-health").DriveHealthService;
         /** Build my plan: the saved homelab plan's steps (build/service.ts). */
         homelab?: import("../build/service").HomelabBuilder;
         /** Hearth's own API, used by Ember within its rules (agent/hearth-api.ts). */
@@ -1343,7 +1344,7 @@ export class Agents {
     const sample = (await getSetting(this.db, "environment")) === "demo";
     // Ollama, on a question it can answer without tools (12-19): Hearth asks Ollama itself, with
     // the live state it gathered in the message, instead of through Claude Code's long
-    // instructions (first word 0.45 s instead of 11 to 15 s on Dragons-Forge). Anything needing
+    // instructions (first word 0.45 s instead of 11 to 15 s on the test PC). Anything needing
     // real work comes back as NEEDS_FULL_MODE and runs the full way.
     const direct = provider.id === "ollama" && opts.lean ? this.deps.ollamaDirect?.() : null;
     if (direct && ctx.quiet !== "look") {
@@ -2347,6 +2348,7 @@ export class Agents {
           now: new Date(),
           lastVisit: input.lastVisit,
           focus: focusUsed,
+          ...(cave.drives ? { drives: () => cave.drives!.cached() } : {}),
           ...(cave.selectedItem ? { selected: cave.selectedItem } : {}),
         })
       : undefined;

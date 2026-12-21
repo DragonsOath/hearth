@@ -1,4 +1,5 @@
 import type { IPty } from "@lydell/node-pty";
+import { launchFor } from "./launch";
 import type { WebSocket } from "ws";
 import { cleanEnv } from "./runners";
 
@@ -110,13 +111,10 @@ export class Terminals {
     if (existing && !existing.closed) return existing;
     const lib = await loadPty();
     if (!lib) throw new Error("The live terminal is not available on this computer.");
-    let [file, ...args] = argv as [string, ...string[]];
-    // A .cmd or .bat program on Windows runs through its command processor.
-    if (process.platform === "win32" && /\.(cmd|bat)$/i.test(file)) {
-      args = ["/d", "/c", file, ...args];
-      file = process.env.ComSpec ?? "cmd.exe";
-    }
-    const proc = lib.spawn(file, args, {
+    const [binary, ...rest] = argv as [string, ...string[]];
+    // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
+    const l = launchFor(binary);
+    const proc = lib.spawn(l.command, [...l.prefix, ...rest], {
       name: "xterm-256color",
       cols: clamp(cols, 20, 500),
       rows: clamp(rows, 5, 200),

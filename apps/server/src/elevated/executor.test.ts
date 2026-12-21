@@ -3,16 +3,27 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { handleRequest, verifyAudit, type ExecutorConfig, type ExecutorDeps } from "./executor";
+import {
+  handleRequest,
+  passkeyCandidates,
+  verifyAudit,
+  type ExecutorConfig,
+  type ExecutorDeps,
+} from "./executor";
 import {
   PROTOCOL_VERSION,
   fingerprint,
   sha256hex,
   signAuthorization,
+  type Authorization,
   type ElevatedResponse,
   type OperationName,
+  type OwnerApproval,
   type Params,
+  type RootItem,
 } from "./protocol";
+import { LSBLK, SATA_HEALTHY } from "../storage/drive-samples";
+import { testPasskey } from "./test-passkey";
 
 const win = process.platform === "win32";
 
@@ -26,6 +37,8 @@ let script: (cmd: string, args: string[]) => { code: number; out: string } | und
 let clock: number;
 /** Runs inside the executor after it opens a file (to swap the file at that moment). */
 let afterOpen: ((p: string) => Promise<void>) | undefined;
+/** The owner's passkey, trusted by the root setup step. */
+let passkey: ReturnType<typeof testPasskey>;
 
 const deps = (): ExecutorDeps => ({
   afterOpen: async (p) => afterOpen?.(p),
@@ -64,7 +77,10 @@ beforeEach(async () => {
     stateDir: path.join(base, "state"),
     auditLog: path.join(base, "log", "elevated.jsonl"),
     keyFile: path.join(base, "etc", "elevation.key"),
+    ownerKeysFile: path.join(base, "etc", "owner-keys.json"),
   };
+  passkey = testPasskey();
+  await fs.writeFile(cfg.ownerKeysFile!, JSON.stringify([passkey.key]));
   await fs.writeFile(cfg.keyFile, key);
   await fs.writeFile(cfgFile, JSON.stringify(cfg));
   calls = [];
@@ -93,9 +109,23 @@ function auth(op: OperationName, params: Params, over: Record<string, unknown> =
   });
 }
 
-async function call(op: OperationName, params: Params, a = auth(op, params)) {
+/** What the owner's passkey signs for an authorization: exactly that action. */
+const itemOf = (a: Authorization, expiresAt = a.expiresAt): RootItem => ({
+  op: a.op,
+  fingerprint: a.fingerprint,
+  jobId: a.jobId,
+  step: a.step,
+  expiresAt,
+});
+
+async function call(
+  op: OperationName,
+  params: Params,
+  a = auth(op, params),
+  owner: OwnerApproval | null = passkey.approve([itemOf(a)]),
+) {
   return handleRequest(
-    JSON.stringify({ v: PROTOCOL_VERSION, op, params, auth: a }),
+    JSON.stringify({ v: PROTOCOL_VERSION, op, params, auth: a, ...(owner ? { owner } : {}) }),
     cfgFile,
     deps(),
   );
@@ -119,6 +149,164 @@ describe("the elevated executor", () => {
     expect(r.status?.roots).toEqual([root]);
     expect(r.status?.operations).toContain("file.write");
     expect(r.status?.problems).toEqual([]);
+  });
+
+  describe("security checklist (F31): every change needs the owner's passkey", () => {
+    const refused = (r: ElevatedResponse, why: RegExp) => {
+      expect(r).toMatchObject({ ok: false, outcome: "refused" });
+      expect(r.result).toMatch(why);
+    };
+
+    it("does nothing with Hearth's key alone: a missing signature is refused", async () => {
+      await fs.writeFile(file(), OLD);
+      refused(await call("file.write", writeParams(), undefined, null), /no passkey signature/);
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("refuses a forged signature: right passkey id, someone else's key", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams());
+      const forger = testPasskey();
+      const forged = passkey.approve([itemOf(a)], { signer: forger.privateKey });
+      refused(await call("file.write", writeParams(), a, forged), /does not match/);
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("refuses a signature over other actions, or actions changed after the tap", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams());
+      // The passkey signed a different file content.
+      const other = auth("file.write", writeParams(OLD, NEW.replace("1.28", "1.29")));
+      refused(
+        await call("file.write", writeParams(), a, passkey.approve([itemOf(other)])),
+        /signed other actions/,
+      );
+      // Signed one thing, then the list was edited to include this one.
+      const signed = passkey.approve([itemOf(other)]);
+      refused(
+        await call("file.write", writeParams(), a, { ...signed, items: [itemOf(a)] }),
+        /signed different actions/,
+      );
+      // Same action, another plan or step.
+      refused(
+        await call("file.write", writeParams(), a, passkey.approve([{ ...itemOf(a), step: 99 }])),
+        /signed other actions/,
+      );
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("refuses an expired approval, and one made to last too long", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams(), {
+        expiresAt: new Date(clock + 15 * 60_000).toISOString(),
+      });
+      const tapped = passkey.approve([itemOf(a, new Date(clock + 5 * 60_000).toISOString())]);
+      clock += 6 * 60_000;
+      refused(await call("file.write", writeParams(), a, tapped), /expired/);
+      const b = auth("file.write", writeParams());
+      const forever = passkey.approve([itemOf(b, "2099-01-01T00:00:00.000Z")]);
+      refused(await call("file.write", writeParams(), b, forever), /too long/);
+    });
+
+    it("refuses a tap without the owner's PIN, face or fingerprint, or on another site", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams());
+      refused(
+        await call("file.write", writeParams(), a, passkey.approve([itemOf(a)], { flags: 0x01 })),
+        /PIN, face or fingerprint/,
+      );
+      refused(
+        await call(
+          "file.write",
+          writeParams(),
+          a,
+          passkey.approve([itemOf(a)], { origin: "https://evil.example" }),
+        ),
+        /site other than/,
+      );
+      refused(
+        await call(
+          "file.write",
+          writeParams(),
+          a,
+          passkey.approve([itemOf(a)], { rpId: "evil.example" }),
+        ),
+        /another site/,
+      );
+      refused(
+        await call(
+          "file.write",
+          writeParams(),
+          a,
+          passkey.approve([itemOf(a)], { type: "webauthn.create" }),
+        ),
+        /not a sign-in/,
+      );
+    });
+
+    it("runs each signed action once, however many authorizations Hearth makes", async () => {
+      await fs.writeFile(file(), OLD);
+      const a = auth("file.write", writeParams());
+      const tapped = passkey.approve([itemOf(a)]);
+      expect(await call("file.write", writeParams(), a, tapped)).toMatchObject({ ok: true });
+      await fs.writeFile(file(), OLD);
+      // A fresh authorization for the same step reuses the tap: refused.
+      const again = auth("file.write", writeParams(), { step: a.step });
+      refused(await call("file.write", writeParams(), again, tapped), /already used/);
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("trusts only passkeys the root setup step wrote, never one Hearth's account adds", async () => {
+      await fs.writeFile(file(), OLD);
+      // A passkey Hearth's account made and signed with, but that root never trusted.
+      const added = testPasskey();
+      const a = auth("file.write", writeParams());
+      refused(
+        await call("file.write", writeParams(), a, added.approve([itemOf(a)])),
+        /isn't one the root setup step trusted/,
+      );
+      // Writing it into the trusted file through the executor itself is outside every scope.
+      const list = Buffer.from(JSON.stringify([passkey.key, added.key]));
+      const p: Params = {
+        path: cfg.ownerKeysFile!,
+        key: "app",
+        beforeHash: sha256hex(await fs.readFile(cfg.ownerKeysFile!)),
+        afterHash: sha256hex(list),
+        content: list.toString("base64"),
+      };
+      expect((await call("file.write", p)).ok).toBe(false);
+      expect(JSON.parse(await fs.readFile(cfg.ownerKeysFile!, "utf8"))).toHaveLength(1);
+      // With no trusted passkeys at all, nothing that changes anything runs.
+      await fs.writeFile(cfg.ownerKeysFile!, "[]");
+      refused(await call("file.write", writeParams()), /No passkey is trusted/);
+      await fs.writeFile(cfgFile, JSON.stringify({ ...cfg, ownerKeysFile: undefined }));
+      refused(await call("file.write", writeParams()), /No passkey is trusted/);
+      expect(await fs.readFile(file(), "utf8")).toBe(OLD);
+    });
+
+    it("checks every passkey Hearth's account offers for trusting", () => {
+      const good = testPasskey("hearth.example", "Phone").key;
+      const { privateKey } = testPasskey();
+      const withSecret = { ...good, id: "B".repeat(22), jwk: privateKey.export({ format: "jwk" }) };
+      const wrongKind = { ...good, id: "C".repeat(22), alg: -8 };
+      const badId = { ...good, id: "../../etc" };
+      const badSite = { ...good, id: "D".repeat(22), rpId: "evil site" };
+      const named = { ...good, id: "E".repeat(22), name: "Lap\u001b[31mtop" };
+      const got = passkeyCandidates(
+        JSON.stringify([good, withSecret, wrongKind, badId, badSite, named, null, 7]),
+      );
+      expect(got.map((k) => k.id)).toEqual([good.id, "E".repeat(22)]);
+      expect(got[1]!.name).toBe("Lap[31mtop");
+      expect(got.every((k) => !("d" in k.jwk))).toBe(true);
+      expect(passkeyCandidates("not json")).toEqual([]);
+    });
+
+    it("lists the trusted passkeys in its status, by name", async () => {
+      const r = await handleRequest(JSON.stringify({ v: 1, op: "status" }), cfgFile, deps());
+      expect(r.status?.ownerKeys).toEqual([
+        { id: passkey.key.id, name: "Test passkey", rpId: "hearth.example" },
+      ]);
+    });
   });
 
   it("writes exactly the approved file, backs it up, verifies, and logs it", async () => {
@@ -442,60 +630,97 @@ describe("the elevated executor", () => {
     expect(u.result).toMatch(/not an operation/);
   });
 
-  describe("smart.read", () => {
-    const read = (device: unknown, blocks = ["/dev/sda", "/dev/sdb"]) =>
-      handleRequest(JSON.stringify({ v: 1, op: "smart.read", params: { device } }), cfgFile, {
-        ...deps(),
-        isBlockDevice: async (p) => blocks.includes(p),
-      });
-    const on = () =>
-      fs.writeFile(
-        cfgFile,
-        JSON.stringify({ ...cfg, operations: [...cfg.operations, "smart.read"] }),
-      );
+  describe("Drive Health (drive.health.*, drive.test, and smart.read, its older name)", () => {
+    const machine = (cmd: string, args: string[]) => {
+      if (cmd === "lsblk") return { code: 0, out: JSON.stringify(LSBLK) };
+      if (cmd === "journalctl") return { code: 0, out: "" };
+      if (cmd.endsWith("smartctl"))
+        return args.includes("-t")
+          ? { code: 0, out: "Testing has begun.\nPlease wait 2 minutes for test to complete." }
+          : { code: 0, out: JSON.stringify(SATA_HEALTHY) };
+      return undefined;
+    };
+    const driveDeps = (): ExecutorDeps => ({
+      ...deps(),
+      programExists: async (p) => p === "/usr/sbin/smartctl",
+      driveSys: { realpath: async () => undefined, read: async () => undefined },
+    });
+    const read = (op: OperationName, params: Params) =>
+      handleRequest(JSON.stringify({ v: 1, op, params }), cfgFile, driveDeps());
+    const on = (ops: string[]) =>
+      fs.writeFile(cfgFile, JSON.stringify({ ...cfg, operations: [...cfg.operations, ...ops] }));
 
     it("does nothing until the owner switches it on in the scope file", async () => {
-      const r = await read("/dev/sda");
+      const r = await read("drive.health.read", { device: "/dev/sdb" });
       expect(r).toMatchObject({ ok: false, outcome: "refused" });
       expect(r.result).toMatch(/not switched on/);
       expect(calls).toEqual([]);
     });
 
     it("reads one whole drive with a fixed command and no authorization, and logs it", async () => {
-      await on();
-      script = () => ({ code: 0, out: JSON.stringify({ smart_status: { passed: true } }) });
-      const r = await read("/dev/sda");
+      await on(["drive.health.read", "drive.health.list"]);
+      script = machine;
+      const r = await read("drive.health.read", { device: "/dev/sdb" });
       expect(r).toMatchObject({ ok: true, outcome: "done" });
       expect(r.data).toMatchObject({ smart_status: { passed: true }, hearth: { via: "direct" } });
-      expect(calls).toHaveLength(1);
-      expect(calls[0]!.args).toEqual(["--json=c", "-a", "-n", "standby,0", "/dev/sda"]);
+      expect(calls.find((c) => c.cmd.endsWith("smartctl"))!.args).toEqual([
+        "--json=c",
+        "-a",
+        "-n",
+        "standby,0",
+        "/dev/sdb",
+      ]);
+      const list = await read("drive.health.list", {});
+      expect((list.data as { drives: unknown[] }).drives).toHaveLength(4);
       const log = await fs.readFile(cfg.auditLog, "utf8");
       expect(log).toMatch(/"outcome":"read"/);
-      expect(log).toMatch(/\/dev\/sda/);
+      expect(log).toMatch(/\/dev\/sdb/);
     });
 
-    it("asks a USB bridge again through SAT passthrough", async () => {
-      await on();
-      script = (_cmd, args) =>
-        args.includes("sat")
-          ? { code: 0, out: JSON.stringify({ smart_status: { passed: true } }) }
-          : {
-              code: 2,
-              out: JSON.stringify({
-                smartctl: { messages: [{ string: "Unknown USB bridge", severity: "error" }] },
-              }),
-            };
-      const r = await read("/dev/sdb");
-      expect(r.data).toMatchObject({ hearth: { via: "sat" } });
-      expect(r.result).toMatch(/SAT passthrough/);
+    it("still answers smart.read, the older name, for helpers set up before Drive Health", async () => {
+      await on(["smart.read"]);
+      script = machine;
+      expect(await read("smart.read", { device: "/dev/sdb" })).toMatchObject({ ok: true });
+      // Switching on the old name does not switch on the new reads.
+      expect((await read("drive.health.list", {})).result).toMatch(/not switched on/);
     });
 
-    it("refuses anything but a whole drive that exists", async () => {
-      await on();
+    it("refuses anything but a whole drive the kernel lists", async () => {
+      await on(["drive.health.read"]);
+      script = machine;
       for (const bad of ["/dev/sda1", "/etc/shadow", "/dev/sda -d test", "-a", 5])
-        expect((await read(bad)).result).toMatch(/whole drive/);
-      expect((await read("/dev/sdz")).result).toMatch(/not a drive/);
-      expect(calls).toEqual([]);
+        expect((await read("drive.health.read", { device: bad })).result).toMatch(/whole drive/);
+      expect((await read("drive.health.read", { device: "/dev/sdz" })).result).toMatch(
+        /not a drive/,
+      );
+      expect(calls.filter((c) => c.cmd.endsWith("smartctl"))).toEqual([]);
+    });
+
+    it("starts a self-test only with an approved authorization and the owner's passkey", async () => {
+      await on(["drive.test"]);
+      script = machine;
+      const params = { device: "/dev/sdb", test: "short" };
+      const unsigned = await call("drive.test", params, auth("drive.test", params), null);
+      expect(unsigned.ok).toBe(false);
+      expect(calls.filter((c) => c.args.includes("-t"))).toEqual([]);
+      // A plain read is not a way in: drive.test is never a read.
+      expect((await read("drive.test", params)).ok).toBe(false);
+      const a = auth("drive.test", params);
+      const r = await handleRequest(
+        JSON.stringify({
+          v: PROTOCOL_VERSION,
+          op: "drive.test",
+          params,
+          auth: a,
+          owner: passkey.approve([itemOf(a)]),
+        }),
+        cfgFile,
+        driveDeps(),
+      );
+      expect(r.result).toMatch(/Started/);
+      expect(r).toMatchObject({ ok: true, outcome: "done" });
+      expect(r.result).toMatch(/Started the short self-test on \/dev\/sdb/);
+      expect(calls.filter((c) => c.args.includes("-t"))).toHaveLength(1);
     });
   });
 

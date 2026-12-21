@@ -407,6 +407,12 @@ export const vaultKeys = sqliteTable("vault_keys", {
   passwordKdfSalt: text("password_kdf_salt").notNull(),
   privateByRecovery: text("private_by_recovery").notNull(),
   recoveryKdfSalt: text("recovery_kdf_salt").notNull(),
+  /**
+   * The scrypt cost each wrap was made with ("N:p"); empty for wraps made before costs were kept
+   * (N=2^15, p=1), which are upgraded at the next sign-in (security checklist F6).
+   */
+  passwordKdf: text("password_kdf"),
+  recoveryKdf: text("recovery_kdf"),
   /** Salt for the passkey PRF extension, the same for every passkey. */
   prfSalt: text("prf_salt").notNull(),
 });
@@ -1359,6 +1365,32 @@ export const volumeUsageDaily = sqliteTable(
     totalTb: real("total_tb").notNull(),
   },
   (table) => [primaryKey({ columns: [table.volumeId, table.day] })],
+);
+
+/**
+ * Drive Health: each drive's figures over time (storage/drive-health.ts), one row every 30 minutes
+ * while the drive is awake, thinned to one a day after two weeks and kept for two years. Keyed by
+ * the drive itself (its serial number), so a drive keeps its history when it changes port.
+ */
+export const driveHealthSamples = sqliteTable(
+  "drive_health_samples",
+  {
+    driveKey: text("drive_key").notNull(),
+    at: text("at").notNull(),
+    verdict: text("verdict", { enum: ["healthy", "warning", "failing", "unknown"] }).notNull(),
+    temperatureC: integer("temperature_c"),
+    powerOnHours: integer("power_on_hours"),
+    powerCycles: integer("power_cycles"),
+    reallocated: integer("reallocated"),
+    pending: integer("pending"),
+    uncorrectable: integer("uncorrectable"),
+    crcErrors: integer("crc_errors"),
+    mediaErrors: integer("media_errors"),
+    wearPercent: integer("wear_percent"),
+    /** Read errors the kernel logged for it since boot (a hidden enclosure's only sign). */
+    kernelErrors: integer("kernel_errors"),
+  },
+  (table) => [primaryKey({ columns: [table.driveKey, table.at] })],
 );
 
 /**

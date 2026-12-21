@@ -11,6 +11,7 @@ import * as t from "../db/schema";
 import type { ActionRunner } from "../actions/service";
 import type { ContainerTools } from "../actions/tools";
 import { handleRequest, verifyAudit } from "../elevated/executor";
+import { testPasskey } from "../elevated/test-passkey";
 import { Jobs } from "../jobs/engine";
 import { runnerOperations } from "../jobs/operations";
 import { createAdmin } from ".";
@@ -218,6 +219,8 @@ async function setup(opts: { elevated?: boolean; memory?: unknown } = {}) {
 
   // The executor, in process, with its real checks: its scope is the Compose root.
   let elevation: Elevation | undefined;
+  /** How many root actions each tap of the owner's passkey covered. */
+  const rootTaps: number[] = [];
   let audit = "";
   if (opts.elevated) {
     const key = randomBytes(32);
@@ -225,6 +228,9 @@ async function setup(opts: { elevated?: boolean; memory?: unknown } = {}) {
     const cfgFile = path.join(etc, "elevation.json");
     audit = path.join(root, "elevated", "log", "elevated.jsonl");
     await fs.writeFile(path.join(etc, "elevation.key"), key);
+    // The owner's passkey, trusted by the root setup step (F31).
+    const passkey = testPasskey();
+    await fs.writeFile(path.join(etc, "owner-keys.json"), JSON.stringify([passkey.key]));
     await fs.writeFile(
       cfgFile,
       JSON.stringify({
@@ -236,6 +242,7 @@ async function setup(opts: { elevated?: boolean; memory?: unknown } = {}) {
         stateDir: path.join(root, "elevated", "state"),
         auditLog: audit,
         keyFile: path.join(etc, "elevation.key"),
+        ownerKeysFile: path.join(etc, "owner-keys.json"),
       }),
     );
     elevation = new Elevation({
@@ -251,6 +258,14 @@ async function setup(opts: { elevated?: boolean; memory?: unknown } = {}) {
           }),
       },
     });
+    // The owner is there and taps their passkey whenever a step asks (F31).
+    elevation.useApprovals({
+      find: () => undefined,
+      ask: async (_job: string, _step: number, items: Parameters<typeof passkey.approve>[0]) => {
+        rootTaps.push(items.length);
+        return passkey.approve(items);
+      },
+    } as never);
   }
 
   const containers = {
@@ -286,7 +301,7 @@ async function setup(opts: { elevated?: boolean; memory?: unknown } = {}) {
     await jobs.idle();
     return jobs.get(job.id);
   };
-  return { admin, jobs, world, root, composeRoot, sonarr, gluetun, approve, audit };
+  return { admin, jobs, world, root, composeRoot, sonarr, gluetun, approve, audit, rootTaps };
 }
 
 describe("image line edits", () => {

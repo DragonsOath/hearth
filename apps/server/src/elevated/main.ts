@@ -7,9 +7,12 @@ import { appendFile, readFile, rename, writeFile } from "node:fs/promises";
 import {
   handleRequest,
   loadConfig,
+  ownerKeys,
+  passkeyCandidates,
   recordJob,
   status,
   verifyAudit,
+  writeOwnerKeys,
   type ExecutorDeps,
 } from "./executor";
 import { JOB_LOG, JOB_SPEC, JOB_STATE } from "./snapraid";
@@ -22,6 +25,8 @@ import { runSnapraidJob, type SnapraidJobSpec } from "./snapraid-job";
  *   hearth-elevated --config /etc/hearth/elevation.json            (one request on stdin)
  *   hearth-elevated --config /etc/hearth/elevation.json --status   (for the owner, as root)
  *   hearth-elevated --config /etc/hearth/elevation.json --verify-log
+ *   hearth-elevated --config /etc/hearth/elevation.json --trust-passkeys <Hearth's list>
+ *     (the root setup step: the owner picks which passkeys may sign root actions)
  *
  * Standard input and output are the same socket under systemd, so they are read and written as
  * plain file descriptors (0 and 1). Node's own stream objects for them would shut the socket's
@@ -115,6 +120,102 @@ function out(text: string) {
   while (at < data.length) at += retrying(() => writeSync(1, data, at, data.length - at));
 }
 
+/** One line typed at the terminal (the owner's answer), without Node's stream objects. */
+function askLine(): string {
+  const buf = Buffer.alloc(1024);
+  let line = "";
+  for (;;) {
+    let n: number;
+    try {
+      n = readSync(0, buf, 0, buf.length, null);
+    } catch {
+      break;
+    }
+    if (n <= 0) break;
+    line += buf.toString("utf8", 0, n);
+    if (line.includes("\n") || line.length > 1000) break;
+  }
+  return line.split("\n")[0]!.trim();
+}
+
+/**
+ * F31: which passkeys may sign root actions. Hearth's account offers its passkeys (it wrote the
+ * list, so each is checked); the owner chooses at root's own terminal. Without a terminal (the
+ * desktop's password box), the list is trusted only when nothing is trusted yet, so Hearth's
+ * account can never add a passkey later: that needs this command again, typed by the owner.
+ */
+async function trustPasskeys(cfgFile: string, from: string | undefined): Promise<number> {
+  const cfg = await loadConfig(cfgFile);
+  if (!cfg.ownerKeysFile) {
+    out("The scope has no trusted passkeys file. Run the root setup step again to add it.\n");
+    return 2;
+  }
+  if (!from || !path.isAbsolute(from)) {
+    out("Give the path of Hearth's passkey list after --trust-passkeys.\n");
+    return 2;
+  }
+  let text: string;
+  try {
+    text = await readFile(from, "utf8");
+  } catch (e) {
+    // Not written yet (no passkeys, or Hearth never started since): the usual "none yet" path.
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") text = "[]";
+    else {
+      out(
+        `Hearth's passkey list can't be read (${e instanceof Error ? e.message : String(e)}). Nothing was changed.\n`,
+      );
+      return 2;
+    }
+  }
+  const offered = passkeyCandidates(text);
+  const now = await ownerKeys(cfg);
+  const names = (keys: { name: string; id: string }[]) =>
+    keys.map((k) => `${k.name} (id ending ${k.id.slice(-8)})`).join(", ");
+  if (!offered.length) {
+    out(
+      now.length
+        ? `No passkeys offered; still trusted: ${names(now)}.\n`
+        : "Hearth has no passkeys yet. Add one in Hearth (Settings, Security), then run this again. Until then, Hearth's root actions are refused.\n",
+    );
+    return 0;
+  }
+  if (!process.stdin.isTTY) {
+    if (now.length) {
+      out(
+        `Passkeys are already trusted (${names(now)}). To change them, run this in a terminal as root: ${process.argv[1]} --config ${cfgFile} --trust-passkeys ${from}\n`,
+      );
+      return 0;
+    }
+    await writeOwnerKeys(cfg, offered);
+    out(`Trusted for root actions: ${names(offered)}.\n`);
+    return 0;
+  }
+  out("Passkeys that may approve root actions (each still needs your PIN, face or fingerprint):\n");
+  offered.forEach((k, i) => {
+    const trusted = now.some((t) => t.id === k.id) ? "  [trusted now]" : "";
+    out(
+      `  ${i + 1}) ${k.name}, added ${k.addedAt.slice(0, 10) || "?"}, for ${k.rpId}, id ending ${k.id.slice(-8)}${trusted}\n`,
+    );
+  });
+  out(
+    "Check each against Hearth (Settings, Security shows the same id endings).\nType the numbers to trust, like 1 2, or press Enter to keep what is trusted now: ",
+  );
+  const answer = askLine();
+  if (!answer) {
+    out("Nothing changed.\n");
+    return 0;
+  }
+  const picked = [...new Set(answer.split(/[\s,]+/).map(Number))];
+  if (picked.some((n) => !Number.isInteger(n) || n < 1 || n > offered.length)) {
+    out("Those aren't numbers from the list. Nothing changed.\n");
+    return 1;
+  }
+  const keys = picked.map((n) => offered[n - 1]!);
+  await writeOwnerKeys(cfg, keys);
+  out(`Trusted for root actions: ${names(keys)}.\n`);
+  return 0;
+}
+
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const i = args.indexOf("--config");
@@ -140,6 +241,8 @@ async function main(): Promise<number> {
     out(`${JSON.stringify(await status(cfg, cfgFile, deps), null, 2)}\n`);
     return 0;
   }
+  const trust = args.indexOf("--trust-passkeys");
+  if (trust >= 0) return trustPasskeys(cfgFile, args[trust + 1]);
   if (args.includes("--verify-log")) {
     const cfg = await loadConfig(cfgFile);
     const r = await verifyAudit(cfg.auditLog);

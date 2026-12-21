@@ -157,11 +157,23 @@ export function FindingCard({
             {status}
           </span>
         )}
-        {f.resources.slice(0, 3).map((r) => (
-          <span key={`${r.kind}:${r.name}`} className="text-[0.78rem] text-faint">
-            {r.name}
-          </span>
-        ))}
+        {f.resources.slice(0, 3).map((r) =>
+          // A drive opens its own card in Storage > Drive Health.
+          r.kind === "disk" && r.id ? (
+            <Link
+              key={`${r.kind}:${r.name}`}
+              to={`/?panels=${encodeURIComponent("tool:storage@drive-health")}&drive=${encodeURIComponent(r.id)}`}
+              className="text-[0.78rem] text-gold hover:underline"
+              data-testid="finding-drive-link"
+            >
+              Open {r.name}'s card
+            </Link>
+          ) : (
+            <span key={`${r.kind}:${r.name}`} className="text-[0.78rem] text-faint">
+              {r.name}
+            </span>
+          ),
+        )}
         <span className="ml-auto flex flex-wrap items-center gap-3">
           <AddToTodo
             draft={{

@@ -483,13 +483,6 @@ export class HostInvestigation {
     await this.scopes.require("investigate");
     const abs = this.normal(root);
     if (!pattern || pattern.length > 200) throw new GapError("Give a name pattern.", "unsupported");
-    const re = new RegExp(
-      `^${pattern
-        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-        .replace(/\*/g, ".*")
-        .replace(/\?/g, ".")}$`,
-      "i",
-    );
     const maxDepth = Math.min(Math.max(1, opts.maxDepth ?? 6), 12);
     const deadline = Date.now() + HOST_LIMITS.timeoutMs;
     const found: HostEntry[] = [];
@@ -507,7 +500,7 @@ export class HostInvestigation {
       for (const it of items) {
         const full = path.join(dir, it.name);
         if (
-          re.test(it.name) &&
+          wildcardMatch(pattern, it.name) &&
           (!opts.type || (opts.type === "dir" ? it.isDirectory() : it.isFile()))
         ) {
           const st = await fs.lstat(full).catch(() => undefined);
@@ -653,4 +646,32 @@ export class HostInvestigation {
       ...(docsRoot ? {} : { note: "No host documentation folder is configured or found." }),
     };
   }
+}
+
+/**
+ * `*` and `?` wildcards, case-insensitive, in time linear in the name (the classic two-pointer
+ * match with one backtrack point). A regex built from the pattern backtracks: five stars against
+ * one long name took 21 seconds, and this pattern comes from the AI's find-by-name tool.
+ */
+export function wildcardMatch(pattern: string, name: string): boolean {
+  const p = pattern.toLowerCase();
+  const n = name.toLowerCase();
+  let i = 0;
+  let j = 0;
+  let star = -1;
+  let from = 0;
+  while (j < n.length) {
+    if (i < p.length && (p[i] === "?" || p[i] === n[j])) {
+      i++;
+      j++;
+    } else if (i < p.length && p[i] === "*") {
+      star = i++;
+      from = j;
+    } else if (star >= 0) {
+      i = star + 1;
+      j = ++from;
+    } else return false;
+  }
+  while (p[i] === "*") i++;
+  return i === p.length;
 }

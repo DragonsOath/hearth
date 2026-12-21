@@ -1,7 +1,7 @@
 /**
  * Ollama answered directly (12-19, the owner: "Ember must be as fast as the same AI used
  * directly"). Running Ollama through Claude Code gives it Claude Code's whole set of instructions
- * and tools, which a local model reads before every answer: on Dragons-Forge the first word took
+ * and tools, which a local model reads before every answer: on the test PC the first word took
  * 11 to 15 s that way, and 0.45 s asking Ollama itself.
  *
  * For a question, Hearth asks Ollama itself and streams the answer, with one read-only lookup

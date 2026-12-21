@@ -115,6 +115,7 @@ export type ActionKind =
   | "app-ersatztv-control"
   | "file-manage"
   | "storage-raid"
+  | "storage-drive"
   | "app-api-call"
   | "hearth-api-call"
   | "free-memory"
@@ -232,6 +233,7 @@ export const ACTION_KINDS: readonly ActionKind[] = [
   "app-plex-control",
   "file-manage",
   "storage-raid",
+  "storage-drive",
   "app-api-call",
   "hearth-api-call",
   "free-memory",
@@ -464,6 +466,13 @@ export const MEMORY_ACTIONS: readonly ActionKind[] = ["free-memory"];
  * machine's state, approved, carried out by the elevated executor, and read back.
  */
 export const RAID_ACTIONS: readonly ActionKind[] = ["storage-raid"];
+
+/**
+ * Drive Health's actions on one drive (storage/drive-health.ts): start or stop its own self-test,
+ * a read-only speed test, or setting up smartd. Always plan steps the owner approves and signs
+ * with their passkey (they run through the admin helper as root); reading health needs neither.
+ */
+export const DRIVE_ACTIONS: readonly ActionKind[] = ["storage-drive"];
 
 /**
  * Hearth Transfer was removed (the owner, 11-11). Its plan kind is kept only so old plans in the
@@ -888,6 +897,13 @@ export const ACTIONS: Record<ActionKind, ActionDefinition> = {
     kind: "storage-raid",
     describe: () =>
       "Manage a RAID array: add, replace, or remove a drive, run or pause a check, set its speed, grow it, or create one",
+    changes: true,
+    guardrail: true,
+  },
+  "storage-drive": {
+    kind: "storage-drive",
+    describe: () =>
+      "Test a drive: its quick self-test or full surface test (or stop one), a read speed test, or set up smartd",
     changes: true,
     guardrail: true,
   },

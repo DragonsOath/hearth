@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { launchFor } from "./launch";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -249,7 +250,7 @@ export function findBinary(name: string, given?: string): string | null {
 
 /**
  * On Windows, npm installs Codex as a `codex.cmd` launcher that starts Node, then Codex's own
- * program. That launcher can fail ("'node' is not recognized", found on Dragons-Forge 12-19),
+ * program. That launcher can fail ("'node' is not recognized", found on the test PC 12-19),
  * and it costs a Node start on every message. Codex's own program sits in the npm package:
  * use it directly when it is there, else the launcher.
  */
@@ -334,15 +335,15 @@ abstract class StreamRunner implements Runner {
     const res = emptyResult();
     let child: ChildProcess;
     try {
-      child = spawn(this.binary, this.build(o), {
+      // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
+      const l = launchFor(this.binary);
+      child = spawn(l.command, [...l.prefix, ...this.build(o)], {
         cwd: o.cwd,
         env: this.env(o),
         stdio: ["pipe", "pipe", "pipe"],
         // Its own process group on Linux (so the group can be stopped); no console window on Windows.
         detached: process.platform !== "win32",
         windowsHide: true,
-        // .cmd shims on Windows need a shell to start.
-        shell: process.platform === "win32" && /\.(cmd|bat)$/i.test(this.binary),
       });
     } catch (e) {
       res.errorKind = "crash";

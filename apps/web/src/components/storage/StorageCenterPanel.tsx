@@ -35,6 +35,7 @@ import { CollectionCatalog } from "./CollectionCatalog";
 import { FileManager, type FileRootInfo, type FileTarget } from "./FileManager";
 import { ChangeCard, useConfirmedChange } from "../dashboards/ConfirmedChange";
 import { RaidTab } from "./RaidTab";
+import { DriveHealthTab } from "./DriveHealthTab";
 import { PcPicker } from "./PcPicker";
 import { usePcs } from "../../data/pcs";
 import { StoragePc, onPc, useStoragePc } from "./pc";
@@ -53,11 +54,11 @@ import { copyText } from "../../lib/clipboard";
  */
 
 type Tab =
-  "overview" | "drives" | "files" | "recent" | "journeys" | "volumes" | "history" | "catalog";
+  "overview" | "drive-health" | "files" | "recent" | "journeys" | "volumes" | "history" | "catalog";
 const ic = "h-4 w-4";
 const TABS: TabDef<Tab>[] = [
   { id: "overview", label: "Overview", icon: <BarChart3 className={ic} aria-hidden /> },
-  { id: "drives", label: "Drives", icon: <HardDrive className={ic} aria-hidden /> },
+  { id: "drive-health", label: "Drive Health", icon: <HardDrive className={ic} aria-hidden /> },
   { id: "files", label: "Files", icon: <FolderOpen className={ic} aria-hidden /> },
   { id: "recent", label: "Recently Added", icon: <Clock className={ic} aria-hidden /> },
   { id: "journeys", label: "File Journeys", icon: <Route className={ic} aria-hidden /> },
@@ -237,7 +238,9 @@ export function StorageCenterPanel({
   onTab: (t: string) => void;
   onClose: () => void;
 }) {
-  const current: Tab = TABS.some((t) => t.id === tab) ? (tab as Tab) : "overview";
+  // "drives" is the tab's older name (links and bookmarks made before Drive Health).
+  const asked = tab === "drives" ? "drive-health" : tab;
+  const current: Tab = TABS.some((t) => t.id === asked) ? (asked as Tab) : "overview";
   // The PC shown: "" is this one; a joined PC's drives and files are read on that PC.
   const [pc, setPc] = useState("");
   const q = useLiveQuery({
@@ -303,7 +306,14 @@ export function StorageCenterPanel({
                 onOpen={openFolder}
               />
             )}
-            {current === "drives" && <Drives d={d} />}
+            {current === "drive-health" && (
+              <DriveHealthTab
+                names={d.names}
+                volumes={d.volumes.filter((v) => v.hostId === local?.id)}
+                renderFolder={(m) => <VolumeName mount={m} names={d.names} editable />}
+                fallback={<Drives d={d} />}
+              />
+            )}
             {current === "files" && (
               <FileManager roots={d.roots} hostName={local?.name} target={target} />
             )}
@@ -595,7 +605,7 @@ function Overview({
       <Section
         title="Drives"
         icon={<HardDrive className="h-5 w-5" />}
-        action={<ViewAll onClick={() => onTab("drives")} />}
+        action={<ViewAll onClick={() => onTab("drive-health")} />}
         testId="storage-overview-drives"
       >
         <ul className="divide-y divide-line">
@@ -607,7 +617,7 @@ function Overview({
               <li key={x.id}>
                 <button
                   type="button"
-                  onClick={() => onTab("drives")}
+                  onClick={() => onTab("drive-health")}
                   className="grid w-full grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1.5 py-2 text-left @lg:grid-cols-[minmax(0,1.4fr)_auto_auto_minmax(0,1fr)_auto]"
                   data-testid="storage-overview-drive"
                 >
@@ -1038,7 +1048,7 @@ function VolumeName({
       {editable && (
         <button
           type="button"
-          aria-label={`Rename ${name ?? mount}`}
+          aria-label={`${name ? "Rename" : "Name it"}: ${name ?? mount}`}
           className="text-[0.74rem] text-gold hover:underline"
           onClick={() => {
             setValue(name ?? "");

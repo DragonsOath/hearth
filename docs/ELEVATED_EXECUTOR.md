@@ -19,6 +19,10 @@ operation, records it, and exits.
   plan you approved. Each request carries an authorization for exactly that request (its
   fingerprint), valid once, for at most 15 minutes, signed with a key only root and Hearth's
   account can read. A replayed, altered, expired, or forged request does nothing.
+- **Your passkey for every change.** Hearth's account can read that key, and Ember's shell runs
+  as that account, so the key alone is not enough. Every operation that changes something also
+  needs a signature from one of your passkeys over exactly that operation (see "Your passkey"
+  below). Ember can't make one, whatever account it runs as.
 - **Your scope.** It acts only inside the folders, operations, and units in its scope file
   (`/etc/hearth/elevation.json`, owned by root). systemd also makes everything outside those folders
   read-only to it, so the scope is enforced by the kernel too. Only you change the scope, on the
@@ -38,8 +42,39 @@ operation, records it, and exits.
   append-only where the filesystem allows), so a removed or edited record shows.
 
 The AI never sees the key, the socket, or a request, and never gets a shell or credentials.
-Ember plans steps; Hearth's backend computes the exact change; you approve it; the executor
-carries it out.
+Ember plans steps; Hearth's backend computes the exact change; you approve it with your passkey;
+the executor checks your signature and carries it out.
+
+## Your passkey
+
+Each change the executor makes needs a tap of one of your passkeys (with its PIN, face or
+fingerprint), signing exactly that operation: what it does, the exact request, the plan and step,
+and until when (at most an hour). Each signed operation runs once.
+
+- **When you approve a plan,** the root actions Hearth already knows (installing Docker or
+  Tailscale) are signed with that one tap.
+- **A step that only works out its root action while it runs** (a Compose file Hearth writes,
+  RAID changes, undoing an earlier change) shows "A step of your plan needs your passkey", with
+  the action in plain words. Approve it with your passkey, or Decline. If nobody answers within
+  15 minutes, the step stops and nothing is changed.
+- **Which passkeys count** is decided only at the machine, as root: the setup step lists the
+  passkeys you have in Hearth (by name, date and the end of their id, which Settings, Security
+  also shows) and you type the numbers to trust. They are kept in `/etc/hearth/owner-keys.json`
+  (on Windows, `owner-keys.json` beside the scope), owned by root. Hearth's account can offer
+  passkeys but never trust one: without a terminal (Hearth's Install button), the list is trusted
+  only when none is trusted yet.
+- **After adding a passkey in Hearth,** trust it with
+  `sudo bash deploy/linux/install-elevation.sh --service hearth --trust-passkeys`
+  (Windows: `install-elevation.ps1 -TrustPasskeys`, as administrator).
+- **Passkeys need Hearth's name.** Open Hearth at its name (its Tailscale name, `hearth.local`, or
+  your own domain), not at a number address, to approve root actions.
+- **An older executor** (installed before this) keeps working without asking; Hearth says so and
+  running the setup step again updates it.
+- **Reads** (drive health, storage reads) change nothing and need no tap.
+
+What this doesn't cover: a tap approves what Hearth's page shows. If Hearth itself were taken over
+while you approve, it could show one action and ask you to sign another; the executor's own log
+records exactly what was signed and done.
 
 ## What it does not protect against
 
@@ -65,7 +100,8 @@ sudo bash deploy/linux/install-elevation.sh --service hearth --verify
 ```
 
 The installer writes the program, the scope file, the key, the state and log folders, a socket
-and a service unit, and a small drop-in that tells Hearth where the executor is. It restarts
+and a service unit, and a small drop-in that tells Hearth where the executor is. It asks which of
+your passkeys may approve its changes (add one in Hearth first: Settings, Security). It restarts
 Hearth once. It changes nothing in your homelab.
 
 ## Changing the scope
@@ -81,22 +117,49 @@ sudo bash deploy/linux/install-elevation.sh --service hearth --remove-root /etc/
 
 `--status` shows the scope and checks the log; Settings > Ember > Administration shows the same.
 
-### Drive health (smart.read)
+### Drive Health (drive.health.read, drive.health.list, drive.test, drive.speed, drive.monitor)
 
-`smart.read` is the one operation that only reads. It returns smartctl's report for one whole
-drive (`/dev/sda`, `/dev/nvme0n1`), with a fixed command (`smartctl --json=c -a`), and asks a USB
-enclosure once more through SAT passthrough when the first answer says the bridge is unknown. It
-needs no per-request authorization, because it changes nothing: switching it on is your approval.
-Every read is still recorded in the log. It is off until you add it:
+Storage's Drive Health tab reads every drive's SMART through these operations. Switch them on
+together (no folders are needed):
 
 ```sh
-sudo bash deploy/linux/install-elevation.sh --service hearth --add-operation smart.read --dry-run
+sudo bash deploy/linux/install-elevation.sh --service hearth --add-operation drive-health --dry-run
 ```
 
-With it on, the executor's unit (and only while it is on) may open whole drives read-only
-(`DeviceAllow=... r`, every other device closed) and holds the two capabilities SMART commands
-need (`CAP_SYS_RAWIO` for ATA passthrough, `CAP_SYS_ADMIN` for NVMe logs). Hearth's own account
-gets nothing: it is not added to the `disk` group and never opens a drive itself.
+The two reads need no per-request authorization, because they change nothing: switching them on
+is your approval, and every read is still recorded in the log.
+
+- `drive.health.list`: the machine's whole drives, from the kernel (`lsblk -J -d -b`), with the
+  USB bridge each sits behind (its maker's id, from sysfs).
+- `drive.health.read`: smartctl's report for one drive (`smartctl --json=c -a -n standby,0`, so a
+  sleeping drive stays asleep). The drive must be a whole drive the kernel lists right now
+  (`/dev/sdX`, `/dev/nvmeXnY`); the executor checks that itself, it never trusts Hearth's word.
+  For a USB drive it finds the bridge type that passes SMART through, trying only the types
+  smartmontools documents for that bridge's maker (JMicron: `sat`, `sat,12`, `usbjmicron,0`,
+  `usbjmicron,1`; Prolific, Sunplus, Cypress: their own type, then `sat`; others: `sat`,
+  `sat,12`), and remembers the one that works in its state folder (`drive-types.json`, by serial
+  number). An enclosure that answers but blanks every figure is remembered as hiding SMART and is
+  asked again at most once a week (or an hour after you press **Read drives again**). It also
+  counts the kernel's read errors for that drive and its USB port's resets since boot
+  (`journalctl -k -b`), the only sign a hiding enclosure leaves. Every answer is size-capped and
+  every command has a timeout. `smart.read` is its older name, still honoured.
+
+The three changes are plan steps (`storage-drive`) you approve, each signed with your passkey
+like every root action. None changes what is stored on a drive.
+
+- `drive.test`: starts the drive's own short or long self-test (`smartctl -t short|long`), or
+  stops the running one (`-X`). Refused for an enclosure that hides SMART.
+- `drive.speed`: reads 512 MB at the start, middle and end of the drive with direct I/O
+  (`dd if=<drive> of=/dev/null iflag=direct`); nothing is written.
+- `drive.monitor`: installs smartmontools from the distribution's own packages if it is missing
+  and switches smartd on at boot (outside the sandbox, through `systemd-run`, like the software
+  installs). smartd's settings file is left as the distribution ships it.
+
+With any drive operation on, the executor's unit (and only then) may open whole drives
+read-only (`DeviceAllow=... r`, every other device closed) and holds the two capabilities SMART
+commands need (`CAP_SYS_RAWIO` for ATA passthrough, `CAP_SYS_ADMIN` for NVMe logs). Hearth's own
+account gets nothing: it is not added to the `disk` group, `/dev` permissions are not opened, and
+it never opens a drive itself, so it can never read a drive's raw contents.
 
 ### RAID / Arrays (raid.*, zfs.*, btrfs.*, snapraid.run, storage.read)
 

@@ -75,8 +75,15 @@ import { releaseVersion } from "./pcs/install";
 import { SESSION_COOKIE } from "./auth/routes";
 import { StagedChanges, browserChangeOperations } from "./browser/staged";
 import { logRequest } from "./log-redact";
+import { rootRefusal } from "./never-root";
 
 async function main() {
+  // F2: never as root, whatever started it (Docker's PUID, a service file, sudo).
+  const root = rootRefusal();
+  if (root) {
+    console.error(`Hearth: ${root}`);
+    process.exit(1);
+  }
   const config = loadConfig();
   const handle = openDatabase(path.join(config.dataDir, "dragon-control.db"));
   // An update that changes the database first keeps a copy, so it can be undone.
@@ -372,6 +379,8 @@ async function main() {
   const stagedChanges = new StagedChanges();
   // The homelab plan's build steps: buildApp sets up the builder, the jobs below share it.
   const homelabSteps: { current?: import("./build/service").HomelabBuilder } = {};
+  // Drive Health's plan steps: buildApp sets up the service, the jobs below share it.
+  const driveSteps: { current?: import("./storage/drive-health").DriveHealthService } = {};
   const app = await buildApp({
     handle,
     config,
@@ -426,12 +435,14 @@ async function main() {
               memoryOps,
               browserChangeOperations(handle, stagedChanges),
               homelabSteps,
+              driveSteps,
             ),
           ),
         }
       : {}),
     stagedChanges,
     homelabSteps,
+    driveSteps,
     memoryOps,
     fileOps,
     raidOps,

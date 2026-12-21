@@ -10,9 +10,12 @@ import {
   type ElevatedResponse,
   type ExecutorStatus,
   type OperationName,
+  type OwnerApproval,
   type Params,
+  type RootItem,
 } from "../elevated/protocol";
 import type { StepRun } from "../jobs/operations";
+import type { RootApprovals } from "./root-approvals";
 
 /**
  * Hearth's side of the elevated executor (src/elevated). The backend, never the model, asks it
@@ -31,6 +34,36 @@ export const WINDOWS_PIPE = "\\\\.\\pipe\\hearth-elevated";
 const DEFAULT_KEY = "/etc/hearth/elevation.key";
 /** How long an authorization lives: enough for one operation (Compose may take minutes). */
 const AUTH_MS = 10 * 60_000;
+
+/** How long the owner's tap over one root action may be used (the root helper allows an hour). */
+const SIGN_MS = 30 * 60_000;
+
+const ROOT_WORDS: Partial<Record<OperationName, string>> = {
+  "file.write": "Write a file",
+  "file.restore": "Restore a file from its backup",
+  "file.permissions": "Change a file's permissions",
+  "file.remove": "Remove a file",
+  "file.rename": "Move a file",
+  "file.copy": "Copy a file or folder",
+  "dir.create": "Create a folder",
+  "dir.remove": "Remove an empty folder",
+  "compose.apply": "Start a Compose project",
+  "compose.down": "Stop a Compose project",
+  "unit.control": "Control a system service",
+  revert: "Undo an earlier root change",
+  "docker.install": "Install Docker",
+  "tailscale.install": "Install Tailscale",
+};
+
+/** One root action in plain words, with what it acts on. */
+export function describeRoot(op: OperationName, params: Params): string {
+  const words = ROOT_WORDS[op] ?? `Change storage (${op})`;
+  const on = ["path", "to", "unit", "device", "array", "pool", "member", "receipt"]
+    .map((k) => params[k])
+    .filter((v): v is string => typeof v === "string" && v.length > 0);
+  const action = typeof params.action === "string" ? ` (${params.action})` : "";
+  return `${words}${action}${on.length ? `: ${on.join(" to ").slice(0, 300)}` : ""}`;
+}
 
 /** One request per connection: write it, then read the whole answer. */
 export function socketTransport(socketPath: string, timeoutMs = 7 * 60_000): ElevationTransport {
@@ -83,6 +116,8 @@ export class Elevation {
   private readonly key?: Buffer;
   /** Installed only once its key file exists (Windows: noticed without restarting Hearth). */
   private readonly detect: boolean;
+  /** Where the owner's passkey signs root actions (F31). */
+  private approvals?: RootApprovals;
 
   constructor(
     opts: {
@@ -100,6 +135,19 @@ export class Elevation {
     this.detect = opts.detect === true;
     if (opts.transport) this.transport = opts.transport;
     else if (opts.enabled) this.transport = socketTransport(opts.socketPath ?? DEFAULT_SOCKET);
+  }
+
+  useApprovals(approvals: RootApprovals) {
+    this.approvals = approvals;
+  }
+
+  get rootApprovals(): RootApprovals | undefined {
+    return this.approvals;
+  }
+
+  /** The passkeys the root helper trusts; undefined for an older root helper that doesn't ask. */
+  async trustedPasskeys() {
+    return (await this.state()).status?.ownerKeys;
   }
 
   static fromEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): Elevation {
@@ -148,7 +196,13 @@ export class Elevation {
           state = {
             available: true,
             status: s,
-            summary: `The elevated executor is ready: ${s.operations.join(", ")} inside ${s.roots.join(", ") || "no folders"}${s.units.length ? `; units ${s.units.join(", ")}` : ""}.`,
+            summary: `The elevated executor is ready: ${s.operations.join(", ")} inside ${s.roots.join(", ") || "no folders"}${s.units.length ? `; units ${s.units.join(", ")}` : ""}.${
+              !s.ownerKeys
+                ? " It is an older version that doesn't ask for the owner's passkey: running the root setup step again updates it."
+                : !s.ownerKeys.length
+                  ? " No passkey is trusted for root actions yet, so it refuses every change: running the root setup step again lets the owner choose one."
+                  : ` Each change needs the owner's passkey (${s.ownerKeys.map((k) => k.name).join(", ")}).`
+            }`,
           };
       } catch (error) {
         state = {
@@ -201,7 +255,10 @@ export class Elevation {
    * A read-only operation (smart.read). No authorization: the owner approved it by switching it on
    * in the executor's scope, and the executor refuses it otherwise.
    */
-  async read(op: "smart.read" | "storage.read", params: Params): Promise<ElevatedResponse> {
+  async read(
+    op: "smart.read" | "storage.read" | "drive.health.read" | "drive.health.list",
+    params: Params,
+  ): Promise<ElevatedResponse> {
     if (!this.transport)
       return { ok: false, outcome: "refused", result: (await this.state()).summary };
     try {
@@ -247,6 +304,37 @@ export class Elevation {
         result: `Hearth cannot read the executor's key (${this.keyFile}); the installer sets it up.`,
       };
     }
+    // F31: the owner's passkey signs the action itself. A tap given when the plan was approved
+    // covers it when it is exactly what was signed; otherwise the step waits for one more tap.
+    let owner: OwnerApproval | undefined;
+    const trusted = await this.trustedPasskeys();
+    if (trusted) {
+      const item: RootItem = {
+        op,
+        fingerprint: fingerprint(op, params),
+        jobId: step.job.id,
+        step: step.job.seq,
+        expiresAt: new Date(Date.now() + SIGN_MS).toISOString(),
+      };
+      owner = this.approvals?.find(item);
+      if (!owner) {
+        if (!trusted.length || !this.approvals)
+          return {
+            ok: false,
+            outcome: "refused",
+            result:
+              "Root actions need your passkey, and none is trusted yet. Run the root setup step again to choose yours.",
+          };
+        const r = await this.approvals.ask(
+          step.job.id,
+          step.job.seq,
+          [item],
+          [describeRoot(op, params)],
+        );
+        if ("refused" in r) return { ok: false, outcome: "refused", result: r.refused };
+        owner = r;
+      }
+    }
     const now = Date.now();
     const auth = signAuthorization(key, {
       id: randomBytes(16).toString("hex"),
@@ -260,7 +348,13 @@ export class Elevation {
       expiresAt: new Date(now + AUTH_MS).toISOString(),
     });
     try {
-      return await this.transport.send({ v: PROTOCOL_VERSION, op, params, auth });
+      return await this.transport.send({
+        v: PROTOCOL_VERSION,
+        op,
+        params,
+        auth,
+        ...(owner ? { owner } : {}),
+      });
     } catch (error) {
       return {
         ok: false,

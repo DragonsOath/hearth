@@ -22,36 +22,73 @@ import {
  *   but only read with a key you hold.
  */
 
-/** scrypt cost (N). 2^15 is about 100 ms and 32 MB; tests pass a lower one. */
-export const DEFAULT_KDF_COST = 1 << 15;
+/** scrypt's cost: N (memory and time) and p (repeats, time only); r is always 8. */
+export interface KdfCost {
+  N: number;
+  p: number;
+}
+
+/**
+ * Security checklist F6: OWASP's minimum for scrypt, in the form that keeps memory at 32 MB
+ * (N=2^15, r=8, p=3; the same strength as N=2^17 with p=1), so small home servers manage it.
+ * About 300 ms per password check.
+ */
+export const DEFAULT_KDF: KdfCost = { N: 1 << 15, p: 3 };
+/** What Hearth used before (N=2^15, p=1): still read, and upgraded at the next sign-in. */
+export const LEGACY_KDF: KdfCost = { N: 1 << 15, p: 1 };
 
 const b64 = (b: Buffer) => b.toString("base64url");
 const unb64 = (s: string) => Buffer.from(s, "base64url");
 
-export function kdf(secret: string | Buffer, salt: Buffer, cost: number): Promise<Buffer> {
+/** A cost as stored beside a wrapped key: "32768:3". */
+export const kdfText = (c: KdfCost) => `${c.N}:${c.p}`;
+
+/** A stored cost, or undefined for one that isn't readable or sensible. */
+export function parseKdf(text: string | null | undefined): KdfCost | undefined {
+  const m = /^(\d{1,8}):(\d{1,2})$/.exec(text ?? "");
+  if (!m) return undefined;
+  const c = { N: Number(m[1]), p: Number(m[2]) };
+  return c.N >= 2 && (c.N & (c.N - 1)) === 0 && c.N <= 1 << 22 && c.p >= 1 ? c : undefined;
+}
+
+/** Whether a stored cost is weaker than the one Hearth uses now (so it is upgraded). */
+export const weaker = (stored: KdfCost, now: KdfCost) => stored.N * stored.p < now.N * now.p;
+
+export function kdf(secret: string | Buffer, salt: Buffer, cost: KdfCost): Promise<Buffer> {
   return new Promise((resolve, reject) =>
     scrypt(
       secret,
       salt,
       32,
-      { N: cost, r: 8, p: 1, maxmem: 256 * cost * 8 + 1024 * 1024 },
+      { N: cost.N, r: 8, p: cost.p, maxmem: 256 * cost.N * 8 + 1024 * 1024 },
       (e, k) => (e ? reject(e) : resolve(k)),
     ),
   );
 }
 
-/** A one-way hash for checking a password later: "scrypt$N$salt$hash". */
-export async function hashSecret(secret: string, cost: number): Promise<string> {
+/** A one-way hash for checking a password later: "scrypt$N$p$salt$hash". */
+export async function hashSecret(secret: string, cost: KdfCost): Promise<string> {
   const salt = randomBytes(16);
   const hash = await kdf(secret, salt, cost);
-  return `scrypt$${cost}$${b64(salt)}$${b64(hash)}`;
+  return `scrypt$${cost.N}$${cost.p}$${b64(salt)}$${b64(hash)}`;
+}
+
+/** The cost a stored hash was made with: "scrypt$N$p$salt$hash", or the older "scrypt$N$salt$hash" (p=1). */
+export function hashCost(stored: string): KdfCost | undefined {
+  const parts = stored.split("$");
+  if (parts[0] !== "scrypt") return undefined;
+  if (parts.length === 4) return parseKdf(`${parts[1]}:1`);
+  if (parts.length === 5) return parseKdf(`${parts[1]}:${parts[2]}`);
+  return undefined;
 }
 
 export async function verifySecret(secret: string, stored: string): Promise<boolean> {
-  const [scheme, n, salt, hash] = stored.split("$");
-  if (scheme !== "scrypt" || !n || !salt || !hash) return false;
+  const cost = hashCost(stored);
+  const parts = stored.split("$");
+  const [salt, hash] = parts.slice(-2);
+  if (!cost || !salt || !hash) return false;
   const expected = unb64(hash);
-  const actual = await kdf(secret, unb64(salt), Number(n));
+  const actual = await kdf(secret, unb64(salt), cost);
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
@@ -71,7 +108,11 @@ export function seal(key: Buffer, plaintext: Buffer, aad = ""): string {
 
 export function open(key: Buffer, blob: string, aad = ""): Buffer {
   const raw = unb64(blob);
-  const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+  // 12-byte nonce + 16-byte tag at least; the tag length is fixed so a cut-short value is refused.
+  if (raw.length < 28) throw new Error("Stored secret is damaged");
+  const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12), {
+    authTagLength: 16,
+  });
   decipher.setAAD(Buffer.from(aad));
   decipher.setAuthTag(raw.subarray(12, 28));
   return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]);

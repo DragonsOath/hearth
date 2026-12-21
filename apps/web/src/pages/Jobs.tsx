@@ -178,6 +178,7 @@ const STEP_KIND_LABEL: Record<ActionKind, string> = {
   "compose-remove": "Remove a project's containers, keeping its files",
   "file-manage": "Create a folder, or rename, move, or copy files",
   "storage-raid": "Manage a RAID array: drives, checks, speed, growth, or a new array",
+  "storage-drive": "Test a drive: a quick or full self-test, a read speed test, or set up smartd",
 };
 // Operations inside apps need details (which indexer, on or off): Ember plans those.
 const STEP_KINDS = ACTION_KINDS.filter(

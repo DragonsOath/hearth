@@ -205,6 +205,9 @@ import { CatalogService } from "./catalog/service";
 import { FileManager } from "./storage/files";
 import { VolumeNames } from "./storage/names";
 import { SmartReader } from "./storage/smart";
+import { DriveHealthService } from "./storage/drive-health";
+import { readLayout } from "./storage/center";
+import { sampleDrives } from "./storage/drive-sample";
 import { FileOperations } from "./storage/file-ops";
 import { RaidService } from "./storage/raid/service";
 import { TinyauthUsers } from "./apps/tinyauth-users";
@@ -212,6 +215,8 @@ import { FileIndexer, type AddedKind } from "./storage/file-index";
 import { saveDisks } from "./store/disks";
 import { withTransaction } from "./db/tx";
 import * as tables from "./db/schema";
+import { writeRootPasskeys } from "./admin/root-passkeys";
+import { RateLimiter, rateLimitHook } from "./auth/rate-limit";
 import { deleteSetting, getSetting, setSetting } from "./store/settings";
 import { checkedPicture } from "./store/pictures";
 import { Todos } from "./todos/service";
@@ -431,8 +436,12 @@ export interface AppDeps {
   memoryOps?: MemoryOperations;
   /** Approved changes from Ember's browser, shared with the jobs that grant them. */
   stagedChanges?: StagedChanges;
+  /** F4: limits on heavy work per device (tests pass one with their own clock). */
+  rateLimiter?: RateLimiter;
   /** Where the homelab plan's build steps go (shared with a Jobs made outside buildApp). */
   homelabSteps?: { current?: HomelabBuilder };
+  /** Where Drive Health's plan steps go (shared with a Jobs made outside buildApp). */
+  driveSteps?: { current?: DriveHealthService };
 }
 
 const autonomyLevel = z.enum(AUTONOMY_LEVELS as [string, ...string[]]);
@@ -758,6 +767,11 @@ const schemas = {
     .object({
       decision: z.enum(["approve", "decline"]),
       fingerprint: z.string().max(100).optional(),
+      /** F31: the owner's passkey over the plan's root actions known now (root-options). */
+      root: z
+        .object({ response: z.object({ id: z.string().max(1024) }).passthrough() })
+        .strict()
+        .optional(),
     })
     .strict(),
   scenario: z
@@ -823,7 +837,9 @@ export async function buildApp({
   hearthSelf = new HearthSelf(),
   memoryOps = memoryOperations(handle),
   stagedChanges = new StagedChanges(),
+  rateLimiter,
   homelabSteps = {} as { current?: HomelabBuilder },
+  driveSteps = {} as { current?: DriveHealthService },
   torrentProtection = new TorrentProtection({
     handle,
     run: realRun,
@@ -845,6 +861,7 @@ export async function buildApp({
         memoryOps,
         browserChangeOperations(handle, stagedChanges),
         homelabSteps,
+        driveSteps,
       ),
     ),
   ),
@@ -876,6 +893,8 @@ export async function buildApp({
     containers: runner.containerTools,
     ...(backups ? { backups } : {}),
     raid: () => raidOps.report(),
+    // Drive Health's half-hourly check (it also takes the sample the history graphs use).
+    drives: async () => (driveSteps.current ? driveSteps.current.sample() : undefined),
   }),
 }: AppDeps) {
   const app = Fastify({ logger });
@@ -972,6 +991,8 @@ export async function buildApp({
       runner.onChange?.();
     }),
   );
+  // F4: limits on heavy work per signed-in device, after sign-in has said who is asking.
+  app.addHook("onRequest", rateLimitHook(rateLimiter ?? new RateLimiter()));
   // One account, many PCs and devices (docs/design/ONE_ACCOUNT.md).
   const pcsDataDir = config.dataDir ?? config.keyDir;
   const pcIcons = path.join(pcsDataDir, "pc-icons");
@@ -1305,7 +1326,15 @@ export async function buildApp({
   });
 
   // The War Room's engine: the real Claude Code and Codex, working on this machine.
-  if (engine) registerEngine(app, engine, voice);
+  if (engine)
+    registerEngine(app, engine, voice, (from, to) =>
+      recordAudit(db, {
+        actor: "you",
+        action: "ai-ask-level",
+        target: "ai",
+        detail: { from, to },
+      }),
+    );
   // Old notes are checked against your real systems, never against sample data.
   const imports = new Imports(handle, memory, async () => {
     const ws = await loadWorkspace(db, { demo: config.demo });
@@ -1417,6 +1446,35 @@ export async function buildApp({
     admin,
     findings,
   };
+  // F31: the passkeys the root setup step offers the owner (public keys only), kept current.
+  const exportRootPasskeys = async () => {
+    if (!config.dataDir) return;
+    const rows = await handle.db
+      .select({
+        id: tables.passkeys.id,
+        name: tables.passkeys.name,
+        publicKey: tables.passkeys.publicKey,
+        rpId: tables.passkeys.rpId,
+        createdAt: tables.passkeys.createdAt,
+      })
+      .from(tables.passkeys);
+    // The root setup step reads this list: a failed write would leave it offering a stale one.
+    await writeRootPasskeys(config.dataDir, rows).catch((e: unknown) =>
+      app.log.warn(
+        { err: e instanceof Error ? e.message : String(e) },
+        "Could not write the passkey list for the root setup step",
+      ),
+    );
+  };
+  app.addHook("onReady", exportRootPasskeys);
+  app.addHook("onResponse", async (request, reply) => {
+    if (
+      request.method !== "GET" &&
+      reply.statusCode < 400 &&
+      /^\/api\/auth\/passkeys(\/:id)?$/.test(request.routeOptions.url ?? "")
+    )
+      await exportRootPasskeys();
+  });
   registerAdminRoutes(app, admin, (request) =>
     Boolean(request.session && auth.recentlyVerified(request.session)),
   );
@@ -2686,7 +2744,14 @@ export async function buildApp({
   });
   app.post("/api/home-rows/layouts", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = (request.body ?? {}) as { serviceId?: string; name?: string; id?: string };
+    const b = z
+      .object({
+        serviceId: z.string().max(200).optional(),
+        name: z.string().max(200).optional(),
+        id: z.string().max(200).optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
     return plainly(() =>
       homeRows.saveLayout(
         String(b.serviceId ?? ""),
@@ -2697,7 +2762,10 @@ export async function buildApp({
   });
   app.patch<{ Params: { id: string } }>("/api/home-rows/layouts/:id", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = (request.body ?? {}) as { name?: string };
+    const b = z
+      .object({ name: z.string().max(200).optional() })
+      .strict()
+      .parse(request.body ?? {});
     await plainly(() => homeRows.renameLayout(request.params.id, String(b.name ?? "")));
     return { ok: true };
   });
@@ -2747,7 +2815,13 @@ export async function buildApp({
   );
   app.put("/api/home-rows/library-order", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = (request.body ?? {}) as { serviceId?: unknown; order?: unknown };
+    const b = z
+      .object({
+        serviceId: z.string().max(200).optional(),
+        order: z.array(z.string().max(200)).max(2000).optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
     return plainly(() => homeRows.setLibraryOrder(String(b.serviceId ?? ""), b.order));
   });
   // The whole library, searched forgivingly (the Forge's pick sheets, and Ember through hearth_api).
@@ -4024,7 +4098,16 @@ export async function buildApp({
     Body: { serviceId?: string; kind?: string; row?: unknown; note?: string };
   }>("/api/crucible/suggestions", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = request.body ?? {};
+    // The row is checked against Radarr's or Sonarr's own shape below.
+    const b = z
+      .object({
+        serviceId: z.string().max(200).optional(),
+        kind: z.string().max(20).optional(),
+        row: z.unknown().optional(),
+        note: z.string().max(2000).optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
     const serviceId = String(b.serviceId ?? "");
     const kind = b.kind === "show" ? "show" : "movie";
     const svc = await db
@@ -4181,7 +4264,15 @@ export async function buildApp({
     Body: { op?: string; site?: string; upstream?: string; signIn?: string };
   }>("/api/services/:id/caddy/site", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = request.body ?? {};
+    const b = z
+      .object({
+        op: z.string().max(20).optional(),
+        site: z.string().max(253).optional(),
+        upstream: z.string().max(300).optional(),
+        signIn: z.string().max(40).optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
     const op = b.op === "change" || b.op === "remove" ? b.op : "add";
     try {
       return {
@@ -4215,8 +4306,16 @@ export async function buildApp({
       if (!session) throw new ForbiddenAuthError("Sign in to do this.");
       if (!auth.recentlyVerified(session))
         throw new ForbiddenAuthError("Confirm it's you, then type the password.");
-      const b = request.body ?? {};
-      if (typeof b.username !== "string" || typeof b.password !== "string")
+      const b = z
+        .object({ username: z.unknown(), password: z.unknown() })
+        .strict()
+        .parse(request.body ?? {});
+      if (
+        typeof b.username !== "string" ||
+        typeof b.password !== "string" ||
+        b.username.length > 200 ||
+        b.password.length > 1000
+      )
         throw new InvalidRequestError("Give the username and the password.");
       return tinyauthUsers.prepare(request.params.id, b.username.trim(), b.password);
     },
@@ -5865,7 +5964,10 @@ export async function buildApp({
   };
   app.get("/api/agent/claude/status", async () => signIn().status());
   app.post("/api/agent/claude/sign-in", async (request) => {
-    const body = (request.body ?? {}) as { console?: unknown };
+    const body = z
+      .object({ console: z.boolean().optional() })
+      .strict()
+      .parse(request.body ?? {});
     const started = await signIn().start({ console: body.console === true });
     await recordAudit(db, {
       actor: "you",
@@ -5875,7 +5977,10 @@ export async function buildApp({
     return started;
   });
   app.post<{ Params: { id: string } }>("/api/agent/claude/sign-in/:id/code", async (request) => {
-    const body = (request.body ?? {}) as { code?: unknown };
+    const body = z
+      .object({ code: z.string().max(4000).optional() })
+      .strict()
+      .parse(request.body ?? {});
     const result = await signIn().complete(request.params.id, body.code);
     await recordAudit(db, {
       actor: "you",
@@ -7542,8 +7647,25 @@ export async function buildApp({
     const body = schemas.job.parse(request.body);
     return jobs.create({ ...body, requestedBy: "you" });
   });
+  // F31: the root actions a plan will ask for that are known before it runs, and the passkey
+  // request that signs them with the tap that approves it. None: its steps ask while running.
+  app.post<{ Params: { id: string } }>("/api/jobs/:id/root-options", async (request) => {
+    const job = await jobs.get(request.params.id);
+    const approvals = admin.elevation.rootApprovals;
+    const trusted = await admin.elevation.trustedPasskeys();
+    if (job.status !== "awaiting-approval" || !approvals || !trusted?.length)
+      return { items: [], what: [] };
+    const { items, what } = approvals.stage(job.id, job.steps);
+    if (!items.length) return { items: [], what: [] };
+    return { items, what, options: await approvals.options(items, originOf(request)) };
+  });
   app.post<{ Params: { id: string } }>("/api/jobs/:id/decision", async (request) => {
-    const { decision, fingerprint } = schemas.decision.parse(request.body);
+    const { decision, fingerprint, root } = schemas.decision.parse(request.body);
+    if (decision === "approve" && root) {
+      const approvals = admin.elevation.rootApprovals;
+      if (!approvals) throw new ConflictError("Root approvals are not set up here.");
+      await approvals.confirmPlan(request.params.id, originOf(request), root.response as never);
+    }
     // A protected change (VPN, Caddy, networking): approving it needs a fresh "it's you".
     if (decision === "approve") {
       const job = await jobs.get(request.params.id);
@@ -7927,15 +8049,22 @@ export async function buildApp({
     "/api/storage-center/names",
     async (request) => {
       if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-      const mount = String(request.body?.mount ?? "");
+      const body = z
+        .object({ mount: z.string().max(4096).optional(), name: z.string().max(100).nullish() })
+        .strict()
+        .parse(request.body ?? {});
+      const mount = String(body.mount ?? "");
       // Any drive Hearth knows, the system drive included (it is not in the file manager).
       const known = (
         await handle.db.select({ mount: tables.volumes.mount }).from(tables.volumes)
       ).some((v) => v.mount === mount);
       if (!known) throw new InvalidRequestError("That is not one of this machine's drives.");
-      return volumeNames.set(mount, request.body?.name ?? null);
+      return volumeNames.set(mount, body.name ?? null);
     },
   );
+  // Drive Health on a simulated machine (demo and browser tests, DC_FAKE_DRIVES=1).
+  const drivesSample = process.env.DC_FAKE_DRIVES === "1" ? sampleDrives() : undefined;
+  const smartReader = new SmartReader(drivesSample?.elevation ?? admin.elevation);
   const storageCenter = new StorageCenterService(
     handle,
     apps,
@@ -7943,9 +8072,34 @@ export async function buildApp({
     runner.containerTools,
     fileManager,
     volumeNames,
-    new SmartReader(admin.elevation),
+    smartReader,
     () => raidOps.report(),
   );
+  // Drive Health: every drive's verdict, history and the drive actions you approve (one reader,
+  // one cache, shared with Storage's overview).
+  const driveHealth = drivesSample
+    ? new DriveHealthService(
+        handle,
+        smartReader,
+        () => drivesSample.layout(handle),
+        drivesSample.elevation,
+        {
+          platform: "linux",
+          sample: drivesSample,
+        },
+      )
+    : new DriveHealthService(
+        handle,
+        smartReader,
+        async () => {
+          const layout = await readLayout();
+          return layout.available ? layout.disks : [];
+        },
+        admin.elevation,
+      );
+  driveSteps.current = driveHealth;
+  // Ember reads the same drive health (read only; tests and speed tests are plans you approve).
+  if (agents.cave) agents.cave.drives = driveHealth;
   const signedIn = (request: { session?: unknown }) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
   };
@@ -8119,6 +8273,15 @@ export async function buildApp({
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     return storageCenter.smart(request.query.refresh === "1");
   });
+  // Drive Health: each drive's verdict in plain words, its warning signs and trends, history, and
+  // which drive actions the admin helper offers. ?refresh=1 reads the drives again now.
+  app.get<{ Querystring: { refresh?: string } }>(
+    "/api/storage-center/drive-health",
+    async (request) => {
+      if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+      return driveHealth.view(request.query.refresh === "1");
+    },
+  );
   // Recent files in the watched folders: on request only, bounded, cached (it touches the disks).
   app.get<{ Querystring: { hours?: string } }>("/api/storage-center/recent", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
@@ -8254,8 +8417,12 @@ export async function buildApp({
   // other site may frame Hearth: sibling homelab apps on the same domain count as the same site
   // for cookies, so they could otherwise put Hearth's approve buttons under a trick page.
   // A response that set its own policy (sandboxed previews and file views) keeps it.
-  app.addHook("onSend", async (_request, reply, payload) => {
+  app.addHook("onSend", async (request, reply, payload) => {
     reply.header("x-frame-options", "SAMEORIGIN");
+    // API answers carry the owner's data: never kept by the browser or a proxy, unless the route
+    // chose its own lifetime (pictures keep their private caching).
+    if (request.url.startsWith("/api/") && !reply.hasHeader("cache-control"))
+      reply.header("cache-control", "no-store");
     reply.header("x-content-type-options", "nosniff");
     reply.header("referrer-policy", "same-origin");
     if (!reply.hasHeader("content-security-policy"))

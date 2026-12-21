@@ -36,17 +36,17 @@ test("Storage & Files opens as a panel with every view, read only", async ({ pag
     path: `test-results/screens/${testInfo.project.name}/storage-center-overview.png`,
   });
 
-  // Drives: no single health percentage for hard drives; what is not shared says so.
-  await panel.getByRole("tab", { name: "Drives" }).click();
-  const drives = panel.getByTestId("storage-drives");
+  // Drive Health: no single health percentage for hard drives; every drive has a verdict.
+  await panel.getByRole("tab", { name: "Drive Health" }).click();
+  const drives = panel.getByTestId("drive-health");
   await expect(drives).toContainText("no single health percentage");
-  await expect(drives.getByTestId("storage-drive").first()).toBeVisible();
+  await expect(drives.getByTestId("drive-card").first()).toBeVisible();
   // A drive goes by your name for it; renamed in place, it is the card's title.
-  const first = drives.getByTestId("storage-drive").first();
+  const first = drives.getByTestId("drive-card").first();
   await first.getByTestId("volume-rename").first().click();
   await first.getByTestId("volume-name-input").fill("Film");
   await first.getByRole("button", { name: "Save" }).click();
-  await expect(first.getByTestId("storage-drive-name")).toHaveText("Film");
+  await expect(first.getByTestId("drive-card-name")).toHaveText("Film");
 
   // Files: a file manager, navigated from the drive.
   await panel.getByRole("tab", { name: "Files" }).click();

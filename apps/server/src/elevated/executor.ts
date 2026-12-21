@@ -103,6 +103,8 @@ export interface ExecutorDeps {
   windowsSystem?: boolean;
   /** The executor's own program and config file: never a target. */
   selfPaths: string[];
+  /** Tests only: runs after a file is opened and before it is checked (to swap it there). */
+  afterOpen?(p: string): Promise<void>;
   /** Whether a path is a block device (a drive). Tests stand in for it. */
   isBlockDevice?(p: string): Promise<boolean>;
   /** The kernel's md files (/sys, /proc), for RAID operations. Tests stand in for them. */
@@ -387,11 +389,41 @@ const metaOf = (st: { mode: number; uid: number; gid: number }): FileMeta => ({
 const metaText = (m: FileMeta) =>
   `mode ${m.mode.toString(8).padStart(4, "0")}, owner ${m.uid}:${m.gid}`;
 
-async function readRegular(p: string) {
-  const st = await fs.lstat(p);
-  if (!st.isFile()) throw new Refused(`${p} is not a regular file.`);
-  if (st.size > MAX_CONTENT_BYTES) throw new Refused(`${p} is larger than 1 MB.`);
-  const buf = await fs.readFile(p);
+/**
+ * Reads a file as root without a check-then-read gap (F1): opened once (never through a final
+ * link where the system can refuse one), checked on the open handle, the path confirmed to still
+ * name that same file and not a link, then read from the handle it checked. A file swapped for a
+ * link at any moment is refused or is never what gets read.
+ */
+async function readOnce(
+  p: string,
+  deps: Pick<ExecutorDeps, "afterOpen"> | undefined,
+  check?: (st: import("node:fs").Stats) => void,
+) {
+  const flags = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
+  const fh = await fs.open(p, flags).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ELOOP" || e.code === "EMLINK")
+      throw new Refused(`${p} is a symbolic link; the executor does not follow links.`);
+    throw e;
+  });
+  try {
+    await deps?.afterOpen?.(p);
+    const st = await fh.stat();
+    if (!st.isFile()) throw new Refused(`${p} is not a regular file.`);
+    const now = await fs.lstat(p).catch(() => undefined);
+    if (!now || now.isSymbolicLink() || now.ino !== st.ino || now.dev !== st.dev)
+      throw new Refused(`${p} changed while it was being read; nothing was done.`, "stale");
+    check?.(st);
+    if (st.size > MAX_CONTENT_BYTES) throw new Refused(`${p} is larger than 1 MB.`);
+    const buf = await fh.readFile();
+    return { buf, st };
+  } finally {
+    await fh.close();
+  }
+}
+
+async function readRegular(p: string, deps?: Pick<ExecutorDeps, "afterOpen">) {
+  const { buf, st } = await readOnce(p, deps);
   return { buf, hash: sha256hex(buf), meta: metaOf(st), nlink: st.nlink };
 }
 
@@ -571,10 +603,13 @@ async function readOwnBackup(ctx: Ctx, id: unknown, file: string) {
   if (manifest.file !== file)
     throw new Refused(`The backup ${id} is of ${manifest.file}, not ${file}.`);
   const content = path.join(dir, path.basename(file));
-  const cst = await fs.lstat(content);
-  if (!cst.isFile() || (ctx.deps.isRoot && (cst.uid !== 0 || cst.mode & 0o022)))
+  const { buf } = await readOnce(content, ctx.deps, (cst) => {
+    if (ctx.deps.isRoot && (cst.uid !== 0 || cst.mode & 0o022))
+      throw new Refused(`The backup ${id} is not intact; it is not restored.`);
+  }).catch((e: unknown) => {
+    if (e instanceof Refused) throw e;
     throw new Refused(`The backup ${id} is not intact; it is not restored.`);
-  const buf = await fs.readFile(content);
+  });
   if (sha256hex(buf) !== manifest.beforeHash)
     throw new Refused(`The backup ${id} does not match its own record; it is not restored.`);
   return { buf, hash: manifest.beforeHash, manifest };
@@ -691,7 +726,7 @@ const OPERATIONS: Record<
     }
     const beforeHash = hex64(p.beforeHash, "beforeHash");
     const t = await targetOf(p.path, ctx.cfg, ctx.deps, { mustExist: true });
-    const cur = await readRegular(t.path);
+    const cur = await readRegular(t.path, ctx.deps);
     if (cur.hash !== beforeHash)
       throw new Refused(
         `${t.path} changed since the plan was approved. Nothing was changed.`,
@@ -734,7 +769,7 @@ const OPERATIONS: Record<
     const t = await targetOf(p.path, ctx.cfg, ctx.deps, { mustExist: true });
     const from = await readOwnBackup(ctx, p.backup, t.path);
     if (from.hash !== backupHash) throw new Refused("The backup is not the one approved.", "stale");
-    const cur = await readRegular(t.path);
+    const cur = await readRegular(t.path, ctx.deps);
     if (cur.hash !== beforeHash)
       throw new Refused(
         `${t.path} changed since the plan was approved. Nothing was changed.`,
@@ -928,7 +963,7 @@ const OPERATIONS: Record<
     const key = keyOf(p.key);
     const beforeHash = hex64(p.beforeHash, "beforeHash");
     const t = await targetOf(p.path, ctx.cfg, ctx.deps, { mustExist: true });
-    const cur = await readRegular(t.path);
+    const cur = await readRegular(t.path, ctx.deps);
     if (cur.hash !== beforeHash)
       throw new Refused(
         `${t.path} changed since the plan was approved. Nothing was removed.`,
@@ -1229,7 +1264,7 @@ async function revert(ctx: Ctx): Promise<OpResult> {
   let out: OpResult;
   if (u.kind === "created" || u.kind === "replaced") {
     const t = await targetOf(u.path, ctx.cfg, ctx.deps, { mustExist: true });
-    const cur = await readRegular(t.path);
+    const cur = await readRegular(t.path, ctx.deps);
     if (cur.hash !== u.hash)
       throw new Refused(`${t.path} changed after that step; it was not put back.`, "stale");
     if (u.kind === "created") {

@@ -21,7 +21,8 @@ import {
   type Session,
 } from "./service";
 import type { Vault } from "./vault";
-import { clientAddress, fromInternet, type Hops } from "./network";
+import { clientAddress, fromInternet, hostName, trustedHost, type Hops } from "./network";
+import { isFullSession } from "./limited";
 import { KEY_SCOPES, ROUTE_SCOPES, type AccessKeys, type KeyPrincipal } from "./tokens";
 
 export const SESSION_COOKIE = "dc_session";
@@ -65,6 +66,8 @@ export function signInContext(request: FastifyRequest, remember?: boolean): Sign
 /** Never reachable from the internet, whatever else allows them. */
 const PRIVATE_ONLY = new Set([
   "POST /api/auth/setup",
+  // Crucible's webhook comes from Radarr or Sonarr on the home network.
+  "POST /api/crucible/hook/:id",
   "POST /api/auth/pair",
   // A TV signs in at home or over Tailscale, never from the internet.
   "POST /api/auth/tv/start",
@@ -130,6 +133,16 @@ export const TV_ROUTES = new Set([
   "POST /api/auth/logout",
 ]);
 
+/** The owner's own sign-in: reachable at any address, so a new name never locks them out. */
+const OWN_SIGN_IN = new Set([
+  "GET /api/health",
+  "GET /api/auth/status",
+  "POST /api/auth/login",
+  "POST /api/auth/recover",
+  "POST /api/auth/passkey/options",
+  "POST /api/auth/passkey/verify",
+]);
+
 export const PUBLIC_ROUTES = new Set([
   "GET /api/health",
   "GET /api/auth/status",
@@ -158,6 +171,36 @@ export const PUBLIC_ROUTES = new Set([
   "GET /api/home/music-assistant/back",
 ]);
 
+/**
+ * Routes that answer without a session because each checks its own secret. Like everything in
+ * the request hook, they are matched by route pattern, never by the address as written.
+ */
+export const KEYED_ROUTES = new Set([
+  // A War Room preview: the unguessable key in its address (engine/service.ts previewFile).
+  "GET /engine-preview/:key/*",
+  // Radarr's or Sonarr's "added" webhook for Crucible: its key in the query, compared in
+  // constant time (app.ts); home network only (PRIVATE_ONLY).
+  "POST /api/crucible/hook/:id",
+]);
+
+/**
+ * Who may reach a route, by its matched pattern ("GET /api/services/:id"). Default deny: anything
+ * not listed here needs a signed-in session (or an access key with the right scope) and passes
+ * the same-site and home-only checks.
+ */
+export type RouteAccess = "public" | "keyed" | "web" | "signed-in";
+export function routeAccess(
+  method: string,
+  pattern: string,
+  webRoutes: ReadonlySet<string>,
+): RouteAccess {
+  const key = `${method === "HEAD" ? "GET" : method} ${pattern}`;
+  if (PUBLIC_ROUTES.has(key)) return "public";
+  if (KEYED_ROUTES.has(key)) return "keyed";
+  if (webRoutes.has(key)) return "web";
+  return "signed-in";
+}
+
 declare module "fastify" {
   interface FastifyRequest {
     session: Session | null;
@@ -166,6 +209,8 @@ declare module "fastify" {
   }
   interface FastifyInstance {
     apiRoutes: string[];
+    /** The web app's own files (index.html, scripts, add-on screens): public, read only. */
+    webRoutes: Set<string>;
   }
 }
 
@@ -254,7 +299,11 @@ export function originOf(request: FastifyRequest): RequestOrigin {
   const host = String(request.headers["x-forwarded-host"] ?? request.headers.host ?? "localhost");
   const proto = String(request.headers["x-forwarded-proto"] ?? request.protocol ?? "http");
   const origin = request.headers.origin ?? `${proto}://${host}`;
-  return { origin, rpId: new URL(origin).hostname };
+  try {
+    return { origin, rpId: new URL(origin).hostname };
+  } catch {
+    throw new ForbiddenAuthError("Requests from other sites are not accepted.");
+  }
 }
 
 /** A remembered device keeps its cookie; otherwise it ends when the browser closes. */
@@ -293,6 +342,7 @@ export async function registerAuth(
     for (const m of [r.method].flat()) if (m !== "HEAD") routes.push(`${m} ${r.url}`);
   });
   app.decorate("apiRoutes", routes);
+  app.decorate("webRoutes", new Set<string>());
 
   app.addHook("onRequest", async (request) => {
     // Every check here uses the decoded address, the one the router matches, and a request that
@@ -303,8 +353,12 @@ export async function registerAuth(
     } catch {
       throw new ForbiddenAuthError("That address is not valid.");
     }
+    // Default deny, by the matched route: only the web app's files, the short public list and
+    // routes that check their own secret answer without a session (routeAccess).
     const matched = request.routeOptions.url;
-    if (!path.startsWith("/api/") && !matched?.startsWith("/api/")) return;
+    if (!matched && !path.startsWith("/api/")) return; // no route: the web app's page answers
+    const access = matched ? routeAccess(request.method, matched, app.webRoutes) : "signed-in";
+    if (access === "web") return;
     // Ember using Hearth itself (agent/hearth-api.ts): in-process only, within its rules, and
     // never "it's you just now" (verifiedAt is the epoch).
     if (request.headers[EMBER_HEADER] !== undefined) {
@@ -340,23 +394,41 @@ export async function registerAuth(
     }
     // Requests from another site are refused outright (belt and braces with SameSite cookies).
     if (request.method !== "GET" && request.headers.origin) {
-      const { origin } = originOf(request);
       const host = String(request.headers["x-forwarded-host"] ?? request.headers.host ?? "");
-      if (new URL(origin).host !== host) {
+      // "null" (a sandboxed frame, a file) or anything unreadable counts as another site.
+      let from: string | undefined;
+      try {
+        from = new URL(request.headers.origin).host;
+      } catch {
+        from = undefined;
+      }
+      if (from !== host) {
         throw new ForbiddenAuthError("Requests from other sites are not accepted.");
       }
     }
-    const route = `${request.method} ${path}`;
+    const route = `${request.method} ${matched ?? path}`;
     // From the internet: no setup, no access keys, no AI tool endpoint; only you, signed in.
     if (viaPublic(request)) {
-      if (PRIVATE_ONLY.has(route) || path === "/api/mcp" || path.startsWith("/api/mcp/")) {
+      if (
+        PRIVATE_ONLY.has(route) ||
+        path === "/api/mcp" ||
+        path.startsWith("/api/mcp/") ||
+        matched?.startsWith("/api/mcp")
+      ) {
         throw new ForbiddenAuthError("That only works on your home network or Tailscale.");
       }
       if (request.headers.authorization) {
         throw new ForbiddenAuthError("Access keys only work on your home network or Tailscale.");
       }
     }
-    if (PUBLIC_ROUTES.has(route)) {
+    if (access === "public" || access === "keyed") {
+      // DNS rebinding: a page on someone else's domain that resolves to Hearth's address reaches
+      // these routes without a cookie. Only names that are Hearth's own may (the owner's sign-in
+      // itself stays reachable everywhere, so nobody is locked out).
+      if (!OWN_SIGN_IN.has(route) && !trustedHost(request.headers.host, await auth.trustedHosts()))
+        throw new ForbiddenAuthError(
+          "This address isn't one of this Hearth's own. Open Hearth at its own address, sign in there once, then try again.",
+        );
       // Public routes must answer even when the database cannot (health reports that).
       request.session = await auth.session(request.cookies[SESSION_COOKIE]).catch(() => null);
       return;
@@ -379,6 +451,12 @@ export async function registerAuth(
         (await auth.claimed()) ? "Sign in to continue." : "Hearth is not set up yet.",
       );
     }
+    // The owner, signed in on this name: it is one of Hearth's own (trustedHost).
+    if (
+      isFullSession(request.session) &&
+      !trustedHost(request.headers.host, await auth.trustedHosts())
+    )
+      await auth.learnHost(hostName(request.headers.host)).catch(() => undefined);
     // A home tablet reaches the home dashboard and nothing else, whatever the page asks for.
     if (
       request.session.method === "home" &&

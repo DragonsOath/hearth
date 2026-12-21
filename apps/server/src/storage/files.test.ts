@@ -7,7 +7,7 @@ import { SERVER_ROOT } from "../config";
 import { openDatabase, runMigrations, type DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { setSetting } from "../store/settings";
-import { FileManager, hostPathOf } from "./files";
+import { FileManager, SETTINGS_FILE, hostPathOf } from "./files";
 
 /**
  * The file manager: drives from their mount points, secrets never shown, settings files never
@@ -127,6 +127,30 @@ describe("FileManager", () => {
       await expect(files.list("vol-d", "escape")).rejects.toThrow(/outside/);
   });
 
+  it("security checklist: a link named like a photo or text file is judged by what it points to", async () => {
+    const { files, drive } = await setup();
+    const made: string[] = [];
+    for (const [name, target] of [
+      ["x.png", path.join(drive, "hearth-keys", "vault.json")],
+      ["y.txt", path.join(drive, "appdata", "radarr", "config.xml")],
+      ["z.txt", path.join(drive, "server.key")],
+    ] as const) {
+      const ok = await fs
+        .symlink(target, path.join(drive, name), "file")
+        .then(() => true)
+        .catch(() => false); // Windows without the right to make links: nothing to test there.
+      if (ok) made.push(name);
+    }
+    for (const name of made) {
+      await expect(files.open("vol-d", name), name).rejects.toThrow();
+      const shown = await files.preview("vol-d", name).catch((e: Error) => e);
+      expect(shown instanceof Error || shown.kind === "none", name).toBe(true);
+    }
+    // An ordinary file still opens.
+    const video = await files.open("vol-d", "Downloads/completed/Dune (2024)/Dune.mkv");
+    (video.stream as unknown as { destroy(): void }).destroy();
+  });
+
   it("previews text with keys redacted; settings files are listed but never opened", async () => {
     const { files } = await setup();
     const nfo = await files.preview("vol-d", "Downloads/completed/Dune (2024)/movie.nfo");
@@ -178,5 +202,39 @@ describe("hostPathOf", () => {
     expect(hostPathOf("/data/Movies/Dune (2024)", mounts)).toBe("/mnt/d/Movies/Dune (2024)");
     expect(hostPathOf("/downloadsX/thing", mounts)).toBeUndefined();
     expect(hostPathOf("/elsewhere", mounts)).toBeUndefined();
+  });
+});
+
+describe("security checklist: keys, vaults, settings and .env are never opened", () => {
+  it("matches every kind, and leaves photos and videos alone", () => {
+    for (const name of [
+      "vault.key",
+      "backup.key",
+      ".env",
+      ".env.local",
+      "prod.env",
+      "id_ed25519",
+      "id_rsa.pub",
+      "server.pem",
+      "cert.p12",
+      "hearth.db",
+      "hearth.db-wal",
+      "config.xml",
+      "settings.yaml",
+      "Bitwarden passwords.csv",
+      "keys.kdbx",
+      "vault.json",
+      "backup.age",
+      "qBittorrent.conf",
+    ])
+      expect(SETTINGS_FILE.test(name), name).toBe(true);
+    for (const name of [
+      "Shared Vault picnic.jpg",
+      "Dune.mkv",
+      "movie.nfo",
+      "notes.txt",
+      "Vault Hunters.mp4",
+    ])
+      expect(SETTINGS_FILE.test(name), name).toBe(false);
   });
 });

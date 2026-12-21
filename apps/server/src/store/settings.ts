@@ -4,6 +4,11 @@ import type { Database } from "../db/client";
 import { settings } from "../db/schema";
 
 export interface SettingValues {
+  /**
+   * Names this Hearth has been reached by while the owner was signed in (12-20): trusted for the
+   * routes that work without a session, against DNS rebinding (auth/network.ts trustedHost).
+   */
+  trusted_hosts?: string[];
   /** Speaker names the owner gave in Hearth (11-13), by Home Assistant entity. */
   speaker_names?: Record<string, string>;
   /** Media Importer (12-14): its settings. */

@@ -129,7 +129,8 @@ import {
 } from "./agent/providers";
 import { simulate } from "./monitor/simulation";
 import { PROVIDERS, type Message, type Provider } from "./notify/providers";
-import { PUBLIC_ROUTES } from "./auth/routes";
+import { KEYED_ROUTES, PUBLIC_ROUTES, routeAccess } from "./auth/routes";
+import { emberRefusal, planRefusal } from "./agent/hearth-api";
 import { resetOwner } from "./auth/reset";
 import { Memory } from "./memory/service";
 import { Backups, verify as verifyBackup } from "./backup/service";
@@ -5628,6 +5629,35 @@ describe("the public address: sign-in name, remembered devices, and what the int
     return { ...app, owner: app.cookieOf(setup)! };
   }
 
+  it("security checklist: DNS rebinding: someone else's domain can't pair, sign in a TV or join; the owner's own names can", async () => {
+    const { send, owner } = await owned();
+    const evil = { host: "evil.example" };
+    for (const route of [
+      "POST /api/auth/pair",
+      "POST /api/auth/tv/start",
+      "POST /api/auth/tv/poll",
+      "GET /api/pcs/hello",
+      "POST /api/pcs/find",
+      "POST /api/auth/setup",
+    ]) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const res = await send(method, url, method === "GET" ? undefined : {}, undefined, evil);
+      expect(res.statusCode, route).toBe(403);
+      expect(res.json<{ message: string }>().message, route).toMatch(
+        /isn't one of this Hearth's own/,
+      );
+    }
+    // The owner's own sign-in stays reachable at any name, so nobody is locked out.
+    expect((await send("GET", "/api/auth/status", undefined, undefined, evil)).statusCode).toBe(
+      200,
+    );
+    // A name the owner has been signed in on becomes one of Hearth's own (a reverse proxy's).
+    const proxy = { host: "hearth.example.com" };
+    expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(403);
+    expect((await send("GET", "/api/workspace", undefined, owner, proxy)).statusCode).toBe(200);
+    expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(200);
+  });
+
   it("behind anyone's reverse proxy (no Hearth header), the internet still can't set up, pair or use keys", async () => {
     const { send, owner } = await owned();
     const key = (
@@ -8045,7 +8075,7 @@ describe("sign-in, sessions, and the vault", () => {
   it("locks every API route except health and the ways to sign in", async () => {
     const { app, send } = await makeApp({ scenario: "calm" });
     const locked = app.apiRoutes.filter(
-      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r),
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r) && !KEYED_ROUTES.has(r),
     );
     expect(locked.length).toBeGreaterThan(30);
     for (const route of locked) {
@@ -8056,10 +8086,170 @@ describe("sign-in, sessions, and the vault", () => {
     expect((await send("GET", "/api/health")).statusCode).toBe(200);
   });
 
+  it("default deny: every route needs a session unless it is on the short public or keyed list", async () => {
+    const { app, send, cookie } = await makeApp({ scenario: "calm" });
+    const all = app.apiRoutes;
+    // Every route is either on an explicit list or needs a session: a new route that should be
+    // public fails here until it is added, with its reason, to PUBLIC_ROUTES or KEYED_ROUTES.
+    const open = all.filter((r) => {
+      const [method, url] = r.split(" ") as [string, string];
+      return routeAccess(method, url, app.webRoutes) !== "signed-in";
+    });
+    const listed = [...PUBLIC_ROUTES, ...KEYED_ROUTES];
+    expect(open.filter((r) => !listed.includes(r))).toEqual([]);
+    // Both lists name only routes that exist; these three are registered by the Premium add-on
+    // (joining PCs) or the War Room engine (previews), which this test app doesn't load.
+    const elsewhere = ["POST /api/pcs/join", "POST /api/pcs/link", "GET /engine-preview/:key/*"];
+    expect(listed.filter((r) => !all.includes(r))).toEqual(elsewhere);
+    // Every other route, wherever it lives (not only under /api), refuses without a session,
+    // and refuses another site even with one.
+    const locked = all.filter((r) => !open.includes(r));
+    expect(locked.length).toBeGreaterThan(400);
+    for (const route of locked) {
+      const [method, url] = route.split(" ") as [Method, string];
+      const address = url.replace(/:[a-z]+/gi, "x").replace(/\*$/, "x");
+      expect((await send(method, address, {})).statusCode, route).toBe(401);
+      if (method !== "GET") {
+        const res = await send(method, address, {}, cookie(), {
+          origin: "https://evil.example",
+          host: "localhost",
+        });
+        expect(res.statusCode, `${route} from another site`).toBe(403);
+      }
+    }
+  });
+
+  it("Crucible's webhook answers Radarr with its key, at home only, and nothing else", async () => {
+    const { handle, send } = await makeApp({ scenario: "calm" });
+    await setSetting(handle.db, "crucible_hooks", { radarr: "hook-key-for-tests" });
+    const url = "/api/crucible/hook/radarr";
+    const event = { eventType: "Test" };
+    expect((await send("POST", `${url}?key=hook-key-for-tests`, event)).statusCode).toBe(200);
+    expect((await send("POST", `${url}?key=wrong`, event)).statusCode).toBe(404);
+    expect((await send("POST", url, event)).statusCode).toBe(404);
+    const internet = { "x-forwarded-for": "203.0.113.9" };
+    expect(
+      (await send("POST", `${url}?key=hook-key-for-tests`, event, undefined, internet)).statusCode,
+    ).toBe(403);
+  });
+
+  it("security checklist: Ember lists files by name but never reads their contents through hearth_api", () => {
+    for (const url of [
+      "/api/files/preview?root=vol-d&path=appdata/notes.txt",
+      "/api/files/open?root=vol-d&path=.env",
+      "/api/on/pc1/files/preview?root=vol-d&path=a.log",
+    ])
+      expect(emberRefusal("GET", url), url).toBeTruthy();
+    expect(emberRefusal("GET", "/api/files/list?root=vol-d")).toBeUndefined();
+    expect(emberRefusal("GET", "/api/files/search?root=vol-d&q=dune")).toBeUndefined();
+  });
+
+  it("security checklist: an Origin of null or nonsense is refused cleanly, never a server error", async () => {
+    const { send, cookie } = await makeApp({ scenario: "calm" });
+    for (const origin of ["null", "not a url", "://"]) {
+      for (const [method, url] of [
+        ["POST", "/api/monitor/run"],
+        ["POST", "/api/auth/passkey/options"],
+        ["POST", "/api/auth/login"],
+      ] as const) {
+        const res = await send(method, url, {}, cookie(), { origin, host: "localhost" });
+        expect(res.statusCode, `${method} ${url} from ${origin}`).toBe(403);
+      }
+    }
+  });
+
+  it("an approved plan may change only the parts of Hearth on its allow list", async () => {
+    const { app } = await makeApp({ scenario: "calm" });
+    const changing = app.apiRoutes.filter(
+      (r) => r.startsWith("/api/", r.indexOf(" ") + 1) && !/^(GET|HEAD) /.test(r),
+    );
+    const allowed = changing.filter((r) => {
+      const [method, url] = r.split(" ") as [string, string];
+      return !planRefusal(method, url.replace(/:[a-z]+/gi, "x"));
+    });
+    const areas = [...new Set(allowed.map((r) => r.split(" ")[1]!.split("/")[2]))].sort();
+    // A new area needs a deliberate change here and in PLAN_MAY (agent/hearth-api.ts).
+    expect(areas).toEqual(
+      [
+        "blueprint",
+        "briefs",
+        "catalog",
+        "crucible",
+        "desk",
+        "download-health",
+        "findings",
+        "home",
+        "home-rows",
+        "layout",
+        "media-announce",
+        "memory",
+        "movie-nights",
+        "notifications",
+        "paid-indexers",
+        "players",
+        "premieres",
+        "projects",
+        "recommend",
+        "services",
+        "settings",
+        "todos",
+        "torrent-protection",
+        "voice",
+        "watches",
+        "workspaces",
+      ].sort(),
+    );
+    for (const [method, url] of [
+      ["POST", "/api/browser/owner/type"],
+      ["PATCH", "/api/ai/budget"],
+      ["POST", "/api/discovery/adopt"],
+      ["POST", "/api/importer/run"],
+      ["PUT", "/api/storage-center/names"],
+      ["PUT", "/api/captures/folder"],
+      ["POST", "/api/jobs/x/decision"],
+      ["POST", "/api/vault/secrets"],
+      ["PATCH", "/api/settings/../vault"],
+      ["POST", "/api/%76ault/secrets"],
+    ] as const)
+      expect(planRefusal(method, url), `${method} ${url}`).toBeTruthy();
+    expect(planRefusal("PATCH", "/api/settings")).toBeUndefined();
+    expect(planRefusal("PATCH", "/api/settings", '{"liveRepairs":true}')).toBeTruthy();
+  });
+
+  it("security checklist: odd spellings of an address never reach a locked route without sign-in", async () => {
+    const { send } = await makeApp({ scenario: "calm" });
+    for (const [method, plain] of [
+      ["GET", "/api/workspace"],
+      ["GET", "/api/vault"],
+      ["POST", "/api/monitor/run"],
+      ["POST", "/api/keys"],
+    ] as const) {
+      const rest = plain.slice("/api/".length);
+      for (const odd of [
+        `${plain}/`,
+        `/${plain}`,
+        `/api//${rest}`,
+        `/API/${rest}`,
+        `/Api/${rest}`,
+        `${plain};x=1`,
+        `/api/./${rest}`,
+        `/x/../api/${rest}`,
+        `/%2561pi/${rest}`,
+        `/api%2F${rest}`,
+        `/%61%70%69/${rest}`,
+        `/api/${rest.toUpperCase()}`,
+      ]) {
+        const res = await send(method, odd, method === "GET" ? undefined : {});
+        // Refused (401 or 403), not found (404), or a bad address (400): never answered.
+        expect([400, 401, 403, 404], `${method} ${odd}`).toContain(res.statusCode);
+      }
+    }
+  });
+
   it("an API address in another spelling gets the same checks as the plain one", async () => {
     const { app, send, cookie } = await makeApp({ scenario: "calm" });
     const locked = app.apiRoutes.filter(
-      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r),
+      (r) => r.split(" ")[1]!.startsWith("/api/") && !PUBLIC_ROUTES.has(r) && !KEYED_ROUTES.has(r),
     );
     // Spellings the router reads as the same address.
     const spellings = (url: string) => {
@@ -15292,7 +15482,8 @@ describe("Hearth Premium at the action boundary (docs/design/PREMIUM.md)", () =>
     } else expect(add.statusCode).toBe(404); // Hearth Connected is the Premium package's.
     expect(
       (await app.send("POST", "/api/pcs/link", { key: "hearth_wrongwrongwrongwron" })).statusCode,
-    ).toBe(PREMIUM_PACKAGE ? 402 : 404); // Without the package, linking doesn't exist.
+    ).toBe(PREMIUM_PACKAGE ? 402 : 401); // Without the package, linking doesn't exist, and an
+    // address with no route is refused like any other to someone not signed in (default deny).
     // Show & Tell can't be switched on, and reads as off; the owner's choice of speech is kept.
     // Without the package it doesn't exist (the screen reads that as off).
     const show = await app.call("PUT", "/api/show/settings", { mode: "show" });

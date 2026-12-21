@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { hostname } from "node:os";
 
 /**
  * Where a request really comes from, whatever reverse proxy sits in front of Hearth (Caddy,
@@ -80,4 +81,48 @@ export function fromInternet(h: Hops): boolean {
   if (h.markedPublic || h.cloudflare) return true;
   const ip = clientAddress(h);
   return !ip || !isPrivateAddress(ip);
+}
+
+/** "Host: name:port" -> "name" (lower case); "[::1]:80" -> "::1". */
+export function hostName(header: string | undefined): string {
+  const h = (header ?? "").trim().toLowerCase();
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(h);
+  if (bracketed) return bracketed[1]!;
+  return isIP(h) === 6 ? h : h.replace(/:\d+$/, "");
+}
+
+/** This machine's own names, as a browser at home may write them. */
+export function ownNames(machine = hostname()): string[] {
+  const base = machine.toLowerCase().split(".")[0]!;
+  return [
+    machine.toLowerCase(),
+    ...["", ".local", ".lan", ".home.arpa", ".internal", ".localdomain"].map((s) => base + s),
+  ];
+}
+
+/**
+ * Whether a Host header names this Hearth (against DNS rebinding: a page on someone's domain that
+ * resolves to Hearth's address). Addresses, localhost, this machine's names, Tailscale names, the
+ * names in DC_ALLOWED_HOSTS, and names the owner has been signed in on are; anything else is not.
+ */
+export function trustedHost(
+  header: string | undefined,
+  learned: ReadonlySet<string>,
+  extra: readonly string[] = (process.env.DC_ALLOWED_HOSTS ?? "").split(","),
+  machine?: string,
+): boolean {
+  const name = hostName(header);
+  if (!name) return false;
+  if (isIP(name)) return true;
+  if (name === "localhost" || name.endsWith(".localhost")) return true;
+  if (name.endsWith(".ts.net")) return true;
+  if (ownNames(machine).includes(name)) return true;
+  if (
+    extra
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean)
+      .includes(name)
+  )
+    return true;
+  return learned.has(name);
 }

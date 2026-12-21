@@ -8216,6 +8216,36 @@ describe("sign-in, sessions, and the vault", () => {
     expect(planRefusal("PATCH", "/api/settings", '{"liveRepairs":true}')).toBeTruthy();
   });
 
+  it("security checklist: odd spellings of an address never reach a locked route without sign-in", async () => {
+    const { send } = await makeApp({ scenario: "calm" });
+    for (const [method, plain] of [
+      ["GET", "/api/workspace"],
+      ["GET", "/api/vault"],
+      ["POST", "/api/monitor/run"],
+      ["POST", "/api/keys"],
+    ] as const) {
+      const rest = plain.slice("/api/".length);
+      for (const odd of [
+        `${plain}/`,
+        `/${plain}`,
+        `/api//${rest}`,
+        `/API/${rest}`,
+        `/Api/${rest}`,
+        `${plain};x=1`,
+        `/api/./${rest}`,
+        `/x/../api/${rest}`,
+        `/%2561pi/${rest}`,
+        `/api%2F${rest}`,
+        `/%61%70%69/${rest}`,
+        `/api/${rest.toUpperCase()}`,
+      ]) {
+        const res = await send(method, odd, method === "GET" ? undefined : {});
+        // Refused (401 or 403), not found (404), or a bad address (400): never answered.
+        expect([400, 401, 403, 404], `${method} ${odd}`).toContain(res.statusCode);
+      }
+    }
+  });
+
   it("an API address in another spelling gets the same checks as the plain one", async () => {
     const { app, send, cookie } = await makeApp({ scenario: "calm" });
     const locked = app.apiRoutes.filter(

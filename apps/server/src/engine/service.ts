@@ -24,6 +24,7 @@ import {
   findBinary,
   askNote,
   isAskLevel,
+  type AskLevel,
   HEARTH_TOOLS_NOTE,
   killTree,
   SYSTEM_NOTE,
@@ -959,7 +960,15 @@ export function sentencesOf(text: string): string[] {
   return parts.length ? parts : [text];
 }
 
-export function registerEngine(app: FastifyInstance, engine: Engine, voice?: EngineVoice) {
+/** A change to what the AI asks before acting, for the audit trail (security checklist F22). */
+export type AskAudit = (from: AskLevel, to: AskLevel) => Promise<void>;
+
+export function registerEngine(
+  app: FastifyInstance,
+  engine: Engine,
+  voice?: EngineVoice,
+  auditAsk?: AskAudit,
+) {
   const fail = (reply: FastifyReply, e: unknown) => {
     if (e instanceof QueueError || e instanceof ProjectError)
       return reply.code(400).send({ error: e.message, message: e.message });
@@ -1059,6 +1068,7 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
   }));
   app.post<{ Params: { action: string } }>("/api/engine/queue/:action", async (r, reply) => {
     const q = engine.queue;
+    const before = q.askLevel;
     switch (r.params.action) {
       case "pause":
         q.setPaused(true, "by you");
@@ -1095,6 +1105,7 @@ export function registerEngine(app: FastifyInstance, engine: Engine, voice?: Eng
       default:
         return reply.code(404).send({ error: "unknown queue action" });
     }
+    if (q.askLevel !== before) await auditAsk?.(before, q.askLevel);
     return q.status();
   });
   app.post<{ Body: Record<string, unknown> }>("/api/engine/request", async (r, reply) => {

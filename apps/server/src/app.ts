@@ -1326,7 +1326,15 @@ export async function buildApp({
   });
 
   // The War Room's engine: the real Claude Code and Codex, working on this machine.
-  if (engine) registerEngine(app, engine, voice);
+  if (engine)
+    registerEngine(app, engine, voice, (from, to) =>
+      recordAudit(db, {
+        actor: "you",
+        action: "ai-ask-level",
+        target: "ai",
+        detail: { from, to },
+      }),
+    );
   // Old notes are checked against your real systems, never against sample data.
   const imports = new Imports(handle, memory, async () => {
     const ws = await loadWorkspace(db, { demo: config.demo });

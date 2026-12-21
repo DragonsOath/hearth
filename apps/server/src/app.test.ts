@@ -16011,3 +16011,39 @@ describe("the chaotic user (12-13)", () => {
     expect((await call("GET", `/api/jobs/${job.id}`)).json<Job>().status).toBe("cancelled");
   });
 });
+
+describe("the AI's ask level (security checklist F22)", () => {
+  it("every change is in the audit trail, with what it was and what it became", async () => {
+    const { call, audit } = await makeApp({
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+    const level = async () => (await call("GET", "/api/engine/access")).json<{ level: string }>();
+    const start = (await level()).level;
+    const to = start === "moderate" ? "strict" : "moderate";
+    expect((await call("POST", `/api/engine/queue/ask-${to}`, {})).statusCode).toBe(200);
+    expect((await call("POST", `/api/engine/queue/ask-${to}`, {})).statusCode).toBe(200);
+    expect((await call("POST", "/api/engine/queue/full-on", {})).statusCode).toBe(200);
+    const changes = (await audit()).filter((a) => a.action === "ai-ask-level");
+    // Two changes; asking again for the same level changes nothing and records nothing.
+    expect(changes.map((a) => a.detail)).toEqual(
+      expect.arrayContaining([
+        { from: start, to },
+        { from: to, to: "free" },
+      ]),
+    );
+    expect(changes).toHaveLength(2);
+    expect(changes.every((a) => a.actor === "you")).toBe(true);
+  });
+});

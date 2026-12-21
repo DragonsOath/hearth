@@ -148,7 +148,9 @@ function parts(command: string): string[] {
       cur += c;
       continue;
     }
-    if (c === ";" || c === "\n" || c === "|" || c === "&") {
+    // "&" next to ">" is part of a redirection (2>&1, &>), not "run in the background".
+    const redirectAmp = c === "&" && (command[i - 1] === ">" || command[i + 1] === ">");
+    if (!redirectAmp && (c === ";" || c === "\n" || c === "|" || c === "&")) {
       if (cur.trim()) out.push(cur.trim());
       cur = "";
       continue;
@@ -165,7 +167,69 @@ const words = (part: string) =>
     .filter(Boolean)
     .map((w) => w.replace(/^['"]|['"]$/g, ""));
 
-const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+/** Forward slashes, no trailing slash, lower case (no regex over the input: linear time). */
+const norm = (p: string) => {
+  const s = p.replace(/\\/g, "/");
+  let end = s.length;
+  while (end > 0 && s[end - 1] === "/") end--;
+  return s.slice(0, end).toLowerCase();
+};
+
+const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9";
+const isSpace = (c: string | undefined) => c === " " || c === "\t";
+
+/**
+ * A part's output redirections (`> file`, `>> file`, `2> file`, `&> file`; not `>&1`), and the part
+ * without them. One pass, left to right, outside quotes (linear time, whatever the input).
+ */
+function redirections(part: string): { targets: string[]; rest: string } {
+  const targets: string[] = [];
+  let rest = "";
+  let quote: string | null = null;
+  for (let i = 0; i < part.length; i++) {
+    const c = part[i]!;
+    if (quote) {
+      rest += c;
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      rest += c;
+      continue;
+    }
+    if (c !== ">") {
+      rest += c;
+      continue;
+    }
+    // The fd before it ("2>", "&>") belongs to the redirection, not to a word.
+    if (isDigit(rest[rest.length - 1]) || rest[rest.length - 1] === "&") rest = rest.slice(0, -1);
+    let j = i + 1;
+    if (part[j] === ">") j++;
+    // ">&1", ">&2", ">&-": into another output, not a file.
+    if (part[j] === "&") {
+      j++;
+      while (j < part.length && (isDigit(part[j]) || part[j] === "-")) j++;
+      i = j - 1;
+      continue;
+    }
+    while (j < part.length && isSpace(part[j])) j++;
+    let target = "";
+    let q: string | null = null;
+    while (j < part.length && (q || !isSpace(part[j]))) {
+      const d = part[j++]!;
+      if (q) {
+        if (d === q) q = null;
+        else target += d;
+      } else if (d === "'" || d === '"') q = d;
+      else target += d;
+    }
+    targets.push(target);
+    rest += " ";
+    i = j - 1;
+  }
+  return { targets, rest };
+}
 
 export function classifyCommand(command: string, ctx: CommandContext): CommandKind {
   const text = command.trim();
@@ -182,15 +246,12 @@ export function classifyCommand(command: string, ctx: CommandContext): CommandKi
   };
   for (const part of parts(text)) {
     // Writing to a file through the shell: small inside the project, risky elsewhere.
-    const redirect = /(^|[^0-9&])>>?\s*("?)([^\s"]+)\2/.exec(part);
-    if (redirect) {
-      const target = redirect[3]!;
-      if (target === "/dev/null") {
-        // discarding output is still a read
-      } else if (insideProject(target, ctx.projectDir)) raise("small");
-      else raise("risky");
+    const { targets, rest } = redirections(part);
+    for (const target of targets) {
+      if (target === "/dev/null") continue; // discarding output is still a read
+      raise(target && insideProject(target, ctx.projectDir) ? "small" : "risky");
     }
-    const [prog0, ...args] = words(part.replace(/(^|[^0-9&])>>?\s*\S+/g, "$1"));
+    const [prog0, ...args] = words(rest);
     const prog = path.basename(prog0 ?? "").replace(/\.exe$/i, "");
     if (!prog) continue;
     // ". script" runs a script in this shell (like source).

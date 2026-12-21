@@ -95,3 +95,22 @@ describe("what Hearth does with it, by the owner's ask level", () => {
     expect(decideCommand("risky", "free").action).toBe("allow");
   });
 });
+
+describe("redirections, read in one pass", () => {
+  it("any output into a file is a change; into another output or /dev/null it isn't", () => {
+    expect(kind("ls > /dev/null 2>&1")).toBe("read");
+    expect(kind("grep x notes.md 2>/dev/null")).toBe("read");
+    expect(kind("ls 2> /etc/x")).toBe("risky");
+    expect(kind("ls &> /etc/x")).toBe("risky");
+    expect(kind("echo hi >> out.txt")).toBe("small");
+    expect(kind('echo hi > "out file.txt"')).toBe("small");
+  });
+
+  it("stays fast on hostile input", () => {
+    const start = Date.now();
+    kind(">".repeat(50_000) + "x");
+    kind("cat " + "/".repeat(50_000) + "a");
+    kind("ls " + "2>".repeat(20_000));
+    expect(Date.now() - start).toBeLessThan(1_000);
+  });
+});

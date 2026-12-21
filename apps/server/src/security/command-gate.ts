@@ -67,7 +67,8 @@ class CommandGate {
   /** Claude Code's --settings additions for a run Hearth starts. */
   settings(): Record<string, unknown> {
     if (!this.cfg) return {};
-    const q = (s: string) => `"${s.replace(/"/g, '\\"')}"`;
+    // JSON quoting: quotes and backslashes in a path both escaped.
+    const q = (s: string) => JSON.stringify(s);
     return {
       permissions: { deny: this.cfg.denyRules() },
       hooks: {

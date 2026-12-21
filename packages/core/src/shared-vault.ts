@@ -16,6 +16,17 @@ export const VAULT_INVITE_DAYS = 7;
 /** Longest folder or person name. */
 export const VAULT_NAME_MAX = 60;
 
+/**
+ * A name as typed, made safe to show: no control or direction-changing characters (a name from
+ * someone's phone reaches the owner's panel and Ember), single spaces, trimmed.
+ */
+export function vaultCleanName(v: unknown): string {
+  return String(v ?? "")
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export interface VaultMember {
   /** The person's Immich user id. */
   userId: string;
@@ -102,7 +113,12 @@ export interface SharedVaultView {
 export interface VaultItem {
   id: string;
   type: "photo" | "video";
+  /** The file's own name (Immich keeps it). */
   name: string;
+  /** Its readable name ("2026-12-15 Tue 4.53pm · Jon · Mindy and Sam.jpg"), or the owner's. */
+  title: string;
+  /** The owner named it. */
+  named?: boolean;
   takenAt?: string;
   addedAt?: string;
   /** Who shared it (their name). */
@@ -329,4 +345,79 @@ export function sortVaultFolders(list: VaultFolder[]): VaultFolder[] {
     if (a.isDefault !== b.isDefault) return a.isDefault ? 1 : -1;
     return time(b) - time(a);
   });
+}
+
+/* ---------- Readable names (shown in Hearth; Immich keeps each file's own name) ---------- */
+
+/** The longest name the owner may give a photo or video. */
+export const VAULT_ITEM_NAME_MAX = 120;
+
+/**
+ * "What it is", from what Immich found on the owner's own machine: the people it recognised,
+ * else the place, else just Photo or Video. No cloud AI.
+ */
+export function vaultWhatItIs(p: {
+  people?: readonly string[];
+  place?: string;
+  type: "photo" | "video";
+}): string {
+  const people = [...new Set((p.people ?? []).map((n) => n.trim()).filter(Boolean))];
+  if (people.length === 1) return people[0]!;
+  if (people.length === 2) return `${people[0]} and ${people[1]}`;
+  if (people.length > 2) return `${people[0]}, ${people[1]} and ${people.length - 2} more`;
+  if (p.place?.trim()) return p.place.trim();
+  return p.type === "video" ? "Video" : "Photo";
+}
+
+/** A video's length, "0:42" or "1:05:10", from Immich's "00:00:42.123". */
+export function vaultLength(duration: string | undefined): string | undefined {
+  const m = /^(\d+):(\d{2}):(\d{2})/.exec(duration ?? "");
+  if (!m) return undefined;
+  const [h, min, s] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (!h && !min && !s) return undefined;
+  return h
+    ? `${h}:${String(min).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${min}:${String(s).padStart(2, "0")}`;
+}
+
+/**
+ * A file's readable name: "2026-12-15 Sat 4.53pm · Jon · Cutting the cake.jpg", videos with their
+ * length, "2026-12-15 Sat 5.02pm · Mindy · Lakeside (0:42).mp4". In the given time zone (Hearth's
+ * own when left out).
+ */
+export function vaultReadableName(
+  p: {
+    takenAt?: string;
+    by?: string;
+    what: string;
+    /** The original file's name, for its extension. */
+    file?: string;
+    length?: string;
+  },
+  timeZone?: string,
+): string {
+  const ext = /\.([A-Za-z0-9]{1,5})$/.exec(p.file ?? "")?.[1]?.toLowerCase();
+  const parts: string[] = [];
+  const at = p.takenAt ? new Date(p.takenAt) : undefined;
+  if (at && !Number.isNaN(at.getTime())) {
+    const f = new Intl.DateTimeFormat("en-GB", {
+      ...(timeZone ? { timeZone } : {}),
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }).formatToParts(at);
+    const v = (t: string) => f.find((x) => x.type === t)?.value ?? "";
+    const hour = Number(v("hour")) || 12;
+    const pm = v("dayPeriod").toLowerCase().startsWith("p");
+    parts.push(
+      `${v("year")}-${v("month")}-${v("day")} ${v("weekday")} ${hour}.${v("minute")}${pm ? "pm" : "am"}`,
+    );
+  }
+  if (p.by?.trim()) parts.push(p.by.trim());
+  parts.push(p.what + (p.length ? ` (${p.length})` : ""));
+  return parts.join(" · ") + (ext ? `.${ext}` : "");
 }

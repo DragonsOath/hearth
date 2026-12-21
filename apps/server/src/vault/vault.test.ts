@@ -196,6 +196,40 @@ describe("Shared Vault folders", () => {
     expect(vids.items.map((i) => i.type)).toEqual(["video", "video"]);
   });
 
+  it("gives each photo a readable name, and the owner's own name sticks until cleared", async () => {
+    const { vault, im, handle } = await setup();
+    const albumId = im.seedVault(NOW);
+    await handle.db
+      .insert(t.vaultFolders)
+      .values({
+        id: crypto.randomUUID(),
+        serviceId: "im",
+        albumId,
+        name: "Beach weekend",
+        createdAt: NOW.toISOString(),
+      })
+      .run();
+    const f = (await vault.view()).folders[0]!;
+    const first = (await vault.items(f.id, { userId: FAKE_JORDAN })).items[0]!;
+    expect(first.title).toMatch(
+      /^\d{4}-\d{2}-\d{2} \w{3} \d{1,2}\.\d{2}(am|pm) · Jordan · (Photo|Video)/,
+    );
+    expect(first.named).toBeUndefined();
+
+    await vault.setItemName(f.id, first.id, "  Cutting   the cake ", "you");
+    const again = (await vault.items(f.id, { userId: FAKE_JORDAN })).items[0]!;
+    expect(again).toMatchObject({ title: "Cutting the cake", named: true, name: first.name });
+    const audit = await handle.db.select().from(t.auditLog).all();
+    expect(audit.map((a) => a.action)).toContain('Shared Vault: named a photo "Cutting the cake"');
+
+    await vault.setItemName(f.id, first.id, null, "you");
+    expect((await vault.items(f.id, { userId: FAKE_JORDAN })).items[0]!.title).toBe(first.title);
+    // Only a photo in that folder.
+    await expect(
+      vault.setItemName(f.id, "99999999-0000-4000-8000-000000000999", "x", "you"),
+    ).rejects.toThrow(/No such photo/);
+  });
+
   it("marks a folder done and back, and orders active folders first", async () => {
     const { vault, go, handle } = await setup();
     await go({ op: "vault-folder-create", name: "Birthday" });
@@ -423,9 +457,10 @@ describe("Shared Vault: accepting an invite", () => {
       folder: { albumId: folder.albumId, name: "Lake trip" },
     });
     // The key is the person's own, limited to the app's permissions; Hearth signed out again.
-    expect(im.appKey(joined.apiKey)).toEqual({
+    expect(im.appKey(joined.apiKey)).toMatchObject({
       userId: joined.userId,
       permissions: [...VAULT_APP_PERMISSIONS],
+      name: "Hearth Camera",
     });
     expect(im.openSessions()).toBe(0);
     expect(im.albumMembers(folder.albumId)).toContain(joined.userId);
@@ -1033,5 +1068,53 @@ describe("Shared Vault on an iPhone (the Immich app, and Hearth moving photos in
     await vault.syncIphones();
     expect(secrets.kept.size).toBe(0);
     expect(await handle.db.select().from(t.vaultIphones).all()).toEqual([]);
+  });
+});
+
+describe("Shared Vault: a lost phone, a removed person, and quick double taps", () => {
+  async function joinedTwice() {
+    const x = await setup({
+      inviteBase: "https://join.example.com",
+      photosBase: "https://photos.example.com",
+    });
+    await x.go({ op: "vault-folder-create", name: "Lake trip" });
+    const folder = (await x.handle.db.select().from(t.vaultFolders).get())!;
+    const first = await x.vault.invite({ name: "Mindy", folderId: folder.id }, "you");
+    const old = await x.vault.redeem(first.link!.split("/join/")[1]!);
+    const again = await x.vault.invite({ personId: first.person.id, folderId: folder.id }, "you");
+    const fresh = await x.vault.redeem(again.link!.split("/join/")[1]!);
+    return { ...x, folder, old, fresh };
+  }
+
+  it("joining again (a new phone) cancels the old phone's keys, in Immich and in Hearth", async () => {
+    const { im, vault, old, fresh } = await joinedTwice();
+    expect(im.appKey(old.apiKey)).toBeUndefined();
+    expect(im.appKey(fresh.apiKey)).toBeDefined();
+    expect(await vault.appPerson(old.appKey)).toBeUndefined();
+    expect(await vault.appPerson(fresh.appKey)).toMatchObject({ name: "Mindy" });
+  });
+
+  it("removing a person cancels every key Hearth made for them before the account goes", async () => {
+    const { im, go, fresh } = await joinedTwice();
+    expect((await go({ op: "vault-person-remove", userId: fresh.userId })).outcome).toMatchObject({
+      ok: true,
+    });
+    expect(im.appKey(fresh.apiKey)).toBeUndefined();
+    expect(im.openSessions()).toBe(0);
+  });
+
+  it("two quick taps on + make one folder, and a name loses hidden characters", async () => {
+    const { vault, folder, fresh, handle } = await joinedTwice();
+    const me = (await vault.appPerson(fresh.appKey))!;
+    const both = await Promise.allSettled([
+      vault.appMakeFolder(me, "Beach‮day\u0007", folder.albumId),
+      vault.appMakeFolder(me, "Beach day", folder.albumId),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const made = both.find((r) => r.status === "fulfilled") as PromiseFulfilledResult<{
+      name: string;
+    }>;
+    expect(made.value.name).toBe("Beach day");
+    expect((await handle.db.select().from(t.vaultFolders).all()).length).toBe(2);
   });
 });

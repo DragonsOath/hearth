@@ -5,6 +5,7 @@ import {
   VAULT_DELETE_CHUNK,
   VAULT_NAME_MAX,
   VAULT_OPS,
+  vaultCleanName,
   type StepParams,
   type VaultColor,
   type VaultOp,
@@ -13,6 +14,7 @@ import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import type { PlannedStep, StepOutcome } from "../jobs/operations";
 import { IMMICH_ASSET, immichCall } from "../apps/immich";
+import { revokeAllKeys } from "./join";
 import { AppUnreachableError, type Fetch } from "../apps/http";
 
 /**
@@ -60,10 +62,7 @@ export const isVaultOp = (op: string): op is VaultOp =>
   (VAULT_OPS as readonly string[]).includes(op);
 
 const GB = 1024 ** 3;
-const cleanName = (v: unknown) =>
-  String(v ?? "")
-    .trim()
-    .replace(/\s+/g, " ");
+const cleanName = (v: unknown) => vaultCleanName(v);
 const checkName = (name: string, what: string) => {
   if (!name || name.length > VAULT_NAME_MAX)
     throw new Error(`${what} is 1 to ${VAULT_NAME_MAX} characters.`);
@@ -580,7 +579,15 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
       : { ok: false, result: "Immich answered, but the new space does not read back." };
   }
 
-  // vault-person-remove
+  // vault-person-remove: their keys stop working first (Immich keeps the account a while).
+  try {
+    await revokeAllKeys(c, userId);
+  } catch (error) {
+    return {
+      ok: false,
+      result: `Hearth couldn't cancel ${p.who}'s keys first, so nothing was removed (${error instanceof Error ? error.message : String(error)}).`,
+    };
+  }
   const r = await call<unknown>(c, "DELETE", `/admin/users/${userId}`, { force: false });
   if (!r.ok && r.status !== 404) return { ok: false, result: `Immich refused it (${r.status}).` };
   const still = (await vaultUsers(c)).some((u) => u.id === userId);

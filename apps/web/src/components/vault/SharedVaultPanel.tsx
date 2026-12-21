@@ -11,6 +11,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   MoreHorizontal,
+  Pencil,
   Play,
   Send,
   Share2,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   VAULT_COLORS,
+  VAULT_ITEM_NAME_MAX,
   VAULT_NAME_MAX,
   vaultActivityWords,
   type SharedVaultView,
@@ -595,6 +597,8 @@ function Viewer({
   onClose: () => void;
 }) {
   const item = items[index]!;
+  const act = useVaultActions();
+  const [naming, setNaming] = useState(false);
   const prev = () => index > 0 && onIndex(index - 1);
   const next = () => index < items.length - 1 && onIndex(index + 1);
   const [touch, setTouch] = useState<number>();
@@ -612,7 +616,7 @@ function Viewer({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={item.name}
+      aria-label={item.title}
       className="fixed inset-0 z-[78] flex flex-col bg-black"
       data-testid="vault-viewer"
       onTouchStart={(e) => setTouch(e.touches[0]?.clientX)}
@@ -626,10 +630,15 @@ function Viewer({
     >
       <div className="flex flex-wrap items-center gap-2 p-3 text-white">
         <Monogram name={item.by ?? "?"} className="h-8 w-8 text-[0.7rem]" />
-        <p className="min-w-0 flex-1 text-[0.9rem]" data-testid="vault-viewer-who">
-          Shared by {item.by ?? "someone"}
-          {when ? `, ${when}` : ""}
-        </p>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[0.95rem]" data-testid="vault-viewer-title" title={item.name}>
+            {item.title}
+          </p>
+          <p className="text-[0.8rem] text-white/70" data-testid="vault-viewer-who">
+            Shared by {item.by ?? "someone"}
+            {when ? `, ${when}` : ""}
+          </p>
+        </div>
         <button
           type="button"
           aria-label="Close"
@@ -694,6 +703,14 @@ function Viewer({
         >
           <Download strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Download original
         </a>
+        <Button
+          tone="quiet"
+          className="gap-1.5 text-white"
+          onClick={() => setNaming(true)}
+          data-testid="vault-rename-item"
+        >
+          <Pencil strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Rename
+        </Button>
         {item.type === "photo" && (
           <Button
             tone="quiet"
@@ -706,6 +723,21 @@ function Viewer({
           </Button>
         )}
       </div>
+      {naming && (
+        <NameDialog
+          title="Rename"
+          initial={item.title.replace(/\.[A-Za-z0-9]{1,5}$/, "")}
+          action="Save"
+          max={VAULT_ITEM_NAME_MAX}
+          onSave={(name) =>
+            act.nameItem.mutate(
+              { folderId: folder.id, assetId: item.id, name },
+              { onSuccess: () => setNaming(false) },
+            )
+          }
+          onClose={() => setNaming(false)}
+        />
+      )}
     </div>,
     document.body,
   );
@@ -719,12 +751,14 @@ function NameDialog({
   action,
   onSave,
   onClose,
+  max = VAULT_NAME_MAX,
 }: {
   title: string;
   initial?: string;
   action: string;
   onSave: (name: string) => void;
   onClose: () => void;
+  max?: number;
 }) {
   const [name, setName] = useState(initial);
   const clean = name.trim().replace(/\s+/g, " ");
@@ -740,7 +774,7 @@ function NameDialog({
         <input
           autoFocus
           value={name}
-          maxLength={VAULT_NAME_MAX}
+          maxLength={max}
           onChange={(e) => setName(e.target.value)}
           className="min-h-11 w-full rounded-lg border border-line bg-raised px-3 text-ink"
           aria-label="Name"

@@ -49,6 +49,15 @@ export function useVaultActions() {
         }),
       onSuccess: done,
     }),
+    nameItem: useMutation({
+      mutationFn: (b: { folderId: string; assetId: string; name: string | null }) =>
+        api(
+          "PUT",
+          `/api/shared-vault/folders/${encodeURIComponent(b.folderId)}/items/${encodeURIComponent(b.assetId)}/name`,
+          { name: b.name },
+        ),
+      onSuccess: done,
+    }),
     invite: useMutation({
       mutationFn: (b: { folderId: string; name?: string; personId?: string }) =>
         api<VaultInviteMade>("POST", "/api/shared-vault/invites", b),

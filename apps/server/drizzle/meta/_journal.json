@@ -589,6 +589,13 @@
       "when": 1797891383986,
       "tag": "0083_shared_vault_iphone",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "6",
+      "when": 1797891387026,
+      "tag": "0084_shared_vault_names",
+      "breakpoints": true
     }
   ]
 }

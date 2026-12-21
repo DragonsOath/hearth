@@ -17,6 +17,54 @@ import { vaultAlbum, type VaultCtx } from "./ops";
 
 const GB = 1024 ** 3;
 
+/** The names Hearth gives the keys it makes for a person (only these are ever revoked). */
+const KEY_NAMES = { android: "Hearth Camera", iphone: "Hearth (iPhone sharing)" } as const;
+
+/** Deletes a person's Hearth-made keys (those named in `names`), signed in as them. */
+async function revokeKeys(c: VaultCtx, token: string, names: readonly string[]) {
+  const list = await asPerson<{ id?: string; name?: string }[]>(c, token, "GET", "/api-keys");
+  if (!list.ok) throw fail("list their keys", list.status, list.data);
+  for (const k of Array.isArray(list.data) ? list.data : [])
+    if (k.id && k.name && names.includes(k.name)) {
+      const r = await asPerson(c, token, "DELETE", `/api-keys/${encodeURIComponent(k.id)}`);
+      if (!r.ok) throw fail("cancel an old key", r.status, r.data);
+    }
+}
+
+/**
+ * Before a person is removed: every key Hearth made for them stops working (a new random password
+ * first, so Hearth can sign in as them once). Immich keeps a removed account for a while; its keys
+ * must not.
+ */
+export async function revokeAllKeys(c: VaultCtx, userId: string): Promise<void> {
+  const users = await immichCall<{ id: string; email?: string }[]>(
+    c.fetchImpl,
+    c.base,
+    c.key,
+    "GET",
+    "/admin/users",
+  );
+  const email = (Array.isArray(users.data) ? users.data : []).find((u) => u.id === userId)?.email;
+  if (!email) return;
+  const password = randomBytes(24).toString("base64url");
+  const r = await immichCall(c.fetchImpl, c.base, c.key, "PUT", `/admin/users/${userId}`, {
+    password,
+    shouldChangePassword: false,
+  });
+  if (!r.ok) throw fail("lock their account", r.status, r.data);
+  const login = await asPerson<{ accessToken?: string }>(c, undefined, "POST", "/auth/login", {
+    email,
+    password,
+  });
+  const token = login.data?.accessToken;
+  if (!login.ok || !token) throw fail("sign them in", login.status, null);
+  try {
+    await revokeKeys(c, token, Object.values(KEY_NAMES));
+  } finally {
+    await asPerson(c, token, "POST", "/auth/logout", {}).catch(() => undefined);
+  }
+}
+
 /** A sign-in address Immich accepts that can never reach anyone (.invalid is reserved). */
 export function vaultEmail(name: string, personId: string): string {
   const slug =
@@ -40,18 +88,18 @@ const fail = (what: string, status: number, data: unknown) => {
 async function asPerson<T>(
   c: VaultCtx,
   token: string | undefined,
-  method: "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
-  body: unknown,
+  body?: unknown,
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const res = await c.fetchImpl(joinUrl(c.base, `/api${path}`), {
     method,
     headers: {
       Accept: "application/json",
-      "Content-Type": "application/json",
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify(body),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(20_000),
   });
   const data = (await res.json().catch(() => null)) as T;
@@ -148,8 +196,10 @@ async function steps(
   if (!login.ok || !token) throw fail("sign them in", login.status, null);
   try {
     const iphone = p.device === "iphone";
+    // A rejoin (a new phone, a lost one): the older key of the same kind stops working.
+    await revokeKeys(c, token, [iphone ? KEY_NAMES.iphone : KEY_NAMES.android]);
     const key = await asPerson<{ secret?: string }>(c, token, "POST", "/api-keys", {
-      name: iphone ? "Hearth (iPhone sharing)" : "Hearth Camera",
+      name: iphone ? KEY_NAMES.iphone : KEY_NAMES.android,
       permissions: [...(iphone ? VAULT_IPHONE_PERMISSIONS : VAULT_APP_PERMISSIONS)],
     });
     if (!key.ok || !key.data?.secret) throw fail("make their app's key", key.status, key.data);

@@ -7,6 +7,11 @@ import {
   VAULT_DEFAULT_QUOTA_GB,
   VAULT_INVITE_DAYS,
   VAULT_IPHONE_ALBUM,
+  VAULT_ITEM_NAME_MAX,
+  vaultCleanName,
+  vaultLength,
+  vaultReadableName,
+  vaultWhatItIs,
   VAULT_NAME_MAX,
   vaultInviteMessage,
   type SharedVaultView,
@@ -88,8 +93,12 @@ interface RawAsset {
   ownerId?: string;
   originalFileName?: string;
   fileCreatedAt?: string;
+  localDateTime?: string;
   createdAt?: string;
   isTrashed?: boolean;
+  duration?: string;
+  people?: { name?: string }[];
+  exifInfo?: { city?: string | null; state?: string | null } | null;
 }
 
 /** How many of a folder's newest items the activity line looks at. */
@@ -377,6 +386,12 @@ export class SharedVault {
     const page = Math.max(1, Math.min(1000, Math.trunc(opts.page ?? 1)));
     return this.withImmich("show a Shared Vault folder", async (c) => {
       const names = new Map((await vaultUsers(c)).map((u) => [u.id, u.name ?? "Someone"]));
+      const given = new Map(
+        (await this.deps.handle.db.select().from(t.vaultNames).all()).map((n) => [
+          n.assetId,
+          n.name,
+        ]),
+      );
       const items: VaultItem[] = [];
       let next: number | undefined = page;
       // A person filter reads on until a page is full (at most 10 of Immich's pages per answer).
@@ -386,15 +401,35 @@ export class SharedVault {
           order: "desc",
           size: PAGE,
           page: next,
+          withPeople: true,
+          withExif: true,
           ...(opts.videos ? { type: "VIDEO" } : {}),
         });
         for (const a of r.items ?? []) {
           if (!a.id || !IMMICH_ASSET.test(a.id) || a.isTrashed) continue;
           if (opts.userId && a.ownerId !== opts.userId) continue;
+          const type = a.type === "VIDEO" ? "video" : "photo";
+          const by = a.ownerId ? names.get(a.ownerId) : undefined;
+          const length = type === "video" ? vaultLength(a.duration) : undefined;
+          const mine = given.get(a.id);
           items.push({
             id: a.id,
-            type: a.type === "VIDEO" ? "video" : "photo",
+            type,
             name: a.originalFileName ?? "Photo",
+            title:
+              mine ??
+              vaultReadableName({
+                ...(a.fileCreatedAt ? { takenAt: a.fileCreatedAt } : {}),
+                ...(by ? { by } : {}),
+                what: vaultWhatItIs({
+                  people: (a.people ?? []).map((x) => x.name ?? ""),
+                  ...(a.exifInfo?.city ? { place: a.exifInfo.city } : {}),
+                  type,
+                }),
+                ...(a.originalFileName ? { file: a.originalFileName } : {}),
+                ...(length ? { length } : {}),
+              }),
+            ...(mine ? { named: true } : {}),
             ...(a.fileCreatedAt ? { takenAt: a.fileCreatedAt } : {}),
             ...(a.createdAt ? { addedAt: a.createdAt } : {}),
             ...(a.ownerId ? { byUserId: a.ownerId, by: names.get(a.ownerId) ?? "Someone" } : {}),
@@ -550,6 +585,33 @@ export class SharedVault {
       target: `vault-folder:${row.id}`,
     });
     return { id: row.id, status: done ? "done" : "active" };
+  }
+
+  /** The owner's own name for a photo or video (Hearth only; the file keeps its name). */
+  async setItemName(folderId: string, assetId: string, name: string | null, actor: Actor) {
+    await this.assertInFolder(folderId, assetId);
+    const db = this.deps.handle.db;
+    const clean = name?.trim().replace(/\s+/g, " ") ?? "";
+    if (clean.length > VAULT_ITEM_NAME_MAX)
+      throw new InvalidRequestError(`A name is at most ${VAULT_ITEM_NAME_MAX} characters.`);
+    if (!clean) await db.delete(t.vaultNames).where(eq(t.vaultNames.assetId, assetId)).run();
+    else
+      await db
+        .insert(t.vaultNames)
+        .values({ assetId, name: clean, at: this.now().toISOString() })
+        .onConflictDoUpdate({
+          target: t.vaultNames.assetId,
+          set: { name: clean, at: this.now().toISOString() },
+        })
+        .run();
+    await recordAudit(db, {
+      actor,
+      action: clean
+        ? `Shared Vault: named a photo "${clean}"`
+        : "Shared Vault: a photo has its readable name again",
+      target: `vault-asset:${assetId}`,
+    });
+    return { id: assetId, ...(clean ? { name: clean } : {}) };
   }
 
   async setColor(folderId: string, color: string, actor: Actor) {
@@ -794,6 +856,9 @@ export class SharedVault {
       throw new VaultJoinRefused("Already joining. Wait a moment.", 409);
     this.joining.add(row.id);
     try {
+      // Read again now that this join holds the invite: one that finished meanwhile is used.
+      if ((await this.inviteByToken(token))?.status !== "ready")
+        throw new VaultJoinRefused("This invite was already used. Ask for a new one.", 409);
       const db = this.deps.handle.db;
       const svc = await this.immich();
       if (!svc) throw new ConflictError("This Hearth's photo library isn't ready.");
@@ -824,6 +889,8 @@ export class SharedVault {
       if (device === "android") {
         // The app's own key for the invite page's folder routes; only its hash is kept.
         appKey = randomBytes(32).toString("base64url");
+        // A rejoin (a new or lost phone): the older app key stops working, as its Immich key did.
+        await db.delete(t.vaultAppKeys).where(eq(t.vaultAppKeys.personId, person.id)).run();
         await db
           .insert(t.vaultAppKeys)
           .values({ keyHash: hashToken(appKey), personId: person.id, createdAt: now })
@@ -1063,12 +1130,24 @@ export class SharedVault {
    * may start an event folder); it is capped per day and written to the audit log.
    */
   async appMakeFolder(person: AppPerson, rawName: unknown, from: unknown): Promise<VaultAppFolder> {
-    const name = String(rawName ?? "")
-      .trim()
-      .replace(/\s+/g, " ");
+    const name = vaultCleanName(rawName);
     if (!name || name.length > VAULT_NAME_MAX)
       throw new VaultJoinRefused(`A folder name is 1 to ${VAULT_NAME_MAX} characters.`, 400);
     const fromId = String(from ?? "").toLowerCase();
+    // One at a time per person, so two quick taps can't pass the day's cap or make a name twice.
+    if (this.making.has(person.userId))
+      throw new VaultJoinRefused("Still making the last folder. Try again in a moment.", 429);
+    this.making.add(person.userId);
+    try {
+      return await this.makeFolder(person, name, fromId);
+    } finally {
+      this.making.delete(person.userId);
+    }
+  }
+
+  private making = new Set<string>();
+
+  private async makeFolder(person: AppPerson, name: string, fromId: string) {
     return this.withImmich(
       `make the folder "${name}" from ${person.name}'s Hearth Camera`,
       async (c) => {

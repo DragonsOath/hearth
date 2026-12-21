@@ -50,6 +50,8 @@ export interface JoinServerOptions {
   androidApp?: () => Promise<string | undefined>;
   /** The iPhone shortcut's iCloud link (Dragon's Oath publishes it), once there is one. */
   iphoneShortcut?: () => Promise<string | undefined>;
+  /** Hearth's log, for what went wrong (never the address: it carries the token). */
+  warn?: (err: unknown, what: string) => void;
   now?: () => number;
 }
 
@@ -215,7 +217,7 @@ export function joinPage(p: {
         step(
           3,
           "Sign in to it",
-          `<p>Your sign-in is shown once, with buttons to copy each part into the app.</p><form method="post" action="/join/${token}/iphone" class="actions"><button class="btn" type="submit" data-testid="join-iphone-signin">Show my sign-in</button></form>`,
+          `<p>Your own account on ${esc(info.owner)}'s photo app. Its sign-in is shown once, with buttons to copy each part.</p><form method="post" action="/join/${encodeURIComponent(token)}/iphone" class="actions"><button class="btn" type="submit" data-testid="join-iphone-signin">Show my sign-in</button></form>`,
         );
     } else {
       main = p.link
@@ -259,7 +261,7 @@ export function iphoneSignInPage(j: VaultIphoneJoined, nonce: string): string {
       "Turn on Sync albums",
       `<p>Still there, tap the <b>cog</b> and turn on <b>Sync albums</b>, then turn on <b>Backup</b>. That's it: what you put in ${VAULT_IPHONE_ALBUM} goes to ${esc(j.folder.name)}.</p>`,
     ) +
-    `<section class="panel calm"><h2>Taking something back</h2><p>Delete it in the Immich app and it leaves ${esc(j.folder.name)} for everyone. Removing it from the album on your phone keeps it shared.</p></section>`;
+    `<section class="panel calm"><h2>Your account</h2><p>This is your own account on the photo app: you see the shared folders you're in there too. Hearth itself only ever reads your ${VAULT_IPHONE_ALBUM} album.</p></section><section class="panel calm"><h2>Taking something back</h2><p>Delete it in the Immich app and it leaves ${esc(j.folder.name)} for everyone. Removing it from the album on your phone keeps it shared.</p></section>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="theme-color" content="#0b0f1a"><title>Your sign-in</title>
@@ -273,6 +275,20 @@ export function iphoneSignInPage(j: VaultIphoneJoined, nonce: string): string {
  * to the tunnel's own invite address (what cloudflared sends); anything else, such as another
  * program on this machine writing that header itself, counts as the address it really came from.
  */
+/** One person's address for the limit: an IPv6 address by its /64 (a home gets a whole one). */
+function clientKey(address: string): string {
+  if (isIP(address) !== 6) return address;
+  const full = address.includes("::")
+    ? (() => {
+        const [a, b] = address.split("::");
+        const left = a ? a.split(":") : [];
+        const right = b ? b.split(":") : [];
+        return [...left, ...Array(8 - left.length - right.length).fill("0"), ...right];
+      })()
+    : address.split(":");
+  return `${full.slice(0, 4).join(":")}::/64`;
+}
+
 function clientOf(request: FastifyRequest, tunnelNames: ReadonlySet<string>): string {
   const host = hostName(request.headers.host);
   const viaTunnel = Boolean(host) && !isIP(host) && host !== "localhost" && tunnelNames.has(host);
@@ -285,6 +301,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
   // Small bodies only: an accept has none, a folder's people are a short list of ids.
   const app = Fastify({ logger: false, bodyLimit: 4096, trustProxy: false });
   const now = opts.now ?? Date.now;
+  const warn = opts.warn ?? (() => undefined);
   const seen = new Map<string, { at: number; n: number }>();
 
   const names = async () =>
@@ -292,8 +309,17 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
 
   const limit = async (request: FastifyRequest, reply: FastifyReply) => {
     const kind = request.method === "GET" ? "GET" : "POST";
-    const key = `${kind} ${clientOf(request, await names())}`;
+    const key = `${kind} ${clientKey(clientOf(request, await names()))}`;
     const t = now();
+    if (seen.size > 10_000) for (const [k, v] of seen) if (t - v.at > WINDOW_MS) seen.delete(k);
+    // A flood from very many addresses: new ones wait until the window clears.
+    if (seen.size > 50_000 && !seen.has(key)) {
+      void reply
+        .code(429)
+        .header("retry-after", "600")
+        .send({ message: "Too many tries. Wait a few minutes." });
+      return false;
+    }
     const s = seen.get(key);
     if (!s || t - s.at > WINDOW_MS) seen.set(key, { at: t, n: 1 });
     else if (++s.n > LIMITS[kind]) {
@@ -303,7 +329,6 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
         .send({ message: "Too many tries. Wait a few minutes." });
       return false;
     }
-    if (seen.size > 10_000) for (const [k, v] of seen) if (t - v.at > WINDOW_MS) seen.delete(k);
     return true;
   };
 
@@ -383,7 +408,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
       // Hearth's log, never on the internet.
       if (error instanceof VaultJoinRefused)
         return reply.code(error.statusCode).send({ message: error.message });
-      request.server.log.warn({ err: error }, "Shared Vault join failed");
+      warn(error, "Shared Vault join failed");
       return reply
         .code(502)
         .send({ message: "Joining didn't work just now. Try again in a minute." });
@@ -417,8 +442,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
         error instanceof VaultJoinRefused
           ? error.message
           : "Joining didn't work just now. Try again in a minute.";
-      if (!(error instanceof VaultJoinRefused))
-        request.server.log.warn({ err: error }, "Shared Vault iPhone join failed");
+      if (!(error instanceof VaultJoinRefused)) warn(error, "Shared Vault iPhone join failed");
       const info = await vault.joinInfo(request.params.token).catch(() => undefined);
       return page(
         error instanceof VaultJoinRefused ? error.statusCode : 502,
@@ -441,7 +465,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
   const refused = (request: FastifyRequest, reply: FastifyReply, error: unknown) => {
     if (error instanceof VaultJoinRefused)
       return reply.code(error.statusCode).send({ message: error.message });
-    request.server.log.warn({ err: error }, "Shared Vault app request failed");
+    warn(error, "Shared Vault app request failed");
     return reply.code(502).send({ message: "That didn't work just now. Try again in a minute." });
   };
 

@@ -2016,6 +2016,13 @@ export const vaultFolders = sqliteTable(
   (x) => [uniqueIndex("vault_folders_album").on(x.serviceId, x.albumId)],
 );
 
+/** Shared Vault: names the owner gave photos and videos in the panel (they stick). */
+export const vaultNames = sqliteTable("vault_names", {
+  assetId: text("asset_id").primaryKey(),
+  name: text("name").notNull(),
+  at: text("at").notNull(),
+});
+
 /**
  * Shared Vault: people who joined on an iPhone. Their Immich app copies the phone's Hearth Shared
  * album to the server; Hearth adds what arrives to their folder with a key it keeps in the secret

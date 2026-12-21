@@ -19,7 +19,7 @@ export interface FakeImmich {
    */
   seedVault(now?: Date, name?: string): string;
   /** A key a joined person's app got: whose it is and what it may do (undefined: none). */
-  appKey(secret: string): { userId: string; permissions: string[] } | undefined;
+  appKey(secret: string): { userId: string; permissions: string[]; id: string; name?: string } | undefined;
   /** Who is in an album, by Immich user id. */
   albumMembers(albumId: string): string[];
   /** The photos in an album. */
@@ -166,7 +166,10 @@ export function fakeImmich(): FakeImmich {
   // People Hearth made accounts for: their passwords, sign-ins, and their apps' keys.
   const passwords = new Map<string, string>();
   const sessions = new Map<string, string>();
-  const appKeys = new Map<string, { userId: string; permissions: string[] }>();
+  const appKeys = new Map<
+    string,
+    { userId: string; permissions: string[]; id: string; name?: string }
+  >();
   let sessionSeq = 0;
   let trashed = new Set<string>();
   /** A file's size: photos 2 to 6 MB, videos 80 to 300 MB, the same every time. */
@@ -238,11 +241,32 @@ export function fakeImmich(): FakeImmich {
           permissions?: string[];
         };
         const secret = `e2e-app-${userId}-${++sessionSeq}`;
-        appKeys.set(secret, { userId, permissions: b.permissions ?? [] });
+        appKeys.set(secret, {
+          userId,
+          permissions: b.permissions ?? [],
+          id: `key-${sessionSeq}`,
+          ...(b.name ? { name: b.name } : {}),
+        });
         return reply(201, {
           secret,
           apiKey: { id: `key-${sessionSeq}`, name: b.name, permissions: b.permissions },
         });
+      }
+      if (p === "/api-keys" && method === "GET")
+        return reply(
+          200,
+          [...appKeys.values()]
+            .filter((k) => k.userId === userId)
+            .map((k) => ({ id: k.id, name: k.name, permissions: k.permissions })),
+        );
+      const keyOne = /^\/api-keys\/([^/]+)$/.exec(p);
+      if (keyOne && method === "DELETE") {
+        for (const [secret, k] of appKeys)
+          if (k.id === keyOne[1] && k.userId === userId) {
+            appKeys.delete(secret);
+            return reply(204, null);
+          }
+        return reply(400, { message: "Not found" });
       }
       return reply(404, {});
     }

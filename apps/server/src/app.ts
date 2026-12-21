@@ -8266,6 +8266,7 @@ export async function buildApp({
         inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
         androidApp: async () => HEARTH_CAMERA_DOWNLOAD,
         iphoneShortcut: async () => HEARTH_IPHONE_SHORTCUT,
+        warn: (err, what) => app.log.warn({ err }, what),
         // The invite address the owner set up: from Hearth's own tunnel settings and invite base.
         hosts: async () => {
           const names: string[] = [];

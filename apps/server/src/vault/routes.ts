@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { VAULT_COLORS, type VaultTunnelState } from "@dragon-control/core";
+import { VAULT_COLORS, VAULT_ITEM_NAME_MAX, type VaultTunnelState } from "@dragon-control/core";
 import { ForbiddenAuthError } from "../auth/service";
 import { InvalidRequestError } from "../store/errors";
 import { joinUrl } from "../apps/http";
@@ -135,6 +135,19 @@ export function registerSharedVaultRoutes(
       .strict()
       .parse(request.body);
     return vault.setColor(id, color, actor);
+  });
+
+  // A photo's name in Hearth (the file in Immich keeps its own); null brings the readable one back.
+  app.put("/api/shared-vault/folders/:id/items/:asset/name", async (request) => {
+    const actor = owner(request);
+    const { id, asset } = z
+      .object({ id: z.string().uuid(), asset: z.string().uuid() })
+      .parse(request.params);
+    const { name } = z
+      .object({ name: z.string().max(VAULT_ITEM_NAME_MAX).nullable() })
+      .strict()
+      .parse(request.body);
+    return vault.setItemName(id, asset, name, actor);
   });
 
   app.post("/api/shared-vault/invites", async (request) => {

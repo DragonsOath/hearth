@@ -5155,7 +5155,7 @@ export const FEATURES: Feature[] = [
     },
     status: "preview",
     statusNote:
-      "Folders, people, invites, the viewer, Free up space, the invite page, outside access through the owner's Cloudflare tunnel, and the Hearth Camera app for Android, tested against stand-ins for Immich and Cloudflare only (the app's screens drawn on a computer, not yet run on a phone), including making a folder from the camera and choosing who sees it, and iPhones through the Immich app (its Sync albums not yet tried on a real iPhone; the iPhone shortcut is not yet published).",
+      "Folders, people, invites, the viewer, Free up space, the invite page, outside access through the owner's Cloudflare tunnel, and the Hearth Camera app for Android, tested against stand-ins for Immich and Cloudflare only (the app's screens drawn on a computer, not yet run on a phone), including making a folder from the camera and choosing who sees it, and iPhones through the Immich app (its Sync albums not yet tried on a real iPhone; the iPhone shortcut is not yet published), readable names, events, and copies for Studio and the TV. Shrinking videos waits for Immich to allow replacing a file.",
     evidence: [
       {
         file: "apps/server/src/vault/vault.test.ts",

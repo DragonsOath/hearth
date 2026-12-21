@@ -8228,6 +8228,25 @@ export async function buildApp({
       immichWith: (serviceId, purpose, fn, access) =>
         apps.immichWith(serviceId, purpose, fn, access),
       inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
+      // Copies for Studio and the TV: written only through Storage & Files' drives.
+      files: { absolute: (rootId, rel) => fileManager.absolute(rootId, rel) },
+      mediaServers: async () => {
+        const out: {
+          id: string;
+          name: string;
+          app: "jellyfin" | "emby" | "plex";
+          mounts: { source: string; destination: string }[];
+        }[] = [];
+        for (const r of await db.select().from(tables.services).all()) {
+          const app = appOf(r);
+          if (r.lifecycle !== "active" || (app !== "jellyfin" && app !== "emby" && app !== "plex"))
+            continue;
+          const c = containerOf(r);
+          const mounts = c ? await runner.containerTools.mounts(c).catch(() => []) : [];
+          out.push({ id: r.id, name: r.name, app, mounts });
+        }
+        return out;
+      },
       ownerName: async () => (await getSetting(db, "owner_name")) || OWNER_FALLBACK,
       photosBase: async () => (await getSetting(db, "shared_vault_photos_base")) || undefined,
     });
@@ -8302,6 +8321,16 @@ export async function buildApp({
       5 * 60_000,
     );
     iphoneTimer.unref?.();
+    // Copies on a drive for Studio and the TV, kept in step every half hour.
+    const copyTimer = setInterval(
+      () =>
+        void vault
+          .syncCopies()
+          .catch((e: unknown) => app.log.warn({ err: e }, "Shared Vault copies failed")),
+      30 * 60_000,
+    );
+    copyTimer.unref?.();
+    app.addHook("onClose", async () => clearInterval(copyTimer));
     app.addHook("onClose", async () => clearInterval(iphoneTimer));
     registerSharedVaultRoutes(app, vault, {
       tokenFile,

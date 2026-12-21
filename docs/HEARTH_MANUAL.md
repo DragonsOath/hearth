@@ -1530,7 +1530,13 @@ its own name. In the everyday folder, **Events** groups everything by time and p
 · Lakeside", "Everyday · December", with screenshots and saved images on their own) and says when
 an event was taken at the same time as another folder's photos. Renaming an event changes only
 what Hearth shows; nothing moves in Immich. When the drive the photos are on passes 85%, the
-Folders tab says so with a **Free up space** button. Ember can get an invite ready for you
+Folders tab says so with a **Free up space** button. **Copy for Studio and TV** in a folder's
+menu copies it to a Shared Vault folder on a drive you choose, with readable names, and keeps it
+in step every half hour (new photos are added, removed ones go; nothing else there is touched).
+Then **Send to Studio** opens it in Studio for posters, trailers and cast bubbles, and **Show on
+TV** adds it as a Home videos and photos library in Jellyfin or Emby (a plan you approve), or
+gives the steps for Plex, which Hearth can't add libraries to. **Stop keeping the copy** leaves
+the files where they are. Ember can get an invite ready for you
 (who and which folder): Shared Vault opens with it filled in, and you tap **Make the invite**, so
 only you ever see the link.
 

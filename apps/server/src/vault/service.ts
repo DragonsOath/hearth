@@ -21,6 +21,7 @@ import {
   type VaultAppPeople,
   type VaultAppPerson,
   type VaultColor,
+  type VaultCopy,
   type VaultEventView,
   type VaultMoment,
   type VaultFolder,
@@ -41,6 +42,7 @@ import { ConflictError, InvalidRequestError, NotFoundError } from "../store/erro
 import { IMMICH_ASSET, immichCall } from "../apps/immich";
 import type { Fetch } from "../apps/http";
 import { joinInImmich } from "./join";
+import { downloadOriginal, syncCopy, type DownloadOriginal } from "./copies";
 import {
   makeVaultAlbum,
   memberIds,
@@ -78,6 +80,19 @@ export interface SharedVaultDeps {
   ownerName: () => Promise<string>;
   /** Immich's outside address (through the tunnel), which joined phones upload to. */
   photosBase: () => Promise<string | undefined>;
+  /** Drives Hearth can write to (Storage & Files' roots), for copies for Studio and the TV. */
+  files?: { absolute: (rootId: string, relative?: string) => Promise<string> };
+  /** Writes one original from Immich to a file (vault/copies.ts; a stand-in in tests). */
+  download?: DownloadOriginal;
+  /** Jellyfin, Emby and Plex on this Hearth, with their containers' folders, for Show on TV. */
+  mediaServers?: () => Promise<
+    {
+      id: string;
+      name: string;
+      app: "jellyfin" | "emby" | "plex";
+      mounts: { source: string; destination: string }[];
+    }[]
+  >;
   /**
    * Hearth's secret store, for the key it keeps for each person who joined on an iPhone (to add
    * their photos to the folder). Absent: iPhones can't join.
@@ -266,6 +281,10 @@ export class SharedVault {
       } catch (e) {
         base.problem = e instanceof Error ? e.message : String(e);
       }
+    }
+    for (const f of folders) {
+      const copy = await this.copyOf(f.id).catch(() => undefined);
+      if (copy) f.copy = copy;
     }
     base.folders = sortVaultFolders(folders);
     const iphones = new Map(
@@ -602,6 +621,182 @@ export class SharedVault {
       target: `vault-folder:${row.id}`,
     });
     return { id: row.id, status: done ? "done" : "active" };
+  }
+
+  /* ---------- Copies on a drive, for Studio and the TV ---------- */
+
+  /** Copies being brought in step now: another pass for the same folder waits for it. */
+  private copying = new Map<string, Promise<{ added: number; removed: number }>>();
+
+  private async copyRow(folderId: string) {
+    return this.deps.handle.db
+      .select()
+      .from(t.vaultCopies)
+      .where(eq(t.vaultCopies.folderId, folderId))
+      .get();
+  }
+
+  /** What the panel shows for a folder's copy (undefined: not copied). */
+  async copyOf(folderId: string): Promise<VaultCopy | undefined> {
+    const row = await this.copyRow(folderId);
+    if (!row || !this.deps.files) return undefined;
+    const files = await this.deps.handle.db
+      .select()
+      .from(t.vaultCopyFiles)
+      .where(eq(t.vaultCopyFiles.folderId, folderId))
+      .all();
+    const hostPath = await this.deps.files.absolute(row.rootId, row.path).catch(() => "");
+    return {
+      rootId: row.rootId,
+      path: row.path,
+      hostPath,
+      files: files.length,
+      bytes: files.reduce((n, f) => n + f.bytes, 0),
+      ...(row.lastSyncAt ? { lastSyncAt: row.lastSyncAt } : {}),
+      ...(row.problem ? { problem: row.problem } : {}),
+    };
+  }
+
+  /**
+   * Copy a folder to a drive (Shared Vault/<folder> on it) and keep it in step: what Studio and a
+   * TV library read. Starts the first pass in the background.
+   */
+  async startCopy(folderId: string, rootId: string, actor: Actor): Promise<VaultCopy> {
+    const files = this.deps.files;
+    if (!files) throw new ConflictError("This Hearth can't write to its drives.");
+    const folder = await this.folderRow(folderId);
+    const rel = `Shared Vault/${PhoneFolder(folder.name)}`;
+    // Refuses a drive Hearth can't use (a sample, or a hidden or protected place).
+    await files.absolute(rootId, rel);
+    const db = this.deps.handle.db;
+    const before = await this.copyRow(folderId);
+    if (before && (before.rootId !== rootId || before.path !== rel))
+      throw new ConflictError("It is already copied to another drive. Stop that copy first.");
+    if (!before)
+      await db
+        .insert(t.vaultCopies)
+        .values({ folderId, rootId, path: rel, createdAt: this.now().toISOString() })
+        .run();
+    await recordAudit(db, {
+      actor,
+      action: `Shared Vault: copying "${folder.name}" to a drive for Studio and the TV`,
+      target: `vault-folder:${folderId}`,
+      detail: { rootId, path: rel },
+    });
+    void this.syncCopies(folderId).catch(() => undefined);
+    return (await this.copyOf(folderId))!;
+  }
+
+  /** Stop keeping a copy in step. The files already there stay. */
+  async stopCopy(folderId: string, actor: Actor) {
+    const db = this.deps.handle.db;
+    const row = await this.copyRow(folderId);
+    if (!row) return { folderId, stopped: false };
+    await db.delete(t.vaultCopies).where(eq(t.vaultCopies.folderId, folderId)).run();
+    await db.delete(t.vaultCopyFiles).where(eq(t.vaultCopyFiles.folderId, folderId)).run();
+    await recordAudit(db, {
+      actor,
+      action: "Shared Vault: stopped keeping a folder's copy in step (its files stay on the drive)",
+      target: `vault-folder:${folderId}`,
+      detail: { rootId: row.rootId, path: row.path },
+    });
+    return { folderId, stopped: true };
+  }
+
+  /** Brings every copy (or one) in step: new originals written, removed ones taken away. */
+  async syncCopies(onlyFolderId?: string): Promise<{ added: number; removed: number }> {
+    const files = this.deps.files;
+    if (!files) return { added: 0, removed: 0 };
+    const db = this.deps.handle.db;
+    const rows = (await db.select().from(t.vaultCopies).all()).filter(
+      (r) => !onlyFolderId || r.folderId === onlyFolderId,
+    );
+    let added = 0;
+    let removed = 0;
+    for (const row of rows) {
+      const running = this.copying.get(row.folderId);
+      const pass = running ?? this.copyOne(row);
+      if (!running) this.copying.set(row.folderId, pass);
+      try {
+        const out = await pass;
+        added += out.added;
+        removed += out.removed;
+      } finally {
+        if (!running) this.copying.delete(row.folderId);
+      }
+    }
+    return { added, removed };
+  }
+
+  private async copyOne(row: typeof t.vaultCopies.$inferSelect) {
+    const files = this.deps.files!;
+    const db = this.deps.handle.db;
+    let added = 0;
+    let removed = 0;
+    {
+      let problem: string | null = null;
+      try {
+        const folder = await db
+          .select()
+          .from(t.vaultFolders)
+          .where(eq(t.vaultFolders.id, row.folderId))
+          .get();
+        if (!folder) {
+          await this.stopCopy(row.folderId, "dragon-control");
+          return { added, removed };
+        }
+        const items: { id: string; title: string }[] = [];
+        for (let page: number | undefined = 1; page;) {
+          const r = await this.items(row.folderId, { page });
+          items.push(...r.items.map((i) => ({ id: i.id, title: i.title })));
+          page = r.next;
+        }
+        const dir = await files.absolute(row.rootId, row.path);
+        const download = this.deps.download ?? downloadOriginal;
+        const out = await this.withImmich(`copy "${folder.name}" to a drive`, (c) =>
+          syncCopy(this.deps.handle, row.folderId, dir, items, (id, to) =>
+            download(c.base, c.key, id, to),
+          ),
+        );
+        added += out.added;
+        removed += out.removed;
+      } catch (error) {
+        problem =
+          error instanceof Error && /ENOSPC/.test(error.message)
+            ? "The drive is full."
+            : "Hearth couldn't copy everything just now; it tries again soon.";
+      }
+      await db
+        .update(t.vaultCopies)
+        .set({ lastSyncAt: this.now().toISOString(), problem })
+        .where(eq(t.vaultCopies.folderId, row.folderId))
+        .run();
+    }
+    return { added, removed };
+  }
+
+  /**
+   * Show on TV: for each media server, the copy's folder as that server sees it (through its
+   * container's folders), or why it can't see it. Plex gets the folder for its own Add Library.
+   */
+  async tvTargets(folderId: string) {
+    const copy = await this.copyOf(folderId);
+    const servers = (await this.deps.mediaServers?.()) ?? [];
+    return {
+      ...(copy ? { hostPath: copy.hostPath } : {}),
+      servers: servers.map((s) => {
+        const seen = copy?.hostPath ? containerPathOf(copy.hostPath, s.mounts) : undefined;
+        return {
+          serviceId: s.id,
+          name: s.name,
+          app: s.app,
+          ...(seen ? { path: seen } : {}),
+          ...(s.mounts.length && !seen && copy
+            ? { reason: `${s.name} can't see that drive. Copy to a drive it already reads.` }
+            : {}),
+        };
+      }),
+    };
   }
 
   /**
@@ -1379,4 +1574,33 @@ function appFolder(f: typeof t.vaultFolders.$inferSelect, person: AppPerson): Va
     isDefault: f.isDefault,
     mine: f.createdBy === person.userId,
   };
+}
+
+/** The folder name on disk (the same rule as the phone's folder: safe on every drive). */
+function PhoneFolder(name: string): string {
+  return (
+    vaultCleanName(name)
+      .replace(/[\\/:*?"<>|]/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/^[. ]+|[. ]+$/g, "")
+      .slice(0, 60) || "Shared"
+  );
+}
+
+/** A path on this machine as a container sees it, through its folders (longest match). */
+export function containerPathOf(
+  hostPath: string,
+  mounts: readonly { source: string; destination: string }[],
+): string | undefined {
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const h = norm(hostPath);
+  const m = mounts
+    .filter((x) => {
+      const src = norm(x.source);
+      return h === src || h.startsWith(`${src}/`);
+    })
+    .sort((a, b) => norm(b.source).length - norm(a.source).length)[0];
+  if (!m) return undefined;
+  const rest = h.slice(norm(m.source).length);
+  return `${norm(m.destination)}${rest}` || "/";
 }

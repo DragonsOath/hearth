@@ -4,6 +4,7 @@ import type {
   SharedVaultView,
   StepParams,
   VaultColor,
+  VaultCopy,
   VaultEventView,
   VaultInviteMade,
   VaultItemPage,
@@ -29,6 +30,27 @@ export function useVaultItems(folderId: string, filter: { userId?: string; video
         `/api/shared-vault/folders/${encodeURIComponent(folderId)}/items?page=${pageParam}${filter.userId ? `&user=${encodeURIComponent(filter.userId)}` : ""}${filter.videos ? "&videos=1" : ""}`,
       ),
     getNextPageParam: (last) => last.next,
+  });
+}
+
+export interface VaultTvTargets {
+  hostPath?: string;
+  servers: {
+    serviceId: string;
+    name: string;
+    app: "jellyfin" | "emby" | "plex";
+    path?: string;
+    reason?: string;
+  }[];
+}
+
+/** Show on TV: each media server and where it sees the folder's copy. */
+export function useVaultTv(folderId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["shared-vault", "tv", folderId],
+    queryFn: () =>
+      api<VaultTvTargets>("GET", `/api/shared-vault/folders/${encodeURIComponent(folderId)}/tv`),
+    enabled,
   });
 }
 
@@ -61,6 +83,18 @@ export function useVaultActions() {
         api("PUT", `/api/shared-vault/folders/${encodeURIComponent(b.folderId)}/color`, {
           color: b.color,
         }),
+      onSuccess: done,
+    }),
+    startCopy: useMutation({
+      mutationFn: (b: { folderId: string; rootId: string }) =>
+        api<VaultCopy>("POST", `/api/shared-vault/folders/${encodeURIComponent(b.folderId)}/copy`, {
+          rootId: b.rootId,
+        }),
+      onSuccess: done,
+    }),
+    stopCopy: useMutation({
+      mutationFn: (folderId: string) =>
+        api("DELETE", `/api/shared-vault/folders/${encodeURIComponent(folderId)}/copy`),
       onSuccess: done,
     }),
     nameEvent: useMutation({

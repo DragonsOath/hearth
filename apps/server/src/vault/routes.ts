@@ -142,6 +142,29 @@ export function registerSharedVaultRoutes(
     return vault.setColor(id, color, actor);
   });
 
+  // A folder copied to a drive for Studio and the TV, kept in step (the files stay if it stops).
+  app.post("/api/shared-vault/folders/:id/copy", async (request) => {
+    const actor = owner(request);
+    const { id } = Id.parse(request.params);
+    const { rootId } = z
+      .object({ rootId: z.string().min(1).max(200) })
+      .strict()
+      .parse(request.body);
+    return vault.startCopy(id, rootId, actor);
+  });
+
+  app.delete("/api/shared-vault/folders/:id/copy", async (request) => {
+    const actor = owner(request);
+    const { id } = Id.parse(request.params);
+    return vault.stopCopy(id, actor);
+  });
+
+  app.get("/api/shared-vault/folders/:id/tv", async (request) => {
+    owner(request);
+    const { id } = Id.parse(request.params);
+    return vault.tvTargets(id);
+  });
+
   // A folder grouped into events (Hearth only), and the owner's names for them.
   app.get("/api/shared-vault/folders/:id/events", async (request) => {
     owner(request);

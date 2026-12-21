@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   ArrowLeft,
   Check,
@@ -38,11 +39,14 @@ import {
   useVaultActions,
   useVaultEvents,
   useVaultItems,
+  useVaultTv,
   vaultOriginal,
   vaultThumb,
   vaultVideo,
 } from "../../data/sharedVault";
 import { ago } from "../../lib/format";
+import { useFileRoots, usePremiereActions } from "../../data/premieres";
+import { deskSearch, keyOf, panelsFrom, withPanel } from "../desk/layout";
 import { WorkspaceFrame, type TabDef } from "../command/WorkspaceFrame";
 import { QrCode } from "../devices/QrCode";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
@@ -386,6 +390,9 @@ function FolderView({
   const [members, setMembers] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [tv, setTv] = useState(false);
+  const studio = useSendToStudio(folder);
   const items = useVaultItems(folder.id, {
     ...(who ? { userId: who } : {}),
     videos: kind === "videos",
@@ -462,6 +469,12 @@ function FolderView({
             >
               {[
                 { label: "Rename", run: () => setRenaming(true) },
+                folder.copy
+                  ? {
+                      label: "Stop keeping the copy",
+                      run: () => act.stopCopy.mutate(folder.id),
+                    }
+                  : { label: "Copy for Studio and TV", run: () => setCopying(true) },
                 {
                   label: folder.status === "done" ? "Reopen" : "Mark done",
                   run: () =>
@@ -510,6 +523,31 @@ function FolderView({
           )}
         </div>
       </div>
+
+      {folder.copy && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel p-3"
+          data-testid="vault-copy"
+        >
+          <HardDrive strokeWidth={1.5} className="h-5 w-5 shrink-0 text-muted" aria-hidden />
+          <p className="min-w-0 flex-1 text-[0.84rem] text-muted">
+            Copied to <span className="text-ink">{folder.copy.hostPath || folder.copy.path}</span>:{" "}
+            {count(folder.copy.files, "file")}, {bytes(folder.copy.bytes) || "0 MB"}, kept in step.
+            {folder.copy.problem && <span className="block text-warn">{folder.copy.problem}</span>}
+          </p>
+          <Button
+            onClick={() => studio.send()}
+            disabled={studio.busy}
+            data-testid="vault-to-studio"
+          >
+            <Share2 strokeWidth={1.5} className="mr-1.5 h-4 w-4" aria-hidden /> Send to Studio
+          </Button>
+          <Button onClick={() => setTv(true)} data-testid="vault-show-on-tv">
+            Show on TV
+          </Button>
+        </div>
+      )}
+      {studio.error && <p className="text-[0.84rem] text-amber">{studio.error}</p>}
 
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 text-[0.84rem] text-muted">
@@ -608,6 +646,26 @@ function FolderView({
         />
       )}
       {members && <MembersDialog view={view} folder={folder} onClose={() => setMembers(false)} />}
+      {copying && <CopyDialog folder={folder} onClose={() => setCopying(false)} />}
+      {tv && (
+        <TvDialog
+          folder={folder}
+          onAdd={(server, path) =>
+            void c.propose(
+              "app-jellyfin-control",
+              {
+                op: "add-library",
+                name: `Shared Vault · ${folder.name}`,
+                type: "homevideos",
+                path,
+              },
+              `Show "${folder.name}" on the TV through ${server.name}`,
+              server.serviceId,
+            )
+          }
+          onClose={() => setTv(false)}
+        />
+      )}
       {inviting && (
         <InviteDialog view={view} folderId={folder.id} onClose={() => setInviting(false)} />
       )}
@@ -653,6 +711,7 @@ function Viewer({
 }) {
   const item = items[index]!;
   const act = useVaultActions();
+  const studio = useSendToStudio(folder);
   const [naming, setNaming] = useState(false);
   const prev = () => index > 0 && onIndex(index - 1);
   const next = () => index < items.length - 1 && onIndex(index + 1);
@@ -746,8 +805,14 @@ function Viewer({
         <Button
           tone="quiet"
           className="gap-1.5 text-white"
-          title="Coming with the Studio link: make a poster, add it to a trailer"
-          disabled
+          title={
+            folder.copy
+              ? "Open Studio on this folder: a poster, a trailer, cast bubbles"
+              : "Copy this folder for Studio and TV first (the folder's menu)"
+          }
+          disabled={!folder.copy || studio.busy}
+          onClick={() => studio.send()}
+          data-testid="vault-viewer-studio"
         >
           <Share2 strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Send to Studio
         </Button>
@@ -904,6 +969,172 @@ function EventsView({ serviceId, folder }: { serviceId: string; folder: VaultFol
         />
       )}
     </div>
+  );
+}
+
+/** Send to Studio: the folder's copy becomes a Studio folder, and Studio opens beside. */
+function useSendToStudio(folder: VaultFolder) {
+  const premieres = usePremiereActions();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const { pathname } = useLocation();
+  const [error, setError] = useState<string>();
+  return {
+    busy: premieres.addFolder.isPending,
+    error,
+    send: () => {
+      const copy = folder.copy;
+      if (!copy) return;
+      setError(undefined);
+      premieres.addFolder.mutate(
+        { rootId: copy.rootId, path: copy.path, name: `Shared Vault · ${folder.name}` },
+        {
+          onSuccess: () => {
+            const base = pathname === "/" ? new URLSearchParams(params) : new URLSearchParams();
+            const next = withPanel(pathname === "/" ? panelsFrom(params) : [], {
+              kind: "tool",
+              id: "premieres",
+            });
+            navigate(`/${deskSearch(base, next, keyOf({ kind: "tool", id: "premieres" }))}`);
+          },
+          onError: (e) =>
+            setError(
+              /isn't there/.test(e.message)
+                ? "The copy isn't on the drive yet. Give it a minute, then try again."
+                : e.message,
+            ),
+        },
+      );
+    },
+  };
+}
+
+/** Copy for Studio and TV: which drive the folder's copy goes on. */
+function CopyDialog({ folder, onClose }: { folder: VaultFolder; onClose: () => void }) {
+  const roots = useFileRoots();
+  const act = useVaultActions();
+  const drives = (roots.data ?? []).filter((r) => r.kind !== "sample");
+  const [root, setRoot] = useState<string>();
+  const chosen = root ?? drives[0]?.id;
+  return (
+    <Dialog title="Copy for Studio and TV" onClose={onClose} testId="vault-copy-dialog">
+      <div className="space-y-3">
+        <p className="text-[0.86rem] text-muted">
+          Hearth copies every photo and video in {folder.name} to a folder called Shared Vault on
+          the drive you choose, with readable names, and keeps it in step: new ones are added, and
+          ones taken out of the folder go. It takes as much space again as the folder.
+        </p>
+        {roots.isLoading ? (
+          <Skeleton className="h-16" />
+        ) : !drives.length ? (
+          <p className="text-[0.86rem] text-amber">
+            Hearth has no drives it can write to. Add one in Storage & Files.
+          </p>
+        ) : (
+          <fieldset className="space-y-1.5">
+            <legend className="mb-1 text-[0.84rem] text-muted">On the drive</legend>
+            {drives.map((d) => (
+              <label key={d.id} className="flex items-center gap-2 text-[0.9rem] text-ink">
+                <input
+                  type="radio"
+                  name="vault-copy-root"
+                  checked={chosen === d.id}
+                  onChange={() => setRoot(d.id)}
+                />
+                {d.label}
+                <span className="text-[0.8rem] text-muted">{d.path}</span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {act.startCopy.error && (
+          <p className="text-[0.84rem] text-amber">{act.startCopy.error.message}</p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button tone="quiet" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            tone="primary"
+            disabled={!chosen || act.startCopy.isPending}
+            onClick={() =>
+              chosen &&
+              act.startCopy.mutate({ folderId: folder.id, rootId: chosen }, { onSuccess: onClose })
+            }
+            data-testid="vault-copy-start"
+          >
+            Copy it
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Show on TV: a library in Jellyfin or Emby (a plan you approve), or Plex's own steps. */
+function TvDialog({
+  folder,
+  onAdd,
+  onClose,
+}: {
+  folder: VaultFolder;
+  onAdd: (server: { serviceId: string; name: string }, path: string) => void;
+  onClose: () => void;
+}) {
+  const q = useVaultTv(folder.id, true);
+  const servers = q.data?.servers ?? [];
+  return (
+    <Dialog title={`Show ${folder.name} on TV`} onClose={onClose} testId="vault-tv-dialog">
+      <div className="space-y-3">
+        {q.isLoading ? (
+          <Skeleton className="h-16" />
+        ) : !servers.length ? (
+          <p className="text-[0.86rem] text-muted">
+            Hearth has no Jellyfin, Emby or Plex yet. Add one, and the copy becomes a library on the
+            TV.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {servers.map((s) => (
+              <li key={s.serviceId} className="rounded-xl border border-line p-3">
+                <p className="text-[0.92rem] text-ink">{s.name}</p>
+                {s.app !== "plex" && s.path ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <p className="min-w-0 flex-1 text-[0.8rem] text-muted">
+                      A Home videos and photos library called "Shared Vault · {folder.name}",
+                      reading {s.path}.
+                    </p>
+                    <Button
+                      tone="primary"
+                      onClick={() => {
+                        onAdd(s, s.path!);
+                        onClose();
+                      }}
+                      data-testid="vault-tv-add"
+                    >
+                      Add the library
+                    </Button>
+                  </div>
+                ) : s.app === "plex" ? (
+                  <p className="mt-1 text-[0.8rem] text-muted">
+                    In Plex: Add Library, choose Other Videos or Photos, and add the folder{" "}
+                    <span className="text-ink">{q.data?.hostPath}</span> as Plex sees it. Hearth
+                    can't add Plex libraries itself.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[0.8rem] text-amber">{s.reason}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex justify-end">
+          <Button tone="quiet" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 

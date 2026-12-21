@@ -1,3 +1,5 @@
+import { mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
@@ -19,7 +21,8 @@ import { FAKE_JORDAN, FAKE_PHOTOS, FAKE_SAM, fakeImmich } from "../apps/fake-imm
 import { ImmichOperations } from "../apps/immich";
 import { buildJoinServer } from "./join-server";
 import { vaultEmail } from "./join";
-import { hashToken, latestActivity, SharedVault } from "./service";
+import { containerPathOf, hashToken, latestActivity, SharedVault } from "./service";
+import { copyFileName } from "./copies";
 
 /**
  * Shared Vault against the stand-in Immich and a real (in-memory) database: folders are shared
@@ -72,6 +75,8 @@ async function setup(
     photosBase?: string;
     breakKeys?: number;
     secrets?: ReturnType<typeof memorySecrets>["store"];
+    /** More of SharedVault's needs (drives, media servers) for one test. */
+    extra?: Partial<ConstructorParameters<typeof SharedVault>[0]>;
     /** Stands in front of the fake Immich (an iPhone's own album, say). */
     wrap?: (next: ReturnType<typeof fakeImmich>["fetch"]) => ReturnType<typeof fakeImmich>["fetch"];
   } = {},
@@ -99,6 +104,7 @@ async function setup(
     ownerName: async () => "Alex",
     photosBase: async () => opts.photosBase,
     ...(opts.secrets ? { secrets: opts.secrets } : {}),
+    ...opts.extra,
     now: () => clock.now,
   });
   const go = async (params: PlannedStep["params"]) => {
@@ -1148,5 +1154,103 @@ describe("Shared Vault: a lost phone, a removed person, and quick double taps", 
     }>;
     expect(made.value.name).toBe("Beach day");
     expect((await handle.db.select().from(t.vaultFolders).all()).length).toBe(2);
+  });
+});
+
+describe("Shared Vault copies on a drive (Studio and Show on TV)", () => {
+  async function copied() {
+    const drive = await mkdtemp(path.join(tmpdir(), "hearth-vault-copy-"));
+    const x = await setup({
+      extra: {
+        files: { absolute: async (_root, rel) => path.join(drive, ...(rel ?? "").split("/")) },
+        download: async (_base, _key, id, to) => writeFile(to, `original of ${id}`, { flag: "wx" }),
+        mediaServers: async () => [
+          {
+            id: "jf",
+            name: "Jellyfin",
+            app: "jellyfin",
+            mounts: [{ source: drive, destination: "/media/drive" }],
+          },
+          { id: "plex", name: "Plex", app: "plex", mounts: [] },
+        ],
+      },
+    });
+    const albumId = x.im.seedVault(NOW);
+    await x.handle.db
+      .insert(t.vaultFolders)
+      .values({
+        id: crypto.randomUUID(),
+        serviceId: "im",
+        albumId,
+        name: "Lake: trip?",
+        createdAt: NOW.toISOString(),
+      })
+      .run();
+    const f = (await x.vault.view()).folders[0]!;
+    return { ...x, drive, f };
+  }
+
+  it("copies a folder with readable names, keeps it in step, and removes only what it wrote", async () => {
+    const { vault, f, drive, im } = await copied();
+    const started = await vault.startCopy(f.id, "vol-1", "you");
+    expect(started.path).toBe("Shared Vault/Lake trip");
+    const dir = path.join(drive, "Shared Vault", "Lake trip");
+    await vault.syncCopies();
+    const files = await readdir(dir);
+    expect(files).toHaveLength(f.photos + f.videos);
+    expect(files.every((n) => / · /.test(n) && !n.endsWith(".part"))).toBe(true);
+    expect((await vault.view()).folders[0]!.copy).toMatchObject({
+      files: files.length,
+      hostPath: dir,
+    });
+
+    // Something of the owner's own in that folder is never touched; a photo that left goes.
+    await writeFile(path.join(dir, "my notes.txt"), "mine");
+    const gone = (await vault.items(f.id, {})).items[0]!;
+    im.reset();
+    const again = await vault.syncCopies();
+    expect(again.removed).toBe(files.length);
+    expect(await readdir(dir)).toEqual(["my notes.txt"]);
+    expect(gone.id).toBeTruthy();
+  });
+
+  it("stopping keeps the files, and Show on TV says where each server sees them", async () => {
+    const { vault, f, drive } = await copied();
+    await vault.startCopy(f.id, "vol-1", "you");
+    await vault.syncCopies();
+    const tv = await vault.tvTargets(f.id);
+    expect(tv.servers).toEqual([
+      {
+        serviceId: "jf",
+        name: "Jellyfin",
+        app: "jellyfin",
+        path: "/media/drive/Shared Vault/Lake trip",
+      },
+      { serviceId: "plex", name: "Plex", app: "plex" },
+    ]);
+    const dir = path.join(drive, "Shared Vault", "Lake trip");
+    const before = (await readdir(dir)).length;
+    await vault.stopCopy(f.id, "you");
+    expect((await readdir(dir)).length).toBe(before);
+    expect((await vault.view()).folders[0]!.copy).toBeUndefined();
+  });
+
+  it("names files safely and once each, and maps paths into a container", () => {
+    const taken = new Set(["a · b.jpg"]);
+    expect(copyFileName("a · b.jpg", taken)).toBe("a · b (2).jpg");
+    expect(copyFileName('x/y:z*?"<>|.png', new Set())).toBe("x y z .png".replace("  ", " "));
+    expect(copyFileName("...", new Set())).toBe("Photo");
+    expect(copyFileName(String.raw`a\b.jpg`, new Set())).toBe("a b.jpg");
+    expect(
+      containerPathOf("/mnt/f/Shared Vault/Lake", [{ source: "/mnt/f", destination: "/media" }]),
+    ).toBe("/media/Shared Vault/Lake");
+    expect(
+      containerPathOf("/mnt/f2/x", [{ source: "/mnt/f", destination: "/media" }]),
+    ).toBeUndefined();
+    expect(
+      containerPathOf(String.raw`E:\Photos\Lake`, [
+        { source: "E:/Photos", destination: "/photos" },
+      ]),
+    ).toBe("/photos/Lake");
   });
 });

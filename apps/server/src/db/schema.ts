@@ -2016,6 +2016,31 @@ export const vaultFolders = sqliteTable(
   (x) => [uniqueIndex("vault_folders_album").on(x.serviceId, x.albumId)],
 );
 
+/**
+ * Shared Vault: folders the owner asked Hearth to copy to a drive (for Studio and the TV), kept in
+ * step, and each file it wrote (only those are ever removed again).
+ */
+export const vaultCopies = sqliteTable("vault_copies", {
+  folderId: text("folder_id").primaryKey(),
+  rootId: text("root_id").notNull(),
+  /** Inside that drive: "Shared Vault/<folder>". */
+  path: text("path").notNull(),
+  createdAt: text("created_at").notNull(),
+  lastSyncAt: text("last_sync_at"),
+  problem: text("problem"),
+});
+
+export const vaultCopyFiles = sqliteTable(
+  "vault_copy_files",
+  {
+    folderId: text("folder_id").notNull(),
+    assetId: text("asset_id").notNull(),
+    file: text("file").notNull(),
+    bytes: integer("bytes").notNull().default(0),
+  },
+  (x) => [uniqueIndex("vault_copy_files_pk").on(x.folderId, x.assetId)],
+);
+
 /** Shared Vault: names the owner gave events in the everyday folder (they stick). */
 export const vaultEventNames = sqliteTable("vault_event_names", {
   eventId: text("event_id").primaryKey(),

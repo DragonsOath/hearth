@@ -71,6 +71,20 @@ export interface VaultFolder {
   lastAddedAt?: string;
   /** Who made it from Hearth Camera (their name); absent when the owner made it. */
   madeBy?: string;
+  /** Copied to a drive for Studio and the TV, kept in step. */
+  copy?: VaultCopy;
+}
+
+export interface VaultCopy {
+  rootId: string;
+  /** Inside the drive: "Shared Vault/<folder>". */
+  path: string;
+  /** On this machine, for the TV app's library and for Plex's by-hand steps. */
+  hostPath: string;
+  files: number;
+  bytes: number;
+  lastSyncAt?: string;
+  problem?: string;
 }
 
 export interface VaultInvite {

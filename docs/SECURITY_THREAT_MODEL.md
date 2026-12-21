@@ -28,7 +28,7 @@ Can reach Hearth only if the owner put it behind a reverse proxy, tunnel or port
 | Home-only actions (setup, pairing, TV sign-in, joining PCs, access keys, the AI's tool endpoint) are refused unless the request provably comes from home, Tailscale or this machine; forwarding headers are believed only from a home address and read from the right | `auth/network.test.ts`; `app.test.ts` "behind anyone's reverse proxy ...", "security checklist: joining a PC, linking and pairing are refused from the internet, even signed in" |
 | Sign-in is throttled per address from the internet, with a cap, so strangers can't lock the owner out at home | "guessing from the internet slows that address down and never locks you out at home" |
 | Sessions are random, hashed, expiring, HttpOnly, SameSite Strict, Secure over https | Section 2 tests |
-| Every route needs a session except health and the ways to sign in | "locks every API route except health and the ways to sign in" |
+| Every route needs a session except health and the ways to sign in, decided by the matched route (default deny, #91) | "locks every API route except health and the ways to sign in", "an API address in another spelling gets the same checks as the plain one" (GHSA-rmh8-j68m-vf69, fixed in 0.116.1), "default deny: every route needs a session unless it is on the short public or keyed list" |
 | No version of Hearth's dependencies with a known high advisory ships | `dependencies` job (`pnpm audit --audit-level high`), Trivy |
 
 Open: F7 (Hearth's Caddy panel writes sites that make every visitor look local), F8 (a proxy

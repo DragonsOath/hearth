@@ -16279,6 +16279,34 @@ describe("security headers", () => {
     }
   });
 
+  it("the strict policy is reported, not enforced, with a fresh nonce each time (security checklist F5)", async () => {
+    const { call, app } = await makeApp({});
+    const a = String(
+      (await call("GET", "/api/health")).headers["content-security-policy-report-only"],
+    );
+    const b = String(
+      (await call("GET", "/api/health")).headers["content-security-policy-report-only"],
+    );
+    expect(a).toMatch(/script-src 'nonce-[A-Za-z0-9+/=]{24}' 'strict-dynamic'/);
+    expect(a).not.toBe(b);
+    // The enforced policy is unchanged for now.
+    expect(String((await call("GET", "/api/health")).headers["content-security-policy"])).toBe(
+      "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    );
+    // Browsers report without a session (no cookie on this request).
+    const report = await app.inject({
+      method: "POST",
+      url: "/api/csp-report",
+      headers: { "content-type": "application/csp-report" },
+      payload: JSON.stringify({
+        "csp-report": { "effective-directive": "script-src-elem", "blocked-uri": "inline" },
+      }),
+    });
+    expect(report.statusCode).toBe(204);
+    const seen = (await call("GET", "/api/security/csp-reports")).json<{ reports: unknown[] }>();
+    expect(seen.reports).toHaveLength(1);
+  });
+
   it("API answers are never kept by the browser or a proxy (security checklist F9)", async () => {
     const { call } = await makeApp({});
     for (const url of ["/api/health", "/api/auth/status", "/api/workspace"]) {

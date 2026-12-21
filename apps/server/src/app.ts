@@ -34,7 +34,12 @@ import { mkdir, readFile } from "node:fs/promises";
 import { parseCaddyConfig, type CaddySite } from "./admin/caddy-panel";
 import { realSetupDeps, VoiceAssist } from "./voice/assist";
 import path from "node:path";
-import Fastify, { type FastifyRequest, type FastifyServerOptions } from "fastify";
+import Fastify, {
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from "fastify";
+import { CspReports, cspNonce, registerCspReports, strictCsp } from "./security/csp";
 import fastifyStatic from "@fastify/static";
 import { RETENTION_CHOICES, ResourceHistory, SAMPLE_MINUTES } from "./monitor/history";
 import {
@@ -8479,6 +8484,10 @@ export async function buildApp({
   // A response that set its own policy (sandboxed previews and file views) keeps it.
   app.addHook("onSend", async (request, reply, payload) => {
     reply.header("x-frame-options", "SAMEORIGIN");
+    // Security checklist F5, step one: the strict policy, reported but not yet enforced, on every
+    // response that didn't set a policy of its own (sandboxed previews and file views keep theirs).
+    if (!reply.hasHeader("content-security-policy"))
+      reply.header("content-security-policy-report-only", strictCsp(cspNonce(request)));
     // API answers carry the owner's data: never kept by the browser or a proxy, unless the route
     // chose its own lifetime (pictures keep their private caching).
     if (request.url.startsWith("/api/") && !reply.hasHeader("cache-control"))
@@ -8493,17 +8502,31 @@ export async function buildApp({
     return payload;
   });
 
+  registerCspReports(app, new CspReports());
   const indexHtml = path.join(config.webDir, "index.html");
   const hasWeb = existsSync(indexHtml);
+  // The page itself, with this response's nonce (F5), never cached (a cached page would carry an
+  // old nonce). Read once: it only changes with an update, which restarts Hearth.
+  const indexTemplate = hasWeb ? readFileSync(indexHtml, "utf8") : "";
+  const sendIndex = (request: FastifyRequest, reply: FastifyReply) =>
+    reply
+      .type("text/html; charset=utf-8")
+      .header("cache-control", "no-store")
+      .send(indexTemplate.replaceAll("HEARTH_CSP_NONCE", cspNonce(request)));
   if (hasWeb) {
-    // preCompressed: the build writes .br/.gz copies of large files (vite.config.ts).
-    await web(() =>
-      app.register(fastifyStatic, {
+    // preCompressed: the build writes .br/.gz copies of large files (vite.config.ts). The page
+    // itself is not served from the folder: it carries a nonce of its own.
+    await web(async () => {
+      await app.register(fastifyStatic, {
         root: config.webDir,
         wildcard: false,
         preCompressed: true,
-      }),
-    );
+        index: false,
+        globIgnore: ["index.html", "index.html.br", "index.html.gz"],
+      });
+      app.get("/", sendIndex);
+      app.get("/index.html", sendIndex);
+    });
   } else {
     app.log.warn({ webDir: config.webDir }, "web UI not built; serving API only");
   }
@@ -8513,7 +8536,7 @@ export async function buildApp({
     if (request.url.startsWith("/api/") || !hasWeb || request.method !== "GET") {
       return reply.code(404).send({ error: "Not Found", path: request.url });
     }
-    return reply.type("text/html").sendFile("index.html");
+    return sendIndex(request, reply);
   });
 
   return app;

@@ -195,6 +195,9 @@ export const PUBLIC_ROUTES = new Set([
   "POST /api/auth/passkey/verify",
   // Music Assistant's sign-in returning to Hearth: carries its own one-time setup secret.
   "GET /api/home/music-assistant/back",
+  // Browsers' Content Security Policy reports (F5): no session can be added to them; the route
+  // is small, limited per address, and keeps only grouped facts (security/csp.ts).
+  "POST /api/csp-report",
 ]);
 
 /**

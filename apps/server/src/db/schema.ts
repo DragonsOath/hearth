@@ -407,6 +407,12 @@ export const vaultKeys = sqliteTable("vault_keys", {
   passwordKdfSalt: text("password_kdf_salt").notNull(),
   privateByRecovery: text("private_by_recovery").notNull(),
   recoveryKdfSalt: text("recovery_kdf_salt").notNull(),
+  /**
+   * The scrypt cost each wrap was made with ("N:p"); empty for wraps made before costs were kept
+   * (N=2^15, p=1), which are upgraded at the next sign-in (security checklist F6).
+   */
+  passwordKdf: text("password_kdf"),
+  recoveryKdf: text("recovery_kdf"),
   /** Salt for the passkey PRF extension, the same for every passkey. */
   prfSalt: text("prf_salt").notNull(),
 });

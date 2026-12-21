@@ -1,4 +1,4 @@
-import { DEFAULT_KDF_COST, hashSecret, verifySecret } from "../auth/crypto";
+import { DEFAULT_KDF, hashSecret, verifySecret } from "../auth/crypto";
 import type { DbHandle } from "../db/client";
 import { deleteSetting, getSetting, setSetting } from "../store/settings";
 
@@ -25,7 +25,7 @@ export async function pinIsSet(handle: DbHandle): Promise<boolean> {
 export async function setPin(handle: DbHandle, pin: string | undefined) {
   if (pin === undefined) return deleteSetting(handle.db, KEY);
   if (!/^\d{4,8}$/.test(pin)) throw new PinError("A PIN of 4 to 8 digits.");
-  await setSetting(handle.db, KEY, await hashSecret(pin, DEFAULT_KDF_COST));
+  await setSetting(handle.db, KEY, await hashSecret(pin, DEFAULT_KDF));
 }
 
 /** Checks a PIN at the tablet; throws with a plain reason when it is wrong, missing or locked. */

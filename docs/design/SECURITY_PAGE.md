@@ -25,7 +25,7 @@ Status: design (owner's brief 12-21). Follows docs/design/NATIVE_PANELS_UX.md. F
 | **Full access** | Free level, no timer | Allowed, turns itself off after 8 hours | Allowed, off after 1 hour | Not allowed |
 | **Sign-in: passkey** | Optional | Optional | Optional | Required (password sign-in only with the recovery key) |
 | **Sign-in: lockout** | 5 wrong tries, then a pause | Standard | Standard | Strong (3 tries, longer pause) |
-| **Sign-in: stay signed in** | 30 days (`SESSION_DAYS`) | 30 days | 30 days | 7 days |
+| **Sign-in: stay signed in** (a remembered device, extended while used) | 90 days (`REMEMBER_DAYS`) | 90 days | 90 days | 7 days |
 | **Remote access** | Home network or this machine (installer question), Tailscale when joined | Home and Tailscale | Home and Tailscale | Home only |
 | **Invite links** (Add a PC codes, Shared Vault joins) | fixed per feature | 7 days | 24 hours | 1 hour |
 | **Vault: what Hearth may use on its own** | app keys yes; protected entries need unlocking | App keys and logins | App keys; logins need unlocking | Only the keys monitoring needs; everything else needs unlocking |

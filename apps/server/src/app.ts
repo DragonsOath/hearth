@@ -215,7 +215,7 @@ import type { Backups } from "./backup/service";
 import { recordAudit } from "./store/audit";
 import { pinIsSet, PinError, setPin } from "./apps/home-pin";
 import { BoardChange, BoardError, changeBoard, OWNER_ONLY, readBoard } from "./apps/home-board";
-import { ForbiddenAuthError, type Auth } from "./auth/service";
+import { ForbiddenAuthError, setSignInRules, type Auth } from "./auth/service";
 import type { Vault } from "./auth/vault";
 import { adoptDiscovery } from "./store/adopt";
 import { loadGettingStarted, updateGettingStarted } from "./store/getting-started";
@@ -1504,6 +1504,12 @@ export async function buildApp({
       proxyAddresses: (await getSetting(db, "proxy_addresses")) ?? [],
     });
   app.addHook("onReady", loadNetworkRules);
+  // Settings > Security's sign-in rows, applied where sign-in enforces them.
+  const applySignInRules = async () => {
+    const r = withDefaults(await getSetting(db, "security"));
+    setSignInRules({ rememberDays: r.sessionDays, lockout: r.lockout });
+  };
+  app.addHook("onReady", applySignInRules);
   app.get("/api/security/network", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     return {
@@ -1526,7 +1532,13 @@ export async function buildApp({
     };
   };
   /** The rows the page shows: only those Hearth enforces today (no control that does nothing). */
-  const ENFORCED: (keyof SecurityRows)[] = ["emberAutonomy", "emberCommands", "fullAccessHours"];
+  const ENFORCED: (keyof SecurityRows)[] = [
+    "emberAutonomy",
+    "emberCommands",
+    "fullAccessHours",
+    "sessionDays",
+    "lockout",
+  ];
   app.get("/api/security", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     const rows = await securityRows();
@@ -1562,6 +1574,7 @@ export async function buildApp({
       throw new InvalidRequestError((e as Error).message);
     }
     await setSetting(db, "security", next);
+    await applySignInRules();
     // Written through to where each value lives.
     await setSetting(db, "autonomy_default", AUTONOMY_OF_ROW[next.emberAutonomy]);
     if (engine) {

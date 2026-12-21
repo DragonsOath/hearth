@@ -17,6 +17,7 @@ export interface SecurityRows {
   fullAccessHours: number;
   passkey: "optional" | "required";
   lockout: "standard" | "strong";
+  /** How long a remembered device stays signed in, extended while used (today 90). */
   sessionDays: number;
   /** Who can reach Hearth. "internet" is never set by a preset. */
   remote: "home" | "home-tailscale" | "internet";
@@ -33,7 +34,7 @@ export const PRESETS: Record<Preset, SecurityRows> = {
     fullAccessHours: 8,
     passkey: "optional",
     lockout: "standard",
-    sessionDays: 30,
+    sessionDays: 90,
     remote: "home-tailscale",
     inviteHours: 7 * 24,
     vaultUse: "keys-logins",
@@ -46,7 +47,7 @@ export const PRESETS: Record<Preset, SecurityRows> = {
     fullAccessHours: 1,
     passkey: "optional",
     lockout: "standard",
-    sessionDays: 30,
+    sessionDays: 90,
     remote: "home-tailscale",
     inviteHours: 24,
     vaultUse: "keys",

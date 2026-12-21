@@ -103,6 +103,41 @@ const ROWS: RowDef[] = [
       { value: 8, label: "Allowed for 8 hours", hint: "For a long session of work together." },
     ],
   },
+  {
+    key: "sessionDays",
+    title: "Stay signed in",
+    recommended: 90,
+    options: [
+      {
+        value: 90,
+        label: "90 days",
+        hint: "A device you chose to remember stays signed in while you keep using it.",
+      },
+      { value: 30, label: "30 days", hint: "Signed out after a month without use." },
+      {
+        value: 7,
+        label: "7 days",
+        hint: "Signed out after a week without use. Devices already signed in follow this too.",
+      },
+    ],
+  },
+  {
+    key: "lockout",
+    title: "Wrong passwords",
+    recommended: "standard",
+    options: [
+      {
+        value: "standard",
+        label: "Standard",
+        hint: "After 5 wrong tries, sign-in pauses, starting at 30 seconds and growing to 15 minutes.",
+      },
+      {
+        value: "strong",
+        label: "Strong",
+        hint: "After 3 wrong tries, sign-in pauses, starting at a minute and growing to an hour.",
+      },
+    ],
+  },
 ];
 
 export function SecurityPosture() {

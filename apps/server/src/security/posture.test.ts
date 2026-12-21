@@ -18,7 +18,7 @@ describe("the Security page's presets", () => {
     const b = withDefaults(undefined);
     const changed = changeRow(b, "sessionDays", 14);
     expect(presetOf(changed)).toBe("custom");
-    expect(presetOf(changeRow(changed, "sessionDays", 30))).toBe("balanced");
+    expect(presetOf(changeRow(changed, "sessionDays", 90))).toBe("balanced");
   });
 
   it("refuses values a row doesn't take", () => {

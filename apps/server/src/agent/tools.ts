@@ -1672,6 +1672,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 ]);
 export const CHANGING_TOOLS: ReadonlySet<string> = new Set([
   "open_panel",
+  "draft_vault_invite",
   "run_check",
   "confirm_memory",
   "long_work",

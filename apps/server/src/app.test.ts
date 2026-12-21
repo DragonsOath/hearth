@@ -16533,3 +16533,63 @@ describe("Ember's shell commands go through Hearth first (security checklist F20
     }
   });
 });
+
+describe("Settings > Security (one page, three presets)", () => {
+  it("presets write through to the real settings, Strict blocks Full access, one change is Custom, all audited", async () => {
+    const { call, audit } = await makeApp({
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+    const get = async () =>
+      (await call("GET", "/api/security")).json<{
+        rows: Record<string, unknown>;
+        preset: string;
+        alwaysOn: { name: string }[];
+        enforced: string[];
+      }>();
+    expect((await get()).preset).toBe("balanced");
+    expect((await get()).alwaysOn.length).toBeGreaterThan(4);
+    expect((await call("PUT", "/api/security", { preset: "strict" })).statusCode).toBe(200);
+    const strict = await get();
+    expect(strict.preset).toBe("strict");
+    expect(strict.rows).toMatchObject({ emberAutonomy: "diagnose", emberCommands: "every-change" });
+    // Written through: the War Room's ask level, and Full access refused while Strict.
+    expect((await call("GET", "/api/engine/access")).json<{ level: string }>().level).toBe(
+      "strict",
+    );
+    expect((await call("POST", "/api/engine/queue/full-on", {})).statusCode).toBe(403);
+    // One row changed: Custom.
+    expect(
+      (await call("PUT", "/api/security", { row: "emberCommands", value: "risky" })).statusCode,
+    ).toBe(200);
+    expect((await get()).preset).toBe("custom");
+    expect((await call("GET", "/api/engine/access")).json<{ level: string }>().level).toBe(
+      "moderate",
+    );
+    // A value the row doesn't take is a plain 400.
+    expect(
+      (await call("PUT", "/api/security", { row: "passkey", value: "never" })).statusCode,
+    ).toBe(400);
+    const log = (await call("GET", "/api/audit")).json<AuditRecord[]>();
+    expect(log.filter((a) => a.action === "security-settings")).toHaveLength(2);
+    void audit;
+  });
+
+  it("Ember can read the settings to explain them, and never change them, not even through a plan", async () => {
+    const { emberRefusal } = await import("./agent/hearth-api");
+    expect(emberRefusal("GET", "/api/security")).toBeUndefined();
+    expect(emberRefusal("PUT", "/api/security")).toMatch(/owner's to change/);
+    expect(emberRefusal("PUT", "/api/security/network")).toMatch(/owner's to change/);
+  });
+});

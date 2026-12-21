@@ -10,7 +10,7 @@ export interface SecurityRows {
   updates: "easy" | "careful";
   updateWaitDays: number;
   /** What Ember does on its own, everywhere unless an area says otherwise. */
-  emberAutonomy: "fix-small" | "ask" | "diagnose";
+  emberAutonomy: "watch" | "diagnose" | "ask" | "fix-small";
   /** Which of Ember's shell commands wait for the owner (F20). */
   emberCommands: "risky" | "every-change";
   /** Whether Full access may be turned on, and when it turns itself off (0: not allowed). */
@@ -82,7 +82,7 @@ export function withDefaults(stored: Partial<SecurityRows> | undefined): Securit
 const ALLOWED: { [K in keyof SecurityRows]: (v: unknown) => boolean } = {
   updates: (v) => v === "easy" || v === "careful",
   updateWaitDays: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 30,
-  emberAutonomy: (v) => v === "fix-small" || v === "ask" || v === "diagnose",
+  emberAutonomy: (v) => v === "watch" || v === "diagnose" || v === "ask" || v === "fix-small",
   emberCommands: (v) => v === "risky" || v === "every-change",
   fullAccessHours: (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 24,
   passkey: (v) => v === "optional" || v === "required",
@@ -151,3 +151,22 @@ export const ALWAYS_ON: { name: string; why: string }[] = [
     why: "What happened, who did it and when is always written down, and can't be edited from Hearth.",
   },
 ];
+
+/** Ember's autonomy row and the autonomy setting it is stored as (one place, never two). */
+export const AUTONOMY_OF_ROW = {
+  watch: "monitor",
+  diagnose: "diagnose",
+  ask: "ask",
+  "fix-small": "auto",
+} as const;
+export function rowOfAutonomy(a: string): SecurityRows["emberAutonomy"] {
+  return a === "monitor"
+    ? "watch"
+    : a === "diagnose"
+      ? "diagnose"
+      : a === "auto"
+        ? "fix-small"
+        : "ask";
+}
+/** Ember's commands row and the ask level it is stored as. */
+export const ASK_OF_ROW = { risky: "moderate", "every-change": "strict" } as const;

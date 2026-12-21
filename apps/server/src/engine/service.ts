@@ -973,12 +973,32 @@ export function sentencesOf(text: string): string[] {
 /** A change to what the AI asks before acting, for the audit trail (security checklist F22). */
 export type AskAudit = (from: AskLevel, to: AskLevel) => Promise<void>;
 
+/** Settings > Security's Full access row: whether it may be on, and for how many hours. */
+export type FullAccessRule = () => Promise<{ allowed: boolean; hours: number }>;
+
 export function registerEngine(
   app: FastifyInstance,
   engine: Engine,
   voice?: EngineVoice,
   auditAsk?: AskAudit,
+  fullAccess?: FullAccessRule,
 ) {
+  // Full access turns itself off after the hours Settings > Security allows.
+  let fullTimer: NodeJS.Timeout | undefined;
+  const scheduleOff = async () => {
+    clearTimeout(fullTimer);
+    if (!fullAccess || engine.queue.askLevel !== "free") return;
+    const rule = await fullAccess();
+    const off = async () => {
+      if (engine.queue.askLevel !== "free") return;
+      engine.queue.setAskLevel("moderate");
+      await auditAsk?.("free", "moderate");
+    };
+    if (!rule.allowed) return void (await off());
+    fullTimer = setTimeout(() => void off(), rule.hours * 3600_000);
+    fullTimer.unref?.();
+  };
+  void scheduleOff();
   const fail = (reply: FastifyReply, e: unknown) => {
     if (e instanceof QueueError || e instanceof ProjectError)
       return reply.code(400).send({ error: e.message, message: e.message });
@@ -1079,6 +1099,15 @@ export function registerEngine(
   app.post<{ Params: { action: string } }>("/api/engine/queue/:action", async (r, reply) => {
     const q = engine.queue;
     const before = q.askLevel;
+    // Full access only when Settings > Security allows it.
+    if (
+      (r.params.action === "full-on" || r.params.action === "ask-free") &&
+      fullAccess &&
+      !(await fullAccess()).allowed
+    )
+      return reply.code(403).send({
+        error: "Full access is switched off in Settings, Security.",
+      });
     switch (r.params.action) {
       case "pause":
         q.setPaused(true, "by you");
@@ -1115,7 +1144,10 @@ export function registerEngine(
       default:
         return reply.code(404).send({ error: "unknown queue action" });
     }
-    if (q.askLevel !== before) await auditAsk?.(before, q.askLevel);
+    if (q.askLevel !== before) {
+      await auditAsk?.(before, q.askLevel);
+      await scheduleOff();
+    }
     return q.status();
   });
   app.post<{ Body: Record<string, unknown> }>("/api/engine/request", async (r, reply) => {

@@ -7,6 +7,17 @@ import {
   type WatchApp,
   type WatchPlace,
 } from "./recommend/watch";
+import {
+  ALWAYS_ON,
+  applyPreset,
+  ASK_OF_ROW,
+  AUTONOMY_OF_ROW,
+  changeRow,
+  presetOf,
+  rowOfAutonomy,
+  withDefaults,
+  type SecurityRows,
+} from "./security/posture";
 import { commandGate, HOOK_SCRIPT } from "./security/command-gate";
 import { agentSecretPaths, secretDenyRules } from "./agent/providers";
 import { isIP } from "node:net";
@@ -227,7 +238,7 @@ import { withTransaction } from "./db/tx";
 import * as tables from "./db/schema";
 import { writeRootPasskeys } from "./admin/root-passkeys";
 import { RateLimiter, rateLimitHook } from "./auth/rate-limit";
-import { deleteSetting, getSetting, setSetting } from "./store/settings";
+import { deleteSetting, getSetting, setSetting, SETTING_DEFAULTS } from "./store/settings";
 import { checkedPicture } from "./store/pictures";
 import { Todos } from "./todos/service";
 import { registerTodoRoutes } from "./todos/routes";
@@ -1337,13 +1348,21 @@ export async function buildApp({
 
   // The War Room's engine: the real Claude Code and Codex, working on this machine.
   if (engine)
-    registerEngine(app, engine, voice, (from, to) =>
-      recordAudit(db, {
-        actor: "you",
-        action: "ai-ask-level",
-        target: "ai",
-        detail: { from, to },
-      }),
+    registerEngine(
+      app,
+      engine,
+      voice,
+      (from, to) =>
+        recordAudit(db, {
+          actor: "you",
+          action: "ai-ask-level",
+          target: "ai",
+          detail: { from, to },
+        }),
+      async () => {
+        const hours = withDefaults(await getSetting(db, "security")).fullAccessHours;
+        return { allowed: hours > 0, hours };
+      },
     );
   // Old notes are checked against your real systems, never against sample data.
   const imports = new Imports(handle, memory, async () => {
@@ -1492,6 +1511,79 @@ export async function buildApp({
       proxyAddresses: (await getSetting(db, "proxy_addresses")) ?? [],
     };
   });
+  // Settings > Security (docs/design/SECURITY_PAGE.md). Rows whose value lives elsewhere are read
+  // from there and written through to there, so there is only ever one value.
+  const securityRows = async (): Promise<SecurityRows> => {
+    const stored = withDefaults(await getSetting(db, "security"));
+    const autonomy =
+      (await getSetting(db, "autonomy_default")) ?? SETTING_DEFAULTS.autonomy_default;
+    const ask = engine?.queue.askLevel;
+    return {
+      ...stored,
+      emberAutonomy: rowOfAutonomy(autonomy),
+      emberCommands:
+        ask === "strict" ? "every-change" : ask === "moderate" ? "risky" : stored.emberCommands,
+    };
+  };
+  /** The rows the page shows: only those Hearth enforces today (no control that does nothing). */
+  const ENFORCED: (keyof SecurityRows)[] = ["emberAutonomy", "emberCommands", "fullAccessHours"];
+  app.get("/api/security", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const rows = await securityRows();
+    return {
+      rows,
+      preset: presetOf(rows),
+      enforced: ENFORCED,
+      alwaysOn: ALWAYS_ON,
+      fullAccessOn: engine?.queue.askLevel === "free",
+    };
+  });
+  app.put("/api/security", async (request) => {
+    const session = request.session;
+    if (!session || !isFullSession(session) || request.key)
+      throw new ForbiddenAuthError("Only you can change security settings, in Hearth.");
+    if (!auth.recentlyVerified(session))
+      throw new ForbiddenAuthError("Confirm it's you first, then change this.");
+    const body = z
+      .object({
+        preset: z.enum(["relaxed", "balanced", "strict"]).optional(),
+        row: z.string().max(40).optional(),
+        value: z.union([z.string().max(40), z.number()]).optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
+    const before = await securityRows();
+    let next: SecurityRows;
+    try {
+      next = body.preset
+        ? applyPreset(before, body.preset)
+        : changeRow(before, body.row as keyof SecurityRows, body.value);
+    } catch (e) {
+      throw new InvalidRequestError((e as Error).message);
+    }
+    await setSetting(db, "security", next);
+    // Written through to where each value lives.
+    await setSetting(db, "autonomy_default", AUTONOMY_OF_ROW[next.emberAutonomy]);
+    if (engine) {
+      const q = engine.queue;
+      if (q.askLevel !== "free" || next.fullAccessHours === 0)
+        q.setAskLevel(ASK_OF_ROW[next.emberCommands]);
+    }
+    const changed = (Object.keys(next) as (keyof SecurityRows)[]).filter(
+      (k) => next[k] !== before[k],
+    );
+    await recordAudit(db, {
+      actor: "you",
+      action: "security-settings",
+      target: "security",
+      detail: {
+        ...(body.preset ? { preset: body.preset } : {}),
+        changed: Object.fromEntries(changed.map((k) => [k, { from: before[k], to: next[k] }])),
+      },
+    });
+    return { rows: next, preset: presetOf(next) };
+  });
+
   // A security setting: owner only, after confirming it's you, and audited. Ember can't change it.
   app.put("/api/security/network", async (request) => {
     const session = request.session;

@@ -16047,3 +16047,19 @@ describe("the AI's ask level (security checklist F22)", () => {
     expect(changes.every((a) => a.actor === "you")).toBe(true);
   });
 });
+
+describe("routes refuse fields they don't take (security checklist F17)", () => {
+  it("an extra or oversized field is a plain 400, not silently ignored", async () => {
+    const { call } = await makeApp({});
+    const cases: [Method, string, Record<string, unknown>][] = [
+      ["PUT", "/api/storage-center/names", { mount: "/", name: "x", sneaky: 1 }],
+      ["PUT", "/api/storage-center/names", { mount: "/", name: "x".repeat(101) }],
+      ["POST", "/api/home-rows/layouts", { serviceId: "s", name: "n", extra: true }],
+      ["PUT", "/api/home-rows/library-order", { serviceId: "s", order: [], more: [] }],
+      ["POST", "/api/agent/claude/sign-in", { console: true, shell: "x" }],
+      ["POST", "/api/services/x/caddy/site", { op: "add", site: "a.example.com", x: 1 }],
+    ];
+    for (const [method, url, body] of cases)
+      expect((await call(method, url, body)).statusCode, `${method} ${url}`).toBe(400);
+  });
+});

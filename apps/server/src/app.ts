@@ -2738,7 +2738,10 @@ export async function buildApp({
   });
   app.post("/api/home-rows/layouts", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = (request.body ?? {}) as { serviceId?: string; name?: string; id?: string };
+    const b = z
+      .object({ serviceId: z.string().max(200).optional(), name: z.string().max(200).optional(), id: z.string().max(200).optional() })
+      .strict()
+      .parse(request.body ?? {});
     return plainly(() =>
       homeRows.saveLayout(
         String(b.serviceId ?? ""),
@@ -2749,7 +2752,10 @@ export async function buildApp({
   });
   app.patch<{ Params: { id: string } }>("/api/home-rows/layouts/:id", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = (request.body ?? {}) as { name?: string };
+    const b = z
+      .object({ name: z.string().max(200).optional() })
+      .strict()
+      .parse(request.body ?? {});
     await plainly(() => homeRows.renameLayout(request.params.id, String(b.name ?? "")));
     return { ok: true };
   });
@@ -2799,7 +2805,10 @@ export async function buildApp({
   );
   app.put("/api/home-rows/library-order", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = (request.body ?? {}) as { serviceId?: unknown; order?: unknown };
+    const b = z
+      .object({ serviceId: z.string().max(200).optional(), order: z.array(z.string().max(200)).max(2000).optional() })
+      .strict()
+      .parse(request.body ?? {});
     return plainly(() => homeRows.setLibraryOrder(String(b.serviceId ?? ""), b.order));
   });
   // The whole library, searched forgivingly (the Forge's pick sheets, and Ember through hearth_api).
@@ -4076,7 +4085,16 @@ export async function buildApp({
     Body: { serviceId?: string; kind?: string; row?: unknown; note?: string };
   }>("/api/crucible/suggestions", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = request.body ?? {};
+    // The row is checked against Radarr's or Sonarr's own shape below.
+    const b = z
+      .object({
+        serviceId: z.string().max(200).optional(),
+        kind: z.string().max(20).optional(),
+        row: z.unknown().optional(),
+        note: z.string().max(2000).optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
     const serviceId = String(b.serviceId ?? "");
     const kind = b.kind === "show" ? "show" : "movie";
     const svc = await db
@@ -4233,7 +4251,15 @@ export async function buildApp({
     Body: { op?: string; site?: string; upstream?: string; signIn?: string };
   }>("/api/services/:id/caddy/site", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    const b = request.body ?? {};
+    const b = z
+      .object({
+        op: z.string().max(20).optional(),
+        site: z.string().max(253).optional(),
+        upstream: z.string().max(300).optional(),
+        signIn: z.string().max(40).optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
     const op = b.op === "change" || b.op === "remove" ? b.op : "add";
     try {
       return {
@@ -4267,8 +4293,16 @@ export async function buildApp({
       if (!session) throw new ForbiddenAuthError("Sign in to do this.");
       if (!auth.recentlyVerified(session))
         throw new ForbiddenAuthError("Confirm it's you, then type the password.");
-      const b = request.body ?? {};
-      if (typeof b.username !== "string" || typeof b.password !== "string")
+      const b = z
+        .object({ username: z.unknown(), password: z.unknown() })
+        .strict()
+        .parse(request.body ?? {});
+      if (
+        typeof b.username !== "string" ||
+        typeof b.password !== "string" ||
+        b.username.length > 200 ||
+        b.password.length > 1000
+      )
         throw new InvalidRequestError("Give the username and the password.");
       return tinyauthUsers.prepare(request.params.id, b.username.trim(), b.password);
     },
@@ -5917,7 +5951,10 @@ export async function buildApp({
   };
   app.get("/api/agent/claude/status", async () => signIn().status());
   app.post("/api/agent/claude/sign-in", async (request) => {
-    const body = (request.body ?? {}) as { console?: unknown };
+    const body = z
+      .object({ console: z.boolean().optional() })
+      .strict()
+      .parse(request.body ?? {});
     const started = await signIn().start({ console: body.console === true });
     await recordAudit(db, {
       actor: "you",
@@ -5927,7 +5964,10 @@ export async function buildApp({
     return started;
   });
   app.post<{ Params: { id: string } }>("/api/agent/claude/sign-in/:id/code", async (request) => {
-    const body = (request.body ?? {}) as { code?: unknown };
+    const body = z
+      .object({ code: z.string().max(4000).optional() })
+      .strict()
+      .parse(request.body ?? {});
     const result = await signIn().complete(request.params.id, body.code);
     await recordAudit(db, {
       actor: "you",
@@ -7996,13 +8036,17 @@ export async function buildApp({
     "/api/storage-center/names",
     async (request) => {
       if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-      const mount = String(request.body?.mount ?? "");
+      const body = z
+        .object({ mount: z.string().max(4096).optional(), name: z.string().max(100).nullish() })
+        .strict()
+        .parse(request.body ?? {});
+      const mount = String(body.mount ?? "");
       // Any drive Hearth knows, the system drive included (it is not in the file manager).
       const known = (
         await handle.db.select({ mount: tables.volumes.mount }).from(tables.volumes)
       ).some((v) => v.mount === mount);
       if (!known) throw new InvalidRequestError("That is not one of this machine's drives.");
-      return volumeNames.set(mount, request.body?.name ?? null);
+      return volumeNames.set(mount, body.name ?? null);
     },
   );
   // Drive Health on a simulated machine (demo and browser tests, DC_FAKE_DRIVES=1).

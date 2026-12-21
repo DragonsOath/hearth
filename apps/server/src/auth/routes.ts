@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { noteDirectReach } from "./exposure";
 import fastifyCookie from "@fastify/cookie";
 import type { SecretLink } from "./link-secret";
 import { LINK_HEADER, LINK_SECRET, LINK_VERIFIED_HEADER } from "../pcs/link";
@@ -345,6 +346,8 @@ export async function registerAuth(
   app.decorate("webRoutes", new Set<string>());
 
   app.addHook("onRequest", async (request) => {
+    // Reached straight from the internet, with no proxy: the owner is told (F10).
+    noteDirectReach(request.raw.socket?.remoteAddress, request.headers);
     // Every check here uses the decoded address, the one the router matches, and a request that
     // matched an API route counts as one. An address that can't be decoded is refused.
     let path: string;

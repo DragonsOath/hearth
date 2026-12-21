@@ -17,6 +17,7 @@ import { realRun } from "../admin/host";
 import { hostFiles, type HostFiles } from "../investigation/readings";
 import type { Run } from "../investigation/checks";
 import { securityAnalyzer } from "./analyzers/security";
+import { exposureAnalyzer } from "./analyzers/exposure";
 import { storageAnalyzer } from "./analyzers/storage";
 import { drivesAnalyzer } from "./analyzers/drives";
 import { raidAnalyzer } from "./analyzers/raid";
@@ -62,5 +63,6 @@ export function createFindingsEngine(
     ...(deps.backups ? [backupAnalyzer(deps.backups)] : []),
     ...(deps.blueprint ? [blueprintAnalyzer(deps.blueprint)] : []),
     securityAnalyzer(deps.containers),
+    exposureAnalyzer(),
   ]);
 }

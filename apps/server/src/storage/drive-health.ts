@@ -265,7 +265,7 @@ export class DriveHealthService {
     if (await this.reader.blocker()) return undefined;
     const reports = await this.reader.read(await this.layout());
     await this.record(reports);
-    await this.importAttrlogs().catch((e: unknown) => {
+    await this.importAttrlogs(reports).catch((e: unknown) => {
       this.importedAt = 0; // tried again next time, not tomorrow
       console.warn(
         `Hearth: could not import smartd's history: ${e instanceof Error ? e.message : String(e)}`,
@@ -367,9 +367,10 @@ export class DriveHealthService {
 
   /**
    * smartd's own attribute logs, where they hold figures (a drive on SATA, or a bridge that passes
-   * SMART through): history from before Hearth watched. Once a day; only rows Hearth lacks.
+   * SMART through): history from before Hearth watched. Once a day, and only lines newer than
+   * the last import of that file (older ones were already imported, then thinned).
    */
-  private async importAttrlogs() {
+  private async importAttrlogs(reports: SmartReport[]) {
     const now = this.now();
     if (now - this.importedAt < DAY) return;
     this.importedAt = now;
@@ -377,16 +378,25 @@ export class DriveHealthService {
     const files = (await fs.readdir(dir).catch(() => [] as string[])).filter((f) =>
       /^attrlog\..+\.ata\.csv$/.test(f),
     );
+    // smartd writes a serial's punctuation as "_" in the file name: match the drives Hearth
+    // read by the same spelling, and file each line under the drive's real key.
+    const byFileSerial = new Map<string, string>();
+    for (const r of reports)
+      if (r.driveKey?.startsWith("serial:"))
+        byFileSerial.set(r.driveKey.slice(7).replace(/[^A-Za-z0-9]/g, "_"), r.driveKey);
+    const seen = (await getSetting(this.handle.db, "drive_attrlog_seen")) ?? {};
     for (const f of files) {
-      const serial = /-([A-Za-z0-9_]+)\.ata\.csv$/.exec(f)?.[1];
-      if (!serial) continue;
+      const fileSerial = /-([A-Za-z0-9_]+)\.ata\.csv$/.exec(f)?.[1];
+      const driveKey = fileSerial ? byFileSerial.get(fileSerial) : undefined;
+      if (!driveKey) continue;
       const stat = await fs.stat(path.join(dir, f)).catch(() => undefined);
       if (!stat || stat.size > 20 * 1024 * 1024) continue;
       const points = parseAttrlog(await fs.readFile(path.join(dir, f), "utf8").catch(() => ""));
       if (!points.length) continue;
-      const driveKey = `serial:${serial}`;
       const cutoff = new Date(now - KEEP_MS).toISOString();
-      for (const p of points.filter((x) => x.at >= cutoff))
+      const after = seen[f] && seen[f] > cutoff ? seen[f] : cutoff;
+      const fresh = points.filter((x) => x.at > after);
+      for (const p of fresh)
         await this.handle.db
           .insert(t.driveHealthSamples)
           .values({
@@ -401,7 +411,9 @@ export class DriveHealthService {
             crcErrors: p.crcErrors ?? null,
           })
           .onConflictDoNothing();
+      if (fresh.length) seen[f] = fresh.reduce((m, p) => (p.at > m ? p.at : m), after);
     }
+    await setSetting(this.handle.db, "drive_attrlog_seen", seen);
     await this.thin();
   }
 

@@ -180,7 +180,7 @@ describe("smartd's attribute logs", () => {
     });
   });
 
-  it("brings smartd's older history in, once a day", async () => {
+  it("brings smartd's older history in, under the drive's real serial, and never twice", async () => {
     const dir = await fs.mkdtemp(path.join(tmpdir(), "attrlog-"));
     dirs.push(dir);
     await fs.writeFile(
@@ -191,7 +191,8 @@ describe("smartd's attribute logs", () => {
     const h = helper({
       "/dev/sdb": {
         ...SATA_HEALTHY,
-        serial_number: "WD_WCC7K0000002",
+        // smartd's file name writes the dash as "_".
+        serial_number: "WD-WCC7K0000002",
         hearth: { transport: "sata" },
       },
     });
@@ -201,17 +202,28 @@ describe("smartd's attribute logs", () => {
       async () => layout as never,
       h.elevation,
       {
-        now: () => NOW,
+        now: () => clock,
         platform: "linux",
         exec: async () => ({ code: 3, out: "" }),
         attrlogDir: dir,
       },
     );
+    let clock = NOW;
     await svc.sample();
     const rows = await handle.db.select().from(t.driveHealthSamples);
     // smartd writes the machine's local time.
     const at = new Date("2026-12-10T10:00:00").toISOString();
-    expect(rows.find((r) => r.at === at)).toMatchObject({ reallocated: 1, temperatureC: 35 });
+    expect(rows.find((r) => r.at === at)).toMatchObject({
+      driveKey: "serial:WD-WCC7K0000002",
+      reallocated: 1,
+      temperatureC: 35,
+    });
+    // A day later: the same old line is not brought in again.
+    await handle.db.delete(t.driveHealthSamples);
+    clock = NOW + 25 * 3600_000;
+    await svc.sample();
+    const again = await handle.db.select().from(t.driveHealthSamples);
+    expect(again.find((r) => r.at === at)).toBeUndefined();
   });
 });
 

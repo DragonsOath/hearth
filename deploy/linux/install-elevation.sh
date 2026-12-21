@@ -368,6 +368,12 @@ trust_passkeys() {
     echo "  would ask which of Hearth's passkeys to trust ($(data_dir_of)/root-passkeys.json)"
     return 0
   fi
+  # A helper from before passkey approvals doesn't know the flag: it would wait for a request on
+  # this terminal instead. Say what to do rather than hang.
+  if [[ -f "$prog" ]] && ! grep -q -- "--trust-passkeys" "$prog"; then
+    echo "  this helper is older than passkey approvals; run this setup step from a current Hearth release to update it"
+    return 0
+  fi
   [[ -f "$owner_keys" ]] || write "$owner_keys" root:root 0644 <<<"[]"
   "$node_bin" "$prog" --config "$cfg" --trust-passkeys "$(data_dir_of)/root-passkeys.json"
 }
@@ -492,6 +498,12 @@ if [[ "$mode" == install ]]; then
   run install -d -o root -g root -m 0755 "$logdir"
   [[ -f "$log" ]] || run install -o root -g "$group" -m 0640 /dev/null "$log"
   run bash -c "chattr +a '$log' 2>/dev/null || echo '  (this filesystem cannot make the log append-only; its records are still chained)'"
+fi
+# Adding or removing an operation from a release: the helper program is brought up to this
+# release too, so it knows the new operations and flags (an older one filters them out).
+if [[ "$mode" != install && -f "$built" && -f "$prog" ]] && ! cmp -s "$built" "$prog"; then
+  say "Program (updated to this release)"
+  run install -o root -g root -m 0755 "$built" "$prog"
 fi
 say "Scope"
 write "$cfg" root:root 0644 <<<"$scope"

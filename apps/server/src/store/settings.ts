@@ -35,6 +35,8 @@ export interface SettingValues {
   show_and_tell: Partial<import("@dragon-control/core").ShowSettings>;
   instance_name: string;
   /** Drive Health: each drive's latest read-speed test (by driveKey). */
+  /** smartd attribute log file -> the newest line Hearth has imported from it. */
+  drive_attrlog_seen: Record<string, string>;
   drive_speed: NonNullable<import("@dragon-control/core").DriveHealthView["speed"]>;
   /** Sorting manual downloads, per qBittorrent service (its setup plan turns it on). */
   manual_sort: Record<string, import("@dragon-control/core").ManualSortConfig>;

@@ -3062,6 +3062,14 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   the old one stops working at once; keep it in your password manager), and **Access keys** for
   other software that talks to Hearth, such as Home Assistant (each does only what you allow;
   none can change settings, security or autonomy, or open the vault; shown once).
+- **Your passkey for administrator steps**: a plan step that runs with administrator rights
+  (installing Docker or Tailscale, a drive test) needs your passkey, as well as your approval.
+  When a step only learns what it will do while running, **A step of your plan needs your
+  passkey** appears with what it will do: **Approve with your passkey** or **Decline** (nothing
+  changes). A plan for another PC is approved in that PC's own Hearth.
+- **Reached from the internet**: if a device on the internet connects to Hearth directly, with
+  no proxy in between, Home and the bell say **Hearth was reached straight from the internet**,
+  with the time and what to close on your router.
 - **Backups**: see section 13.
 
 <!-- feature: monitoring-settings -->

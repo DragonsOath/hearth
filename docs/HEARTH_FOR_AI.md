@@ -69,7 +69,8 @@ panels.
 - **Message box**: request type, model, **asks**, **approve first** (hold changes), paperclip, mic.
 - **asks** (also Settings, Ember): what the AI asks first: **every change** (default), **risky
   steps**, or **only serious steps**. With the first two, "delete" or "sudo" messages wait for
-  approval. No sudo rights. No step cap (a daily limit applies), up to an hour per message.
+  approval. No sudo rights; admin steps need a passkey. No step cap (a daily limit
+  applies), up to an hour per message.
 - **Inside any app**: the AI can send any request to a connected app's API with its Secure Vault
   key (never shown), asking first as the owner chose. Changes need the key's "changes you
   approve" setting.

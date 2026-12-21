@@ -1610,11 +1610,10 @@ const JOB_STEP = z.object({
  * The agent never sees vault values, settings, or security.
  */
 
-/** Which Premium extras' tools this session gets (absent: all; a Hearth without them: not). */
 /**
  * Every tool, sorted by whether it can change anything (security checklist F23). Reading tools
  * carry MCP's readOnlyHint; everything else says it is not read-only. A new tool must be put in
- * one list or the other (tools.test.ts), so nothing becomes "read only" by default.
+ * one list or the other (tools-readonly.test.ts), so nothing becomes "read only" by default.
  */
 export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "get_overview",
@@ -1695,6 +1694,7 @@ export const CHANGING_TOOLS: ReadonlySet<string> = new Set([
   "report",
 ]);
 
+/** Which Premium extras' tools this session gets (absent: all; a Hearth without them: not). */
 export interface PremiumTools {
   show: boolean;
   panelBuilder: boolean;

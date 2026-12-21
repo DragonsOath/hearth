@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { exposureAnalyzer } from "../findings/analyzers/exposure";
-import { directReach, forgetDirectReach, noteDirectReach } from "./exposure";
+import { directReach, forgetDirectReach, noteDirectReach, onThisNetwork } from "./exposure";
 
 afterEach(() => forgetDirectReach());
 
@@ -33,5 +33,26 @@ describe("reached straight from the internet (security checklist F10)", () => {
     expect((await run("demo")).drafts).toHaveLength(0);
     const quiet = await exposureAnalyzer(() => undefined).run({ environment: "real" } as never);
     expect(quiet.drafts).toHaveLength(0);
+  });
+});
+
+describe("IPv6 neighbours are home, not the internet", () => {
+  const nics = {
+    eth0: [
+      {
+        address: "2a02:8070:0:1::10",
+        family: "IPv6",
+        internal: false,
+        netmask: "ffff:ffff:ffff:ffff::",
+        mac: "",
+        cidr: null,
+        scopeid: 0,
+      },
+    ],
+  } as never;
+  it("an address in this machine's own /64 is a neighbour; another network's is not", () => {
+    expect(onThisNetwork("2a02:8070:0:1:abcd:1234:5678:9abc", nics)).toBe(true);
+    expect(onThisNetwork("2a02:8070:0:2::5", nics)).toBe(false);
+    expect(onThisNetwork("203.0.113.9", nics)).toBe(false);
   });
 });

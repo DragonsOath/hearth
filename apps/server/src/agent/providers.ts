@@ -1280,15 +1280,29 @@ export function claudeCodeProvider(
     id: ollama ? "ollama" : "claude-code",
     check() {
       return new Promise((resolve) => {
-        execFile(command, ["--version"], { timeout: 15_000, windowsHide: true }, (error, stdout) =>
-          resolve(
-            error
-              ? {
-                  ok: false,
-                  detail: "Claude Code is not installed on this machine, or not on its PATH.",
-                }
-              : { ok: true, detail: `Claude Code ${stdout.trim().split(" ")[0]} on this machine.` },
-          ),
+        let l: Launch;
+        try {
+          l = launchFor(command);
+        } catch (e) {
+          resolve({ ok: false, detail: (e as Error).message } as never);
+          return;
+        }
+        execFile(
+          l.command,
+          [...l.prefix, "--version"],
+          { timeout: 15_000, windowsHide: true },
+          (error, stdout) =>
+            resolve(
+              error
+                ? {
+                    ok: false,
+                    detail: "Claude Code is not installed on this machine, or not on its PATH.",
+                  }
+                : {
+                    ok: true,
+                    detail: `Claude Code ${stdout.trim().split(" ")[0]} on this machine.`,
+                  },
+            ),
         );
       });
     },
@@ -1333,17 +1347,22 @@ export function claudeCodeProvider(
         const out = await new Promise<string>((resolve, reject) => {
           const systemFile = path.join(dir, "system.md");
           writeFileSync(systemFile, task.system, { mode: 0o600 });
+          // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
+          const l = launchFor(command);
           const child = spawn(
-            command,
-            claudeCodeArgs(
-              systemFile,
-              config,
-              limits,
-              Boolean(task.full),
-              Boolean(task.standard),
-              Boolean(task.lookOnly),
-              Boolean(task.lean),
-            ),
+            l.command,
+            [
+              ...l.prefix,
+              ...claudeCodeArgs(
+                systemFile,
+                config,
+                limits,
+                Boolean(task.full),
+                Boolean(task.standard),
+                Boolean(task.lookOnly),
+                Boolean(task.lean),
+              ),
+            ],
             {
               cwd: task.full?.cwd ?? task.standard?.cwd ?? dir,
               // Hearth's own companion plugin stays off for Ember (NO_COMPANION).

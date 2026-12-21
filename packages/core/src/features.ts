@@ -5361,9 +5361,12 @@ export const FEATURES: Feature[] = [
     id: "security",
     name: "Security settings",
     summary:
-      "Passkeys, password, signed-in devices, recovery key, and access keys for other software.",
+      "Passkeys, password, signed-in devices, recovery key, access keys for other software, your passkey for administrator steps, and a warning when Hearth is reached straight from the internet.",
     aliases: [
       "passkey",
+      "needs your passkey",
+      "administrator steps",
+      "reached from the internet",
       "change password",
       "recovery key",
       "sign out everywhere",
@@ -5371,12 +5374,16 @@ export const FEATURES: Feature[] = [
       "forgot password",
     ],
     where: { route: "/settings#security", path: "Settings, Security" },
-    labels: ["Make a new recovery key", "Sign out on every device"],
+    labels: ["Make a new recovery key", "Sign out on every device", "Approve with your passkey"],
     status: "working",
     evidence: [
       {
         file: E2E("auth.spec.ts"),
         test: "the recovery key resets a forgotten password and keeps the secrets",
+      },
+      {
+        file: E2E("root-approval.spec.ts"),
+        test: "a root step waits for the passkey, says what it will do, and Decline changes nothing",
       },
       { file: SMOKE, test: "create an access key for Home Assistant, shown once, then revoke it" },
     ],

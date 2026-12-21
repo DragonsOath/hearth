@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { launchFor } from "./launch";
 import { CLAUDE_MODELS, isProjectColor } from "@dragon-control/core";
 import { randomBytes } from "node:crypto";
 import {
@@ -615,9 +616,18 @@ export class Engine {
     const bin = this.engines["claude-code"]?.binary;
     if (!bin || this.opts.fakeRunner) return Promise.resolve(`Quick answer: ${text}`);
     return new Promise((resolve) => {
+      // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
+      let l: ReturnType<typeof launchFor>;
+      try {
+        l = launchFor(bin);
+      } catch {
+        resolve("Claude Code couldn't be started.");
+        return;
+      }
       const child = spawn(
-        bin,
+        l.command,
         [
+          ...l.prefix,
           "-p",
           "--output-format",
           "json",

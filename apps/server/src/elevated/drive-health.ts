@@ -489,6 +489,9 @@ const BLOCK = 4 * 1024 * 1024;
  * drive.speed: a read-only speed test. Direct reads of 512 MB at the start, the middle and near
  * the end of the drive (a hard drive is fastest at the start): nothing is ever written.
  */
+/** Each speed sample's limit: three of them stay under Hearth's 7-minute wait for the helper. */
+const SAMPLE_TIMEOUT_MS = 120_000;
+
 export async function driveSpeed(params: Params, deps: DriveDeps) {
   const row = await driveOf(params, deps);
   const dd = await programPath(["/usr/bin/dd", "/bin/dd"], deps.exists ?? realExists);
@@ -517,12 +520,14 @@ export async function driveSpeed(params: Params, deps: DriveDeps) {
         "iflag=direct",
         "status=none",
       ],
-      { timeoutMs: 240_000 },
+      // Three samples stay well inside Hearth's 7-minute wait for the helper (socketTransport):
+      // a drive too slow to read 512 MB in 2 minutes is reported as such, not lost to a timeout.
+      { timeoutMs: SAMPLE_TIMEOUT_MS },
     );
     const seconds = Math.max(0.001, (deps.now() - t0) / 1000);
     if (r.code !== 0)
       throw new DriveFailed(
-        `Reading ${row.device} at its ${p.where} failed${r.code === 137 ? " (it took over 4 minutes)" : ""}: ${r.out.slice(-300)}`,
+        `Reading ${row.device} at its ${p.where} failed${seconds * 1000 >= SAMPLE_TIMEOUT_MS - 1000 ? " (it took over 2 minutes: the drive reads slower than 4 MB/s there)" : ""}: ${r.out.slice(-300)}`,
       );
     samples.push({
       where: p.where,

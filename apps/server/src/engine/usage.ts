@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { launchFor } from "./launch";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { cleanEnv, killTree } from "./runners";
@@ -109,7 +110,15 @@ export function codexReading(result: unknown, observedAt = Date.now() / 1000): U
 /** Ask Codex for its limits (no model call). */
 function readCodex(binary: string, timeoutMs = 15_000): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ["app-server"], {
+    // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
+    let l: ReturnType<typeof launchFor>;
+    try {
+      l = launchFor(binary);
+    } catch (e) {
+      reject(e as Error);
+      return;
+    }
+    const child = spawn(l.command, [...l.prefix, "app-server"], {
       env: cleanEnv(),
       cwd: homedir(),
       windowsHide: true,
@@ -147,9 +156,17 @@ function readCodex(binary: string, timeoutMs = 15_000): Promise<unknown> {
 /** One tiny Haiku call, only to get Claude Code's rate-limit report. */
 function readClaude(binary: string, timeoutMs = 90_000): Promise<unknown> {
   return new Promise((resolve) => {
+    let l: ReturnType<typeof launchFor>;
+    try {
+      l = launchFor(binary);
+    } catch {
+      resolve(null);
+      return;
+    }
     const child = spawn(
-      binary,
+      l.command,
       [
+        ...l.prefix,
         "-p",
         "Reply with OK.",
         "--output-format",

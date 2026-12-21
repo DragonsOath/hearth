@@ -90,12 +90,24 @@ async function approve(
       } catch (e) {
         throw new Error(
           e instanceof Error && e.name === "NotAllowedError"
-            ? "This plan installs software with administrator rights, so approving it needs your passkey. Nothing was approved."
+            ? "This plan has steps that run with administrator rights, so approving it needs your passkey. Nothing was approved."
             : `${passkeyProblem(e)} Nothing was approved.`,
           { cause: e },
         );
       }
     }
+  }
+  // A plan on a joined PC with administrator steps: a passkey only works at the address it was
+  // made on, so it can't be signed from here. Say so at once, instead of a step that waits for a
+  // passkey nobody is asked for.
+  if (decision === "approve" && pc) {
+    const r = await api<{ items: unknown[] }>("POST", `${at}/root-options`, {}).catch(() => ({
+      items: [] as unknown[],
+    }));
+    if (r.items.length)
+      throw new Error(
+        "This plan has steps that run with administrator rights on that PC, so it needs your passkey there. Open that PC's own Hearth and approve it in Jobs. Nothing was approved.",
+      );
   }
   return api<Job>("POST", `${at}/decision`, { decision, fingerprint, ...(root ? { root } : {}) });
 }

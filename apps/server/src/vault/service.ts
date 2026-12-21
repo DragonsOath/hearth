@@ -6,6 +6,7 @@ import {
   VAULT_COLORS,
   VAULT_DEFAULT_QUOTA_GB,
   VAULT_INVITE_DAYS,
+  VAULT_IPHONE_ALBUM,
   VAULT_NAME_MAX,
   vaultInviteMessage,
   type SharedVaultView,
@@ -19,6 +20,7 @@ import {
   type VaultInviteMade,
   type VaultItem,
   type VaultItemPage,
+  type VaultIphoneJoined,
   type VaultJoined,
   type VaultJoinInfo,
   type VaultPerson,
@@ -68,6 +70,15 @@ export interface SharedVaultDeps {
   ownerName: () => Promise<string>;
   /** Immich's outside address (through the tunnel), which joined phones upload to. */
   photosBase: () => Promise<string | undefined>;
+  /**
+   * Hearth's secret store, for the key it keeps for each person who joined on an iPhone (to add
+   * their photos to the folder). Absent: iPhones can't join.
+   */
+  secrets?: {
+    keep: (name: string, value: string) => Promise<string>;
+    use: (id: string, purpose: string) => Promise<string>;
+    drop: (id: string) => Promise<void>;
+  };
   now?: () => Date;
 }
 
@@ -231,7 +242,22 @@ export class SharedVault {
       }
     }
     base.folders = sortVaultFolders(folders);
-    base.people = peopleRows.map((p) => this.personOf(p, users, folders, inviteRows));
+    const iphones = new Map(
+      (await db.select().from(t.vaultIphones).all()).map((r) => [r.personId, r]),
+    );
+    base.people = peopleRows.map((p) => {
+      const person = this.personOf(p, users, folders, inviteRows);
+      const phone = iphones.get(p.id);
+      return phone
+        ? {
+            ...person,
+            iphone: {
+              ...(phone.lastSyncAt ? { lastSyncAt: phone.lastSyncAt } : {}),
+              ...(phone.problem ? { problem: phone.problem } : {}),
+            },
+          }
+        : person;
+    });
     return base;
   }
 
@@ -716,6 +742,36 @@ export class SharedVault {
    * try picks up the account already made.
    */
   async redeem(token: string): Promise<VaultJoined> {
+    const r = await this.accept(token, "android");
+    return {
+      server: r.server,
+      apiKey: r.out.apiKey,
+      appKey: r.appKey!,
+      userId: r.out.userId,
+      name: r.person.name,
+      folder: { albumId: r.folder.albumId, name: r.folder.name },
+    };
+  }
+
+  /**
+   * Accept an invite on an iPhone: their Immich account, and the sign-in the invite page shows
+   * them once for the Immich app. Hearth keeps its own limited key to add their photos to the
+   * folder (syncIphones); the password is never kept.
+   */
+  async redeemIphone(token: string): Promise<VaultIphoneJoined> {
+    if (!this.deps.secrets)
+      throw new VaultJoinRefused("This Hearth can't set up iPhones yet.", 409);
+    const r = await this.accept(token, "iphone");
+    return {
+      server: r.server,
+      email: r.out.email,
+      password: r.out.password!,
+      name: r.person.name,
+      folder: { albumId: r.folder.albumId, name: r.folder.name },
+    };
+  }
+
+  private async accept(token: string, device: "android" | "iphone") {
     const found = await this.inviteByToken(token);
     if (!found) throw new VaultJoinRefused("That invite link isn't one Hearth made.", 404);
     const { row, person, folder, status } = found;
@@ -753,6 +809,7 @@ export class SharedVault {
               personId: person.id,
               quotaGb: person.quotaGb,
               albumId: folder.albumId,
+              device,
             },
           ),
         "change",
@@ -763,12 +820,42 @@ export class SharedVault {
         .set({ userId: out.userId, status: "active" })
         .where(eq(t.vaultPeople.id, person.id))
         .run();
-      // The app's own key for the invite page's folder routes; only its hash is kept.
-      const appKey = randomBytes(32).toString("base64url");
-      await db
-        .insert(t.vaultAppKeys)
-        .values({ keyHash: hashToken(appKey), personId: person.id, createdAt: now })
-        .run();
+      let appKey: string | undefined;
+      if (device === "android") {
+        // The app's own key for the invite page's folder routes; only its hash is kept.
+        appKey = randomBytes(32).toString("base64url");
+        await db
+          .insert(t.vaultAppKeys)
+          .values({ keyHash: hashToken(appKey), personId: person.id, createdAt: now })
+          .run();
+      } else {
+        // Hearth's key for their iPhone photos, in the secret store; a second iPhone join
+        // replaces the first (the newest folder is where their photos go).
+        const secretId = await this.deps.secrets!.keep(
+          `Shared Vault: ${person.name}'s iPhone sharing`,
+          out.apiKey,
+        );
+        const before = await db
+          .select()
+          .from(t.vaultIphones)
+          .where(eq(t.vaultIphones.personId, person.id))
+          .get();
+        if (before) await this.deps.secrets!.drop(before.secretId).catch(() => undefined);
+        await db
+          .insert(t.vaultIphones)
+          .values({
+            personId: person.id,
+            userId: out.userId,
+            secretId,
+            albumId: folder.albumId,
+            createdAt: now,
+          })
+          .onConflictDoUpdate({
+            target: t.vaultIphones.personId,
+            set: { userId: out.userId, secretId, albumId: folder.albumId, problem: null },
+          })
+          .run();
+      }
       await db
         .update(t.vaultInvites)
         .set({ usedAt: now })
@@ -776,18 +863,11 @@ export class SharedVault {
         .run();
       await recordAudit(db, {
         actor: "you",
-        action: `Shared Vault: ${person.name} joined "${folder.name}"${out.created ? " (Immich account made)" : ""}`,
+        action: `Shared Vault: ${person.name} joined "${folder.name}"${device === "iphone" ? " on an iPhone" : ""}${out.created ? " (Immich account made)" : ""}`,
         target: `vault-person:${person.id}`,
         detail: { inviteId: row.id, userId: out.userId },
       });
-      return {
-        server,
-        apiKey: out.apiKey,
-        appKey,
-        userId: out.userId,
-        name: person.name,
-        folder: { albumId: folder.albumId, name: folder.name },
-      };
+      return { server, out, appKey, person, folder };
     } catch (error) {
       // A half-made account is kept, so the next try reuses it instead of making another.
       const made = (error as { userId?: string }).userId;
@@ -801,6 +881,136 @@ export class SharedVault {
     } finally {
       this.joining.delete(row.id);
     }
+  }
+
+  /* ---------- iPhones: their Hearth Shared album, into their folder ---------- */
+
+  /**
+   * For each person who joined on an iPhone: what the Immich app copied from the phone's Hearth
+   * Shared album (album sync) is added to their folder, once each. Only that album is read, so a
+   * camera roll backed up by mistake is never shared. Removing a photo on the phone doesn't reach
+   * the server (Immich's album sync doesn't carry deletions); they delete it in the Immich app.
+   */
+  async syncIphones(): Promise<{ sent: number }> {
+    const secrets = this.deps.secrets;
+    if (!secrets) return { sent: 0 };
+    const db = this.deps.handle.db;
+    const rows = await db.select().from(t.vaultIphones).all();
+    if (!rows.length) return { sent: 0 };
+    let sent = 0;
+    for (const row of rows) {
+      const person = await db
+        .select()
+        .from(t.vaultPeople)
+        .where(eq(t.vaultPeople.id, row.personId))
+        .get();
+      // Removed by the owner: Hearth's key for them goes too.
+      if (!person || person.status === "removed") {
+        await secrets.drop(row.secretId).catch(() => undefined);
+        await db.delete(t.vaultIphones).where(eq(t.vaultIphones.personId, row.personId)).run();
+        continue;
+      }
+      let problem: string | null = null;
+      try {
+        const key = await secrets.use(
+          row.secretId,
+          `add ${person.name}'s iPhone photos to their folder`,
+        );
+        sent += await this.withImmich(
+          `add ${person.name}'s iPhone photos to their folder`,
+          (c) => this.sendIphone({ ...c, key }, row),
+          "change",
+        );
+      } catch (error) {
+        problem =
+          error instanceof VaultJoinRefused
+            ? error.message
+            : "Hearth couldn't reach their photos just now.";
+      }
+      await db
+        .update(t.vaultIphones)
+        .set({ lastSyncAt: this.now().toISOString(), problem })
+        .where(eq(t.vaultIphones.personId, row.personId))
+        .run();
+    }
+    return { sent };
+  }
+
+  /** One iPhone, with Hearth's key for that person (c.key): returns how many were added. */
+  private async sendIphone(c: VaultCtx, row: typeof t.vaultIphones.$inferSelect) {
+    const db = this.deps.handle.db;
+    const albums = await immichCall<{ id: string; albumName?: string; ownerId?: string }[]>(
+      c.fetchImpl,
+      c.base,
+      c.key,
+      "GET",
+      "/albums",
+    );
+    if (!albums.ok) throw new Error(`Immich answered ${albums.status} for their albums.`);
+    const phone = (albums.data ?? []).find(
+      (a) =>
+        a.ownerId === row.userId &&
+        a.albumName?.trim().toLowerCase() === VAULT_IPHONE_ALBUM.toLowerCase(),
+    );
+    if (!phone)
+      throw new VaultJoinRefused(
+        `Nothing from their iPhone yet: Immich has no ${VAULT_IPHONE_ALBUM} album of theirs (Sync albums may be off).`,
+        404,
+      );
+    const ids: string[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const r = await immichCall<{
+        assets?: {
+          items?: { id: string; ownerId?: string; isTrashed?: boolean }[];
+          nextPage?: string | null;
+        };
+      }>(c.fetchImpl, c.base, c.key, "POST", "/search/metadata", {
+        albumIds: [phone.id],
+        size: 250,
+        page,
+      });
+      if (!r.ok) throw new Error(`Immich answered ${r.status} for their photos.`);
+      for (const a of r.data?.assets?.items ?? [])
+        if (a.ownerId === row.userId && !a.isTrashed && IMMICH_ASSET.test(a.id)) ids.push(a.id);
+      if (!r.data?.assets?.nextPage) break;
+    }
+    const done = new Set(
+      (
+        await db
+          .select()
+          .from(t.vaultIphoneSent)
+          .where(eq(t.vaultIphoneSent.personId, row.personId))
+          .all()
+      ).map((x) => x.assetId),
+    );
+    // Never one the owner removed (Free up space): that stays one way, as on Android.
+    const removed = new Set(
+      (
+        await db.select().from(t.vaultRemoved).where(eq(t.vaultRemoved.ownerId, row.userId)).all()
+      ).map((x) => x.assetId),
+    );
+    const fresh = ids.filter((id) => !done.has(id) && !removed.has(id));
+    if (!fresh.length) return 0;
+    const add = await immichCall<{ id: string; success?: boolean; error?: string }[]>(
+      c.fetchImpl,
+      c.base,
+      c.key,
+      "PUT",
+      `/albums/${row.albumId}/assets`,
+      { ids: fresh },
+    );
+    if (!add.ok) throw new Error(`Immich answered ${add.status} adding to the folder.`);
+    const now = this.now().toISOString();
+    const ok = (add.data ?? [])
+      .filter((x) => x.success || x.error === "duplicate")
+      .map((x) => x.id);
+    for (const assetId of ok)
+      await db
+        .insert(t.vaultIphoneSent)
+        .values({ assetId, personId: row.personId, albumId: row.albumId, sentAt: now })
+        .onConflictDoNothing()
+        .run();
+    return ok.length;
   }
 
   /* ---------- Hearth Camera's folder routes (the invite page, with the app's key) ---------- */

@@ -5155,7 +5155,7 @@ export const FEATURES: Feature[] = [
     },
     status: "preview",
     statusNote:
-      "Folders, people, invites, the viewer, Free up space, the invite page, outside access through the owner's Cloudflare tunnel, and the Hearth Camera app for Android, tested against stand-ins for Immich and Cloudflare only (the app's screens drawn on a computer, not yet run on a phone), including making a folder from the camera and choosing who sees it. The iPhone setup comes next.",
+      "Folders, people, invites, the viewer, Free up space, the invite page, outside access through the owner's Cloudflare tunnel, and the Hearth Camera app for Android, tested against stand-ins for Immich and Cloudflare only (the app's screens drawn on a computer, not yet run on a phone), including making a folder from the camera and choosing who sees it, and iPhones through the Immich app (its Sync albums not yet tried on a real iPhone; the iPhone shortcut is not yet published).",
     evidence: [
       {
         file: "apps/server/src/vault/vault.test.ts",
@@ -5180,6 +5180,10 @@ export const FEATURES: Feature[] = [
       {
         file: "apps/server/src/vault/vault.test.ts",
         test: "+ makes a folder with the same people as the one they were in, once per name",
+      },
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "moves what their phone's Hearth Shared album sends into the folder, once each",
       },
       {
         file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FoldersTest.kt",

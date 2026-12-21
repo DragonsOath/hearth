@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { VAULT_APP_PERMISSIONS } from "@dragon-control/core";
+import { VAULT_APP_PERMISSIONS, VAULT_IPHONE_PERMISSIONS } from "@dragon-control/core";
 import { immichCall } from "../apps/immich";
 import { AppUnreachableError, joinUrl } from "../apps/http";
 import { vaultAlbum, type VaultCtx } from "./ops";
@@ -8,7 +8,8 @@ import { vaultAlbum, type VaultCtx } from "./ops";
  * Accepting an invite, in Immich: the person's own account (made once, with their space limit),
  * them added to the folder's album as an editor, and a key for their app limited to
  * VAULT_APP_PERMISSIONS. Hearth signs in as them only to make that key, then signs out; their
- * password is random, never stored and never shown.
+ * password is random and never stored. On an iPhone it is shown to them once, on the invite page,
+ * because they sign in to the Immich app themselves; Hearth keeps its own limited key instead.
  *
  * The owner approved all of this when they made the invite (the invite is owner-only and says
  * what accepting does), so it runs without another plan. It is written to the audit log.
@@ -64,12 +65,23 @@ export interface JoinInImmich {
   personId: string;
   quotaGb: number;
   albumId: string;
+  /**
+   * iphone: they sign in to the Immich app themselves, so the password comes back (shown to them
+   * once, never kept), and the key is Hearth's own (VAULT_IPHONE_PERMISSIONS), not an app's.
+   */
+  device?: "android" | "iphone";
 }
 
-export async function joinInImmich(
-  c: VaultCtx,
-  p: JoinInImmich,
-): Promise<{ userId: string; apiKey: string; created: boolean }> {
+export interface JoinedInImmich {
+  userId: string;
+  apiKey: string;
+  created: boolean;
+  email: string;
+  /** Only for an iPhone: their Immich password, for the invite page to show once. */
+  password?: string;
+}
+
+export async function joinInImmich(c: VaultCtx, p: JoinInImmich): Promise<JoinedInImmich> {
   const made: { userId?: string } = {};
   try {
     return await steps(c, p, made);
@@ -84,7 +96,7 @@ async function steps(
   c: VaultCtx,
   p: JoinInImmich,
   made: { userId?: string },
-): Promise<{ userId: string; apiKey: string; created: boolean }> {
+): Promise<JoinedInImmich> {
   const email = vaultEmail(p.name, p.personId);
   const password = randomBytes(24).toString("base64url");
   let userId = p.userId;
@@ -135,12 +147,19 @@ async function steps(
   const token = login.data?.accessToken;
   if (!login.ok || !token) throw fail("sign them in", login.status, null);
   try {
+    const iphone = p.device === "iphone";
     const key = await asPerson<{ secret?: string }>(c, token, "POST", "/api-keys", {
-      name: "Hearth Camera",
-      permissions: [...VAULT_APP_PERMISSIONS],
+      name: iphone ? "Hearth (iPhone sharing)" : "Hearth Camera",
+      permissions: [...(iphone ? VAULT_IPHONE_PERMISSIONS : VAULT_APP_PERMISSIONS)],
     });
     if (!key.ok || !key.data?.secret) throw fail("make their app's key", key.status, key.data);
-    return { userId: userId!, apiKey: key.data.secret, created };
+    return {
+      userId: userId!,
+      apiKey: key.data.secret,
+      created,
+      email,
+      ...(iphone ? { password } : {}),
+    };
   } finally {
     // Hearth's sign-in as them ends here; only the limited key goes on.
     await asPerson(c, token, "POST", "/auth/logout", {}).catch(() => undefined);

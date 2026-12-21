@@ -1580,7 +1580,13 @@ writes each one to its log, shows **Made by <name>** on the folder's card, and a
 person. Folders others make and share with someone, and your renames and finished events, reach
 their app by themselves; a renamed folder keeps its old name on the phone, so nothing moves.
 
-Still to come: the setup for iPhones.
+**On an iPhone**, the invite page asks for a **Hearth Shared** album in Photos (the Hearth Camera
+shortcut makes it, once Dragon's Oath publishes it), the Immich app, and **Show my sign-in**, which
+accepts the invite once and shows the address, email and password with Copy buttons. In Immich
+they back up only the Hearth Shared album, with **Sync albums** on; every five minutes Hearth adds
+what arrives to the folder they joined last, reading nothing else of theirs. To take something
+back, they delete it in Immich (taking it out of the album on the phone isn't enough there). The
+panel shows **on an iPhone** next to them, and says plainly if nothing has arrived yet.
 
 <!-- feature: cloudflare-panel -->
 

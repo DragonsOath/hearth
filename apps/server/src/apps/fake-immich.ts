@@ -22,6 +22,8 @@ export interface FakeImmich {
   appKey(secret: string): { userId: string; permissions: string[] } | undefined;
   /** Who is in an album, by Immich user id. */
   albumMembers(albumId: string): string[];
+  /** The photos in an album. */
+  albumIds(albumId: string): string[];
   /** Sign-ins still open (Hearth ends its own after making a key). */
   openSessions(): number;
 }
@@ -674,6 +676,7 @@ export function fakeImmich(): FakeImmich {
     },
     appKey: (secret) => appKeys.get(secret),
     albumMembers: (albumId) => [...(albums.find((a) => a.id === albumId)?.users?.keys() ?? [])],
+    albumIds: (albumId) => [...(albums.find((a) => a.id === albumId)?.ids ?? [])],
     openSessions: () => sessions.size,
     reset: () => {
       passwords.clear();

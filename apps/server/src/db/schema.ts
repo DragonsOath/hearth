@@ -2017,6 +2017,36 @@ export const vaultFolders = sqliteTable(
 );
 
 /**
+ * Shared Vault: people who joined on an iPhone. Their Immich app copies the phone's Hearth Shared
+ * album to the server; Hearth adds what arrives to their folder with a key it keeps in the secret
+ * store (secretId), and remembers each photo it added so it is never added twice.
+ */
+export const vaultIphones = sqliteTable("vault_iphones", {
+  personId: text("person_id").primaryKey(),
+  /** Their Immich user id. */
+  userId: text("user_id").notNull(),
+  /** Hearth's key for them, in the secret store (never here). */
+  secretId: text("secret_id").notNull(),
+  /** The folder their photos go to: the one they joined last. */
+  albumId: text("album_id").notNull(),
+  createdAt: text("created_at").notNull(),
+  lastSyncAt: text("last_sync_at"),
+  /** What went wrong last time, in plain words (shown on the panel). */
+  problem: text("problem"),
+});
+
+export const vaultIphoneSent = sqliteTable(
+  "vault_iphone_sent",
+  {
+    assetId: text("asset_id").primaryKey(),
+    personId: text("person_id").notNull(),
+    albumId: text("album_id").notNull(),
+    sentAt: text("sent_at").notNull(),
+  },
+  (x) => [index("vault_iphone_sent_person").on(x.personId)],
+);
+
+/**
  * Shared Vault: the keys people's apps use for the invite page's folder routes (making a folder
  * from the camera). Only each key's SHA-256 is kept. A person's keys go when they are removed.
  */

@@ -5,6 +5,7 @@ import {
   sortVaultFolders,
   vaultActivityWords,
   VAULT_APP_PERMISSIONS,
+  VAULT_IPHONE_PERMISSIONS,
   vaultDeviceOf,
   vaultInviteMessage,
   type VaultFolder,
@@ -14,7 +15,7 @@ import type { CredentialBroker } from "../credentials/broker";
 import { openDatabase, runMigrations } from "../db/client";
 import * as t from "../db/schema";
 import type { PlannedStep } from "../jobs/operations";
-import { FAKE_JORDAN, FAKE_SAM, fakeImmich } from "../apps/fake-immich";
+import { FAKE_JORDAN, FAKE_PHOTOS, FAKE_SAM, fakeImmich } from "../apps/fake-immich";
 import { ImmichOperations } from "../apps/immich";
 import { buildJoinServer } from "./join-server";
 import { vaultEmail } from "./join";
@@ -41,19 +42,53 @@ const base: PlannedStep = {
   policyReason: "",
 };
 
-async function setup(opts: { inviteBase?: string; photosBase?: string; breakKeys?: number } = {}) {
+/** Hearth's secret store, in memory: what the iPhone keys go into. */
+function memorySecrets() {
+  const kept = new Map<string, { name: string; value: string }>();
+  let n = 0;
+  return {
+    kept,
+    store: {
+      keep: async (name: string, value: string) => {
+        const id = `secret-${++n}`;
+        kept.set(id, { name, value });
+        return id;
+      },
+      use: async (id: string) => {
+        const k = kept.get(id);
+        if (!k) throw new Error("No such secret");
+        return k.value;
+      },
+      drop: async (id: string) => {
+        kept.delete(id);
+      },
+    },
+  };
+}
+
+async function setup(
+  opts: {
+    inviteBase?: string;
+    photosBase?: string;
+    breakKeys?: number;
+    secrets?: ReturnType<typeof memorySecrets>["store"];
+    /** Stands in front of the fake Immich (an iPhone's own album, say). */
+    wrap?: (next: ReturnType<typeof fakeImmich>["fetch"]) => ReturnType<typeof fakeImmich>["fetch"];
+  } = {},
+) {
   const handle = openDatabase(":memory:");
   await runMigrations(handle, path.join(SERVER_ROOT, "drizzle"));
   const clock = { now: NOW };
   const im = fakeImmich();
   // Immich failing part way through a join (making the app's key), as many times as asked.
   let broken = opts.breakKeys ?? 0;
+  const inner = opts.wrap ? opts.wrap(im.fetch) : im.fetch;
   const fetchImpl: typeof im.fetch = async (url, init) => {
     if (broken > 0 && url.endsWith("/api/api-keys")) {
       broken--;
-      return im.fetch(url.replace("/api/api-keys", "/api/nowhere"), init);
+      return inner(url.replace("/api/api-keys", "/api/nowhere"), init);
     }
-    return im.fetch(url, init);
+    return inner(url, init);
   };
   const ops = new ImmichOperations(handle, broker, im.fetch);
   const vault = new SharedVault({
@@ -63,6 +98,7 @@ async function setup(opts: { inviteBase?: string; photosBase?: string; breakKeys
     inviteBase: async () => opts.inviteBase,
     ownerName: async () => "Alex",
     photosBase: async () => opts.photosBase,
+    ...(opts.secrets ? { secrets: opts.secrets } : {}),
     now: () => clock.now,
   });
   const go = async (params: PlannedStep["params"]) => {
@@ -845,5 +881,157 @@ describe("Hearth Camera's folders (the + in the camera, and Who can see this)", 
     const r = await server.inject({ url: "/vault/folders", headers: auth });
     expect(r.statusCode).toBe(401);
     expect(r.json().message).toBe("This phone isn't in the vault any more.");
+  });
+});
+
+describe("Shared Vault on an iPhone (the Immich app, and Hearth moving photos into the folder)", () => {
+  const PHONE_ALBUM = "44444444-0000-4000-8000-000000000001";
+  async function iphone(opts: { phoneAlbum?: boolean } = {}) {
+    const secrets = memorySecrets();
+    // What the Immich iPhone app made on the server with Sync albums: their own Hearth Shared
+    // album, with what they put in it on the phone. Only calls with Hearth's key for them land here.
+    const phone = { userId: "", ids: FAKE_PHOTOS.slice(80, 83).map((a) => a.id) };
+    const ref: { im?: ReturnType<typeof fakeImmich> } = {};
+    const wrap =
+      (next: ReturnType<typeof fakeImmich>["fetch"]): ReturnType<typeof fakeImmich>["fetch"] =>
+      async (url, init) => {
+        const key = ((init.headers ?? {}) as Record<string, string>)["x-api-key"] ?? "";
+        const mine = ref.im?.appKey(key);
+        if (mine && mine.permissions.join() === VAULT_IPHONE_PERMISSIONS.join()) {
+          phone.userId = mine.userId;
+          const p = new URL(url).pathname;
+          if (p === "/api/albums" && (init.method ?? "GET") === "GET")
+            return new Response(
+              JSON.stringify(
+                opts.phoneAlbum === false
+                  ? []
+                  : [{ id: PHONE_ALBUM, albumName: "Hearth Shared", ownerId: mine.userId }],
+              ),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ) as unknown as Awaited<ReturnType<typeof next>>;
+          if (p === "/api/search/metadata") {
+            const q = JSON.parse(String(init.body)) as { albumIds?: string[] };
+            const items = q.albumIds?.includes(PHONE_ALBUM)
+              ? phone.ids.map((id) => ({ id, ownerId: mine.userId, isTrashed: false }))
+              : [];
+            return new Response(JSON.stringify({ assets: { items, nextPage: null } }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }) as unknown as Awaited<ReturnType<typeof next>>;
+          }
+        }
+        return next(url, init);
+      };
+    const x = await setup({
+      inviteBase: "https://join.example.com",
+      photosBase: "https://photos.example.com",
+      secrets: secrets.store,
+      wrap,
+    });
+    ref.im = x.im;
+    await x.go({ op: "vault-folder-create", name: "Lake trip" });
+    const folder = (await x.handle.db.select().from(t.vaultFolders).get())!;
+    const made = await x.vault.invite({ name: "Mindy", folderId: folder.id }, "you");
+    const token = made.link!.split("/join/")[1]!;
+    const server = buildJoinServer(x.vault, {
+      inviteBase: async () => "https://join.example.com",
+      hosts: async () => ["join.example.com"],
+    });
+    return { ...x, secrets, phone, folder, token, server };
+  }
+  const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)";
+
+  it("the page shows an iPhone the album, the photo app, and a sign-in button that uses nothing up", async () => {
+    const { server, token, vault } = await iphone();
+    const r = await server.inject({ url: `/join/${token}`, headers: { "user-agent": IPHONE } });
+    expect(r.body).toContain('data-testid="join-make-album"');
+    expect(r.body).toContain('data-testid="join-get-immich"');
+    expect(r.body).toContain(`action="/join/${token}/iphone"`);
+    expect(r.headers["content-security-policy"]).toContain("form-action 'self'");
+    expect(r.body).toContain("Delete something in the photo app");
+    expect(r.body).not.toContain("Take something out of the folder");
+    expect((await vault.joinInfo(token))!.status).toBe("ready");
+  });
+
+  it("Show my sign-in accepts once: their Immich sign-in shown, Hearth's own limited key kept", async () => {
+    const { server, token, im, handle, secrets, vault, folder } = await iphone();
+    const r = await server.inject({
+      method: "POST",
+      url: `/join/${token}/iphone`,
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: "",
+    });
+    expect(r.statusCode).toBe(200);
+    expect(r.body).toContain('data-testid="iphone-signin"');
+    expect(r.body).toContain("https://photos.example.com");
+    expect(r.body).toMatch(/mindy-[0-9a-f]{8}@hearth\.invalid/);
+    expect(r.body).toContain("Sync albums");
+    const csp = String(r.headers["content-security-policy"]);
+    expect(csp).toMatch(/script-src 'nonce-[^']+'/);
+    expect(r.headers["cache-control"]).toBe("no-store");
+
+    // The key Hearth keeps can only read albums and add to them; it lives in the secret store.
+    expect(secrets.kept.size).toBe(1);
+    const [secretId, kept] = [...secrets.kept][0]!;
+    expect(kept.name).toBe("Shared Vault: Mindy's iPhone sharing");
+    expect(im.appKey(kept.value)?.permissions).toEqual([...VAULT_IPHONE_PERMISSIONS]);
+    const row = (await handle.db.select().from(t.vaultIphones).get())!;
+    expect(row).toMatchObject({ secretId, albumId: folder.albumId });
+    expect(JSON.stringify(await handle.db.select().from(t.vaultIphones).all())).not.toContain(
+      kept.value,
+    );
+    // No app key: that is Android's.
+    expect(await handle.db.select().from(t.vaultAppKeys).all()).toEqual([]);
+
+    const again = await server.inject({
+      method: "POST",
+      url: `/join/${token}/iphone`,
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: "",
+    });
+    expect(again.statusCode).toBe(409);
+    expect(again.body).toContain("already used");
+    expect(again.body).not.toContain("hearth.invalid");
+    expect((await vault.joinInfo(token))!.status).toBe("used");
+  });
+
+  it("moves what their phone's Hearth Shared album sends into the folder, once each", async () => {
+    const { vault, token, im, folder, phone, handle } = await iphone();
+    await vault.redeemIphone(token);
+    expect(await vault.syncIphones()).toEqual({ sent: 3 });
+    expect(im.albumIds(folder.albumId)).toEqual(expect.arrayContaining(phone.ids));
+    expect(await vault.syncIphones()).toEqual({ sent: 0 });
+
+    // A new photo on the phone, and one the owner removed to free up space: only the new one goes.
+    phone.ids.push(FAKE_PHOTOS[83]!.id, FAKE_PHOTOS[84]!.id);
+    await handle.db
+      .insert(t.vaultRemoved)
+      .values({ assetId: FAKE_PHOTOS[84]!.id, ownerId: phone.userId, removedAt: NOW.toISOString() })
+      .run();
+    expect(await vault.syncIphones()).toEqual({ sent: 1 });
+    expect(im.albumIds(folder.albumId)).not.toContain(FAKE_PHOTOS[84]!.id);
+    expect((await handle.db.select().from(t.vaultIphones).get())!.problem).toBeNull();
+  });
+
+  it("says plainly when Sync albums isn't on, and shares nothing else of theirs", async () => {
+    const { vault, token, handle } = await iphone({ phoneAlbum: false });
+    await vault.redeemIphone(token);
+    expect(await vault.syncIphones()).toEqual({ sent: 0 });
+    expect((await handle.db.select().from(t.vaultIphones).get())!.problem).toMatch(
+      /no Hearth Shared album of theirs \(Sync albums may be off\)/,
+    );
+    const mindy = (await vault.view()).people.find((p) => p.name === "Mindy")!;
+    expect(mindy.iphone?.problem).toMatch(/Sync albums may be off/);
+  });
+
+  it("a person the owner removes loses Hearth's key for their iPhone", async () => {
+    const { vault, token, go, secrets, handle } = await iphone();
+    const joined = await vault.redeemIphone(token);
+    const userId = (await handle.db.select().from(t.vaultIphones).get())!.userId;
+    expect(joined.name).toBe("Mindy");
+    await go({ op: "vault-person-remove", userId });
+    await vault.syncIphones();
+    expect(secrets.kept.size).toBe(0);
+    expect(await handle.db.select().from(t.vaultIphones).all()).toEqual([]);
   });
 });

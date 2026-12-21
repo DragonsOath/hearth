@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import qrcode from "qrcode-generator";
-import { vaultDeviceOf, type VaultDevice, type VaultJoinInfo } from "@dragon-control/core";
+import {
+  VAULT_IPHONE_ALBUM,
+  vaultDeviceOf,
+  type VaultDevice,
+  type VaultIphoneJoined,
+  type VaultJoinInfo,
+} from "@dragon-control/core";
 import { isIP } from "node:net";
 import { hostName, trustedHost } from "../auth/network";
 import { VaultJoinRefused, type SharedVault } from "./service";
@@ -22,6 +28,12 @@ const ANDROID_PACKAGE = "com.dragonsoath.hearthcamera";
 /** Where Hearth Camera downloads from: every Hearth release carries it under this one name. */
 export const HEARTH_CAMERA_DOWNLOAD =
   "https://github.com/DragonsOath/hearth/releases/latest/download/hearth-camera.apk";
+/**
+ * The iPhone shortcut's iCloud link (Set up sharing), published from Dragon's Oath's own Apple ID
+ * (docs/SHARED_VAULT_IPHONE.md). Until there is one, the page says how to make the album in
+ * Photos by hand, which is all the shortcut does besides opening the camera.
+ */
+export const HEARTH_IPHONE_SHORTCUT: string | undefined = undefined;
 /** Immich's iPhone app (Get the photo app). */
 const IMMICH_IOS = "https://apps.apple.com/app/immich/id1613945652";
 
@@ -36,6 +48,8 @@ export interface JoinServerOptions {
   hosts: () => Promise<readonly string[]>;
   /** Where Hearth Camera downloads from, once it is published. */
   androidApp?: () => Promise<string | undefined>;
+  /** The iPhone shortcut's iCloud link (Dragon's Oath publishes it), once there is one. */
+  iphoneShortcut?: () => Promise<string | undefined>;
   now?: () => number;
 }
 
@@ -105,6 +119,11 @@ h1{margin:0;color:#fff;font-size:clamp(1.7rem,5vw,2.45rem);line-height:1.1;lette
 .actions{display:flex;flex-wrap:wrap;gap:.65rem;margin-top:.9rem}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.72rem 1.1rem;border-radius:.85rem;color:#1a0d05!important;font-weight:800;text-align:center;text-decoration:none!important;background:linear-gradient(135deg,var(--ember-deep),var(--ember) 55%,var(--brass));border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 26px rgba(201,84,31,.32);transition:transform .2s ease,filter .2s ease,box-shadow .2s ease}
 .btn.secondary{color:var(--cream)!important;background:rgba(255,255,255,.055);border-color:rgba(255,197,107,.26);box-shadow:none}
+button.btn{font:inherit;font-weight:800;cursor:pointer}
+.field{display:grid;grid-template-columns:1fr auto;gap:.5rem;align-items:center;margin:.45rem 0;padding:.55rem .55rem .55rem .85rem;border-radius:.8rem;background:rgba(0,0,0,.28);border:1px solid rgba(255,197,107,.22)}
+.field small{display:block;color:var(--muted);font-size:.74rem;letter-spacing:.06em;text-transform:uppercase}
+.field code{display:block;color:#fff;font:600 1rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;user-select:all;-webkit-user-select:all}
+.copy{min-height:40px;padding:.4rem .8rem;border-radius:.65rem;color:var(--cream);background:rgba(240,138,60,.16);border:1px solid rgba(255,197,107,.3);font:inherit;font-weight:700;cursor:pointer}
 .btn:hover{transform:translateY(-2px);filter:brightness(1.08);box-shadow:0 14px 32px rgba(201,84,31,.4)}
 .btn:focus-visible,.switch a:focus-visible{outline:3px solid var(--brass);outline-offset:3px}
 .qr{display:grid;justify-items:center;gap:.9rem;text-align:center}
@@ -130,6 +149,7 @@ export function joinPage(p: {
   /** This invite page's own address (https://join.example.com): the app accepts the invite here. */
   origin: string;
   androidApp?: string;
+  iphoneShortcut?: string;
   nonce: string;
 }): string {
   const { info, device, token, nonce } = p;
@@ -177,25 +197,32 @@ export function joinPage(p: {
           `<p>Your invite goes straight into the app. There's nothing to type.</p><div class="actions"><a class="btn" href="${esc(open)}" data-testid="join-open-app">Open Hearth Camera</a></div>`,
         );
     } else if (device === "iphone") {
-      progress = 2;
+      progress = 3;
       main =
         step(
           1,
           "Set up sharing",
-          `<p class="soon" data-testid="join-shortcut-soon">The iPhone shortcut is almost ready. Keep this link: it works for 7 days.</p>`,
+          p.iphoneShortcut
+            ? `<p>Adds <b>Hearth Camera</b> to your home screen: photos you take with it go into a <b>${VAULT_IPHONE_ALBUM}</b> album on your phone.</p><div class="actions"><a class="btn" href="${esc(p.iphoneShortcut)}" data-testid="join-get-shortcut">Set up sharing</a></div>`
+            : `<p data-testid="join-make-album">In <b>Photos</b>, tap <b>Albums</b>, then <b>+</b>, then <b>New Album</b>, and call it <b>${VAULT_IPHONE_ALBUM}</b>. Photos and videos you put in it are shared.</p>`,
           true,
         ) +
         step(
           2,
           "Get the photo app",
-          `<p>It's called Immich. It only backs up the <b>Hearth Shared</b> album, nothing else on your phone.</p><div class="actions"><a class="btn" href="${IMMICH_IOS}" data-testid="join-get-immich">Get the photo app</a></div>`,
+          `<p>It's called Immich. It only sends the <b>${VAULT_IPHONE_ALBUM}</b> album, nothing else on your phone.</p><div class="actions"><a class="btn" href="${IMMICH_IOS}" data-testid="join-get-immich">Get the photo app</a></div>`,
+        ) +
+        step(
+          3,
+          "Sign in to it",
+          `<p>Your sign-in is shown once, with buttons to copy each part into the app.</p><form method="post" action="/join/${token}/iphone" class="actions"><button class="btn" type="submit" data-testid="join-iphone-signin">Show my sign-in</button></form>`,
         );
     } else {
       main = p.link
         ? `<section class="panel featured qr" data-testid="join-qr"><span class="badge">On your phone</span><div class="tile">${qrSvg(p.link)}</div><h2>Scan this with your phone.</h2><p>Joining happens on the phone you take photos with. Point its camera at the code and tap the link.</p></section>`
         : `<section class="panel featured"><h2>Open this on your phone</h2><p>Joining happens on the phone you take photos with.</p></section>`;
     }
-    main += `<section class="panel calm"><h2>How it works</h2><ul class="list"><li>Only what you put in the <b>Hearth Shared</b> folder is shared. Nothing else on your phone is read.</li><li>Take something out of the folder and it's gone from ${esc(info.folder)} too.</li><li>The photos are kept on ${esc(info.owner)}'s own computer at home, not in a company's cloud.</li></ul></section>`;
+    main += `<section class="panel calm"><h2>How it works</h2><ul class="list"><li>Only what you put in the <b>Hearth Shared</b> folder is shared. Nothing else on your phone is read.</li><li>${device === "iphone" ? `Delete something in the photo app and it's gone from ${esc(info.folder)} too.` : `Take something out of the folder and it's gone from ${esc(info.folder)} too.`}</li><li>The photos are kept on ${esc(info.owner)}'s own computer at home, not in a company's cloud.</li></ul></section>`;
     main += `<nav class="switch" aria-label="Choose your device"><span class="label">Not your phone? Switch:</span> ${DEVICES.filter(
       (d) => d.id !== device,
     )
@@ -210,6 +237,35 @@ export function joinPage(p: {
 <meta name="robots" content="noindex"><meta name="theme-color" content="#0b0f1a"><title>${info ? `${esc(info.owner)}'s shared photos` : "Invite"}</title>
 <style nonce="${nonce}">${STYLE}</style></head>
 <body><main class="shell" data-device="${device}"><div class="content"><header class="hero"><div class="mark">${MARK}</div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1><p class="lead">${lead}</p></header>${bars}${main}<p class="foot">Shared through Hearth, on ${info ? `${esc(info.owner)}'s` : "a"} own computer at home.${info?.status === "ready" ? " Please don't pass this link on: it's just for you." : ""}</p></div></main></body></html>`;
+}
+
+/** After an iPhone accepts: the Immich sign-in, shown once, and what to turn on in the app. */
+export function iphoneSignInPage(j: VaultIphoneJoined, nonce: string): string {
+  const field = (label: string, value: string, id: string) =>
+    `<div class="field"><div><small>${label}</small><code id="${id}">${esc(value)}</code></div><button class="copy" type="button" data-copy="${id}">Copy</button></div>`;
+  const main =
+    `<section class="panel featured" data-testid="iphone-signin"><span class="badge">Shown once</span><h2>Your sign-in for Immich</h2><p>Open <b>Immich</b>, paste each part where it asks, then tap <b>Login</b>.</p>` +
+    field("Server address", j.server, "f-server") +
+    field("Email", j.email, "f-email") +
+    field("Password", j.password, "f-password") +
+    `<p>Keep this page open until you're signed in. If it closes first, ask for a new invite.</p></section>` +
+    step(
+      1,
+      "Choose what to share",
+      `<p>In Immich, tap the <b>cloud</b> at the top, then <b>Select albums</b>, and choose only <b>${VAULT_IPHONE_ALBUM}</b>.</p>`,
+    ) +
+    step(
+      2,
+      "Turn on Sync albums",
+      `<p>Still there, tap the <b>cog</b> and turn on <b>Sync albums</b>, then turn on <b>Backup</b>. That's it: what you put in ${VAULT_IPHONE_ALBUM} goes to ${esc(j.folder.name)}.</p>`,
+    ) +
+    `<section class="panel calm"><h2>Taking something back</h2><p>Delete it in the Immich app and it leaves ${esc(j.folder.name)} for everyone. Removing it from the album on your phone keeps it shared.</p></section>`;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#0b0f1a"><title>Your sign-in</title>
+<style nonce="${nonce}">${STYLE}</style></head>
+<body><main class="shell" data-device="iphone"><div class="content"><header class="hero"><div class="mark">${MARK}</div><p class="eyebrow">You're in</p><h1>${esc(j.folder.name)}</h1><p class="lead">Hi ${esc(j.name)}. One more thing: sign in to the photo app.</p></header>${main}<p class="foot">Shared through Hearth. Please don't pass this page on: it's your own sign-in.</p></div></main>
+<script nonce="${nonce}">document.querySelectorAll("[data-copy]").forEach(function(b){b.addEventListener("click",function(){var t=document.getElementById(b.getAttribute("data-copy")).textContent;navigator.clipboard.writeText(t).then(function(){b.textContent="Copied";setTimeout(function(){b.textContent="Copy"},1600)})})})</script></body></html>`;
 }
 
 /**
@@ -302,12 +358,15 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
         origin,
         ...(base ? { link: `${base.replace(/\/+$/, "")}/join/${token}` } : {}),
         ...((await opts.androidApp?.()) ? { androidApp: (await opts.androidApp!())! } : {}),
+        ...((await opts.iphoneShortcut?.())
+          ? { iphoneShortcut: (await opts.iphoneShortcut!())! }
+          : {}),
       });
       return reply
         .code(info ? 200 : 404)
         .header(
           "content-security-policy",
-          `default-src 'none'; style-src 'nonce-${nonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+          `default-src 'none'; style-src 'nonce-${nonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
         )
         .type("text/html; charset=utf-8")
         .send(html);
@@ -328,6 +387,52 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
       return reply
         .code(502)
         .send({ message: "Joining didn't work just now. Try again in a minute." });
+    }
+  });
+
+  // The invite page's own form (an iPhone's "Show my sign-in") sends no fields.
+  app.addContentTypeParser(
+    "application/x-www-form-urlencoded",
+    { parseAs: "string" },
+    (_request, _body, done) => done(null, {}),
+  );
+
+  // An iPhone accepts the invite: its Immich sign-in, shown once.
+  app.post<{ Params: { token: string } }>("/join/:token/iphone", async (request, reply) => {
+    if (!(await limit(request, reply))) return reply;
+    const nonce = randomBytes(16).toString("base64");
+    const page = (code: number, html: string) =>
+      reply
+        .code(code)
+        .header(
+          "content-security-policy",
+          `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+        )
+        .type("text/html; charset=utf-8")
+        .send(html);
+    try {
+      return page(200, iphoneSignInPage(await vault.redeemIphone(request.params.token), nonce));
+    } catch (error) {
+      const said =
+        error instanceof VaultJoinRefused
+          ? error.message
+          : "Joining didn't work just now. Try again in a minute.";
+      if (!(error instanceof VaultJoinRefused))
+        request.server.log.warn({ err: error }, "Shared Vault iPhone join failed");
+      const info = await vault.joinInfo(request.params.token).catch(() => undefined);
+      return page(
+        error instanceof VaultJoinRefused ? error.statusCode : 502,
+        joinPage({
+          info: info ? { ...info, status: info.status } : undefined,
+          device: "iphone",
+          token: request.params.token,
+          nonce,
+          origin: "https://localhost",
+        }).replace(
+          '<p class="lead">',
+          `<p class="lead soon" data-testid="iphone-problem">${esc(said)}</p><p class="lead">`,
+        ),
+      );
     }
   });
 

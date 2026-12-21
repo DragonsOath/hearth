@@ -83,6 +83,8 @@ export interface VaultPerson {
   /** When they last added something (ISO). */
   lastActiveAt?: string;
   createdAt: string;
+  /** They joined on an iPhone: Hearth moves their Hearth Shared album into their folder. */
+  iphone?: { lastSyncAt?: string; problem?: string };
 }
 
 export interface SharedVaultView {
@@ -182,6 +184,27 @@ export const VAULT_APP_PERMISSIONS = [
   "album.read",
   "albumAsset.create",
 ] as const;
+
+/**
+ * The key Hearth keeps for a person who joined on an iPhone: it reads the Hearth Shared album the
+ * Immich app makes from their phone, and adds what arrives to their folder. Nothing else.
+ */
+export const VAULT_IPHONE_PERMISSIONS = ["album.read", "asset.read", "albumAsset.create"] as const;
+
+/** The phone album an iPhone shares from (Immich's album sync makes one of the same name). */
+export const VAULT_IPHONE_ALBUM = "Hearth Shared";
+
+/**
+ * What the invite page shows once, after an iPhone accepts: how to sign in to the Immich app.
+ * The password is theirs (their own Immich account); Hearth never keeps it.
+ */
+export interface VaultIphoneJoined {
+  server: string;
+  email: string;
+  password: string;
+  name: string;
+  folder: { albumId: string; name: string };
+}
 
 /**
  * Shared Vault's outside access: a tunnel on the owner's own Cloudflare account that reaches the

@@ -1139,7 +1139,13 @@ function People({ view }: { view: SharedVaultView }) {
                   {p.folderIds.map(folderName).filter(Boolean).join(", ") || "No folders"}
                   {p.usedBytes !== undefined && ` · ${bytes(p.usedBytes)} of ${p.quotaGB} GB`}
                   {p.lastActiveAt && ` · last shared ${ago(p.lastActiveAt).toLowerCase()}`}
+                  {p.iphone && " · on an iPhone"}
                 </p>
+                {p.iphone?.problem && (
+                  <p className="text-[0.8rem] text-gold" data-testid="vault-iphone-problem">
+                    {p.iphone.problem}
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {p.status === "invited" ? (

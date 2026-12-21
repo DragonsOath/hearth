@@ -256,7 +256,11 @@ import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
 import { OWNER_FALLBACK, SharedVault } from "./vault/service";
 import { vaultTunnelHooks as cloudflareVault } from "./apps/cloudflare-control";
-import { buildJoinServer, HEARTH_CAMERA_DOWNLOAD } from "./vault/join-server";
+import {
+  buildJoinServer,
+  HEARTH_CAMERA_DOWNLOAD,
+  HEARTH_IPHONE_SHORTCUT,
+} from "./vault/join-server";
 import { tokenFileOf, vaultTunnelHooks } from "./vault/tunnel";
 import { registerSharedVaultRoutes } from "./vault/routes";
 import { DockerTools } from "./importer/tools";
@@ -8200,9 +8204,26 @@ export async function buildApp({
   );
   // Shared Vault (12-20): friends and family photo sharing in the owner's Immich. Changes to
   // Immich are app-immich-control vault-* plans; these routes read and keep Hearth's own records.
+  const secretStore = vault;
   {
     const vault = new SharedVault({
       handle,
+      // The key Hearth keeps for each iPhone, in the secret store (unattended, never shown).
+      secrets: {
+        keep: async (name, value) =>
+          (
+            await secretStore.add({
+              name,
+              kind: "api-key",
+              tier: "automation",
+              value,
+              actor: "dragon-control",
+              source: "generated: Shared Vault iPhone join",
+            })
+          ).id,
+        use: (id, purpose) => secretStore.use(id, purpose, { actor: "dragon-control" }),
+        drop: (id) => secretStore.removeInternal(id),
+      },
       immichServices: () => apps.immichServices(),
       immichWith: (serviceId, purpose, fn, access) =>
         apps.immichWith(serviceId, purpose, fn, access),
@@ -8244,6 +8265,7 @@ export async function buildApp({
       const join = buildJoinServer(vault, {
         inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
         androidApp: async () => HEARTH_CAMERA_DOWNLOAD,
+        iphoneShortcut: async () => HEARTH_IPHONE_SHORTCUT,
         // The invite address the owner set up: from Hearth's own tunnel settings and invite base.
         hosts: async () => {
           const names: string[] = [];
@@ -8270,6 +8292,16 @@ export async function buildApp({
         await join.close();
       });
     }
+    // iPhones: what their Immich app copied from the Hearth Shared album goes to their folder.
+    const iphoneTimer = setInterval(
+      () =>
+        void vault
+          .syncIphones()
+          .catch((e: unknown) => app.log.warn({ err: e }, "Shared Vault iPhone sync failed")),
+      5 * 60_000,
+    );
+    iphoneTimer.unref?.();
+    app.addHook("onClose", async () => clearInterval(iphoneTimer));
     registerSharedVaultRoutes(app, vault, {
       tokenFile,
       tunnel: () => cloudflareVault.current!.current(),

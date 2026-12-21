@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { commandGate } from "../security/command-gate";
 import { launchFor, type Launch } from "../engine/launch";
 import { familyFilms } from "../apps/fake-plex";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -219,6 +220,10 @@ export const NO_COMPANION_SETTINGS = JSON.stringify({
  * and shell commands it can read (cat, head, redirections). Set once at start (index.ts).
  */
 let secretPaths: { dirs: string[]; files: string[] } = { dirs: [], files: [] };
+/** Hearth's own secret folders and files (the command gate refuses commands that touch them). */
+export function agentSecretPaths(): string[] {
+  return [...secretPaths.dirs, ...secretPaths.files];
+}
 export function setAgentSecrets(dirs: string[], files: string[] = []) {
   secretPaths = { dirs, files };
 }
@@ -246,6 +251,8 @@ function runSettings(noCompanion: boolean): string {
   return JSON.stringify({
     ...(noCompanion ? (JSON.parse(NO_COMPANION_SETTINGS) as object) : {}),
     permissions: { deny: secretDenyRules() },
+    // F20: each shell command goes to Hearth first (security/command-gate.ts).
+    ...(commandGate.enabled ? { hooks: commandGate.settings().hooks } : {}),
   });
 }
 export const NO_COMPANION = {
@@ -1349,6 +1356,11 @@ export function claudeCodeProvider(
           writeFileSync(systemFile, task.system, { mode: 0o600 });
           // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
           const l = launchFor(command);
+          // F20: this run's token for the command hook; given back when the run ends.
+          const gate = commandGate.runEnv({
+            projectDir: task.full?.cwd ?? task.standard?.cwd,
+            label: "Ember (Lair)",
+          });
           const child = spawn(
             l.command,
             [
@@ -1366,7 +1378,7 @@ export function claudeCodeProvider(
             {
               cwd: task.full?.cwd ?? task.standard?.cwd ?? dir,
               // Hearth's own companion plugin stays off for Ember (NO_COMPANION).
-              env: { ...process.env, ...(env ?? {}), ...NO_COMPANION },
+              env: { ...process.env, ...(env ?? {}), ...NO_COMPANION, ...gate.env },
               windowsHide: true,
               stdio: ["pipe", "pipe", "pipe"],
             },
@@ -1411,10 +1423,12 @@ export function claudeCodeProvider(
           if (task.signal?.aborted) stop();
           task.signal?.addEventListener("abort", stop, { once: true });
           child.on("error", (e) => {
+            gate.release();
             clearTimeout(timer);
             reject(e);
           });
           child.on("close", (code, signal) => {
+            gate.release();
             clearTimeout(timer);
             if (code === 0 || stdout.trim().startsWith("{")) resolve(stdout);
             else
@@ -1614,8 +1628,12 @@ export function codexProvider(command = "codex"): AgentProvider {
         `mcp_servers.dragon-control.url=${JSON.stringify(task.mcpUrl)}`,
         "-c",
         'mcp_servers.dragon-control.bearer_token_env_var="HEARTH_AGENT_KEY"',
+        // F20: each shell command checked by Hearth first, as for Claude Code.
+        ...commandGate.codexArgs(),
         "-",
       ];
+      // F20: this run's token for the command hook, given back when the run ends.
+      const gate = commandGate.runEnv({ projectDir: where.cwd, label: "Ember (Lair, Codex)" });
       try {
         const stdout = await new Promise<string>((resolve, reject) => {
           const l = launchFor(command);
@@ -1623,7 +1641,7 @@ export function codexProvider(command = "codex"): AgentProvider {
             cwd: dir,
             windowsHide: true,
             stdio: ["pipe", "pipe", "pipe"],
-            env: { ...process.env, HEARTH_AGENT_KEY: task.key },
+            env: { ...process.env, HEARTH_AGENT_KEY: task.key, ...gate.env },
           });
           let out = "";
           let err = "";
@@ -1663,10 +1681,12 @@ export function codexProvider(command = "codex"): AgentProvider {
           if (task.signal?.aborted) stop();
           task.signal?.addEventListener("abort", stop, { once: true });
           child.on("error", (e) => {
+            gate.release();
             clearTimeout(timer);
             reject(e);
           });
           child.on("close", (code) => {
+            gate.release();
             clearTimeout(timer);
             if (out.trim()) resolve(out);
             else reject(new Error(err.trim().split("\n").at(-1) || `Codex exited with ${code}.`));
@@ -1688,6 +1708,7 @@ export function codexProvider(command = "codex"): AgentProvider {
           durationMs: Date.now() - started,
         };
       } finally {
+        gate.release();
         if (!where.cwd) rmSync(dir, { recursive: true, force: true });
       }
     },

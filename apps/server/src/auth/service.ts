@@ -91,8 +91,22 @@ export interface SignInContext {
   publicIp?: string;
 }
 
+/** Settings > Security's sign-in rows (security/posture.ts), set by app.ts. */
+export interface SignInRules {
+  /** How long a remembered device stays signed in. */
+  rememberDays: number;
+  /** "strong": 3 free tries, then a pause starting at a minute, up to an hour. */
+  lockout: "standard" | "strong";
+  /** A new sign-in needs a passkey; the recovery key still works if it is lost. */
+  passkeyRequired?: boolean;
+}
+let rules: SignInRules = { rememberDays: REMEMBER_DAYS, lockout: "standard" };
+export function setSignInRules(r: SignInRules) {
+  rules = r;
+}
+
 const lifetimeMs = (persistent: boolean) =>
-  persistent ? REMEMBER_DAYS * 86_400_000 : SHORT_HOURS * 3_600_000;
+  persistent ? rules.rememberDays * 86_400_000 : SHORT_HOURS * 3_600_000;
 /** How long a password or passkey check counts as "just now" for sensitive steps. */
 export const RECENT_MS = 5 * 60_000;
 /** How long protected secrets stay unlocked after you unlock them. */
@@ -123,7 +137,10 @@ export interface RequestOrigin {
 
 type Db = DbHandle["db"];
 
-/** Failed attempts slow everything down: 5 free, then 30s doubling to 15 min. */
+/**
+ * Failed attempts slow everything down: 5 free, then 30s doubling to 15 min (standard), or 3 free,
+ * then a minute doubling to an hour (strong, Settings > Security).
+ */
 class Throttle {
   private failures = 0;
   private until = 0;
@@ -137,8 +154,12 @@ class Throttle {
   }
   fail() {
     this.failures++;
-    if (this.failures >= 5) {
-      this.until = Date.now() + Math.min(15 * 60_000, 30_000 * 2 ** (this.failures - 5));
+    const strong = rules.lockout === "strong";
+    const free = strong ? 3 : 5;
+    if (this.failures >= free) {
+      const first = strong ? 60_000 : 30_000;
+      const cap = strong ? 60 * 60_000 : 15 * 60_000;
+      this.until = Date.now() + Math.min(cap, first * 2 ** (this.failures - free));
     }
   }
   succeed() {
@@ -703,6 +724,18 @@ export class Auth {
       this.unlocked.delete(id);
       return null;
     }
+    // A shorter "stay signed in" (Settings > Security) applies to devices already signed in too.
+    const longest = Date.parse(row.lastSeenAt) + lifetimeMs(true);
+    if (row.persistent && longest <= now) {
+      await this.db.delete(t.sessions).where(eq(t.sessions.id, id));
+      this.unlocked.delete(id);
+      return null;
+    }
+    if (row.persistent && Date.parse(row.expiresAt) > longest)
+      await this.db
+        .update(t.sessions)
+        .set({ expiresAt: new Date(longest).toISOString() })
+        .where(eq(t.sessions.id, id));
     // Sliding expiry, written at most once an hour; a device not remembered keeps its short end.
     if (now - Date.parse(row.lastSeenAt) > 3_600_000) {
       await this.db
@@ -836,6 +869,12 @@ export class Auth {
   ): Promise<{ token?: string; session: string; persistent: boolean }> {
     const throttle = this.throttleFor(ctx);
     throttle.check();
+    // Settings > Security, passkey required: a new sign-in is the passkey's (confirming it's you
+    // inside a session still takes the password). A lost passkey: the recovery key.
+    if (!current && rules.passkeyRequired && (await this.passkeyList()).length)
+      throw new UnauthorizedError(
+        "Sign in with your passkey. Lost it? Use your recovery key to get back in.",
+      );
     const owner = await this.ownerRow();
     // With a sign-in name set, a new sign-in needs it too (confirming inside a session does not).
     const nameOk =
@@ -1266,6 +1305,10 @@ export class Auth {
     this.requireRecent(session);
     const row = await this.db.select().from(t.passkeys).where(eq(t.passkeys.id, id)).get();
     if (!row) throw new NotFoundError("No such passkey.");
+    if (rules.passkeyRequired && (await this.passkeyList()).length <= 1)
+      throw new InvalidRequestError(
+        "This is your only passkey, and Settings, Security asks for a passkey to sign in. Add another passkey first, or set that to optional.",
+      );
     await withTransaction(this.handle, async () => {
       await this.db.delete(t.passkeys).where(eq(t.passkeys.id, id));
       await recordAudit(this.db, {

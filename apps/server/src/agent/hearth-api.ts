@@ -75,8 +75,16 @@ function reached(path: string): string {
 export const EMBER_PLAN_SECRET = randomBytes(32).toString("base64url");
 
 /** Never changed by a plan either: Ember's own permissions, approvals, updates, new access. */
+/**
+ * Security settings (Settings > Security, and the network facts behind them): Ember may read them
+ * to explain and recommend, never change them, not even through a plan the owner approves. An AI
+ * never decides its own permissions (12-21).
+ */
+const SECURITY = /^\/api\/security(\/|$)/;
+
 const PLAN_NEVER = [
   ...NEVER,
+  SECURITY,
   /^\/api\/jobs(\/|$)/,
   /^\/api\/plan(\/|$)/,
   /^\/api\/actions(\/|$)/,
@@ -156,6 +164,8 @@ export function emberRefusal(method: string, url: string, exists = true): string
   if (NEVER.some((r) => r.test(path) || r.test(reached(path))))
     return "Sign-in, the vault, credentials, access keys and Premium codes and grants are the owner's alone: Ember never reads or changes them.";
   if (!exists || method === "GET" || method === "HEAD") return undefined;
+  if (SECURITY.test(path) || SECURITY.test(reached(path)))
+    return "Security settings are the owner's to change, in Settings, Security. Ember can explain them and recommend a change, never make one.";
   if (CHANGES.some((r) => r.test(reached(path)))) return undefined;
   return 'Not changed directly: this part of Hearth changes only through a plan the owner approves. Propose it with propose_job: one hearth-api-call step (serviceId "hearth", params method, path, body, why).';
 }

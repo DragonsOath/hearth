@@ -7,6 +7,22 @@ import {
   type WatchApp,
   type WatchPlace,
 } from "./recommend/watch";
+import {
+  ALWAYS_ON,
+  applyPreset,
+  ASK_OF_ROW,
+  AUTONOMY_OF_ROW,
+  changeRow,
+  presetOf,
+  rowOfAutonomy,
+  withDefaults,
+  type SecurityRows,
+} from "./security/posture";
+import { commandGate, HOOK_SCRIPT } from "./security/command-gate";
+import { agentSecretPaths, secretDenyRules } from "./agent/providers";
+import { isIP } from "node:net";
+import { setNetworkRules } from "./auth/network";
+import { isFullSession } from "./auth/limited";
 import { KodiError, kodiPlay, playerLinks, type PlayerPlace } from "./recommend/players";
 import {
   lifecycleLines,
@@ -21,7 +37,7 @@ import {
 } from "@dragon-control/core";
 import { sameSecret } from "./auth/crypto";
 import { homedir, hostname, tmpdir } from "node:os";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
 import { HearthSelf } from "./agent/hearth-self";
 import { MemoryOperations } from "./monitor/memory-ops";
@@ -31,7 +47,12 @@ import { mkdir, readFile } from "node:fs/promises";
 import { parseCaddyConfig, type CaddySite } from "./admin/caddy-panel";
 import { realSetupDeps, VoiceAssist } from "./voice/assist";
 import path from "node:path";
-import Fastify, { type FastifyRequest, type FastifyServerOptions } from "fastify";
+import Fastify, {
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from "fastify";
+import { CspReports, cspNonce, registerCspReports, strictCsp } from "./security/csp";
 import fastifyStatic from "@fastify/static";
 import { RETENTION_CHOICES, ResourceHistory, SAMPLE_MINUTES } from "./monitor/history";
 import {
@@ -194,7 +215,7 @@ import type { Backups } from "./backup/service";
 import { recordAudit } from "./store/audit";
 import { pinIsSet, PinError, setPin } from "./apps/home-pin";
 import { BoardChange, BoardError, changeBoard, OWNER_ONLY, readBoard } from "./apps/home-board";
-import { ForbiddenAuthError, type Auth } from "./auth/service";
+import { ForbiddenAuthError, setSignInRules, type Auth } from "./auth/service";
 import type { Vault } from "./auth/vault";
 import { adoptDiscovery } from "./store/adopt";
 import { loadGettingStarted, updateGettingStarted } from "./store/getting-started";
@@ -217,7 +238,7 @@ import { withTransaction } from "./db/tx";
 import * as tables from "./db/schema";
 import { writeRootPasskeys } from "./admin/root-passkeys";
 import { RateLimiter, rateLimitHook } from "./auth/rate-limit";
-import { deleteSetting, getSetting, setSetting } from "./store/settings";
+import { deleteSetting, getSetting, setSetting, SETTING_DEFAULTS } from "./store/settings";
 import { checkedPicture } from "./store/pictures";
 import { Todos } from "./todos/service";
 import { registerTodoRoutes } from "./todos/routes";
@@ -1240,6 +1261,11 @@ export async function buildApp({
     channel: async () =>
       (await getSetting(db, "update_channel")) ?? readInstallInfo()?.channel ?? "stable",
     remember: (v) => setSetting(db, "update_announced", v),
+    // Settings > Security, Updates: Careful waits until a release has been out a few days.
+    waitDays: async () => {
+      const r = withDefaults(await getSetting(db, "security"));
+      return r.updates === "careful" ? r.updateWaitDays : 0;
+    },
     ...(fakeUpdate ? { launch: () => undefined } : {}),
     busy: () => busyWork(),
   });
@@ -1327,13 +1353,21 @@ export async function buildApp({
 
   // The War Room's engine: the real Claude Code and Codex, working on this machine.
   if (engine)
-    registerEngine(app, engine, voice, (from, to) =>
-      recordAudit(db, {
-        actor: "you",
-        action: "ai-ask-level",
-        target: "ai",
-        detail: { from, to },
-      }),
+    registerEngine(
+      app,
+      engine,
+      voice,
+      (from, to) =>
+        recordAudit(db, {
+          actor: "you",
+          action: "ai-ask-level",
+          target: "ai",
+          detail: { from, to },
+        }),
+      async () => {
+        const hours = withDefaults(await getSetting(db, "security")).fullAccessHours;
+        return { allowed: hours > 0, hours };
+      },
     );
   // Old notes are checked against your real systems, never against sample data.
   const imports = new Imports(handle, memory, async () => {
@@ -1467,6 +1501,171 @@ export async function buildApp({
     );
   };
   app.addHook("onReady", exportRootPasskeys);
+
+  // Security checklist F8: the owner's own network facts, for the "from the internet" test.
+  const loadNetworkRules = async () =>
+    setNetworkRules({
+      homeNames: (await getSetting(db, "home_names")) ?? [],
+      proxyAddresses: (await getSetting(db, "proxy_addresses")) ?? [],
+    });
+  app.addHook("onReady", loadNetworkRules);
+  // Settings > Security's sign-in rows, applied where sign-in enforces them.
+  const applySignInRules = async () => {
+    const r = withDefaults(await getSetting(db, "security"));
+    setSignInRules({
+      rememberDays: r.sessionDays,
+      lockout: r.lockout,
+      passkeyRequired: r.passkey === "required",
+    });
+  };
+  app.addHook("onReady", applySignInRules);
+  app.get("/api/security/network", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return {
+      homeNames: (await getSetting(db, "home_names")) ?? [],
+      proxyAddresses: (await getSetting(db, "proxy_addresses")) ?? [],
+    };
+  });
+  // Settings > Security (docs/design/SECURITY_PAGE.md). Rows whose value lives elsewhere are read
+  // from there and written through to there, so there is only ever one value.
+  const securityRows = async (): Promise<SecurityRows> => {
+    const stored = withDefaults(await getSetting(db, "security"));
+    const autonomy =
+      (await getSetting(db, "autonomy_default")) ?? SETTING_DEFAULTS.autonomy_default;
+    const ask = engine?.queue.askLevel;
+    return {
+      ...stored,
+      emberAutonomy: rowOfAutonomy(autonomy),
+      emberCommands:
+        ask === "strict" ? "every-change" : ask === "moderate" ? "risky" : stored.emberCommands,
+    };
+  };
+  /** The rows the page shows: only those Hearth enforces today (no control that does nothing). */
+  const ENFORCED: (keyof SecurityRows)[] = [
+    "emberAutonomy",
+    "emberCommands",
+    "fullAccessHours",
+    "sessionDays",
+    "lockout",
+    "passkey",
+    "updates",
+  ];
+  app.get("/api/security", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const rows = await securityRows();
+    return {
+      rows,
+      preset: presetOf(rows),
+      enforced: ENFORCED,
+      alwaysOn: ALWAYS_ON,
+      fullAccessOn: engine?.queue.askLevel === "free",
+    };
+  });
+  app.put("/api/security", async (request) => {
+    const session = request.session;
+    if (!session || !isFullSession(session) || request.key)
+      throw new ForbiddenAuthError("Only you can change security settings, in Hearth.");
+    if (!auth.recentlyVerified(session))
+      throw new ForbiddenAuthError("Confirm it's you first, then change this.");
+    const body = z
+      .object({
+        preset: z.enum(["relaxed", "balanced", "strict"]).optional(),
+        row: z.string().max(40).optional(),
+        value: z.union([z.string().max(40), z.number()]).optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
+    const before = await securityRows();
+    let next: SecurityRows;
+    try {
+      next = body.preset
+        ? applyPreset(before, body.preset)
+        : changeRow(before, body.row as keyof SecurityRows, body.value);
+    } catch (e) {
+      throw new InvalidRequestError((e as Error).message);
+    }
+    // Never a sign-in rule the owner can't meet: a passkey is required only once there is one.
+    if (
+      next.passkey === "required" &&
+      before.passkey !== "required" &&
+      !(await auth.passkeyList()).length
+    )
+      throw new InvalidRequestError(
+        body.preset
+          ? "Strict asks for a passkey to sign in, and you don't have one yet. Add a passkey first (Security, Passkeys), then choose Strict."
+          : "Add a passkey first (Security, Passkeys), then require it.",
+      );
+    await setSetting(db, "security", next);
+    await applySignInRules();
+    // Written through to where each value lives.
+    await setSetting(db, "autonomy_default", AUTONOMY_OF_ROW[next.emberAutonomy]);
+    if (engine) {
+      const q = engine.queue;
+      if (q.askLevel !== "free" || next.fullAccessHours === 0)
+        q.setAskLevel(ASK_OF_ROW[next.emberCommands]);
+    }
+    const changed = (Object.keys(next) as (keyof SecurityRows)[]).filter(
+      (k) => next[k] !== before[k],
+    );
+    await recordAudit(db, {
+      actor: "you",
+      action: "security-settings",
+      target: "security",
+      detail: {
+        ...(body.preset ? { preset: body.preset } : {}),
+        changed: Object.fromEntries(changed.map((k) => [k, { from: before[k], to: next[k] }])),
+      },
+    });
+    return { rows: next, preset: presetOf(next) };
+  });
+
+  // A security setting: owner only, after confirming it's you, and audited. Ember can't change it.
+  app.put("/api/security/network", async (request) => {
+    const session = request.session;
+    if (!session || !isFullSession(session) || request.key)
+      throw new ForbiddenAuthError("Only you can change security settings, in Hearth.");
+    if (!auth.recentlyVerified(session))
+      throw new ForbiddenAuthError("Confirm it's you first, then change this.");
+    const body = z
+      .object({
+        homeNames: z
+          .array(
+            z
+              .string()
+              .trim()
+              .toLowerCase()
+              .regex(/^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/, "A web address like hearth.example.com"),
+          )
+          .max(20)
+          .optional(),
+        proxyAddresses: z
+          .array(
+            z
+              .string()
+              .trim()
+              .refine((a) => isIP(a) !== 0, "An address like 192.168.1.2"),
+          )
+          .max(10)
+          .optional(),
+      })
+      .strict()
+      .parse(request.body ?? {});
+    const before = {
+      homeNames: (await getSetting(db, "home_names")) ?? [],
+      proxyAddresses: (await getSetting(db, "proxy_addresses")) ?? [],
+    };
+    if (body.homeNames) await setSetting(db, "home_names", [...new Set(body.homeNames)]);
+    if (body.proxyAddresses)
+      await setSetting(db, "proxy_addresses", [...new Set(body.proxyAddresses)]);
+    await loadNetworkRules();
+    await recordAudit(db, {
+      actor: "you",
+      action: "security-network",
+      target: "security",
+      detail: { before, after: { ...before, ...body } },
+    });
+    return { ok: true };
+  });
   app.addHook("onResponse", async (request, reply) => {
     if (
       request.method !== "GET" &&
@@ -8414,6 +8613,10 @@ export async function buildApp({
   // A response that set its own policy (sandboxed previews and file views) keeps it.
   app.addHook("onSend", async (request, reply, payload) => {
     reply.header("x-frame-options", "SAMEORIGIN");
+    // Security checklist F5, step one: the strict policy, reported but not yet enforced, on every
+    // response that didn't set a policy of its own (sandboxed previews and file views keep theirs).
+    if (!reply.hasHeader("content-security-policy"))
+      reply.header("content-security-policy-report-only", strictCsp(cspNonce(request)));
     // API answers carry the owner's data: never kept by the browser or a proxy, unless the route
     // chose its own lifetime (pictures keep their private caching).
     if (request.url.startsWith("/api/") && !reply.hasHeader("cache-control"))
@@ -8428,17 +8631,101 @@ export async function buildApp({
     return payload;
   });
 
+  registerCspReports(app, new CspReports());
+
+  // Security checklist F20 part A: every shell command an Ember run types is checked here first
+  // (security/command-gate.ts). The hook script lives in Hearth's data folder.
+  const gateDir = config.dataDir ?? config.keyDir;
+  if (gateDir) {
+    const hookScript = path.join(gateDir, "ember-command-hook.cjs");
+    try {
+      mkdirSync(gateDir, { recursive: true });
+      writeFileSync(hookScript, HOOK_SCRIPT, { mode: 0o644 });
+      commandGate.configure({
+        url: () => {
+          const a = app.server.address();
+          if (!a || typeof a !== "object") return undefined;
+          const host =
+            !config.host || config.host === "0.0.0.0" || config.host === "::"
+              ? "127.0.0.1"
+              : config.host.includes(":")
+                ? `[${config.host}]`
+                : config.host;
+          return `http://${host}:${a.port}`;
+        },
+        hookScript,
+        node: process.execPath,
+        askLevel: () => engine?.queue.askLevel ?? "strict",
+        protectedPaths: () => [
+          ...agentSecretPaths(),
+          ...[config.dataDir, config.keyDir].filter((x): x is string => Boolean(x)),
+        ],
+        denyRules: () => secretDenyRules(),
+        audit: (e) =>
+          recordAudit(db, {
+            actor: "agent",
+            action: "ember-command",
+            target: e.run,
+            detail: { command: e.command, kind: e.kind, outcome: e.outcome },
+          }),
+      });
+    } catch (e) {
+      app.log.warn({ err: (e as Error).message }, "The command hook could not be written");
+    }
+  }
+  // The hook's question. Only from this machine, with a run's one-time token (KEYED_ROUTES).
+  app.post("/api/agent/command-check", async (request, reply) => {
+    const peer = request.raw.socket?.remoteAddress ?? "";
+    if (!/^(127\.|::1$|::ffff:127\.)/.test(peer))
+      return reply.code(403).send({ allow: false, reason: "Only from this machine." });
+    const token = request.headers["x-hearth-run"];
+    const body = z
+      .object({ command: z.string().max(100_000) })
+      .strict()
+      .parse(request.body ?? {});
+    return commandGate.check(typeof token === "string" ? token : undefined, body.command);
+  });
+  app.get("/api/agent/command-approvals", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return { pending: commandGate.list() };
+  });
+  app.post<{ Params: { id: string } }>("/api/agent/command-approvals/:id", async (request) => {
+    const session = request.session;
+    // Only the owner, in Hearth: never an access key, a tablet, or the AI itself.
+    if (!session || !isFullSession(session) || request.key)
+      throw new ForbiddenAuthError("Only you can answer this, in Hearth.");
+    const { allow } = z
+      .object({ allow: z.boolean() })
+      .strict()
+      .parse(request.body ?? {});
+    if (!commandGate.decide(request.params.id, allow))
+      throw new InvalidRequestError("That command is no longer waiting.");
+    return { ok: true };
+  });
   const indexHtml = path.join(config.webDir, "index.html");
   const hasWeb = existsSync(indexHtml);
+  // The page itself, with this response's nonce (F5), never cached (a cached page would carry an
+  // old nonce). Read once: it only changes with an update, which restarts Hearth.
+  const indexTemplate = hasWeb ? readFileSync(indexHtml, "utf8") : "";
+  const sendIndex = (request: FastifyRequest, reply: FastifyReply) =>
+    reply
+      .type("text/html; charset=utf-8")
+      .header("cache-control", "no-store")
+      .send(indexTemplate.replaceAll("HEARTH_CSP_NONCE", cspNonce(request)));
   if (hasWeb) {
-    // preCompressed: the build writes .br/.gz copies of large files (vite.config.ts).
-    await web(() =>
-      app.register(fastifyStatic, {
+    // preCompressed: the build writes .br/.gz copies of large files (vite.config.ts). The page
+    // itself is not served from the folder: it carries a nonce of its own.
+    await web(async () => {
+      await app.register(fastifyStatic, {
         root: config.webDir,
         wildcard: false,
         preCompressed: true,
-      }),
-    );
+        index: false,
+        globIgnore: ["index.html", "index.html.br", "index.html.gz"],
+      });
+      app.get("/", sendIndex);
+      app.get("/index.html", sendIndex);
+    });
   } else {
     app.log.warn({ webDir: config.webDir }, "web UI not built; serving API only");
   }
@@ -8448,7 +8735,7 @@ export async function buildApp({
     if (request.url.startsWith("/api/") || !hasWeb || request.method !== "GET") {
       return reply.code(404).send({ error: "Not Found", path: request.url });
     }
-    return reply.type("text/html").sendFile("index.html");
+    return sendIndex(request, reply);
   });
 
   return app;

@@ -4,6 +4,7 @@ import {
   compareVersions,
   githubReleases,
   onChannel,
+  outLongEnough,
   plainNotes,
   updatePlan,
   type Release,
@@ -150,11 +151,44 @@ describe("release channels", () => {
       launch: (_cmd, args) => launched.push(args),
       platform: "linux",
       channel: async () => "fast",
+      prepare: async (v) => ({
+        archive: `/home/alex/hearth/updates/v${v}/hearth-${v}-linux.tar.gz`,
+        installer: `/home/alex/hearth/updates/v${v}/hearth-${v}-linux/deploy/get.sh`,
+      }),
     });
     expect(await u.state()).toMatchObject({ channel: "fast", available: true });
     expect(asked).toEqual(["fast"]);
     await u.install();
     expect(launched[0]!.join(" ")).toContain("HEARTH_VERSION='0.88.0'");
+    // The checked release's own installer, on its own archive: never the main branch's.
+    expect(launched[0]!.join(" ")).toContain(
+      "HEARTH_ARCHIVE='/home/alex/hearth/updates/v0.88.0/hearth-0.88.0-linux.tar.gz'; bash '/home/alex/hearth/updates/v0.88.0/hearth-0.88.0-linux/deploy/get.sh'",
+    );
+    expect(launched[0]!.join(" ")).not.toContain("raw.githubusercontent.com");
+  });
+
+  it("security checklist F24: a release that doesn't check out is never installed", async () => {
+    const launched: string[][] = [];
+    const u = new Updates({
+      current: () => "0.87.1",
+      install: () => ({ kind: "linux-user-service", home: "/home/alex/hearth", service: "hearth" }),
+      source: async () => ({ version: "0.88.0", notes: "", url: "" }),
+      announce: async () => {},
+      announced: async () => undefined,
+      remember: async () => {},
+      launch: (_cmd, args) => launched.push(args),
+      platform: "linux",
+      prepare: async () => {
+        throw new Error("GitHub has no build attestation for it.");
+      },
+    });
+    await u.state();
+    const r = await u.install();
+    expect(r).toMatchObject({ ok: false });
+    expect(r.message).toMatch(
+      /did not update.*GitHub has no build attestation for it.*Nothing was changed/,
+    );
+    expect(launched).toEqual([]);
   });
 
   it("is stable when nothing is chosen", async () => {
@@ -192,6 +226,10 @@ describe("Updates", () => {
       launch: (cmd) => launched.push(cmd),
       platform: "linux",
       busy: async () => busy,
+      prepare: async (v) => ({
+        archive: `/home/alex/hearth/updates/v${v}/hearth-${v}-linux.tar.gz`,
+        installer: `/home/alex/hearth/updates/v${v}/hearth-${v}-linux/deploy/get.sh`,
+      }),
     });
     return { u, said, launched };
   };
@@ -266,5 +304,36 @@ describe("Updates", () => {
     expect(launched.length).toBe(0);
     expect(await u.install({ anyway: true })).toMatchObject({ ok: true });
     expect(launched.length).toBe(1);
+  });
+});
+
+describe("Careful updates (Settings > Security, Updates)", () => {
+  it("a release is offered only once it has been out the chosen number of days", () => {
+    const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+    expect(outLongEnough(daysAgo(1), 0)).toBe(true);
+    expect(outLongEnough(daysAgo(1), 3)).toBe(false);
+    expect(outLongEnough(daysAgo(4), 3)).toBe(true);
+    // No date known: never held back (Easy's behaviour, so updates can't silently stop).
+    expect(outLongEnough(undefined, 3)).toBe(true);
+  });
+
+  it("the updater asks for releases with Careful's wait", async () => {
+    const asked: (number | undefined)[] = [];
+    const u = new Updates({
+      current: () => "0.87.1",
+      install: () => ({ kind: "linux-user-service", home: "/home/alex/hearth", service: "hearth" }),
+      source: async (_channel, waitDays) => {
+        asked.push(waitDays);
+        return null;
+      },
+      announce: async () => {},
+      announced: async () => undefined,
+      remember: async () => {},
+      launch: () => undefined,
+      platform: "linux",
+      waitDays: async () => 3,
+    });
+    await u.check();
+    expect(asked).toEqual([3]);
   });
 });

@@ -13,6 +13,7 @@ import { mobilePrimaryNav, moreNav } from "./nav";
 import { Sidebar } from "./shell/Sidebar";
 import { TopBar, useOverall } from "./shell/TopBar";
 import { ConnectionNotice } from "./ConnectionNotice";
+import { CommandApprovalPrompt } from "./CommandApprovalPrompt";
 import { RootApprovalPrompt } from "./RootApprovalPrompt";
 import { PageHelp } from "./help/FeatureHelp";
 import { CaveProvider, useCave } from "./shell/cave-context";
@@ -251,6 +252,7 @@ function Shell() {
       <div className="flex min-w-0 flex-1 flex-col md:min-h-0">
         <ConnectionNotice />
         <RootApprovalPrompt />
+        <CommandApprovalPrompt />
         <TopBar lead={instrument ? <InstrumentNav /> : undefined} />
         <MobileTopBar />
         <PhoneDock />

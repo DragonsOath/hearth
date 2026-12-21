@@ -3055,6 +3055,16 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
 
 <!-- feature: security -->
 
+- **Security, How careful Hearth is**: one choice, **Relaxed**, **Balanced** (the default) or
+  **Strict**, sets every row below it; change any single row and it shows **Custom**. Rows: **What
+  Ember does on its own** (Watch only, Diagnose, Ask before fixing, Fix small things), **Ember's
+  commands** (ask before every change, or before risky steps) and **Full access** (not allowed, or
+  allowed for an hour or 8 hours, after which it turns itself off), **Updates** (Easy, or Careful: a release is offered only after it has been out 3 days), **Stay signed in** (90, 30 or 7
+  days on a remembered device), **Signing in on a new device** (passkey or password, or passkey
+  only; only once you have a passkey, and your recovery key still gets you in) and **Wrong
+  passwords** (Standard, or Strong: 3 tries, then a pause of up to an hour). The recommended choice is
+  marked. **Always on** lists what protects you whatever you choose. Every change asks you to
+  confirm it's you and is in the audit trail; Ember can explain these, never change them.
 - **Security**: **Passkeys** (fingerprint, face or Windows Hello; they need a secure https
   address, such as your Tailscale one), **Password** (change it), **Sign-in name and new
   password** (for signing in elsewhere without the old password), **Signed-in devices** (**Sign
@@ -3067,6 +3077,13 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
   When a step only learns what it will do while running, **A step of your plan needs your
   passkey** appears with what it will do: **Approve with your passkey** or **Decline** (nothing
   changes). A plan for another PC is approved in that PC's own Hearth.
+- **Ember's commands go through Hearth first**: when Ember (Claude Code, in the Lair or the War
+  Room) wants to type a shell command, Hearth checks it before it runs. Reading always runs.
+  Changes follow your **asks** setting: every change waits for you, only risky ones do, or (Full
+  access) none do. **Ember wants to run a command** shows the command with **Allow** and
+  **Decline**; no answer within 10 minutes is Decline. Commands that touch Hearth's own data,
+  keys or backups, or the Docker socket directly, are always refused. Every command is in the
+  audit trail.
 - **Reached from the internet**: if a device on the internet connects to Hearth directly, with
   no proxy in between, Home and the bell say **Hearth was reached straight from the internet**,
   with the time and what to close on your router.
@@ -3099,7 +3116,7 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
 
 <!-- feature: updates -->
 
-- **About**: version, **Update now** (and every PC's version with **Update all my PCs**), and **Check for updates**: on, Hearth asks GitHub every few hours whether a newer Hearth is out; off, it never checks on its own, only when you press **Check now**. **Release channel**: **Stable** (the default) offers only releases marked stable, after they have run on the fast channel first; **Fast** offers every release as soon as it is out. Update now installs the version shown, and never moves Hearth to an older one.
+- **About**: version, **Update now** (and every PC's version with **Update all my PCs**), and **Check for updates**: on, Hearth asks GitHub every few hours whether a newer Hearth is out; off, it never checks on its own, only when you press **Check now**. **Release channel**: **Stable** (the default) offers only releases marked stable, after they have run on the fast channel first; **Fast** offers every release as soon as it is out. Update now installs the version shown, and never moves Hearth to an older one. Before anything runs, Hearth downloads that release and checks it against GitHub's build attestation, which proves it was built by Hearth's own release process from Hearth's own code; a release that doesn't check out is not installed, and nothing changes. The installer that runs is the one inside that checked release. An update also moves Hearth's own copy of Node.js (when Hearth brought one) to the newest Node.js 24, checked against nodejs.org's checksums; a Node.js your system provides is left to your system's updates.
 
 ---
 

@@ -43,6 +43,9 @@ const apiTarget = `http://127.0.0.1:${process.env.DC_PORT || 7400}`;
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), precompress()],
+  // Security checklist F5: Vite puts nonce="..." on its script, modulepreload and stylesheet tags
+  // and a <meta property="csp-nonce">; Hearth swaps the placeholder for each response's own nonce.
+  html: { cspNonce: "HEARTH_CSP_NONCE" },
   server: {
     host: process.env.DC_HOST || "127.0.0.1",
     port: Number(process.env.DC_WEB_PORT || 7401),

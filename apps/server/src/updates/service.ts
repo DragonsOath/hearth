@@ -1,4 +1,6 @@
 import { execFile, spawn } from "node:child_process";
+import path from "node:path";
+import { prepareRelease, realAttestDeps, type Prepared } from "./attestation";
 import type { InstallInfo } from "../pcs/link";
 import { backgroundPowerShell } from "../pcs/windows-launch";
 
@@ -55,7 +57,18 @@ export interface UpdateState {
 }
 
 /** Where the newest release on a channel comes from (GitHub; a stand-in in tests). */
-export type ReleaseSource = (channel: ReleaseChannel) => Promise<Release | null>;
+export type ReleaseSource = (
+  channel: ReleaseChannel,
+  /** Settings > Security, Updates: Careful offers only releases out at least this many days. */
+  waitDays?: number,
+) => Promise<Release | null>;
+
+/** Out long enough for Careful updates (a release with no date is never held back). */
+export function outLongEnough(publishedAt: string | null | undefined, waitDays: number): boolean {
+  if (!waitDays || !publishedAt) return true;
+  const at = Date.parse(publishedAt);
+  return Number.isNaN(at) || Date.now() - at >= waitDays * 86_400_000;
+}
 
 /** Whether a release belongs on the channel: stable takes only releases marked stable. */
 export function onChannel(
@@ -96,6 +109,7 @@ interface ApiRelease {
   prerelease?: boolean;
   body?: string | null;
   html_url?: string;
+  published_at?: string | null;
 }
 
 /**
@@ -103,7 +117,7 @@ interface ApiRelease {
  * in (60 questions an hour per address; Hearth asks every few hours). If it can't (no internet
  * that way, the limit reached), the GitHub CLI is tried, when it is installed and signed in.
  */
-export const githubReleases: ReleaseSource = async (channel) => {
+export const githubReleases: ReleaseSource = async (channel, waitDays = 0) => {
   try {
     const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=100`, {
       headers: { Accept: "application/vnd.github+json", "User-Agent": "Hearth updates" },
@@ -112,11 +126,12 @@ export const githubReleases: ReleaseSource = async (channel) => {
     if (r.ok) {
       const list = (await r.json()) as ApiRelease[];
       const newest = list
-        .filter((x) =>
-          onChannel(
-            { draft: x.draft, prerelease: Boolean(x.prerelease), tag: x.tag_name },
-            channel,
-          ),
+        .filter(
+          (x) =>
+            onChannel(
+              { draft: x.draft, prerelease: Boolean(x.prerelease), tag: x.tag_name },
+              channel,
+            ) && outLongEnough(x.published_at, waitDays),
         )
         .sort((a, b) => compareVersions(b.tag_name, a.tag_name))[0];
       if (!newest) return null;
@@ -129,11 +144,11 @@ export const githubReleases: ReleaseSource = async (channel) => {
   } catch {
     /* fall back to the GitHub CLI below */
   }
-  return cliReleases(channel);
+  return cliReleases(channel, waitDays);
 };
 
 /** The same, through the GitHub CLI (signed in), when GitHub's API can't be asked directly. */
-async function cliReleases(channel: ReleaseChannel): Promise<Release | null> {
+async function cliReleases(channel: ReleaseChannel, waitDays = 0): Promise<Release | null> {
   const list = JSON.parse(
     await run("gh", [
       "release",
@@ -143,13 +158,17 @@ async function cliReleases(channel: ReleaseChannel): Promise<Release | null> {
       "--limit",
       "100",
       "--json",
-      "tagName,isDraft,isPrerelease",
+      "tagName,isDraft,isPrerelease,publishedAt",
     ]),
-  ) as { tagName: string; isDraft: boolean; isPrerelease?: boolean }[];
+  ) as { tagName: string; isDraft: boolean; isPrerelease?: boolean; publishedAt?: string }[];
   // The highest version, not the first listed (GitHub's order is by when a release was made).
   const tag = list
-    .filter((r) =>
-      onChannel({ draft: r.isDraft, prerelease: Boolean(r.isPrerelease), tag: r.tagName }, channel),
+    .filter(
+      (r) =>
+        onChannel(
+          { draft: r.isDraft, prerelease: Boolean(r.isPrerelease), tag: r.tagName },
+          channel,
+        ) && outLongEnough(r.publishedAt, waitDays),
     )
     .map((r) => r.tagName)
     .sort((a, b) => compareVersions(b, a))[0];
@@ -206,6 +225,8 @@ export function updatePlan(
   info: InstallInfo | null,
   platform = process.platform,
   version?: string,
+  /** The checked release (F24): its own installer runs, on its own archive. */
+  prepared?: Prepared,
 ): { ok: true; command: string; args: string[] } | { ok: false; message: string } {
   if (version !== undefined && !SAFE_VERSION.test(version))
     return { ok: false, message: "That version is not valid." };
@@ -226,7 +247,10 @@ export function updatePlan(
     const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
     // Its own transient service: the installer stops Hearth, and this must outlive that.
     const pin = version ? ` HEARTH_VERSION=${q(version)}` : "";
-    const script = `sleep 2; export HEARTH_HOME=${q(info.home)} HEARTH_SERVICE=${q(service)}${pin}; ${UPDATE_COMMANDS.linux}`;
+    const run = prepared
+      ? `export HEARTH_ARCHIVE=${q(prepared.archive)}; bash ${q(prepared.installer)}`
+      : UPDATE_COMMANDS.linux;
+    const script = `sleep 2; export HEARTH_HOME=${q(info.home)} HEARTH_SERVICE=${q(service)}${pin}; ${run}`;
     return {
       ok: true,
       command: "systemd-run",
@@ -243,7 +267,10 @@ export function updatePlan(
   if (info.kind === "windows-sign-in-task" && platform === "win32") {
     const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
     const pin = version ? ` $env:HEARTH_VERSION = ${q(version)};` : "";
-    const script = `Start-Sleep -Seconds 2; $env:HEARTH_HOME = ${q(info.home)};${pin} ${UPDATE_COMMANDS.windows}`;
+    const run = prepared
+      ? `$env:HEARTH_SOURCE_ARCHIVE = ${q(prepared.archive)}; & ${q(prepared.installer)}`
+      : UPDATE_COMMANDS.windows;
+    const script = `Start-Sleep -Seconds 2; $env:HEARTH_HOME = ${q(info.home)};${pin} ${run}`;
     return { ok: true, ...backgroundPowerShell(script) };
   }
   return {
@@ -261,6 +288,12 @@ export class Updates {
   private problem: string | null = null;
   private updating = false;
   private updateStartedAt = 0;
+  /** The real check: into Hearth's own folder (it outlives the restart), with GitHub and sigstore. */
+  private readonly defaultPrepare = (version: string, platform: NodeJS.Platform) => {
+    const home = this.opts.install()?.home;
+    if (!home) throw new Error("Hearth's folder is not known.");
+    return prepareRelease(version, platform, path.join(home, "updates"), realAttestDeps);
+  };
   private checking: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
 
@@ -287,6 +320,13 @@ export class Updates {
       auto?: () => Promise<boolean>;
       /** The channel it follows (Settings, About); stable when not given. */
       channel?: () => Promise<ReleaseChannel>;
+      /** Settings > Security, Updates: Careful's wait in days (0: Easy). */
+      waitDays?: () => Promise<number>;
+      /**
+       * Security checklist F24: downloads the release and checks it against GitHub's build
+       * attestation before anything runs. Always on; tests replace it.
+       */
+      prepare?: (version: string, platform: NodeJS.Platform) => Promise<Prepared>;
     },
   ) {}
 
@@ -318,7 +358,8 @@ export class Updates {
   async check(): Promise<void> {
     this.checking ??= (async () => {
       try {
-        this.latest = await this.opts.source(await this.channel());
+        const wait = this.opts.waitDays ? await this.opts.waitDays().catch(() => 0) : 0;
+        this.latest = await this.opts.source(await this.channel(), wait);
         this.problem = null;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -383,8 +424,11 @@ export class Updates {
     message: string;
     busy?: string[];
   }> {
-    const plan = updatePlan(this.opts.install(), this.opts.platform, this.latest?.version);
-    if (!plan.ok) return plan;
+    const first = updatePlan(this.opts.install(), this.opts.platform, this.latest?.version);
+    if (!first.ok) return first;
+    // The exact release to check and install: found now if no check has run yet.
+    if (!this.latest) await this.check().catch(() => undefined);
+    if (!this.latest) return { ok: false, message: "No newer Hearth was found to install." };
     // One update at a time: a second installer started while the first runs fights it over the app
     // folder and leaves Hearth stopped (Desktop-PC, 2026-10-31). After ten minutes a stuck or
     // failed update no longer blocks trying again.
@@ -401,6 +445,23 @@ export class Updates {
         busy,
         message: `Updating restarts Hearth, which would stop ${busy.join(" and ")}. Update when that is done, or update anyway.`,
       };
+    // Nothing runs unless this exact release checks out against GitHub's build attestation.
+    let prepared: Prepared;
+    try {
+      prepared = await (this.opts.prepare ?? this.defaultPrepare)(
+        this.latest.version,
+        this.opts.platform ?? process.platform,
+      );
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      console.warn(`Hearth: update to ${this.latest.version} refused: ${why}`);
+      return {
+        ok: false,
+        message: `Hearth did not update: it could not confirm that ${this.latest.version} was built by Hearth's own release process. ${why} Nothing was changed.`,
+      };
+    }
+    const plan = updatePlan(this.opts.install(), this.opts.platform, this.latest.version, prepared);
+    if (!plan.ok) return plan;
     const launch =
       this.opts.launch ??
       ((command: string, args: string[]) => {

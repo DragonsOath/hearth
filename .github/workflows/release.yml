@@ -62,10 +62,19 @@ jobs:
           DC_DATA_DIR=/tmp/check/data DC_PORT=7999 timeout 20 node apps/server/dist/index.js > /tmp/check/run.log 2>&1 &
           for i in $(seq 1 15); do sleep 1; curl -sf http://127.0.0.1:7999/api/health && break; done
           curl -sf http://127.0.0.1:7999/api/health || { echo "It did not start:"; cat /tmp/check/run.log; ls apps/server/node_modules | head -30; exit 1; }
-      - name: Attest the archive's build provenance
+      # Windows builds Hearth from source: the release's exact source, as a file that can be
+      # attested and checked before an update runs it (security checklist F24).
+      - name: Source archive
+        run: |
+          v="${{ steps.pack.outputs.version }}"
+          git archive --format=zip --prefix="hearth-$v-source/" -o "hearth-$v-source.zip" "$GITHUB_SHA"
+          sha256sum "hearth-$v-source.zip" > "hearth-$v-source.zip.sha256"
+      - name: Attest the archives' build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: hearth-${{ steps.pack.outputs.version }}-linux.tar.gz
+          subject-path: |
+            hearth-${{ steps.pack.outputs.version }}-linux.tar.gz
+            hearth-${{ steps.pack.outputs.version }}-source.zip
       # A CycloneDX SBOM (software bill of materials) for the archive: every package it ships,
       # with versions and licences, read from the unpacked archive (its node_modules included), so
       # it lists what people actually install. Attached to the release and attested, so anyone can
@@ -155,6 +164,7 @@ jobs:
           # their titles); the draft is edited by hand before it is published.
           gh release create "v$v" "hearth-$v-linux.tar.gz" "hearth-$v-linux.tar.gz.sha256" \
             "hearth-$v-linux.cdx.json" "hearth-$v-docker.cdx.json" \
+            "hearth-$v-source.zip" "hearth-$v-source.zip.sha256" \
             --draft --prerelease --target "$GITHUB_SHA" --title "Hearth $v" \
             --generate-notes
 

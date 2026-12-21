@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { commandGate } from "../security/command-gate";
 import { launchFor } from "./launch";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -334,18 +335,21 @@ abstract class StreamRunner implements Runner {
   run(o: RunOptions): Promise<ExecResult> {
     const res = emptyResult();
     let child: ChildProcess;
+    // F20: this run's token for the command hook (security/command-gate.ts), given back at the end.
+    const gate = commandGate.runEnv({ projectDir: o.cwd, label: "Ember (War Room)" });
     try {
       // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
       const l = launchFor(this.binary);
       child = spawn(l.command, [...l.prefix, ...this.build(o)], {
         cwd: o.cwd,
-        env: this.env(o),
+        env: { ...this.env(o), ...gate.env },
         stdio: ["pipe", "pipe", "pipe"],
         // Its own process group on Linux (so the group can be stopped); no console window on Windows.
         detached: process.platform !== "win32",
         windowsHide: true,
       });
     } catch (e) {
+      gate.release();
       res.errorKind = "crash";
       res.error = `could not start ${this.binary}: ${(e as Error).message}`;
       return Promise.resolve(res);
@@ -369,6 +373,7 @@ abstract class StreamRunner implements Runner {
       o.signal.addEventListener("abort", onAbort, { once: true });
 
       child.on("error", (e) => {
+        gate.release();
         if (settled) return;
         res.errorKind = "crash";
         res.error = `could not start ${this.binary}: ${e.message}`;
@@ -396,6 +401,7 @@ abstract class StreamRunner implements Runner {
         }
       });
       child.on("close", (code) => {
+        gate.release();
         if (settled) return;
         settled = true;
         clearTimeout(timer);
@@ -535,6 +541,9 @@ export class ClaudeCode extends StreamRunner {
     if (o.effort) a.push("--effort", o.effort);
     if (o.resume) a.push("--resume", o.resume);
     if (o.project.allowedTools.length) a.push("--allowedTools", o.project.allowedTools.join(","));
+    // F20 and F21: the same rules as the Lair's runs: Hearth's own files denied, and every shell
+    // command checked by Hearth first.
+    if (commandGate.enabled) a.push("--settings", JSON.stringify(commandGate.settings()));
     return a;
   }
 
@@ -684,6 +693,8 @@ export class Codex extends StreamRunner {
         `sandbox_mode="${sandbox}"`,
         ...codexCompanionArgs(this.companion()),
         ...codexHearthArgs(o),
+        // F20: each shell command checked by Hearth first, as for Claude Code.
+        ...commandGate.codexArgs(),
       ];
       if (o.model) a.push("-c", `model="${o.model}"`);
       if (o.effort) a.push("-c", `model_reasoning_effort="${o.effort}"`);
@@ -701,6 +712,7 @@ export class Codex extends StreamRunner {
       sandbox,
       ...codexCompanionArgs(this.companion()),
       ...codexHearthArgs(o),
+      ...commandGate.codexArgs(),
     ];
     if (o.model) a.push("-m", o.model);
     if (o.effort) a.push("-c", `model_reasoning_effort="${o.effort}"`);

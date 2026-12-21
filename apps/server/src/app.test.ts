@@ -154,6 +154,7 @@ import {
   conversations as conversationsTable,
   conversationMessages as conversationMessagesTable,
   memoryEntries as memoryEntriesTable,
+  passkeys as passkeysTable,
 } from "./db/schema";
 import { eq, sql } from "drizzle-orm";
 
@@ -5659,16 +5660,19 @@ describe("the public address: sign-in name, remembered devices, and what the int
       const [method, url] = route.split(" ") as [Method, string];
       const res = await send(method, url, method === "GET" ? undefined : {}, undefined, evil);
       expect(res.statusCode, route).toBe(403);
+      // Refused as another site's name, or (from home, at a public name with no proxy
+      // information) as the internet (F8): either way, never let through.
       expect(res.json<{ message: string }>().message, route).toMatch(
-        /isn't one of this Hearth's own/,
+        /isn't one of this Hearth's own|only works on your home network/,
       );
     }
     // The owner's own sign-in stays reachable at any name, so nobody is locked out.
     expect((await send("GET", "/api/auth/status", undefined, undefined, evil)).statusCode).toBe(
       200,
     );
-    // A name the owner has been signed in on becomes one of Hearth's own (a reverse proxy's).
-    const proxy = { host: "hearth.example.com" };
+    // A name the owner has been signed in on becomes one of Hearth's own (a reverse proxy's,
+    // which says who it forwards for).
+    const proxy = { host: "hearth.example.com", "x-forwarded-for": "192.168.1.20" };
     expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(403);
     expect((await send("GET", "/api/workspace", undefined, owner, proxy)).statusCode).toBe(200);
     expect((await send("POST", "/api/auth/tv/start", {}, undefined, proxy)).statusCode).toBe(200);
@@ -5696,6 +5700,47 @@ describe("the public address: sign-in name, remembered devices, and what the int
         expect(res.statusCode, `${route} ${cookie ? "signed in" : ""}`).toBe(403);
       }
     }
+  });
+
+  it("security checklist F8: a public web address with no proxy information is the internet, until the owner says it's reached at home", async () => {
+    const { send, owner } = await owned();
+    // A proxy or tunnel that hides the visitor: from this machine, at a public name, no XFF.
+    const hidden = { host: "hearth.example.com" };
+    expect((await send("GET", "/api/workspace", undefined, owner, hidden)).statusCode).toBe(200);
+    const refused = await send("POST", "/api/auth/tv/start", {}, undefined, hidden);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json<{ message: string }>().message).toMatch(
+      /opened at hearth\.example\.com with no proxy information.*Names used at home/,
+    );
+    // Home names, a single-label name and Tailscale are home as before.
+    for (const host of ["localhost:7700", "127.0.0.1:7700", "hearth.tail1234.ts.net"])
+      expect(
+        (await send("POST", "/api/auth/tv/start", {}, undefined, { host })).statusCode,
+        host,
+      ).toBe(200);
+    // The owner says the name points straight at Hearth at home: it is home again.
+    const put = await send(
+      "PUT",
+      "/api/security/network",
+      { homeNames: ["Hearth.Example.com"] },
+      owner,
+    );
+    expect(put.statusCode, put.body).toBe(200);
+    expect((await send("POST", "/api/auth/tv/start", {}, undefined, hidden)).statusCode).toBe(200);
+    // And the owner's proxy address: from there with no forwarding information is the internet.
+    expect(
+      (await send("PUT", "/api/security/network", { proxyAddresses: ["127.0.0.1"] }, owner))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (await send("POST", "/api/auth/tv/start", {}, undefined, { host: "localhost:7700" }))
+        .statusCode,
+    ).toBe(403);
+    await send("PUT", "/api/security/network", { homeNames: [], proxyAddresses: [] }, owner);
+    // Every change is audited, and nobody else may make one.
+    const log = (await send("GET", "/api/audit", undefined, owner)).json<AuditRecord[]>();
+    expect(log.filter((a) => a.action === "security-network")).toHaveLength(3);
+    expect((await send("PUT", "/api/security/network", { homeNames: [] })).statusCode).toBe(401);
   });
 
   it("behind anyone's reverse proxy (no Hearth header), the internet still can't set up, pair or use keys", async () => {
@@ -16235,6 +16280,34 @@ describe("security headers", () => {
     }
   });
 
+  it("the strict policy is reported, not enforced, with a fresh nonce each time (security checklist F5)", async () => {
+    const { call, app } = await makeApp({});
+    const a = String(
+      (await call("GET", "/api/health")).headers["content-security-policy-report-only"],
+    );
+    const b = String(
+      (await call("GET", "/api/health")).headers["content-security-policy-report-only"],
+    );
+    expect(a).toMatch(/script-src 'nonce-[A-Za-z0-9+/=]{24}' 'strict-dynamic'/);
+    expect(a).not.toBe(b);
+    // The enforced policy is unchanged for now.
+    expect(String((await call("GET", "/api/health")).headers["content-security-policy"])).toBe(
+      "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    );
+    // Browsers report without a session (no cookie on this request).
+    const report = await app.inject({
+      method: "POST",
+      url: "/api/csp-report",
+      headers: { "content-type": "application/csp-report" },
+      payload: JSON.stringify({
+        "csp-report": { "effective-directive": "script-src-elem", "blocked-uri": "inline" },
+      }),
+    });
+    expect(report.statusCode).toBe(204);
+    const seen = (await call("GET", "/api/security/csp-reports")).json<{ reports: unknown[] }>();
+    expect(seen.reports).toHaveLength(1);
+  });
+
   it("API answers are never kept by the browser or a proxy (security checklist F9)", async () => {
     const { call } = await makeApp({});
     for (const url of ["/api/health", "/api/auth/status", "/api/workspace"]) {
@@ -16384,5 +16457,153 @@ describe("routes refuse fields they don't take (security checklist F17)", () => 
     ];
     for (const [method, url, body] of cases)
       expect((await call(method, url, body)).statusCode, `${method} ${url}`).toBe(400);
+  });
+});
+
+describe("Ember's shell commands go through Hearth first (security checklist F20, part A)", () => {
+  // The real hook script, run as Claude Code runs it: the tool call on stdin, the answer on stdout.
+  const hook = async (env: Record<string, string>, command: string) => {
+    const { spawn } = await import("node:child_process");
+    const { HOOK_SCRIPT } = await import("./security/command-gate");
+    return new Promise<{ decision: string; reason: string }>((resolve) => {
+      const child = spawn(process.execPath, ["-e", HOOK_SCRIPT], {
+        env: { ...process.env, ...env },
+      });
+      let out = "";
+      child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+      child.on("close", () => {
+        const r = JSON.parse(out).hookSpecificOutput as {
+          permissionDecision: string;
+          permissionDecisionReason: string;
+        };
+        resolve({ decision: r.permissionDecision, reason: r.permissionDecisionReason });
+      });
+      child.stdin.end(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+    });
+  };
+
+  it("reads run, Hearth's keys are refused, a risky command waits for the owner, and a stranger's run is refused", async () => {
+    const { commandGate } = await import("./security/command-gate");
+    const app = await makeApp({ scenario: "calm", listen: true });
+    const projectDir = path.join(tmpdir(), "ember-project");
+    const run = commandGate.runEnv({ projectDir, label: "Ember (test)" });
+    try {
+      expect(run.env.DC_RUN_TOKEN).toBeTruthy();
+      expect(await hook(run.env, "ls -la && git status")).toMatchObject({ decision: "allow" });
+      // A prompt-injected Ember reaching for Hearth's own keys (the folder the hook lives in):
+      // refused, whatever the ask level, and so is the Docker socket.
+      const settings = commandGate.settings() as {
+        hooks: { PreToolUse: { hooks: { command: string }[] }[] };
+      };
+      const hookPath = /"([^"]+ember-command-hook\.cjs)"/.exec(
+        settings.hooks.PreToolUse[0]!.hooks[0]!.command,
+      )![1]!;
+      const keyDir = path.dirname(hookPath);
+      const keys = await hook(run.env, `cat ${path.join(keyDir, "vault.key")}`);
+      expect(keys.decision).toBe("deny");
+      expect(keys.reason).toMatch(/Hearth's own data, keys or backups/);
+      expect(
+        (await hook(run.env, "curl --unix-socket /var/run/docker.sock http://x/containers/json"))
+          .decision,
+      ).toBe("deny");
+      // A risky command (no War Room here: the strictest level) waits for the owner.
+      const held = hook(run.env, "docker restart jellyfin");
+      let pending: { id: string; command: string }[] = [];
+      for (let i = 0; i < 50 && !pending.length; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        pending = (await app.call("GET", "/api/agent/command-approvals")).json<{
+          pending: { id: string; command: string }[];
+        }>().pending;
+      }
+      expect(pending[0]!.command).toBe("docker restart jellyfin");
+      expect(
+        (await app.call("POST", `/api/agent/command-approvals/${pending[0]!.id}`, { allow: true }))
+          .statusCode,
+      ).toBe(200);
+      expect(await held).toMatchObject({ decision: "allow" });
+      // A run Hearth didn't start (no token, or a made-up one) is refused.
+      expect((await hook({}, "ls")).decision).toBe("deny");
+      expect(
+        (await hook({ DC_HOOK_URL: run.env.DC_HOOK_URL!, DC_RUN_TOKEN: "made-up" }, "ls")).decision,
+      ).toBe("deny");
+      // Everything is in the audit trail.
+      const log = (await app.call("GET", "/api/audit")).json<AuditRecord[]>();
+      expect(log.some((a) => a.action === "ember-command")).toBe(true);
+    } finally {
+      run.release();
+    }
+  });
+});
+
+describe("Settings > Security (one page, three presets)", () => {
+  it("presets write through to the real settings, Strict blocks Full access, one change is Custom, all audited", async () => {
+    const { call, audit, handle } = await makeApp({
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+    const get = async () =>
+      (await call("GET", "/api/security")).json<{
+        rows: Record<string, unknown>;
+        preset: string;
+        alwaysOn: { name: string }[];
+        enforced: string[];
+      }>();
+    expect((await get()).preset).toBe("balanced");
+    expect((await get()).alwaysOn.length).toBeGreaterThan(4);
+    // Strict asks for a passkey to sign in: never chosen before there is one (no lockout).
+    const noPasskey = await call("PUT", "/api/security", { preset: "strict" });
+    expect(noPasskey.statusCode).toBe(400);
+    expect(noPasskey.json<{ message: string }>().message).toMatch(/Add a passkey first/);
+    await handle.db.insert(passkeysTable).values({
+      id: "test-passkey",
+      name: "Phone",
+      publicKey: "x",
+      counter: 0,
+      transports: [],
+      rpId: "localhost",
+      createdAt: new Date().toISOString(),
+    });
+    expect((await call("PUT", "/api/security", { preset: "strict" })).statusCode).toBe(200);
+    const strict = await get();
+    expect(strict.preset).toBe("strict");
+    expect(strict.rows).toMatchObject({ emberAutonomy: "diagnose", emberCommands: "every-change" });
+    // Written through: the War Room's ask level, and Full access refused while Strict.
+    expect((await call("GET", "/api/engine/access")).json<{ level: string }>().level).toBe(
+      "strict",
+    );
+    expect((await call("POST", "/api/engine/queue/full-on", {})).statusCode).toBe(403);
+    // One row changed: Custom.
+    expect(
+      (await call("PUT", "/api/security", { row: "emberCommands", value: "risky" })).statusCode,
+    ).toBe(200);
+    expect((await get()).preset).toBe("custom");
+    expect((await call("GET", "/api/engine/access")).json<{ level: string }>().level).toBe(
+      "moderate",
+    );
+    // A value the row doesn't take is a plain 400.
+    expect(
+      (await call("PUT", "/api/security", { row: "passkey", value: "never" })).statusCode,
+    ).toBe(400);
+    const log = (await call("GET", "/api/audit")).json<AuditRecord[]>();
+    expect(log.filter((a) => a.action === "security-settings")).toHaveLength(2);
+    void audit;
+  });
+
+  it("Ember can read the settings to explain them, and never change them, not even through a plan", async () => {
+    const { emberRefusal } = await import("./agent/hearth-api");
+    expect(emberRefusal("GET", "/api/security")).toBeUndefined();
+    expect(emberRefusal("PUT", "/api/security")).toMatch(/owner's to change/);
+    expect(emberRefusal("PUT", "/api/security/network")).toMatch(/owner's to change/);
   });
 });

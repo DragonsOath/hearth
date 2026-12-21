@@ -162,6 +162,34 @@ try {
       Write-Host "(dry run: would unpack $file into $OwnNode)"
     }
   }
+  # Hearth's own Node.js (not one the system has) follows Node's security releases (security
+  # checklist F12): a newer Node.js 24 is fetched and checked now, and swapped in once Hearth has
+  # stopped below (Windows keeps a running node.exe locked).
+  $NodeNew = $null
+  $ownExe = Join-Path $OwnNode "node.exe"
+  $inUse = Get-Command node -ErrorAction SilentlyContinue
+  if ((Test-Path $ownExe) -and $inUse -and ($inUse.Source -eq $ownExe)) {
+    try {
+      $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+      $base = "https://nodejs.org/dist/latest-v24.x"
+      $sums = (Invoke-WebRequest "$base/SHASUMS256.txt" -UseBasicParsing).Content
+      $line = ($sums -split "`n") | Where-Object { $_ -match "node-v24[0-9.]*-win-$arch\.zip$" } | Select-Object -First 1
+      $have = [version](& $ownExe -p "process.versions.node")
+      if ($line) {
+        $hash, $file = ($line.Trim() -split "\s+")
+        $latest = [version](($file -replace "^node-v", "") -replace "-win-.*$", "")
+        if ($latest -gt $have) {
+          $zip = Join-Path $Work $file
+          Invoke-WebRequest "$base/$file" -OutFile $zip -UseBasicParsing
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -eq $hash.ToLower() -and -not $DryRun) {
+            Expand-Archive $zip -DestinationPath $Work -Force
+            $NodeNew = Join-Path $Work ($file -replace "\.zip$", "")
+            Say "Node.js $latest will replace Hearth's Node.js $have"
+          }
+        }
+      }
+    } catch { Write-Host "(could not check for a newer Node.js 24; keeping $(& $ownExe -v))" }
+  }
   if (NodeOk) { Write-Host "Node.js $(& node -v)" }
 
   # --- The source of the newest release ------------------------------------------------------------
@@ -207,7 +235,24 @@ try {
   $commit = $release.tag_name
   Write-Host "Hearth $version"
   $srcZip = Join-Path $Work "hearth-src.zip"
-  Invoke-WebRequest "https://api.github.com/repos/$Repo/zipball/$commit" -Headers $headers -OutFile $srcZip -UseBasicParsing
+  $asset = $release.assets | Where-Object { $_.name -eq "hearth-$version-source.zip" } | Select-Object -First 1
+  $assetSum = $release.assets | Where-Object { $_.name -eq "hearth-$version-source.zip.sha256" } | Select-Object -First 1
+  if ($env:HEARTH_SOURCE_ARCHIVE) {
+    # An update Hearth started: the release's source it already downloaded and checked against
+    # GitHub's build attestation (security checklist F24).
+    if (-not (Test-Path $env:HEARTH_SOURCE_ARCHIVE)) { Fail "The checked source archive is missing ($env:HEARTH_SOURCE_ARCHIVE)." }
+    Copy-Item $env:HEARTH_SOURCE_ARCHIVE $srcZip
+  } elseif ($asset -and $assetSum) {
+    # The release's own source archive (attested by release.yml), checked against its checksum.
+    Invoke-WebRequest $asset.browser_download_url -OutFile $srcZip -UseBasicParsing
+    $want = ((Invoke-WebRequest $assetSum.browser_download_url -UseBasicParsing).Content -split "\s+")[0]
+    if ((Get-FileHash $srcZip -Algorithm SHA256).Hash.ToLower() -ne $want.ToLower()) {
+      Fail "The download did not match its checksum; nothing was installed."
+    }
+  } else {
+    # Releases from before the source archive: the tag's code from GitHub.
+    Invoke-WebRequest "https://api.github.com/repos/$Repo/zipball/$commit" -Headers $headers -OutFile $srcZip -UseBasicParsing
+  }
   Expand-Archive $srcZip -DestinationPath (Join-Path $Work "src") -Force
   $Fresh = Get-ChildItem (Join-Path $Work "src") -Directory | Select-Object -First 1
   if (-not $Fresh) { Fail "The download was empty." }
@@ -285,6 +330,20 @@ try {
   New-Item -ItemType Directory -Force $HearthHome | Out-Null
   $Control = Join-Path $HearthHome "hearth.ps1"
   if (Test-Path $Control) { & powershell -NoProfile -ExecutionPolicy Bypass -File $Control stop | Out-Null }
+  # The newer Node.js fetched above, now that Hearth has stopped. If Windows still holds the old
+  # one, it is kept and the next update tries again.
+  if ($NodeNew -and (Test-Path $NodeNew)) {
+    try {
+      Move-Item $OwnNode (Join-Path $Work "node-old") -ErrorAction Stop
+      Move-Item $NodeNew $OwnNode -ErrorAction Stop
+      Write-Host "Hearth's Node.js is now $(& (Join-Path $OwnNode 'node.exe') -v)."
+    } catch {
+      if (-not (Test-Path $OwnNode) -and (Test-Path (Join-Path $Work "node-old"))) {
+        Move-Item (Join-Path $Work "node-old") $OwnNode
+      }
+      Write-Host "(Windows kept Hearth's Node.js busy; it is updated next time.)"
+    }
+  }
   $Previous = Join-Path $HearthHome "app.previous"
   if (Test-Path $Previous) { Remove-Item -Recurse -Force $Previous }
   # Windows can hold the folder for a few seconds after Hearth stops (closing files, a virus scan).

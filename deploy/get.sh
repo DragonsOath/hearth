@@ -181,22 +181,50 @@ fi
 node_ok() { command -v node >/dev/null && (($(node -p 'process.versions.node.split(".")[0]') >= 24)); }
 own_node="$home/node"
 [[ -x "$own_node/bin/node" ]] && export PATH="$own_node/bin:$PATH"
+# Hearth's own Node.js (not one the system has) follows Node's security releases: on every
+# install or update it moves to the newest Node.js 24, checked against nodejs.org's checksums
+# (security checklist F12). A Node.js the system provides is the system's to update.
+own_in_use() { [[ -x "$own_node/bin/node" && "$(command -v node)" == "$own_node/bin/node" ]]; }
+case "$(uname -m)" in
+  x86_64) arch=x64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) arch="" ;;
+esac
+node_base="https://nodejs.org/dist/latest-v24.x"
+node_get=""
 if ! node_ok; then
-  case "$(uname -m)" in
-    x86_64) arch=x64 ;;
-    aarch64 | arm64) arch=arm64 ;;
-    *) fail "No Node.js 24 for this processor ($(uname -m)). Install Node.js 24 yourself, then run this again." ;;
-  esac
-  say "Getting Node.js 24 (just for Hearth, in $own_node)"
-  base="https://nodejs.org/dist/latest-v24.x"
-  curl -fsSL "$base/SHASUMS256.txt" -o "$work/SHASUMS256.txt"
+  [[ -n "$arch" ]] || fail "No Node.js 24 for this processor ($(uname -m)). Install Node.js 24 yourself, then run this again."
+  node_get="install"
+elif own_in_use && [[ -n "$arch" ]]; then
+  if curl -fsSL "$node_base/SHASUMS256.txt" -o "$work/SHASUMS256.txt" 2>/dev/null; then
+    latest="$(grep -o "node-v24[0-9.]*-linux-$arch.tar.xz" "$work/SHASUMS256.txt" | head -1 | sed -E 's/^node-v([0-9.]+)-.*/\1/')"
+    have="$("$own_node/bin/node" -p 'process.versions.node')"
+    # Only ever newer: sort -V puts the higher version last.
+    if [[ -n "$latest" && "$latest" != "$have" && "$(printf '%s\n%s\n' "$have" "$latest" | sort -V | tail -1)" == "$latest" ]]; then
+      node_get="update"
+    fi
+  else
+    echo "(could not check for a newer Node.js 24; keeping $("$own_node/bin/node" -v))"
+  fi
+fi
+if [[ -n "$node_get" ]]; then
+  if [[ "$node_get" == install ]]; then
+    say "Getting Node.js 24 (just for Hearth, in $own_node)"
+  else
+    say "Updating Hearth's Node.js $("$own_node/bin/node" -v) to the newest Node.js 24"
+  fi
+  [[ -f "$work/SHASUMS256.txt" ]] || curl -fsSL "$node_base/SHASUMS256.txt" -o "$work/SHASUMS256.txt"
   file="$(grep -o "node-v24[0-9.]*-linux-$arch.tar.xz" "$work/SHASUMS256.txt" | head -1)"
   [[ -n "$file" ]] || fail "Could not find Node.js 24 for linux-$arch on nodejs.org."
-  curl -fsSL "$base/$file" -o "$work/$file"
+  curl -fsSL "$node_base/$file" -o "$work/$file"
   (cd "$work" && grep " $file\$" SHASUMS256.txt | sha256sum -c --quiet -) || fail "The Node.js download did not match its checksum; nothing was installed."
   if [[ -z "$dry_run" ]]; then
-    mkdir -p "$own_node"
-    tar -xJf "$work/$file" -C "$own_node" --strip-components=1
+    # Unpacked into the work folder first, then swapped in: a failed unpack keeps the old one.
+    mkdir -p "$work/node-new"
+    tar -xJf "$work/$file" -C "$work/node-new" --strip-components=1
+    "$work/node-new/bin/node" -v >/dev/null || fail "The new Node.js does not run; the old one is kept."
+    if [[ -d "$own_node" ]]; then mv "$own_node" "$work/node-old"; fi
+    mv "$work/node-new" "$own_node"
     export PATH="$own_node/bin:$PATH"
   else
     echo "(dry run: would unpack $file into $own_node)"
@@ -239,7 +267,12 @@ if [[ -z "${HEARTH_VERSION:-}" && -f "$app/RELEASE" ]]; then
     exit 0
   fi
 fi
-if [[ -n "$use_gh" ]]; then
+if [[ -n "${HEARTH_ARCHIVE:-}" ]]; then
+  # An update Hearth started: the archive it already downloaded and checked against GitHub's
+  # build attestation (security checklist F24). Its checksum is still checked below.
+  [[ -f "$HEARTH_ARCHIVE" && -f "$HEARTH_ARCHIVE.sha256" ]] || fail "The checked archive is missing ($HEARTH_ARCHIVE)."
+  cp "$HEARTH_ARCHIVE" "$HEARTH_ARCHIVE.sha256" "$work/"
+elif [[ -n "$use_gh" ]]; then
   gh release download "$tag" -R "$REPO" -p 'hearth-*-linux.tar.gz*' -D "$work"
 else
   urls="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$tag" 2>/dev/null | grep -o '"browser_download_url": *"[^"]*linux.tar.gz[^"]*"' | cut -d'"' -f4 || true)"

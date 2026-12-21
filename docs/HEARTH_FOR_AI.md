@@ -35,7 +35,7 @@ button they click. Write no other links to Hearth pages, and never say you opene
   Systems (All services, Machines), Storage, Secure Vault, Docker, Backups, Network,
   Monitoring (Findings, Incidents, Autonomy, Notifications tabs), Logs (Changes and activity,
   Memory, Integrations), Settings.
-- **Settings tabs**: General, PCs and devices, Ember (the AI: name, look, voice), Security,
+- **Settings tabs**: General, PCs and devices, Ember (the AI: name, look, voice), Security (one Relaxed/Balanced/Strict dial),
   Backups, Monitoring, Systems, Premium, About (version, **Update now**; also the top bar). A link like `/settings#cave`
   opens a tab directly. General, Themes, **Service panels**: Minimal (default), Service branding
   (five apps so far) or Hearth branding.
@@ -67,10 +67,9 @@ panels.
   Codex gets Hearth's memory tools too when Claude Code has the Hearth add-on, and the Lair can
   use Codex while Full access is on (its own shell can't be switched off).
 - **Message box**: request type, model, **asks**, **approve first** (hold changes), paperclip, mic.
-- **asks** (also Settings, Ember): what the AI asks first: **every change** (default), **risky
-  steps**, or **only serious steps**. With the first two, "delete" or "sudo" messages wait for
-  approval. No sudo rights; admin steps need a passkey. No step cap (a daily limit
-  applies), up to an hour per message.
+- **asks** (also Settings, Ember): **every change** (default), **risky steps**, or **only serious
+  steps**. Hearth checks each shell command first and holds what needs you. No sudo; admin steps
+  need a passkey. No step cap (a daily limit applies), up to an hour per message.
 - **Inside any app**: the AI can send any request to a connected app's API with its Secure Vault
   key (never shown), asking first as the owner chose. Changes need the key's "changes you
   approve" setting.

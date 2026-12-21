@@ -693,6 +693,8 @@ export class Codex extends StreamRunner {
         `sandbox_mode="${sandbox}"`,
         ...codexCompanionArgs(this.companion()),
         ...codexHearthArgs(o),
+        // F20: each shell command checked by Hearth first, as for Claude Code.
+        ...commandGate.codexArgs(),
       ];
       if (o.model) a.push("-c", `model="${o.model}"`);
       if (o.effort) a.push("-c", `model_reasoning_effort="${o.effort}"`);
@@ -710,6 +712,7 @@ export class Codex extends StreamRunner {
       sandbox,
       ...codexCompanionArgs(this.companion()),
       ...codexHearthArgs(o),
+      ...commandGate.codexArgs(),
     ];
     if (o.model) a.push("-m", o.model);
     if (o.effort) a.push("-c", `model_reasoning_effort="${o.effort}"`);

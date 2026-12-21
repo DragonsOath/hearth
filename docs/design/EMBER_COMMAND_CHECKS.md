@@ -19,9 +19,10 @@ the AI follows. Part A moves the decision to Hearth's server.
   `--settings` (the same place the secret deny rules already go). The hook is a small script
   shipped with Hearth. It sends the command, with a one-run token, to Hearth on this machine
   and prints Hearth's answer (`allow`, or `deny` with the reason) in Claude Code's hook format.
-- **Codex**: its app-server asks the client before running a command when the approval policy
-  is `on-request` or stricter. Hearth answers those requests with the same decision, instead of
-  `danger-full-access` with no questions.
+- **Codex**: the same hook. Codex 0.17x reads Claude Code's PreToolUse format, passed for one run
+  with `-c hooks.PreToolUse=...` and `--dangerously-bypass-hook-trust` (Hearth wrote and vets the
+  hook; Codex reads a project's own hooks only in folders the owner trusted). Checked 12-21 with the
+  real Codex under `danger-full-access`: an allowed command ran, a refused one never did.
 - **Ollama**: it only has Hearth's own tools (no shell), which already go through Hearth's
   approvals. Nothing to add; a test pins that it has no shell tool.
 

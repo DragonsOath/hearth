@@ -1628,8 +1628,12 @@ export function codexProvider(command = "codex"): AgentProvider {
         `mcp_servers.dragon-control.url=${JSON.stringify(task.mcpUrl)}`,
         "-c",
         'mcp_servers.dragon-control.bearer_token_env_var="HEARTH_AGENT_KEY"',
+        // F20: each shell command checked by Hearth first, as for Claude Code.
+        ...commandGate.codexArgs(),
         "-",
       ];
+      // F20: this run's token for the command hook, given back when the run ends.
+      const gate = commandGate.runEnv({ projectDir: where.cwd, label: "Ember (Lair, Codex)" });
       try {
         const stdout = await new Promise<string>((resolve, reject) => {
           const l = launchFor(command);
@@ -1637,7 +1641,7 @@ export function codexProvider(command = "codex"): AgentProvider {
             cwd: dir,
             windowsHide: true,
             stdio: ["pipe", "pipe", "pipe"],
-            env: { ...process.env, HEARTH_AGENT_KEY: task.key },
+            env: { ...process.env, HEARTH_AGENT_KEY: task.key, ...gate.env },
           });
           let out = "";
           let err = "";
@@ -1677,10 +1681,12 @@ export function codexProvider(command = "codex"): AgentProvider {
           if (task.signal?.aborted) stop();
           task.signal?.addEventListener("abort", stop, { once: true });
           child.on("error", (e) => {
+            gate.release();
             clearTimeout(timer);
             reject(e);
           });
           child.on("close", (code) => {
+            gate.release();
             clearTimeout(timer);
             if (out.trim()) resolve(out);
             else reject(new Error(err.trim().split("\n").at(-1) || `Codex exited with ${code}.`));
@@ -1702,6 +1708,7 @@ export function codexProvider(command = "codex"): AgentProvider {
           durationMs: Date.now() - started,
         };
       } finally {
+        gate.release();
         if (!where.cwd) rmSync(dir, { recursive: true, force: true });
       }
     },

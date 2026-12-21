@@ -88,6 +88,23 @@ class CommandGate {
     };
   }
 
+  /**
+   * Codex's arguments for the same hook (Codex 0.17x takes Claude Code's PreToolUse format, and
+   * runs it under danger-full-access too; checked 12-21). The hook is passed for this run only, so
+   * Codex's own trust store doesn't know it: Hearth wrote and vets it, so trust is given for this
+   * run. Codex reads a project's own hooks only in a folder the owner marked as trusted.
+   */
+  codexArgs(): string[] {
+    if (!this.cfg) return [];
+    const command = `${JSON.stringify(this.cfg.node)} ${JSON.stringify(this.cfg.hookScript)}`;
+    const timeout = Math.ceil((this.cfg.waitMs ?? WAIT_MS) / 1000) + 60;
+    return [
+      "--dangerously-bypass-hook-trust",
+      "-c",
+      `hooks.PreToolUse=[{matcher="^Bash$",hooks=[{type="command",command=${JSON.stringify(command)},timeout=${timeout}}]}]`,
+    ];
+  }
+
   /** A run's environment (its one-time token) and how to end it. */
   runEnv(o: { projectDir?: string; label: string }): {
     env: Record<string, string>;

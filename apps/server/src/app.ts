@@ -256,11 +256,9 @@ import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
 import { OWNER_FALLBACK, SharedVault } from "./vault/service";
 import { vaultTunnelHooks as cloudflareVault } from "./apps/cloudflare-control";
-import {
-  buildJoinServer,
-  HEARTH_CAMERA_DOWNLOAD,
-  HEARTH_IPHONE_SHORTCUT,
-} from "./vault/join-server";
+import { buildJoinServer, HEARTH_IPHONE_SHORTCUT } from "./vault/join-server";
+import { cameraDownload } from "./vault/camera-download";
+import { nameChecker, publicDns } from "./vault/names";
 import { tokenFileOf, vaultTunnelHooks } from "./vault/tunnel";
 import { registerSharedVaultRoutes } from "./vault/routes";
 import { DockerTools } from "./importer/tools";
@@ -1741,6 +1739,15 @@ export async function buildApp({
       await raidOps.resetSample({ windows: q.windows === "1" });
       return { ok: true };
     });
+  // Shared Vault's address check (vault/names.ts): public DNS and HTTPS in a real install; with
+  // stand-in apps, the names a browser test says are in use (name to what answers there).
+  const vaultNamesInUse = new Map<string, string>();
+  const checkVaultName = fakeApps
+    ? nameChecker({
+        resolve: async (h) => (vaultNamesInUse.has(h) ? ["192.0.2.10"] : []),
+        probe: async (h) => vaultNamesInUse.get(h) || undefined,
+      })
+    : nameChecker(publicDns());
   // Browser tests only: exists when stand-in apps are switched on, never in a real install.
   if (fakeApps) {
     app.get("/api/test/fake-apps", async () => fakeApps.state());
@@ -1764,6 +1771,8 @@ export async function buildApp({
             })
             .strict()
             .optional(),
+          /** Shared Vault addresses that already reach something (name to what answers). */
+          vaultNamesInUse: z.record(z.string().max(253), z.string().max(80)).optional(),
           manualTorrents: z.boolean().optional(),
           plexNewReleases: z.boolean().optional(),
           plexKidsTv: z.boolean().optional(),
@@ -1810,7 +1819,17 @@ export async function buildApp({
         })
         .strict()
         .parse(request.body);
-      const { panelIntake: intakeControl, forYouReset, vaultBases, ...rest } = body;
+      const {
+        panelIntake: intakeControl,
+        forYouReset,
+        vaultBases,
+        vaultNamesInUse: namesInUse,
+        ...rest
+      } = body;
+      if (namesInUse) {
+        vaultNamesInUse.clear();
+        for (const [h, what] of Object.entries(namesInUse)) vaultNamesInUse.set(h, what);
+      }
       if (vaultBases) {
         if (vaultBases.invite) await setSetting(db, "shared_vault_invite_base", vaultBases.invite);
         else await deleteSetting(db, "shared_vault_invite_base");
@@ -8256,6 +8275,7 @@ export async function buildApp({
     // lead, what Hearth made there, and the token file the tunnel app reads.
     const tokenFile = tokenFileOf(config.dataDir ?? config.keyDir);
     cloudflareVault.current = vaultTunnelHooks({
+      checkName: checkVaultName,
       store: {
         get: async () => (await getSetting(db, "shared_vault_tunnel")) || undefined,
         set: async (v) =>
@@ -8283,7 +8303,7 @@ export async function buildApp({
     if (joinPort && config.mode !== "test") {
       const join = buildJoinServer(vault, {
         inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
-        androidApp: async () => HEARTH_CAMERA_DOWNLOAD,
+        androidApp: cameraDownload({ version: () => releaseVersion() ?? APP_VERSION }),
         iphoneShortcut: async () => HEARTH_IPHONE_SHORTCUT,
         warn: (err, what) => app.log.warn({ err }, what),
         // The invite address the owner set up: from Hearth's own tunnel settings and invite base.
@@ -8334,6 +8354,7 @@ export async function buildApp({
     app.addHook("onClose", async () => clearInterval(iphoneTimer));
     registerSharedVaultRoutes(app, vault, {
       tokenFile,
+      checkName: checkVaultName,
       tunnel: () => cloudflareVault.current!.current(),
       cloudflareServices: async () =>
         (await db.select().from(tables.services).all())

@@ -177,6 +177,34 @@ describe("Shared Vault folders", () => {
     ).rejects.toThrow(/no account in Immich/);
   });
 
+  it("two plans for the same folder made before either ran: only the first makes it", async () => {
+    const { ops, handle, im } = await setup();
+    const albums = async () =>
+      (
+        (await (
+          await im.fetch(`${BASE}/api/albums`, {
+            headers: { "x-api-key": KEY },
+            signal: AbortSignal.timeout(5_000),
+          })
+        ).json()) as unknown[]
+      ).length;
+    const first = await ops.plan(service, { op: "vault-folder-create", name: "Test" }, base);
+    const second = await ops.plan(service, { op: "vault-folder-create", name: "Test" }, base);
+    const run = (p: PlannedStep) =>
+      ops.run(
+        { kind: "app-immich-control", serviceId: "im", requestedBy: "you", params: p.params! },
+        service,
+      );
+    expect(await run(first)).toMatchObject({ ok: true });
+    const made = await albums();
+    expect(await run(second)).toMatchObject({
+      ok: false,
+      result: expect.stringMatching(/already a Shared Vault folder called "Test"/),
+    });
+    expect(await handle.db.select().from(t.vaultFolders).all()).toHaveLength(1);
+    expect(await albums()).toBe(made);
+  });
+
   it("renames, adds and removes a member, and deletes, each read back from Immich", async () => {
     const { vault, go, handle } = await setup();
     await addPerson(handle, FAKE_SAM, "Sam");
@@ -692,7 +720,10 @@ describe("Shared Vault: accepting an invite", () => {
 
 describe("Shared Vault's invite page (its own server, what the tunnel reaches)", () => {
   const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile";
-  async function page(opts: { photosBase?: string } = {}) {
+  async function page(
+    opts: { photosBase?: string } = {},
+    extra: { androidApp?: () => Promise<string | undefined> } = {},
+  ) {
     const x = await setup({
       inviteBase: "https://join.example.com",
       photosBase: "https://photos.example.com",
@@ -705,6 +736,7 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     const server = buildJoinServer(x.vault, {
       inviteBase: async () => "https://join.example.com",
       hosts: async () => ["join.example.com"],
+      ...extra,
     });
     return { ...x, server, token };
   }
@@ -753,6 +785,28 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     });
     expect(none.statusCode).toBe(404);
     expect(none.json().message).toMatch(/doesn't work/);
+  });
+
+  it("Download also copies the invite, so the app finds it after installing", async () => {
+    // 12-21: after installing, the app opened on "paste your invite" with nothing to paste.
+    const app =
+      "https://github.com/DragonsOath/hearth/releases/download/v0.118.0/hearth-camera.apk";
+    const { server, token, vault } = await page({}, { androidApp: async () => app });
+    const r = await server.inject({ url: `/join/${token}?as=android` });
+    expect(r.body).toContain(`href="${app}"`);
+    const nonce = /<script nonce="([^"]+)">/.exec(r.body)![1]!;
+    expect(String(r.headers["content-security-policy"])).toContain(`script-src 'nonce-${nonce}'`);
+    expect(r.body.match(/<script/g)).toHaveLength(1);
+    expect(r.body).toContain(`writeText(t)`);
+    expect(r.body).toContain(`"https://join.example.com/join/${token}"`);
+    expect(r.body).toContain("Your invite is copied. Open the app after it installs");
+    expect(r.body).toContain('id="join-step-open"');
+    // Opening the page still never uses the invite up.
+    expect((await vault.joinInfo(token))?.status).toBe("ready");
+    // Other phones' pages still run no script at all.
+    const iphone = await server.inject({ url: `/join/${token}?as=iphone` });
+    expect(iphone.body).not.toMatch(/<script/i);
+    expect(String(iphone.headers["content-security-policy"])).not.toMatch(/script-src/);
   });
 
   it("keeps the token private and runs no scripts", async () => {

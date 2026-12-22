@@ -19,7 +19,7 @@ class ScreensTest {
     private val invite = Invite("https://join.example.com", "T".repeat(43))
     private fun folder(name: String, default: Boolean) = Folder("id-$name", name, "https://photos.example.com", "u", "Mindy", default)
 
-    @Test fun welcome() = paparazzi.snapshot { HearthTheme { Welcome(false) {} } }
+    @Test fun welcome() = paparazzi.snapshot { HearthTheme { Welcome(false, onInvite = {}) } }
 
     @Test fun invited() = paparazzi.snapshot {
         HearthTheme { JoinScreen(invite, load = { JoinInfo("ready", "Alex", "Mindy", "Lake trip") }, join = {}, onCancel = {}) }

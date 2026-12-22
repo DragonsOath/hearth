@@ -21,6 +21,26 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
     var failNext: Int? = null
     private var seq = 0
 
+    /** Immich's feature level (/api/server/version): 5 and up has resumable uploads (Immich 4.0). */
+    var featureLevel = 5
+    /** Like Cloudflare's free tunnel: a request body bigger than this is refused with 413. */
+    var tunnelLimit: Long? = null
+    /** Answer a resumable start with the 104 alone (as a client that stops at the interim answer sees it). */
+    var only104 = false
+    /** Drop the connection during this many PATCHes, after half the piece arrived. */
+    var dropPatches = 0
+
+    /** Resumable uploads in progress (Immich's asset_upload table). */
+    class Upload(val user: String, val total: Long, val digest: String, val name: String, val data: java.io.ByteArrayOutputStream = java.io.ByteArrayOutputStream())
+    val uploads = mutableMapOf<String, Upload>()
+
+    private fun bodySize(body: Body?): Long = when (body) {
+        is Body.Form -> Multipart(body).length
+        is Body.Part -> body.length
+        is Body.Json -> body.text.length.toLong()
+        else -> 0
+    }
+
     /** The owner (or another member) adds something to the folder. */
     fun put(owner: String, checksum: String, name: String = "$checksum.jpg", video: Boolean = false): Asset {
         val a = Asset("asset-${++seq}", owner, checksum, name, video)
@@ -40,8 +60,13 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
         failNext?.let { failNext = null; return Response(it, "{\"message\":\"Internal server error\"}") }
         if (path.startsWith("/join/")) return join(method, path)
         if (path.startsWith("/vault/")) return hearthFolders(method, path, headers, body)
+        tunnelLimit?.let { if (bodySize(body) > it) return Response(413, "<html>413 Request Entity Too Large</html>") }
         val user = keys[headers["x-api-key"]] ?: return Response(401, "{\"message\":\"Invalid API key\"}")
         return when {
+            method == "GET" && path == "/api/server/version" ->
+                Response(200, JSONObject().put("major", 4).put("minor", 0).put("patch", 0).apply { if (featureLevel > 0) put("featureLevel", featureLevel) }.toString())
+            method == "POST" && path == "/api/uploads" && featureLevel >= 5 -> startUpload(user, headers, body)
+            path.startsWith("/api/uploads/") && featureLevel >= 5 -> continueUpload(method, user, path.removePrefix("/api/uploads/"), headers, body)
             method == "POST" && path == "/api/assets" -> upload(user, headers, body as Body.Form)
             method == "PUT" && path == "/api/albums/$albumId/assets" -> {
                 val ids = JSONObject((body as Body.Json).text).getJSONArray("ids")
@@ -84,6 +109,60 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
         val a = Asset("asset-${++seq}", user, sum, form.fileName, PhoneFolders.isVideo(form.fileName))
         assets += a
         return Response(201, JSONObject().put("id", a.id).put("status", "created").toString())
+    }
+
+    // Immich 4.0's resumable uploads, as server/src/services/asset-upload.service.ts answers them.
+    private fun startUpload(user: String, headers: Map<String, String>, body: Body?): Response {
+        val digest = Regex("^sha=:([A-Za-z0-9+/=]+):$").find(headers["Repr-Digest"].orEmpty())?.groupValues?.get(1)
+            ?: return Response(400, "{\"message\":\"Invalid Repr-Digest header\"}")
+        val data = headers["x-immich-asset-data"].orEmpty()
+        val name = Regex("original-file-name=(%?)\"((?:[^\"\\\\]|\\\\.)*)\"").find(data)?.let { m ->
+            if (m.groupValues[1] == "%") java.net.URLDecoder.decode(m.groupValues[2].replace("+", "%2b"), "UTF-8") else m.groupValues[2].replace("\\\"", "\"").replace("\\\\", "\\")
+        } ?: return Response(400, "{\"message\":\"x-immich-asset-data: original-file-name is required\"}")
+        require(data.contains("file-created-at=\"") && data.contains("file-modified-at=\""))
+        val complete = headers["Upload-Complete"] ?: error("a conventional upload: this app always resumes")
+        require(complete == "?0" && body == Body.Empty)
+        val total = headers["Upload-Length"]!!.toLong()
+        assets.firstOrNull { it.owner == user && it.checksum == digest && !it.trashed }?.let {
+            return Response(200, JSONObject().put("id", it.id).put("status", "duplicate").toString())
+        }
+        if (uploads.values.any { it.user == user && it.digest == digest }) return Response(409, "{\"message\":\"An upload of this file is already in progress\"}")
+        val id = "up-${++seq}"
+        uploads[id] = Upload(user, total, digest, name)
+        val location = "/api/uploads/$id"
+        val h = mapOf("location" to location, "upload-complete" to "?0", "upload-limit" to "min-size=1")
+        return if (only104) Response(104, "", h) else Response(201, "", h)
+    }
+
+    private fun continueUpload(method: String, user: String, id: String, headers: Map<String, String>, body: Body?): Response {
+        val up = uploads[id]?.takeIf { it.user == user } ?: return Response(404, "{\"message\":\"Upload not found\"}")
+        val offset = up.data.size().toLong()
+        return when (method) {
+            "HEAD", "GET" -> Response(204, "", mapOf("upload-offset" to "$offset", "upload-complete" to "?0", "upload-length" to "${up.total}"))
+            "PATCH" -> {
+                val part = body as Body.Part
+                require(part.contentType == "application/partial-upload")
+                val at = headers["Upload-Offset"]!!.toLong()
+                if (at != offset) return Response(409, "{\"type\":\"https://iana.org/assignments/http-problem-types#mismatching-upload-offset\"}", mapOf("upload-offset" to "$offset"))
+                val bytes = java.io.RandomAccessFile(part.file, "r").use { f -> f.seek(part.offset); ByteArray(part.length.toInt()).also { f.readFully(it) } }
+                if (dropPatches > 0) {
+                    dropPatches--
+                    up.data.write(bytes, 0, bytes.size / 2)
+                    throw java.io.IOException("connection reset")
+                }
+                up.data.write(bytes)
+                val now = up.data.size().toLong()
+                if (headers["Upload-Complete"] != "?1") return Response(204, "", mapOf("upload-offset" to "$now", "upload-complete" to "?0"))
+                require(now == up.total)
+                val sum = java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-1").digest(up.data.toByteArray()))
+                uploads.remove(id)
+                if (sum != up.digest) return Response(400, "{\"message\":\"File on server does not match provided checksum\"}")
+                val a = Asset("asset-${++seq}", user, sum, up.name, PhoneFolders.isVideo(up.name))
+                assets += a
+                Response(200, JSONObject().put("id", a.id).put("status", "created").toString())
+            }
+            else -> Response(404, "{}")
+        }
     }
 
     private fun search(q: JSONObject): Response {

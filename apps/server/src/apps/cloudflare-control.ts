@@ -3,7 +3,9 @@ import {
   vaultHostOk,
   type CloudflareOp,
   type StepParams,
+  type VaultNameCheck,
   type VaultTunnelState,
+  vaultNameWarning,
 } from "@dragon-control/core";
 import type { CredentialBroker } from "../credentials/broker";
 import type { DbHandle } from "../db/client";
@@ -42,6 +44,11 @@ export interface VaultTunnelHooks {
   save(state: VaultTunnelState | undefined): Promise<void>;
   /** Writes the tunnel's token for the tunnel app (or removes it). */
   writeToken(token: string | undefined): Promise<void>;
+  /**
+   * Whether a name already answers outside Cloudflare's own records (a wildcard, a site at home),
+   * over public DNS and HTTPS (vault/names.ts).
+   */
+  checkName?(host: string, zone: string): Promise<VaultNameCheck>;
   now?: () => Date;
 }
 
@@ -138,12 +145,19 @@ export class CloudflareOperations {
       };
     }
     const zoneName = clean(params?.zone);
-    const joinHost = clean(params?.joinHost) || `join.${zoneName}`;
-    const photosHost = clean(params?.photosHost) || `photos.${zoneName}`;
+    const joinHost = clean(params?.joinHost) || `vault.${zoneName}`;
+    const photosHost = clean(params?.photosHost) || `vault-photos.${zoneName}`;
+    // Names the owner saw a warning for in the setup form and chose to use anyway.
+    const accepted = new Set(
+      String(params?.inUseOk ?? "")
+        .split(",")
+        .map(clean)
+        .filter(Boolean),
+    );
     if (!zoneName) throw new Error("Say which domain to use (params.zone).");
     for (const h of [joinHost, photosHost])
       if (!vaultHostOk(h, zoneName))
-        throw new Error(`${h} isn't an address under ${zoneName} (like join.${zoneName}).`);
+        throw new Error(`${h} isn't an address under ${zoneName} (like vault.${zoneName}).`);
     if (joinHost === photosHost)
       throw new Error("The invite page and the photos need two different addresses.");
     const origins = await vault.origins();
@@ -160,20 +174,46 @@ export class CloudflareOperations {
         (t) => t.name === VAULT_TUNNEL,
       );
       // Never take over an address the owner already uses for something else.
-      for (const h of [joinHost, photosHost]) {
-        const taken = (await this.records(key, zone.id, h)).find(
-          (r) => !existing || r.content !== target(existing.id),
-        );
+      const before: Record<string, string> = {};
+      for (const [h, role] of [
+        [joinHost, "join"],
+        [photosHost, "photos"],
+      ] as const) {
+        const found = await this.records(key, zone.id, h);
+        const taken = found.find((r) => !existing || r.content !== target(existing.id));
         if (taken)
           throw new Error(
             `${h} is already used on Cloudflare (${taken.type ?? "a record"} to ${taken.content ?? "somewhere"}). Choose another address, or remove that record yourself.`,
           );
+        if (found.length) {
+          before[h] = "Shared Vault's (made before)";
+          continue;
+        }
+        // No record of its own, but it can still answer: a wildcard, or a site at home.
+        const check = await vault.checkName?.(h, zoneName);
+        const warning = check && vaultNameWarning(check, role);
+        if (warning && !accepted.has(h)) throw new Error(warning);
+        before[h] =
+          check?.state === "in-use"
+            ? `Reaches ${check.what ?? "something"} now (you chose to use it)`
+            : check?.state === "wildcard"
+              ? `Covered by *.${zoneName} (nothing answered)`
+              : check?.state === "unknown"
+                ? "Couldn't be checked (you chose to use it)"
+                : "Not used";
       }
       return {
         ...base,
         label: `Set up Shared Vault's outside access at ${joinHost} and ${photosHost}`,
         serviceName: service.name,
-        params: { op, zone: zoneName, joinHost, photosHost, protected: "yes" },
+        params: {
+          op,
+          zone: zoneName,
+          joinHost,
+          photosHost,
+          ...(accepted.size ? { inUseOk: [...accepted].join(",") } : {}),
+          protected: "yes",
+        },
         change: {
           summary: "Set up Shared Vault's outside access through a Cloudflare tunnel",
           settings: [
@@ -182,8 +222,12 @@ export class CloudflareOperations {
               before: existing ? `${VAULT_TUNNEL} (made before)` : "None",
               after: `${VAULT_TUNNEL}, only for Shared Vault`,
             },
-            { name: joinHost, before: "Not used", after: "The invite page, nothing else" },
-            { name: photosHost, before: "Not used", after: "Immich, for phones to upload" },
+            { name: joinHost, before: before[joinHost]!, after: "The invite page, nothing else" },
+            {
+              name: photosHost,
+              before: before[photosHost]!,
+              after: "Immich, for phones to upload",
+            },
             {
               name: "Any other address or path",
               before: "",

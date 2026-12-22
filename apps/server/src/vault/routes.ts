@@ -5,12 +5,14 @@ import {
   VAULT_COLORS,
   VAULT_ITEM_NAME_MAX,
   VAULT_NAME_MAX,
+  vaultHostOk,
   type VaultTunnelState,
 } from "@dragon-control/core";
 import { ForbiddenAuthError } from "../auth/service";
 import { InvalidRequestError } from "../store/errors";
 import { joinUrl } from "../apps/http";
 import type { SharedVault } from "./service";
+import { suggestNames, type CheckName } from "./names";
 import { outsideDownSteps, outsideUpSteps } from "./tunnel";
 
 /**
@@ -27,6 +29,8 @@ export function registerSharedVaultRoutes(
     tokenFile: string;
     /** What Hearth made on Cloudflare for Shared Vault, when outside access is on. */
     tunnel: () => Promise<VaultTunnelState | undefined>;
+    /** Whether a name already answers (public DNS and HTTPS), for the setup form. */
+    checkName: CheckName;
     /** The Cloudflare accounts Hearth has (services with an API token). */
     cloudflareServices: () => Promise<{ id: string; name: string }[]>;
     /** Immich's address and key for one request (the key stays on the server). */
@@ -72,14 +76,34 @@ export function registerSharedVaultRoutes(
     };
   });
 
+  const host = z
+    .string()
+    .trim()
+    .toLowerCase()
+    .max(253)
+    .regex(/^[a-z0-9.-]+$/);
+
+  // Before setting up: two names nothing uses yet (with {zone} only), or whether the names the
+  // owner typed already reach something (a wildcard, a site at home), said in the form.
+  app.post("/api/shared-vault/outside/names", async (request) => {
+    owner(request);
+    const b = z
+      .object({ zone: host, joinHost: host.optional(), photosHost: host.optional() })
+      .strict()
+      .parse(request.body);
+    const under = (h: string) => vaultHostOk(h, b.zone);
+    if (!b.joinHost && !b.photosHost) return suggestNames(b.zone, opts.checkName);
+    if (![b.joinHost, b.photosHost].every((h) => !h || under(h)))
+      throw new InvalidRequestError(`Both addresses go under ${b.zone}, like vault.${b.zone}.`);
+    const [join, photos] = await Promise.all([
+      b.joinHost ? opts.checkName(b.joinHost, b.zone) : undefined,
+      b.photosHost ? opts.checkName(b.photosHost, b.zone) : undefined,
+    ]);
+    return { ...(join ? { join } : {}), ...(photos ? { photos } : {}) };
+  });
+
   app.post("/api/shared-vault/outside/steps", async (request) => {
     owner(request);
-    const host = z
-      .string()
-      .trim()
-      .toLowerCase()
-      .max(253)
-      .regex(/^[a-z0-9.-]+$/);
     const b = z
       .object({
         serviceId: z.string().min(1).max(64),
@@ -87,6 +111,7 @@ export function registerSharedVaultRoutes(
         zone: host.optional(),
         joinHost: host.optional(),
         photosHost: host.optional(),
+        inUseOk: z.array(host).max(2).optional(),
       })
       .strict()
       .parse(request.body);
@@ -100,6 +125,7 @@ export function registerSharedVaultRoutes(
         zone: b.zone,
         ...(b.joinHost ? { joinHost: b.joinHost } : {}),
         ...(b.photosHost ? { photosHost: b.photosHost } : {}),
+        ...(b.inUseOk?.length ? { inUseOk: b.inUseOk.join(",") } : {}),
         tokenFile: opts.tokenFile,
       }),
     };

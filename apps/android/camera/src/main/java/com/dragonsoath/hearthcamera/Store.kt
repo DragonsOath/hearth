@@ -195,7 +195,7 @@ class Store(private val context: Context) {
 
     fun immich(folder: Folder): Immich? {
         val key = key("key:${folder.server}:${folder.userId}") ?: return null
-        return Immich(folder.server, key, UrlHttp())
+        return Immich(folder.server, key, UrlHttp(), FileSaved(File(context.filesDir, "sync/uploads.json")))
     }
 
     fun ledger(folder: Folder) = FileSaved(ledgerFile(folder))

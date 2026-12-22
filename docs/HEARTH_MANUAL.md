@@ -1523,7 +1523,7 @@ their folders, how much they have shared and their space (50 GB each unless you 
 **Resend** and **Cancel** for invites nobody has used yet, and **Remove person**. Every change to
 Immich is a plan you approve, and each is read back from Immich before it counts as done.
 
-Photos get readable names in Hearth, like "2026-12-15 Tue 4.53pm · Jon · Mindy and Sam.jpg": when,
+Photos get readable names in Hearth, like "2026-12-15 Tue 4.53pm · Alex · Mindy and Sam.jpg": when,
 who shared it, and who Immich recognised in it (or the town it was taken in), videos with their
 length. **Rename** in the viewer gives one your own name, which sticks; the file in Immich keeps
 its own name. In the everyday folder, **Events** groups everything by time and place ("Dec 15 Tue
@@ -1555,8 +1555,11 @@ opened at home. Press **Set up outside access** on the Folders tab. The first ti
 on Cloudflare** opens Cloudflare's token page with the right permissions chosen (Cloudflare
 Tunnel: Edit, DNS: Edit, Zone: Read); create it, paste it, and press **Add Cloudflare**: it goes
 straight into Secure Vault. Then choose your domain and the two addresses (**Invite links open
-at**, join.yourdomain by default, and **Phones send photos to**, photos.yourdomain) and press
-**Set it up**. That is one protected plan of two steps: Hearth makes a tunnel only for Shared
+at** and **Phones send photos to**; Hearth suggests two names nothing uses yet, like
+vault.yourdomain and vault-photos.yourdomain) and press **Set it up**. Hearth checks each name
+over the internet first: if one already reaches something (for example through a wildcard record
+that sends every name to your home), the form says what answers there, and you choose another
+name or tick **Use it anyway**. That is one protected plan of two steps: Hearth makes a tunnel only for Shared
 Vault on Cloudflare, where the first address leads to the invite page and the second to Immich,
 and anything else answers "not found", so Hearth itself is never reachable from outside; then it
 installs the tunnel app (cloudflared) at home. It never replaces an address you already use, and
@@ -1572,16 +1575,22 @@ account with their space limit and adds them to the folder. The invite page runs
 server inside Hearth that has nothing else on it.
 
 **Hearth Camera** is the Android app for the people you invite. It is one free app from Dragon's
-Oath, the same for every Hearth, downloaded from the invite page (each Hearth release carries
-it). The invite page's **Open Hearth Camera** passes the invite straight in, so nothing is typed;
-the app shows who invited them and to which folder, and **Join** accepts it once. It asks for one
+Oath, the same for every Hearth, downloaded from the invite page (the version that matches your
+Hearth). **Download Hearth Camera** also copies the invite, so the app finds it by itself when it
+first opens (Android shows that it read the clipboard). The invite page's **Open Hearth Camera**
+passes it straight in too, and the app's **Scan the invite's QR code** reads the invite's QR code;
+pasting the link is the last way. Nothing is typed: the app shows who invited them and to which
+folder, and **Join** accepts it once. It asks for one
 photo permission (**Allow all**) and makes the folder Pictures, Hearth Shared, <folder> on the
 phone. Anything put in that folder, or taken with Hearth Camera, is sent in the background;
 anything taken out of it is removed from the vault for everyone (if many leave at once, the app
 asks first, in case the folder was emptied by mistake). Nothing outside Hearth Shared is ever read
 or sent, and files are matched by content, so renaming one on the phone changes nothing. When
 you delete something from the vault, their copy is never touched and never sent again; they see
-"The vault owner removed 12 photos to free up space. Your copies on this phone are safe."
+"The vault owner removed 12 photos to free up space. Your copies on this phone are safe." Long
+videos (over 90 MB) are sent in pieces, so they get through the tunnel's 100 MB limit; that needs
+Immich 4.0 or later, and on an older Immich they wait on the phone, with a note, until it is
+updated. On an iPhone, the Immich app can't send a video over 100 MB through the tunnel.
 
 The camera shows **Saving to: <folder>** above the shutter, in colour for an event, with a
 one-tap way back to the default folder that offers **Done with <folder>?**. Tap the label to

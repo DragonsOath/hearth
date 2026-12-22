@@ -73,6 +73,17 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   await pop.getByTestId("approve-here-approve").click();
   await expect(pop).toContainText(/Immich confirms it/, { timeout: 30_000 });
   await pop.getByTestId("approve-here-close").click();
+  // Made: the dialog closes (no Make it left to press twice) and the folder is listed at once.
+  await expect(dialog).toBeHidden();
+  await expect(panel.getByTestId("vault-folder").filter({ hasText: name })).toBeVisible({
+    timeout: 10_000,
+  });
+  // The same name again is caught before any plan.
+  await panel.getByTestId("vault-new-folder").click();
+  await dialog.getByTestId("vault-folder-name").fill(name.toUpperCase());
+  await expect(dialog.getByTestId("vault-folder-duplicate")).toBeVisible();
+  await expect(dialog.getByTestId("vault-folder-make")).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
 
   // Sam and Jordan share into it; the card says who added what.
   const seeded = await request.post("/api/test/fake-apps", { data: { immichVault: name } });
@@ -188,6 +199,10 @@ test("Shared Vault: outside access through Cloudflare, and the invite page a per
   const run = String(Date.now()).slice(-6);
   const name = `Lake trip ${run}`;
   await addImmich(request, `o${run}`);
+  // photos.example.com already reaches a site at home (through a wildcard, as on a real domain).
+  await request.post("/api/test/fake-apps", {
+    data: { vaultNamesInUse: { "photos.example.com": 'a page called "Immich"' } },
+  });
   const panel = await openPanel(page);
 
   // Outside access is off: the card says what it is, and Cloudflare is added with a pasted token.
@@ -201,14 +216,31 @@ test("Shared Vault: outside access through Cloudflare, and the invite page a per
     await token.fill(`e2e-cf-token-${run}-0123456789`);
     await dialog.getByRole("button", { name: "Add Cloudflare" }).click();
   }
-  // Then the domain and the two addresses, suggested from the domain.
+  // Then the domain and two addresses nothing uses yet, suggested from the domain.
   await expect(dialog.getByTestId("vault-outside-zone")).toHaveValue("example.com", {
     timeout: 20_000,
   });
-  await expect(dialog.getByTestId("vault-outside-join")).toHaveValue("join.example.com");
-  await expect(dialog.getByTestId("vault-outside-photos")).toHaveValue("photos.example.com");
+  await expect(dialog.getByTestId("vault-outside-join")).toHaveValue("vault.example.com");
+  await expect(dialog.getByTestId("vault-outside-photos")).toHaveValue("vault-photos.example.com");
   await shot(page, "shared-vault-outside-choose");
-  await dialog.getByTestId("vault-outside-go").click();
+  // A name that already reaches something: said plainly, and Set it up waits for a choice.
+  const go = dialog.getByTestId("vault-outside-go");
+  await dialog.getByTestId("vault-outside-photos").fill("photos.example.com");
+  const warning = dialog.getByTestId("vault-outside-photos-warning");
+  await expect(warning).toContainText(
+    'photos.example.com already reaches something (a page called "Immich")',
+    { timeout: 15_000 },
+  );
+  await expect(warning).toContainText("continue only if that is Immich");
+  await expect(go).toBeDisabled();
+  await shot(page, "shared-vault-outside-in-use");
+  await warning.getByLabel("Use photos.example.com anyway").check();
+  await expect(go).toBeEnabled();
+  // Or back to the free name: no warning.
+  await dialog.getByTestId("vault-outside-photos").fill("vault-photos.example.com");
+  await expect(warning).toBeHidden({ timeout: 15_000 });
+  await expect(go).toBeEnabled({ timeout: 15_000 });
+  await go.click();
   // Both steps are planned together. The test machine has Administration switched off (and no
   // Docker), so the tunnel app's install is refused, with where to allow it; the Cloudflare step
   // itself is covered by apps/cloudflare.test.ts against the stand-in Cloudflare.

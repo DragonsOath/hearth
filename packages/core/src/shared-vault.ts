@@ -245,6 +245,41 @@ export interface VaultIphoneJoined {
  * Shared Vault's outside access: a tunnel on the owner's own Cloudflare account that reaches the
  * invite page and Immich, and nothing else. Hearth keeps what it made so it can take it away.
  */
+/**
+ * Whether an address chosen for outside access is already in use (looked up over public DNS and
+ * asked over HTTPS): free; covered only by the domain's wildcard (*.example.com) with nothing
+ * answering there; in use (its own address, or something answered); or it couldn't be checked.
+ */
+export type VaultNameCheck =
+  | { host: string; state: "free" }
+  | { host: string; state: "wildcard"; zone: string }
+  | { host: string; state: "in-use"; what?: string }
+  | { host: string; state: "unknown" };
+
+/** The two addresses for outside access, each checked (or suggested). */
+export interface VaultNamesCheck {
+  join: VaultNameCheck;
+  photos: VaultNameCheck;
+}
+
+/** In plain words, for the setup form and the plan. */
+export function vaultNameWarning(c: VaultNameCheck, role: "join" | "photos"): string | undefined {
+  const keep =
+    role === "photos"
+      ? "Choose another name, or continue only if that is Immich."
+      : "Choose another name, or continue only if nothing you use is there.";
+  switch (c.state) {
+    case "free":
+      return undefined;
+    case "in-use":
+      return `${c.host} already reaches something${c.what ? ` (${c.what})` : ""}. Shared Vault would take it over. ${keep}`;
+    case "wildcard":
+      return `${c.host} has no address of its own, but your *.${c.zone} record sends it to your home. Nothing answered there from Hearth, so it looks free. If one of your apps uses this name, choose another.`;
+    case "unknown":
+      return `Hearth couldn't check whether ${c.host} is in use (public DNS didn't answer). Continue only if you're sure nothing uses it.`;
+  }
+}
+
 export interface VaultTunnelState {
   accountId: string;
   zoneId: string;

@@ -1197,14 +1197,19 @@ function NewFolderDialog({ view, onClose }: { view: SharedVaultView; onClose: ()
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const c = useApproveHere(view.immich!.serviceId, "From Shared Vault in Hearth: a new folder.");
   const clean = name.trim().replace(/\s+/g, " ");
-  if (c.job?.status === "succeeded" && !c.open) onClose();
+  const duplicate = view.folders.some((f) => f.name.toLowerCase() === clean.toLowerCase());
+  // Made: close, so the new folder shows in the list (refreshed when the plan finished) and Make it
+  // can't be pressed again for a second copy.
+  useEffect(() => {
+    if (c.done && !c.open) onClose();
+  }, [c.done, c.open, onClose]);
   return (
     <Dialog title="New Folder" onClose={onClose} testId="vault-new-folder-dialog">
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!clean) return;
+          if (!clean || duplicate || c.sent || c.busy) return;
           void c.propose(
             "app-immich-control",
             {
@@ -1276,9 +1281,15 @@ function NewFolderDialog({ view, onClose }: { view: SharedVaultView; onClose: ()
             ))}
           </fieldset>
         )}
-        <p className="text-[0.8rem] text-muted">
-          You approve it in the next step. New people join with an invite.
-        </p>
+        {duplicate ? (
+          <p className="text-[0.84rem] text-amber" data-testid="vault-folder-duplicate">
+            There is already a folder called {clean}. Choose another name.
+          </p>
+        ) : (
+          <p className="text-[0.8rem] text-muted">
+            You approve it in the next step. New people join with an invite.
+          </p>
+        )}
         {c.error && <p className="text-[0.84rem] text-amber">{c.error}</p>}
         <div className="flex justify-end gap-2">
           <Button tone="quiet" type="button" onClick={onClose}>
@@ -1287,7 +1298,7 @@ function NewFolderDialog({ view, onClose }: { view: SharedVaultView; onClose: ()
           <Button
             tone="primary"
             type="submit"
-            disabled={!clean || c.busy}
+            disabled={!clean || duplicate || c.busy || c.sent}
             data-testid="vault-folder-make"
           >
             Make it

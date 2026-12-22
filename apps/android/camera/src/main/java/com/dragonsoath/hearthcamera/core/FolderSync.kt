@@ -72,7 +72,14 @@ class FolderSync(
             for (file in plan.send) {
                 val f = File(file.path)
                 val taken = Instant.ofEpochMilli(file.modifiedMs)
-                val up = immich.upload(f, file.checksum, file.name, PhoneFolders.mime(file.name), taken, taken)
+                // One file that can't go now (a long video on an older vault) never holds up the rest.
+                val up = try {
+                    immich.upload(f, file.checksum, file.name, PhoneFolders.mime(file.name), taken, taken)
+                } catch (e: HearthCameraError) {
+                    if (!e.thisFileOnly) throw e
+                    error = error ?: e.message
+                    continue
+                }
                 ledger = ledger.with(file.checksum, Entry(up.id, Kept.SENT, file.video))
                 ledgerStore.write(ledger.toJson())
                 immich.addToFolder(albumId, listOf(up.id))

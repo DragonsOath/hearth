@@ -131,7 +131,14 @@ class MainActivity : ComponentActivity() {
                 },
                 onCancel = { invite = null },
             )
-            folders.isEmpty() -> Welcome(BuildConfig.DEBUG) { invite = it }
+            folders.isEmpty() -> Welcome(
+                BuildConfig.DEBUG,
+                onInvite = { invite = it },
+                clipboard = {
+                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                    runCatching { cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
+                },
+            )
             !Permissions.canReadPhotos(this) -> {
                 val onlySome = Permissions.onlySome(this)
                 PhotoPermission(store.current()?.name ?: "shared", onlySome) {
@@ -212,7 +219,7 @@ class MainActivity : ComponentActivity() {
                         openFolder = { viewing = it },
                         dismissNote = { n -> store.notes = store.notes - n; bump() },
                         removeHeld = { id -> store.allowRemove = store.allowRemove + id; store.setHeld(id, 0); SyncWorker.now(this); bump() },
-                        getUpdate = { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.DOWNLOAD))) },
+                        getUpdate = { update?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.download(it)))) } },
                         newFolder = { name ->
                             val hearth = store.hearth(current)
                             if (hearth == null) "This vault can't make folders from the camera yet."

@@ -27,7 +27,9 @@ address. IPv6 is counted by its /64. The limiter stops taking new clients past 5
 rebinding).
 
 **Every page** is sent with `no-store`, `no-referrer`, `nosniff`, `DENY` framing and a nonce CSP.
-The iPhone sign-in page is the only one with a script (the Copy buttons).
+Two pages have a script, each only its own (the nonce): the iPhone sign-in page (the Copy
+buttons), and the Android invite page, where **Download Hearth Camera** also copies the invite
+link to the clipboard so the app finds it after installing. Every other page runs no script.
 
 ## Secrets
 
@@ -105,6 +107,19 @@ written by Hearth or not, gets the next free name.
 - **Turning it off** forgets the tunnel only once Cloudflare no longer lists it. Otherwise it stays
   "partly set up", so trying again finishes the job.
 - **The invite page's own errors** go to Hearth's log. The internet only sees a fixed message.
+- **Never taking an address already in use.** Cloudflare's own records are checked when the plan
+  is made and again when it runs. A wildcard (`*.domain` to the home address) gives every name an
+  answer without a record of its own, so each name is also looked up over public DNS (1.1.1.1 and
+  8.8.8.8, never the home's own resolver) and asked over HTTPS what answers there (only a page
+  title or server name is kept, at most 60 characters, shown only to the owner). A name that
+  answers, or is covered by a wildcard, is shown in the setup form in plain words, and the plan
+  uses it only if the owner ticks **Use it anyway**. The suggested names are the first pair
+  nothing uses (vault. and vault-photos., then others). The probe goes only to names under the
+  owner's own domain.
+- **The camera app's download** links to the release that matches the owner's Hearth
+  (`releases/download/v<version>/hearth-camera.apk`), or the newest release that carries it, never
+  `releases/latest`, which can be an older stable release without it. The release workflow fails
+  if a release has no `hearth-camera.apk`.
 
 ## Accepted risks and known limits
 
@@ -115,9 +130,20 @@ written by Hearth or not, gets the next free name.
   PRIVATE_ONLY holds.
 - A folder name a person can't see can be probed by trying it (409 against a new folder). Names
   only.
+- **Long videos and Cloudflare's 100 MB limit.** The free tunnel refuses a request over 100 MB.
+  Hearth Camera sends anything over 90 MB in pieces of 64 MiB through Immich's resumable uploads
+  (Immich 4.0 and later, `/api/uploads`), keeps the upload's address so a send that stopped picks
+  up where it was, and the server checks the whole file's SHA-1 at the end. On an older Immich a
+  long video waits on the phone with a plain note, and the rest of the folder still sends. The
+  Immich app (iPhone) sends a file in one request, so its very long videos can't go through the
+  tunnel; the invite page says so on the iPhone steps.
 
 ## Still to check on a real Immich
 
 - That a key cancelled this way gets 401 at once. Removal no longer relies on Immich's soft delete
   for this.
 - Immich's album sync on a real iPhone.
+- A long video (over 100 MB) from Hearth Camera through the real tunnel. Immich answers a
+  resumable start with a 104 before its 201; Android's HTTP client may stop at the 104, which the
+  app handles (it reads the address from either and never reuses that connection), but this is
+  only tested against a stand-in so far.

@@ -36,6 +36,8 @@ interface Box {
   networkMode: string;
   resolv?: string;
   probe?: string;
+  /** Probe outputs in turn (the last one repeats), for a reading that changes between checks. */
+  probes?: string[];
   image?: string;
 }
 
@@ -58,7 +60,10 @@ function fakeDocker(boxes: Record<string, Box>, project: string[] = []) {
     }
     if (a === "run") {
       const target = args[args.indexOf("--network") + 1]!.replace("container:", "");
-      return { code: 0, out: boxes[target]?.probe ?? "" };
+      const box = boxes[target];
+      if (box?.probes?.length)
+        return { code: 0, out: box.probes.length > 1 ? box.probes.shift()! : box.probes[0]! };
+      return { code: 0, out: box?.probe ?? "" };
     }
     if (a === "compose" && args.includes("ps"))
       return {
@@ -123,6 +128,7 @@ async function setup(boxes: Record<string, Box>, arr: Record<string, ArrClient[]
     handle,
     run: docker.run,
     homeExit: async () => HOME,
+    recheckMs: 0,
     arrClients: async (id) => {
       const clients = arr[id];
       if (clients instanceof Error) throw clients;
@@ -533,5 +539,31 @@ describe("your own VPN file, from any provider (12-10)", () => {
         vpn: { provider: "custom", type: "wireguard" },
       }),
     ).toEqual(["WIREGUARD_CONF"]);
+  });
+});
+
+describe("a working VPN isn't reported as down on one bad reading (12-21)", () => {
+  // The 12-21 reading: everything held in, but the "what's my address" sites didn't answer.
+  const NO_ANSWER = GLUETUN_WG.replace(/==EXIT4\n[^\n]*\n/, "==EXIT4\n");
+
+  it("a protected app that reads disconnected once is looked at again, and stays protected with no alarm", async () => {
+    const { handle, protection } = await setup({
+      qbittorrent: { ...PROTECTED, probes: [GLUETUN_WG, NO_ANSWER, GLUETUN_WG] },
+      abc123: GATEWAY,
+    });
+    expect((await protection.verify("qbt")).state).toBe("protected");
+    expect((await protection.verify("qbt")).state).toBe("protected");
+    expect(await handle.db.select().from(t.incidents)).toHaveLength(0);
+  });
+
+  it("still disconnected on the second look: then you're told", async () => {
+    const { handle, protection } = await setup({
+      qbittorrent: { ...PROTECTED, probes: [GLUETUN_WG, NO_ANSWER] },
+      abc123: GATEWAY,
+    });
+    expect((await protection.verify("qbt")).state).toBe("protected");
+    expect((await protection.verify("qbt")).state).toBe("disconnected");
+    const [incident] = await handle.db.select().from(t.incidents);
+    expect(incident!.title).toBe("qBittorrent's VPN is disconnected");
   });
 });

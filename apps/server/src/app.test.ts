@@ -3441,9 +3441,13 @@ describe("off-machine backups", () => {
     const incident = async (key: string) =>
       (await env.workspace()).incidents.find((i) => i.title.startsWith(key));
 
-    // A failure, then a recovery.
+    // One failure is a moment's trouble: Hearth tries again an hour later and tells nobody yet.
     writeFileSync(path.join(backupRoot, "backups"), "not a folder");
     await backups.run("scheduled");
+    await backups.checkHealth();
+    expect(await incident("Backups are failing")).toBeUndefined();
+    // A second failure in a row is a problem. Then a recovery.
+    await backups.run("manual");
     await backups.checkHealth();
     expect((await incident("Backups are failing"))?.status).not.toBe("resolved");
     rmSync(path.join(backupRoot, "backups"));
@@ -3480,6 +3484,7 @@ describe("off-machine backups", () => {
     outbox.length = 0;
     writeFileSync(path.join(env.backupRoot, "backups"), "not a folder");
     await env.backups.run("scheduled");
+    await env.backups.run("manual");
     await env.backups.checkHealth();
     env.notifier.kick();
     await env.notifier.idle();
@@ -9297,6 +9302,9 @@ describe("notifications", () => {
       .update(volumesTable)
       .set({ usedTb: sql`${volumesTable.totalTb} * 0.98` })
       .where(eq(volumesTable.id, "atl-movies"));
+    // A full disk is confirmed on a second reading (12-21), so two monitoring passes.
+    await app.call("POST", "/api/monitor/run");
+    await new Promise((r) => setTimeout(r, 5));
     await app.call("POST", "/api/monitor/run");
     await settle(app);
     expect(titles()).toEqual(["email: [Sample data] Critical: Movies volume is 98% full"]);

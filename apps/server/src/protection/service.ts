@@ -47,7 +47,13 @@ export interface ProtectionDeps {
   now?: () => number;
   /** The download clients a Radarr-like app sends to (read with its key). */
   arrClients?: (serviceId: string) => Promise<ArrClient[]>;
+  /** How long to wait before looking again when a protected app suddenly reads as not (tests: 0). */
+  recheckMs?: number;
+  pause?: (ms: number) => Promise<void>;
 }
+
+/** A protected app that suddenly reads otherwise is looked at again this much later. */
+export const RECHECK_MS = 30_000;
 
 type ServiceRow = typeof t.services.$inferSelect;
 
@@ -290,6 +296,8 @@ export class TorrentProtection {
       const s = await this.service(serviceId);
       if (!s) throw new Error(`No service ${serviceId}.`);
       const at = new Date(this.now()).toISOString();
+      // The verdict it had before this check (kept across restarts).
+      const prior = (await this.records())[serviceId]?.state;
       let r: ProtectionRecord;
       if (isDemo(s))
         r = {
@@ -324,6 +332,17 @@ export class TorrentProtection {
               checks: [],
             };
       }
+      // 12-21 false alarm: one check couldn't reach the "what's my address" sites, so a working VPN
+      // read as disconnected and the owner was told. A protected app that suddenly reads otherwise
+      // is looked at again shortly before anyone is told. Nothing is sent to it meanwhile: it reads
+      // "verifying", which is not protected.
+      const container = isDemo(s) ? undefined : containerOf(s);
+      if (container && prior === "protected" && r.state !== "protected") {
+        await (this.d.pause ?? ((ms) => new Promise((ok) => setTimeout(ok, ms))))(
+          this.d.recheckMs ?? RECHECK_MS,
+        );
+        r = { serviceId, ...(await this.checkContainer(container, s.name)) };
+      }
       await this.keep(r);
       await this.alert(s, r);
       return r;
@@ -350,6 +369,8 @@ export class TorrentProtection {
     }
     if (r.state === "verifying") return;
     await raise(db, {
+      // Confirmed by verify()'s own recheck before it gets here.
+      confirm: "checked",
       key,
       at,
       since: at,

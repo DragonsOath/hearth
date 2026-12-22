@@ -3250,6 +3250,9 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
 
 - **Monitoring**: **Check services** (how often), **Open an incident after** (failed checks in a
   row), **Resource history** (keep hourly CPU, memory and disk for), **Restart history**.
+  No alarm comes from one bad reading: a service is confirmed on that many failed checks, a drive
+  or a full disk on a second reading, a backup on two failures in a row, and a torrent app's VPN
+  is looked at again 30 seconds later before you are told (downloads stay held meanwhile).
 - **Systems**: discovery, sample data and scenarios.
 
 <!-- feature: premium -->

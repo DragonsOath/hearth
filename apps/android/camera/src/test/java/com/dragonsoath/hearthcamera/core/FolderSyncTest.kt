@@ -225,6 +225,19 @@ class FolderSyncTest {
         assertEquals("\"a \\\"b\\\" c\"", Immich.sfString("a \"b\" c"))
     }
 
+    @Test fun `deleting one of their own in the viewer removes it for everyone and never sends it again`() {
+        FakeVault.file(dir, "cake.jpg", "cake")
+        sync()
+        val id = mine().single().id
+        FolderSync(dir, vault.albumId, "u-mindy", Immich("https://photos.example.com", "key-mindy", vault), FileSaved(File(state, "ledger.json")), FileSaved(File(state, "hashes.json"))).forget(id)
+        assertTrue(mine().isEmpty())
+        // The phone's copy stays (Android asked, and the person kept it): never sent again.
+        val again = sync()
+        assertEquals(0, again.sent)
+        assertTrue(mine().isEmpty())
+        assertNull(again.error)
+    }
+
     @Test fun `a send stopped halfway is finished, not sent twice`() {
         FakeVault.file(dir, "cake.jpg", "cake")
         // The upload works, adding it to the folder fails.

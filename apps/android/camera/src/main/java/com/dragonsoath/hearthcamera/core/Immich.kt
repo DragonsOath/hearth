@@ -67,6 +67,10 @@ data class RemoteAsset(
     val video: Boolean,
     val takenAt: Instant?,
     val name: String,
+    /** When it arrived in the vault (for "12 new"). */
+    val addedAt: Instant? = null,
+    /** A video's length ("0:00:12.345000"), as Immich gives it. */
+    val duration: String? = null,
 )
 
 /**
@@ -74,17 +78,17 @@ data class RemoteAsset(
  * the folder). Calls follow Immich's API (v3.2 and later; older servers are asked the older way).
  */
 class Immich(
-    private val server: String,
+    internal val server: String,
     private val key: String,
-    private val http: Http,
+    internal val http: Http,
     /** Where a long video's upload address is kept, so a send that stopped picks up where it was. */
     private val resumes: Saved? = null,
     /** Bigger than this goes in pieces: Cloudflare's free tunnel takes at most 100 MB a request. */
     private val big: Long = BIG,
     private val piece: Long = PIECE,
 ) {
-    private val auth get() = mapOf("x-api-key" to key)
-    private val api get() = "$server/api"
+    internal val auth get() = mapOf("x-api-key" to key)
+    internal val api get() = "$server/api"
 
     data class Uploaded(val id: String, val duplicate: Boolean)
 
@@ -279,10 +283,12 @@ class Immich(
             video = o.optString("type") == "VIDEO",
             takenAt = taken,
             name = o.optString("originalFileName"),
+            addedAt = o.optString("createdAt", "").takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() },
+            duration = o.optString("duration", "").takeIf { it.isNotBlank() && it != "null" && !it.startsWith("0:00:00.000") },
         )
     }
 
-    private fun check(r: Response, doing: String) {
+    internal fun check(r: Response, doing: String) {
         if (r.ok) return
         when (r.status) {
             401 -> throw HearthCameraError("The vault doesn't recognise this phone any more. Ask for a new invite.", retry = false)

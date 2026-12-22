@@ -115,6 +115,9 @@ export interface VaultPerson {
   iphone?: { lastSyncAt?: string; problem?: string };
 }
 
+/** Immich's feature level for resumable uploads (Immich 4.0): long videos through the tunnel. */
+export const VAULT_RESUMABLE_LEVEL = 5;
+
 export interface SharedVaultView {
   /** The Immich Shared Vault keeps photos in; undefined until there is one with a key. */
   immich?: { serviceId: string; name: string };
@@ -124,6 +127,11 @@ export interface SharedVaultView {
   inviteBase?: string;
   /** The drive Immich keeps photos on, as Immich reports it. */
   disk?: { usedPercent: number; available?: string };
+  /**
+   * Immich is older than 4.0: phones can't send videos over 100 MB through the tunnel (they need
+   * its resumable uploads). Updating Immich is a plan the owner approves.
+   */
+  immichOld?: { version: string };
   folders: VaultFolder[];
   people: VaultPerson[];
   invites: VaultInvite[];
@@ -134,7 +142,7 @@ export interface VaultItem {
   type: "photo" | "video";
   /** The file's own name (Immich keeps it). */
   name: string;
-  /** Its readable name ("2026-12-15 Tue 4.53pm · Jon · Mindy and Sam.jpg"), or the owner's. */
+  /** Its readable name ("2026-12-15 Tue 4.53pm · Alex · Mindy and Sam.jpg"), or the owner's. */
   title: string;
   /** The owner named it. */
   named?: boolean;
@@ -207,8 +215,10 @@ export type VaultOp = (typeof VAULT_OPS)[number];
 
 /**
  * What a person's app may do in Immich with the key it gets when they join: upload, see the
- * folders they are in, and delete what they shared (removing it from their phone folder).
- * Nothing else: no settings, no other people, no admin.
+ * folders they are in (photos, videos, who shared them, their pictures), like and comment on them
+ * (the folder's activity), and delete what they shared (removing it from their phone folder).
+ * Nothing else: no settings, no other people's libraries, no admin. Immich itself limits every
+ * one of these to the albums the person is in.
  */
 export const VAULT_APP_PERMISSIONS = [
   "asset.upload",
@@ -218,6 +228,11 @@ export const VAULT_APP_PERMISSIONS = [
   "asset.delete",
   "album.read",
   "albumAsset.create",
+  "activity.read",
+  "activity.create",
+  "activity.delete",
+  "activity.statistics",
+  "userProfileImage.read",
 ] as const;
 
 /**

@@ -11,9 +11,26 @@ import java.io.File
  * [legacySearch] behaves like Immich before v3.2 (no "filter", page numbers).
  */
 class FakeVault(var legacySearch: Boolean = false) : Http {
-    data class Asset(val id: String, val owner: String, val checksum: String, val name: String, val video: Boolean, var trashed: Boolean = false)
+    data class Asset(
+        val id: String,
+        val owner: String,
+        val checksum: String,
+        val name: String,
+        val video: Boolean,
+        var trashed: Boolean = false,
+        val takenAt: String = "2026-12-15T16:53:00.000Z",
+        val addedAt: String = java.time.Instant.now().toString(),
+    )
 
-    val keys = mutableMapOf("key-mindy" to "u-mindy", "key-alex" to "u-alex")
+    val keys = mutableMapOf("key-mindy" to "u-mindy", "key-alex" to "u-alex", "key-sam" to "u-sam")
+    /** Everyone's names in Immich (the album and activity answers). */
+    val immichNames = mapOf("u-mindy" to "Mindy", "u-alex" to "Alex", "u-sam" to "Sam")
+
+    /** Album activity (likes and comments), as Immich's /api/activities keeps it. */
+    data class Act(val id: String, val user: String, val assetId: String?, val type: String, val comment: String?)
+    val activities = mutableListOf<Act>()
+    /** A key made before likes and comments (no activity.* permissions): Immich answers 403. */
+    var activityAllowed = true
     val assets = mutableListOf<Asset>()
     val album = mutableSetOf<String>()
     val albumId = "a1b2c3d4-0000-4000-8000-000000000001"
@@ -42,8 +59,15 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
     }
 
     /** The owner (or another member) adds something to the folder. */
-    fun put(owner: String, checksum: String, name: String = "$checksum.jpg", video: Boolean = false): Asset {
-        val a = Asset("asset-${++seq}", owner, checksum, name, video)
+    fun put(
+        owner: String,
+        checksum: String,
+        name: String = "$checksum.jpg",
+        video: Boolean = false,
+        takenAt: String = "2026-12-15T16:53:00.000Z",
+        addedAt: String = java.time.Instant.now().toString(),
+    ): Asset {
+        val a = Asset("asset-${++seq}", owner, checksum, name, video, takenAt = takenAt, addedAt = addedAt)
         assets += a
         album += a.id
         return a
@@ -63,6 +87,18 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
         tunnelLimit?.let { if (bodySize(body) > it) return Response(413, "<html>413 Request Entity Too Large</html>") }
         val user = keys[headers["x-api-key"]] ?: return Response(401, "{\"message\":\"Invalid API key\"}")
         return when {
+            method == "GET" && path == "/api/albums/$albumId" -> Response(
+                200,
+                JSONObject().put("id", albumId).put("albumName", "Lake trip")
+                    .put("assetCount", assets.count { it.id in album })
+                    .put("albumThumbnailAssetId", assets.lastOrNull { it.id in album && !it.trashed }?.id ?: JSONObject.NULL)
+                    .put("owner", JSONObject().put("id", "u-alex").put("name", "Alex"))
+                    .put("albumUsers", JSONArray().put(JSONObject().put("role", "editor").put("user", JSONObject().put("id", "u-mindy").put("name", "Mindy")))
+                        .put(JSONObject().put("role", "editor").put("user", JSONObject().put("id", "u-sam").put("name", "Sam"))))
+                    .put("isActivityEnabled", true)
+                    .toString(),
+            )
+            path.startsWith("/api/activities") -> activity(method, user, path, body)
             method == "GET" && path == "/api/server/version" ->
                 Response(200, JSONObject().put("major", 4).put("minor", 0).put("patch", 0).apply { if (featureLevel > 0) put("featureLevel", featureLevel) }.toString())
             method == "POST" && path == "/api/uploads" && featureLevel >= 5 -> startUpload(user, headers, body)
@@ -95,8 +131,12 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
         }
     }
 
-    override fun bytes(url: String, headers: Map<String, String>): ByteArray? =
-        if (keys[headers["x-api-key"]] != null) byteArrayOf(1, 2, 3) else null
+    override fun bytes(url: String, headers: Map<String, String>): ByteArray? {
+        if (keys[headers["x-api-key"]] == null) return null
+        val id = Regex("/api/assets/([^/]+)/original$").find(url)?.groupValues?.get(1)
+        if (id != null) return assets.firstOrNull { it.id == id && !it.trashed }?.let { "original of ${it.name}".toByteArray() }
+        return byteArrayOf(1, 2, 3)
+    }
 
     private fun upload(user: String, headers: Map<String, String>, form: Body.Form): Response {
         require(form.fileField == "assetData")
@@ -109,6 +149,39 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
         val a = Asset("asset-${++seq}", user, sum, form.fileName, PhoneFolders.isVideo(form.fileName))
         assets += a
         return Response(201, JSONObject().put("id", a.id).put("status", "created").toString())
+    }
+
+    private fun activity(method: String, user: String, path: String, body: Body?): Response {
+        if (!activityAllowed) return Response(403, "{\"message\":\"Missing required permission: activity.read\"}")
+        fun json(a: Act) = JSONObject().put("id", a.id).put("type", a.type).put("assetId", a.assetId ?: JSONObject.NULL)
+            .put("comment", a.comment ?: JSONObject.NULL).put("createdAt", "2026-12-21T10:00:00.000Z")
+            .put("user", JSONObject().put("id", a.user).put("name", immichNames[a.user] ?: "Someone"))
+        return when (method) {
+            "GET" -> {
+                val q = path.substringAfter('?', "").split('&').associate { it.substringBefore('=') to it.substringAfter('=') }
+                require(q["albumId"] == albumId)
+                Response(200, JSONArray(activities.filter { q["assetId"] == null || it.assetId == q["assetId"] }.map(::json)).toString())
+            }
+            "POST" -> {
+                val o = JSONObject((body as Body.Json).text)
+                val type = o.getString("type")
+                require(o.getString("albumId") == albumId)
+                if (type == "comment") require(o.optString("comment").isNotBlank()) else require(!o.has("comment"))
+                val asset = o.optString("assetId").ifBlank { null }
+                activities.firstOrNull { type == "like" && it.type == "like" && it.user == user && it.assetId == asset }?.let { return Response(200, json(it).toString()) }
+                val a = Act("act-${++seq}", user, asset, type, o.optString("comment").ifBlank { null })
+                activities += a
+                Response(201, json(a).toString())
+            }
+            "DELETE" -> {
+                val id = path.substringAfterLast('/')
+                val a = activities.firstOrNull { it.id == id } ?: return Response(404, "{}")
+                if (a.user != user) return Response(403, "{\"message\":\"Not found or no activity.delete access\"}")
+                activities.remove(a)
+                Response(204, "")
+            }
+            else -> Response(404, "{}")
+        }
     }
 
     // Immich 4.0's resumable uploads, as server/src/services/asset-upload.service.ts answers them.
@@ -185,7 +258,7 @@ class FakeVault(var legacySearch: Boolean = false) : Http {
         for (a in page) items.put(
             JSONObject().put("id", a.id).put("ownerId", a.owner).put("checksum", a.checksum)
                 .put("type", if (a.video) "VIDEO" else "IMAGE").put("isTrashed", a.trashed)
-                .put("originalFileName", a.name).put("fileCreatedAt", "2026-12-15T16:53:00.000Z"),
+                .put("originalFileName", a.name).put("fileCreatedAt", a.takenAt).put("createdAt", a.addedAt),
         )
         val assetsObj = JSONObject().put("count", page.size).put("items", items)
         if (legacySearch) assetsObj.put("nextPage", if (more) (start / size + 2).toString() else JSONObject.NULL).put("nextCursor", JSONObject.NULL)

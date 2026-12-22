@@ -22,6 +22,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.dragonsoath.hearthcamera.core.FolderSync
+import com.dragonsoath.hearthcamera.core.Gallery
 import com.dragonsoath.hearthcamera.core.HearthCameraError
 import com.dragonsoath.hearthcamera.core.Sync
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,14 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 )
                 sent += r.sent
                 waiting += r.waiting
+                // "3 new photos in Beach day": only when the person turned it on.
+                if (store.notifyNew) runCatching {
+                    val now = System.currentTimeMillis()
+                    Gallery.newNote(immich.folder(folder.albumId), folder.name, folder.userId, store.lastLooked(folder.albumId), store.lastNotified(folder.albumId), now)
+                }.getOrNull()?.let { note ->
+                    store.notified(folder.albumId)
+                    notify(applicationContext, folder.albumId.hashCode() + 2, folder.name, note)
+                }
                 if (r.error != null) failed = true
             } catch (e: HearthCameraError) {
                 store.status = e.message ?: ""

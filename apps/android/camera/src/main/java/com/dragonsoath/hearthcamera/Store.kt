@@ -232,6 +232,19 @@ class Store(private val context: Context) {
         get() = prefs.getString("status", "") ?: ""
         set(v) = prefs.edit().putString("status", v).apply()
 
+    /** When the person last looked at a folder in the viewer ("12 new" counts from here). */
+    fun lastLooked(albumId: String): java.time.Instant? =
+        prefs.getString("looked.$albumId", null)?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    fun looked(albumId: String, at: java.time.Instant = java.time.Instant.now()) =
+        prefs.edit().putString("looked.$albumId", at.toString()).apply()
+
+    /** "3 new photos in Beach day": off unless the person turns it on (at most one per folder an hour). */
+    var notifyNew: Boolean
+        get() = prefs.getBoolean("notifyNew", false)
+        set(v) = prefs.edit().putBoolean("notifyNew", v).apply()
+    fun lastNotified(albumId: String): Long = prefs.getLong("notified.$albumId", 0)
+    fun notified(albumId: String, at: Long = System.currentTimeMillis()) = prefs.edit().putLong("notified.$albumId", at).apply()
+
     /* ---------- vault keys, encrypted with the phone's keystore ---------- */
 
     private fun putKey(name: String, key: String) {

@@ -32,6 +32,14 @@ interface Http {
     /** A file's bytes (thumbnails), or null when the answer isn't 200. */
     @Throws(IOException::class)
     fun bytes(url: String, headers: Map<String, String> = emptyMap()): ByteArray?
+
+    /** A file streamed into [sink] (originals can be big videos); returns the status. */
+    @Throws(IOException::class)
+    fun download(url: String, headers: Map<String, String>, sink: (InputStream) -> Unit): Int {
+        val b = bytes(url, headers) ?: return 404
+        sink(b.inputStream())
+        return 200
+    }
 }
 
 /** The real network, through HttpURLConnection: no extra library, streams big videos. */
@@ -100,6 +108,17 @@ class UrlHttp(private val connectMs: Int = 15_000, private val readMs: Int = 120
         try {
             if (c.responseCode != 200) return null
             return c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    override fun download(url: String, headers: Map<String, String>, sink: (InputStream) -> Unit): Int {
+        val c = open(url, headers)
+        try {
+            val status = c.responseCode
+            if (status in 200..299) c.inputStream.use(sink)
+            return status
         } finally {
             c.disconnect()
         }

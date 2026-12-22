@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the app's own share folder in its cache: what is being shared right now. -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

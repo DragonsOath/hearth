@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Film,
   FolderPlus,
   HardDrive,
   Image as ImageIcon,
@@ -211,6 +212,7 @@ function Folders({
           </Button>
         </div>
       )}
+      {view.immichOld && view.inviteBase && <OldImmich view={view} old={view.immichOld} />}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           tone="primary"
@@ -1664,6 +1666,43 @@ function People({ view }: { view: SharedVaultView }) {
           }}
         />
       )}
+      <ApproveDialog c={c} />
+    </div>
+  );
+}
+
+/**
+ * Immich before 4.0 can't take a video over 100 MB through the tunnel (Cloudflare's limit per
+ * request; 4.0 takes it in pieces). Updating is a plan the owner approves, never automatic.
+ */
+function OldImmich({ view, old }: { view: SharedVaultView; old: { version: string } }) {
+  const c = useApproveHere(view.immich!.serviceId, "From Shared Vault in Hearth: long videos.");
+  return (
+    <div
+      className="flex flex-wrap items-center gap-3 rounded-xl border border-gold/40 bg-gold/5 p-3"
+      data-testid="vault-immich-old"
+    >
+      <Film strokeWidth={1.5} className="h-5 w-5 shrink-0 text-gold" aria-hidden />
+      <p className="min-w-0 flex-1 text-[0.86rem] text-ink">
+        Long videos over 100 MB need Immich 4.0 or newer to come in from outside. Yours is{" "}
+        {old.version}: update Immich to fix it. Until then they wait on the phone, and everything
+        else still comes in.
+      </p>
+      <Button
+        tone="primary"
+        disabled={c.busy || c.sent}
+        onClick={() =>
+          void c.propose(
+            "compose-update-image",
+            {},
+            "Update Immich so long videos can come in from outside",
+          )
+        }
+        data-testid="vault-immich-update"
+      >
+        Update Immich
+      </Button>
+      {c.error && <p className="w-full text-[0.82rem] text-amber">{c.error}</p>}
       <ApproveDialog c={c} />
     </div>
   );

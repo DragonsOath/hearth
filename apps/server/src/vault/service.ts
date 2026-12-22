@@ -4,6 +4,7 @@ import {
   sortVaultFolders,
   VAULT_APP_FOLDERS_PER_DAY,
   VAULT_COLORS,
+  VAULT_RESUMABLE_LEVEL,
   VAULT_DEFAULT_QUOTA_GB,
   VAULT_INVITE_DAYS,
   VAULT_IPHONE_ALBUM,
@@ -205,19 +206,26 @@ export class SharedVault {
     return r.data?.assets ?? {};
   }
 
-  private async videoCount(c: VaultCtx, albumId: string): Promise<number> {
-    const r = await immichCall<{ total?: number }>(
-      c.fetchImpl,
-      c.base,
-      c.key,
-      "POST",
-      "/search/statistics",
-      {
+  /**
+   * How many photos and videos a folder holds now. From search, which leaves out Immich's trash:
+   * an album's own assetCount still counts what was deleted until the trash empties (12-21: the
+   * panel said 2 photos after the phone had removed both).
+   */
+  private async counts(
+    c: VaultCtx,
+    albumId: string,
+    fallback: number,
+  ): Promise<{ total: number; videos: number }> {
+    const ask = (type?: string) =>
+      immichCall<{ total?: number }>(c.fetchImpl, c.base, c.key, "POST", "/search/statistics", {
         albumIds: [albumId],
-        type: "VIDEO",
-      },
-    );
-    return r.ok ? Number(r.data?.total ?? 0) : 0;
+        ...(type ? { type } : {}),
+      });
+    const [all, videos] = await Promise.all([ask(), ask("VIDEO")]);
+    return {
+      total: all.ok ? Number(all.data?.total ?? 0) : fallback,
+      videos: videos.ok ? Number(videos.data?.total ?? 0) : 0,
+    };
   }
 
   /** Everything the panel shows. Immich being unreachable is a line on the panel, not an error. */
@@ -259,6 +267,19 @@ export class SharedVault {
               usedPercent: Math.round(pct),
               ...(disk.data?.diskAvailable ? { available: disk.data.diskAvailable } : {}),
             };
+          // Long videos come in from outside in pieces, which needs Immich 4.0 (feature level 5).
+          const version = await immichCall<{
+            major?: number;
+            minor?: number;
+            patch?: number;
+            featureLevel?: number;
+          }>(c.fetchImpl, c.base, c.key, "GET", "/server/version").catch(() => undefined);
+          if (version?.ok && Number(version.data?.featureLevel ?? 0) < VAULT_RESUMABLE_LEVEL)
+            base.immichOld = {
+              version: [version.data?.major, version.data?.minor, version.data?.patch]
+                .map((n) => Number(n ?? 0))
+                .join("."),
+            };
           const names = new Map(users.map((u) => [u.id, u.name ?? "Someone"]));
           const personOf = new Map(
             peopleRows.filter((p) => p.userId).map((p) => [p.userId!, p.id]),
@@ -272,9 +293,9 @@ export class SharedVault {
               size: RECENT,
               page: 1,
             });
-            const videos = await this.videoCount(c, row.albumId);
+            const counts = await this.counts(c, row.albumId, album.assetCount ?? 0);
             folders.push(
-              this.folderOf(row, album, me!, names, personOf, recent.items ?? [], videos),
+              this.folderOf(row, album, me!, names, personOf, recent.items ?? [], counts),
             );
           }
         });
@@ -313,7 +334,7 @@ export class SharedVault {
     names: Map<string, string>,
     personOf: Map<string, string>,
     recent: RawAsset[],
-    videos: number,
+    counts: { total: number; videos: number },
   ): VaultFolder {
     const latest = latestActivity(recent, names);
     const ownerId = album.ownerId ?? album.owner?.id ?? me.id;
@@ -327,7 +348,7 @@ export class SharedVault {
           ...(personOf.get(u.user!.id!) ? { personId: personOf.get(u.user!.id!)! } : {}),
         })),
     ];
-    const total = album.assetCount ?? 0;
+    const { total, videos } = counts;
     return {
       id: row.id,
       albumId: row.albumId,

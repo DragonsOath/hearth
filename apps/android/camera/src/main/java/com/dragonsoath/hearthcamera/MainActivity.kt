@@ -24,12 +24,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
+import androidx.activity.compose.BackHandler
 import com.dragonsoath.hearthcamera.core.Days
 import com.dragonsoath.hearthcamera.core.FolderSync
 import com.dragonsoath.hearthcamera.core.Invite
 import com.dragonsoath.hearthcamera.core.Invites
 import com.dragonsoath.hearthcamera.core.Joining
 import com.dragonsoath.hearthcamera.core.PhoneFolders
+import com.dragonsoath.hearthcamera.core.RemoteAsset
+import com.dragonsoath.hearthcamera.core.Viewer
 import com.dragonsoath.hearthcamera.core.UrlHttp
 import com.dragonsoath.hearthcamera.core.Updates
 import com.dragonsoath.hearthcamera.ui.Busy
@@ -37,7 +40,15 @@ import com.dragonsoath.hearthcamera.ui.CameraActions
 import com.dragonsoath.hearthcamera.ui.CameraScreen
 import com.dragonsoath.hearthcamera.ui.CameraState
 import com.dragonsoath.hearthcamera.ui.Eyebrow
-import com.dragonsoath.hearthcamera.ui.FolderScreen
+import com.dragonsoath.hearthcamera.ui.FolderActions
+import com.dragonsoath.hearthcamera.ui.FolderView
+import com.dragonsoath.hearthcamera.ui.HomeFolder
+import com.dragonsoath.hearthcamera.ui.HomeScreen
+import com.dragonsoath.hearthcamera.ui.NoPictures
+import com.dragonsoath.hearthcamera.ui.Pictures
+import com.dragonsoath.hearthcamera.ui.PhotoViewer
+import com.dragonsoath.hearthcamera.ui.VaultPictures
+import com.dragonsoath.hearthcamera.ui.ViewerActions
 import com.dragonsoath.hearthcamera.ui.HearthTheme
 import com.dragonsoath.hearthcamera.ui.JoinScreen
 import com.dragonsoath.hearthcamera.ui.Joined
@@ -102,6 +113,31 @@ class MainActivity : ComponentActivity() {
         val removeOriginals = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { bump() }
 
         var whoSees by remember { mutableStateOf<Folder?>(null) }
+        // Round two: home is the folders; the camera is one tap away; a folder opens its photos.
+        val library = remember { Library(this, store) }
+        var cameraOpen by remember { mutableStateOf(false) }
+        var shown by remember { mutableStateOf<Pair<List<RemoteAsset>, Int>?>(null) }
+        var home by remember { mutableStateOf<List<HomeFolder>>(emptyList()) }
+        var refreshing by remember { mutableStateOf(false) }
+        var notifyNew by remember { mutableStateOf(store.notifyNew) }
+        val reload: () -> Unit = {
+            scope.launch {
+                refreshing = true
+                home = library.loadAll(store.folders())
+                refreshing = false
+            }
+        }
+        LaunchedEffect(resumed, tick) { home = store.folders().map(library::cached); reload() }
+        val deletePhone = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+            if (r.resultCode == RESULT_OK) { SyncWorker.now(this); reload() }
+        }
+        BackHandler(shown != null || viewing != null || cameraOpen) {
+            when {
+                shown != null -> shown = null
+                viewing != null -> { viewing = null; reload() }
+                else -> cameraOpen = false
+            }
+        }
         // Hearth's list of this person's folders: ones others made and shared, renames, finished events.
         LaunchedEffect(resumed) {
             withContext(Dispatchers.IO) { runCatching { store.refresh() } }
@@ -164,20 +200,80 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }, onCancel = { incoming = emptyList() })
+            viewing != null && shown != null -> {
+                val f = viewing!!
+                val immich = store.immich(f)
+                val data = home.firstOrNull { it.folder.albumId == f.albumId } ?: library.cached(f)
+                if (immich == null) viewing = null
+                else {
+                    val viewer = remember(f.albumId) { Viewer(immich) }
+                    val pictures = remember(f.albumId) { VaultPictures(viewer, cacheDir) }
+                    PhotoViewer(
+                        shown!!.first, shown!!.second, data.info?.people.orEmpty(), f.userId, data.info?.activity ?: true, pictures,
+                        ViewerActions(
+                            activity = { id -> withContext(Dispatchers.IO) { viewer.activity(f.albumId, id) } },
+                            like = { id -> withContext(Dispatchers.IO) { viewer.like(f.albumId, id) } },
+                            remove = { id -> withContext(Dispatchers.IO) { viewer.remove(id) } },
+                            comment = { id, text -> withContext(Dispatchers.IO) { viewer.comment(f.albumId, id, text) } },
+                            save = { a -> library.save(f, a) },
+                            share = { a -> library.share(this@MainActivity, f, a) },
+                            delete = { a ->
+                                val copy = withContext(Dispatchers.IO) { library.phoneCopy(f, a) }
+                                if (copy != null && Build.VERSION.SDK_INT >= 30) {
+                                    val pi = MediaStore.createDeleteRequest(contentResolver, listOf(copy))
+                                    deletePhone.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                                } else {
+                                    withContext(Dispatchers.IO) { FolderSync(f.dir, f.albumId, f.userId, immich, store.ledger(f), store.hashes(f)).forget(a.id) }
+                                    reload()
+                                }
+                                shown = null
+                            },
+                            video = { a -> viewer.videoUrl(a.id) to viewer.headers() },
+                        ),
+                        onBack = { shown = null },
+                    )
+                }
+            }
             viewing != null -> {
                 val f = viewing!!
                 val immich = store.immich(f)
+                val data = home.firstOrNull { it.folder.albumId == f.albumId } ?: library.cached(f)
                 if (immich == null) viewing = null
-                else FolderScreen(f, immich, f.userId, onBack = { viewing = null }, onSyncNow = { SyncWorker.now(this) }, onLeave = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            runCatching { FolderSync(f.dir, f.albumId, f.userId, immich, store.ledger(f), store.hashes(f)).leave() }
+                else {
+                    val pictures = remember(f.albumId) { VaultPictures(Viewer(immich), cacheDir) }
+                    var loading by remember(f.albumId) { mutableStateOf(false) }
+                    val open = {
+                        scope.launch {
+                            loading = true
+                            val fresh = library.load(f)
+                            home = home.map { if (it.folder.albumId == f.albumId) fresh else it }.ifEmpty { listOf(fresh) }
+                            store.looked(f.albumId)
+                            loading = false
                         }
-                        store.leave(f)
-                        viewing = null
-                        bump()
                     }
-                })
+                    LaunchedEffect(f.albumId) { open() }
+                    FolderView(
+                        f, data.info, data.items, f.userId, pictures, loading,
+                        FolderActions(
+                            back = { viewing = null; reload() },
+                            refresh = { open() },
+                            open = { list, i -> shown = list to i },
+                            syncNow = { SyncWorker.now(this) },
+                            openInImmich = { library.openInImmich(this, f) },
+                            leave = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { FolderSync(f.dir, f.albumId, f.userId, immich, store.ledger(f), store.hashes(f)).leave() }
+                                    }
+                                    store.leave(f)
+                                    viewing = null
+                                    bump()
+                                }
+                            },
+                            whoCanSee = if (f.mine && store.hearth(f) != null) ({ whoSees = f }) else null,
+                        ),
+                    )
+                }
             }
             whoSees != null -> {
                 val f = whoSees!!
@@ -188,6 +284,23 @@ class MainActivity : ComponentActivity() {
                     load = { withContext(Dispatchers.IO) { hearth.people(f.albumId) } },
                     save = { ids -> withContext(Dispatchers.IO) { hearth.setPeople(f.albumId, ids) } },
                     onDone = { whoSees = null },
+                )
+            }
+            !cameraOpen -> {
+                val current = store.current() ?: store.defaultFolder()!!
+                val sources = remember { mutableMapOf<String, Pictures>() }
+                HomeScreen(
+                    home.ifEmpty { store.folders().map(library::cached) },
+                    { f -> sources.getOrPut(f.albumId) { store.immich(f)?.let { VaultPictures(Viewer(it), cacheDir) } ?: NoPictures } },
+                    refreshing, current.name, notifyNew, store.status,
+                    onRefresh = reload,
+                    onOpen = { viewing = it },
+                    onCamera = { cameraOpen = true },
+                    onNotifyNew = { on ->
+                        store.notifyNew = on
+                        notifyNew = on
+                        if (on && Build.VERSION.SDK_INT >= 33) ask.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                    },
                 )
             }
             !Permissions.camera(this) -> Page {

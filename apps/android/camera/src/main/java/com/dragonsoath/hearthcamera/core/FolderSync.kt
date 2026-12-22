@@ -129,6 +129,18 @@ class FolderSync(
         return out
     }
 
+    /**
+     * Delete in the viewer, for one of their own that has no copy in this phone's folder (shared
+     * from another phone): removed from the vault for everyone, and never sent again from here.
+     * With a copy here, the app asks Android to delete that copy instead and the next sync removes
+     * it, the same as taking it out of the folder.
+     */
+    fun forget(assetId: String) {
+        immich.delete(listOf(assetId))
+        val ledger = Ledger.fromJson(ledgerStore.read())
+        ledgerStore.write(Ledger(ledger.entries.mapValues { (_, e) -> if (e.assetId == assetId) e.copy(kept = Kept.REMOVED_BY_OWNER) else e }).toJson())
+    }
+
     /** Leaving the folder: everything this person shared there is removed from the vault. */
     fun leave() {
         val ledger = Ledger.fromJson(ledgerStore.read())

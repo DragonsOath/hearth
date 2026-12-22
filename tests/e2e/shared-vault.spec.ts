@@ -177,6 +177,10 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
     data: { vaultBases: { invite: "https://join.example.com", photos: null } },
   });
   await page.reload();
+  // The stand-in Immich is 3.2: long videos can't come in from outside until it is updated.
+  const old = panel.getByTestId("vault-immich-old");
+  await expect(old).toContainText("Long videos over 100 MB need Immich 4.0 or newer");
+  await expect(old.getByTestId("vault-immich-update")).toBeEnabled();
   await panel.getByTestId("vault-send-invite").click();
   await invite.getByTestId("vault-invite-name").fill(`Mindy ${run}`);
   await invite.getByRole("combobox").selectOption({ label: name });

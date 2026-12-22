@@ -254,6 +254,47 @@ describe("Shared Vault folders", () => {
     expect(vids.items.map((i) => i.type)).toEqual(["video", "video"]);
   });
 
+  it("counts drop as soon as a phone removes photos, though Immich's album count lags", async () => {
+    // 12-21: the panel said 2 photos after the phone removed both (they sit in Immich's trash,
+    // which the album's own assetCount still counts).
+    const { vault, im, handle } = await setup();
+    const albumId = im.seedVault(NOW);
+    await handle.db
+      .insert(t.vaultFolders)
+      .values({
+        id: crypto.randomUUID(),
+        serviceId: "im",
+        albumId,
+        name: "Beach weekend",
+        createdAt: NOW.toISOString(),
+      })
+      .run();
+    const jordans = (
+      await vault.items((await vault.view()).folders[0]!.id, { userId: FAKE_JORDAN })
+    ).items;
+    await im.fetch(`${BASE}/api/assets`, {
+      method: "DELETE",
+      headers: { "x-api-key": KEY, "content-type": "application/json" },
+      body: JSON.stringify({ ids: jordans.slice(0, 2).map((i) => i.id), force: false }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    const album = (await (
+      await im.fetch(`${BASE}/api/albums/${albumId}`, {
+        headers: { "x-api-key": KEY },
+        signal: AbortSignal.timeout(5_000),
+      })
+    ).json()) as { assetCount: number };
+    expect(album.assetCount).toBe(17);
+    expect((await vault.view()).folders[0]).toMatchObject({ photos: 13, videos: 2 });
+  });
+
+  it("says when Immich is too old for long videos from outside (before 4.0)", async () => {
+    const { vault, im } = await setup();
+    expect((await vault.view()).immichOld).toEqual({ version: "3.2.4" });
+    im.setVersion("4.0.1");
+    expect((await vault.view()).immichOld).toBeUndefined();
+  });
+
   it("gives each photo a readable name, and the owner's own name sticks until cleared", async () => {
     const { vault, im, handle } = await setup();
     const albumId = im.seedVault(NOW);

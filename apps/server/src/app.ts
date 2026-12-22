@@ -256,11 +256,9 @@ import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
 import { OWNER_FALLBACK, SharedVault } from "./vault/service";
 import { vaultTunnelHooks as cloudflareVault } from "./apps/cloudflare-control";
-import {
-  buildJoinServer,
-  HEARTH_CAMERA_DOWNLOAD,
-  HEARTH_IPHONE_SHORTCUT,
-} from "./vault/join-server";
+import { buildJoinServer, HEARTH_IPHONE_SHORTCUT } from "./vault/join-server";
+import { cameraDownload } from "./vault/camera-download";
+import { nameChecker, publicDns } from "./vault/names";
 import { tokenFileOf, vaultTunnelHooks } from "./vault/tunnel";
 import { registerSharedVaultRoutes } from "./vault/routes";
 import { DockerTools } from "./importer/tools";
@@ -1741,6 +1739,15 @@ export async function buildApp({
       await raidOps.resetSample({ windows: q.windows === "1" });
       return { ok: true };
     });
+  // Shared Vault's address check (vault/names.ts): public DNS and HTTPS in a real install; with
+  // stand-in apps, the names a browser test says are in use (name to what answers there).
+  const vaultNamesInUse = new Map<string, string>();
+  const checkVaultName = fakeApps
+    ? nameChecker({
+        resolve: async (h) => (vaultNamesInUse.has(h) ? ["192.0.2.10"] : []),
+        probe: async (h) => vaultNamesInUse.get(h) || undefined,
+      })
+    : nameChecker(publicDns());
   // Browser tests only: exists when stand-in apps are switched on, never in a real install.
   if (fakeApps) {
     app.get("/api/test/fake-apps", async () => fakeApps.state());
@@ -1764,6 +1771,20 @@ export async function buildApp({
             })
             .strict()
             .optional(),
+          /** Shared Vault starts over (its records, the tunnel and Cloudflare), for Ember's setup. */
+          vaultReset: z.boolean().optional(),
+          /** Shared Vault's tunnel as a finished setup leaves it (the test machine has no Docker). */
+          vaultTunnel: z
+            .object({
+              zone: z.string().max(100),
+              joinHost: z.string().max(200),
+              photosHost: z.string().max(200),
+            })
+            .strict()
+            .nullable()
+            .optional(),
+          /** Shared Vault addresses that already reach something (name to what answers). */
+          vaultNamesInUse: z.record(z.string().max(253), z.string().max(80)).optional(),
           manualTorrents: z.boolean().optional(),
           plexNewReleases: z.boolean().optional(),
           plexKidsTv: z.boolean().optional(),
@@ -1810,7 +1831,64 @@ export async function buildApp({
         })
         .strict()
         .parse(request.body);
-      const { panelIntake: intakeControl, forYouReset, vaultBases, ...rest } = body;
+      const {
+        panelIntake: intakeControl,
+        forYouReset,
+        vaultBases,
+        vaultNamesInUse: namesInUse,
+        vaultReset,
+        vaultTunnel,
+        ...rest
+      } = body;
+      if (vaultReset) {
+        for (const table of [
+          tables.vaultInvites,
+          tables.vaultIphoneSent,
+          tables.vaultIphones,
+          tables.vaultAppKeys,
+          tables.vaultRemoved,
+          tables.vaultCopyFiles,
+          tables.vaultCopies,
+          tables.vaultNames,
+          tables.vaultEventNames,
+          tables.vaultPeople,
+          tables.vaultFolders,
+        ])
+          await db.delete(table).run();
+        for (const k of [
+          "shared_vault_tunnel",
+          "shared_vault_invite_base",
+          "shared_vault_photos_base",
+        ] as const)
+          await deleteSetting(db, k);
+        const cloudflare = (await db.select().from(tables.services).all()).filter(
+          (r) => appOf(r) === "cloudflare",
+        );
+        for (const r of cloudflare)
+          await db.delete(tables.services).where(eq(tables.services.id, r.id)).run();
+      }
+      if (vaultTunnel !== undefined) {
+        if (vaultTunnel) {
+          await setSetting(
+            db,
+            "shared_vault_tunnel",
+            JSON.stringify({
+              accountId: "test",
+              zoneId: "test",
+              tunnelId: "test",
+              records: [],
+              at: new Date().toISOString(),
+              ...vaultTunnel,
+            }),
+          );
+          await setSetting(db, "shared_vault_invite_base", `https://${vaultTunnel.joinHost}`);
+          await setSetting(db, "shared_vault_photos_base", `https://${vaultTunnel.photosHost}`);
+        } else await deleteSetting(db, "shared_vault_tunnel");
+      }
+      if (namesInUse) {
+        vaultNamesInUse.clear();
+        for (const [h, what] of Object.entries(namesInUse)) vaultNamesInUse.set(h, what);
+      }
       if (vaultBases) {
         if (vaultBases.invite) await setSetting(db, "shared_vault_invite_base", vaultBases.invite);
         else await deleteSetting(db, "shared_vault_invite_base");
@@ -8256,6 +8334,7 @@ export async function buildApp({
     // lead, what Hearth made there, and the token file the tunnel app reads.
     const tokenFile = tokenFileOf(config.dataDir ?? config.keyDir);
     cloudflareVault.current = vaultTunnelHooks({
+      checkName: checkVaultName,
       store: {
         get: async () => (await getSetting(db, "shared_vault_tunnel")) || undefined,
         set: async (v) =>
@@ -8283,7 +8362,7 @@ export async function buildApp({
     if (joinPort && config.mode !== "test") {
       const join = buildJoinServer(vault, {
         inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
-        androidApp: async () => HEARTH_CAMERA_DOWNLOAD,
+        androidApp: cameraDownload({ version: () => releaseVersion() ?? APP_VERSION }),
         iphoneShortcut: async () => HEARTH_IPHONE_SHORTCUT,
         warn: (err, what) => app.log.warn({ err }, what),
         // The invite address the owner set up: from Hearth's own tunnel settings and invite base.
@@ -8334,6 +8413,7 @@ export async function buildApp({
     app.addHook("onClose", async () => clearInterval(iphoneTimer));
     registerSharedVaultRoutes(app, vault, {
       tokenFile,
+      checkName: checkVaultName,
       tunnel: () => cloudflareVault.current!.current(),
       cloudflareServices: async () =>
         (await db.select().from(tables.services).all())

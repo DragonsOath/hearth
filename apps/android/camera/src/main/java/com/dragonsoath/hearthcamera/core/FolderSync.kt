@@ -72,7 +72,14 @@ class FolderSync(
             for (file in plan.send) {
                 val f = File(file.path)
                 val taken = Instant.ofEpochMilli(file.modifiedMs)
-                val up = immich.upload(f, file.checksum, file.name, PhoneFolders.mime(file.name), taken, taken)
+                // One file that can't go now (a long video on an older vault) never holds up the rest.
+                val up = try {
+                    immich.upload(f, file.checksum, file.name, PhoneFolders.mime(file.name), taken, taken)
+                } catch (e: HearthCameraError) {
+                    if (!e.thisFileOnly) throw e
+                    error = error ?: e.message
+                    continue
+                }
                 ledger = ledger.with(file.checksum, Entry(up.id, Kept.SENT, file.video))
                 ledgerStore.write(ledger.toJson())
                 immich.addToFolder(albumId, listOf(up.id))
@@ -120,6 +127,18 @@ class FolderSync(
         }
         hashStore.write(fresh.toString())
         return out
+    }
+
+    /**
+     * Delete in the viewer, for one of their own that has no copy in this phone's folder (shared
+     * from another phone): removed from the vault for everyone, and never sent again from here.
+     * With a copy here, the app asks Android to delete that copy instead and the next sync removes
+     * it, the same as taking it out of the folder.
+     */
+    fun forget(assetId: String) {
+        immich.delete(listOf(assetId))
+        val ledger = Ledger.fromJson(ledgerStore.read())
+        ledgerStore.write(Ledger(ledger.entries.mapValues { (_, e) -> if (e.assetId == assetId) e.copy(kept = Kept.REMOVED_BY_OWNER) else e }).toJson())
     }
 
     /** Leaving the folder: everything this person shared there is removed from the vault. */

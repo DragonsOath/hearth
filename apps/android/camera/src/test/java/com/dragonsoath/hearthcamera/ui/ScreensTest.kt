@@ -11,6 +11,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import org.junit.Rule
 import org.junit.Test
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.dragonsoath.hearthcamera.core.AlbumInfo
+import com.dragonsoath.hearthcamera.core.Activity
+import com.dragonsoath.hearthcamera.core.RemoteAsset
+import java.time.Instant
+import java.time.LocalDate
 
 /** What a person sees, drawn on the computer. Images land in camera/src/test/snapshots. */
 class ScreensTest {
@@ -19,7 +31,7 @@ class ScreensTest {
     private val invite = Invite("https://join.example.com", "T".repeat(43))
     private fun folder(name: String, default: Boolean) = Folder("id-$name", name, "https://photos.example.com", "u", "Mindy", default)
 
-    @Test fun welcome() = paparazzi.snapshot { HearthTheme { Welcome(false) {} } }
+    @Test fun welcome() = paparazzi.snapshot { HearthTheme { Welcome(false, onInvite = {}) } }
 
     @Test fun invited() = paparazzi.snapshot {
         HearthTheme { JoinScreen(invite, load = { JoinInfo("ready", "Alex", "Mindy", "Lake trip") }, join = {}, onCancel = {}) }
@@ -33,12 +45,13 @@ class ScreensTest {
         HearthTheme { MoveScreen(3, listOf(folder("Family", true), folder("Lake trip", false)), listOf(folder("Mum's 60th", false)), {}, {}) }
     }
 
-    private fun camera(current: Folder, notes: List<String> = emptyList()) = paparazzi.snapshot {
+    private fun camera(current: Folder, notes: List<String> = emptyList(), ui: CameraUi = CameraUi()) = paparazzi.snapshot {
         val family = folder("Family", true)
         HearthTheme {
             CameraLayout(
                 CameraState(current, family, listOf(family, folder("Lake trip", false)), false, "All sent", notes, emptyMap(), null),
                 CameraActions({}, {}, {}, {}, {}, {}, {}),
+                ui, CameraControls(),
                 preview = {
                     androidx.compose.foundation.layout.Box(
                         androidx.compose.ui.Modifier.fillMaxSize().background(
@@ -46,7 +59,6 @@ class ScreensTest {
                         ),
                     )
                 },
-                video = false, setVideo = {}, recording = false, flash = false, onShoot = {}, onFlip = {},
             )
         }
     }
@@ -78,5 +90,82 @@ class ScreensTest {
     @Test fun cameraAfterAnOwnerDelete() = camera(
         folder("Family", true),
         listOf("The vault owner removed 12 photos to free up space. Your copies on this phone are safe."),
+    )
+
+    // Round two: the viewer. Stand-in pictures (soft gradients) instead of the vault's.
+    private val shades = listOf(0xFFE07A3C to 0xFF3B1F4F, 0xFF4FA3FF to 0xFF14304F, 0xFF3DDC97 to 0xFF0F3B2E, 0xFFFFC56B to 0xFF5A2A10, 0xFFF06292 to 0xFF3A1430)
+    private fun gradient(seed: Int, w: Int = 240, h: Int = 240): ImageBitmap {
+        val (a, b) = shades[(seed and 0x7fffffff) % shades.size]
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), a.toInt(), b.toInt(), Shader.TileMode.CLAMP) })
+        return bmp.asImageBitmap()
+    }
+    private val stand = object : Pictures {
+        override suspend fun picture(id: String, preview: Boolean) = cached(id)
+        override suspend fun avatar(userId: String) = null
+        override fun cached(key: String): ImageBitmap? = if (key.startsWith("a-")) null else gradient(key.removePrefix("t-").removePrefix("p-").hashCode(), if (key.startsWith("p-")) 720 else 240, if (key.startsWith("p-")) 960 else 240)
+    }
+    private val people = linkedMapOf("u-alex" to "Alex", "u" to "Mindy", "u-sam" to "Sam Lee")
+    private val today = LocalDate.of(2026, 12, 21)
+    private val items = (0 until 14).map { i ->
+        val day = when { i < 4 -> 21; i < 9 -> 20; else -> 18 }
+        RemoteAsset("p$i", listOf("u-sam", "u", "u-alex")[i % 3], "s$i", i % 5 == 2, Instant.parse("2026-12-${day}T1${i % 10}:00:00Z"), "p$i.jpg", Instant.parse("2026-12-21T09:00:00Z"), if (i % 5 == 2) "0:00:12.000000" else null)
+    }
+    private val info = AlbumInfo("id-Lake trip", "Lake trip", items.size, "p1", people, true)
+
+    @Test fun home() = paparazzi.snapshot {
+        HearthTheme {
+            HomeScreen(
+                listOf(
+                    HomeFolder(folder("Family", true), info.copy(coverId = "p3"), items, 0),
+                    HomeFolder(folder("Lake trip", false).copy(color = "sky"), info, items.take(5), 12),
+                ),
+                { stand }, false, "Lake trip", false, "Up to date", {}, {}, {}, {},
+            )
+        }
+    }
+
+    @Test fun folderByDay() = paparazzi.snapshot {
+        HearthTheme { FolderView(folder("Lake trip", false), info, items, "u", stand, false, FolderActions({}, {}, { _, _ -> }, {}, {}, {}), today) }
+    }
+
+    @Test fun folderLoading() = paparazzi.snapshot {
+        HearthTheme { FolderView(folder("Lake trip", false), null, null, "u", NoPictures, false, FolderActions({}, {}, { _, _ -> }, {}, {}, {}), today) }
+    }
+
+    @Test fun viewer() = paparazzi.snapshot {
+        val likes = listOf(Activity("l1", "u-sam", "Sam Lee", true, null, null), Activity("c1", "u-alex", "Alex", false, "What a view!", null))
+        HearthTheme {
+            PhotoViewer(
+                items, 1, people, "u", true, stand,
+                ViewerActions({ likes }, { likes[0] }, {}, { _, _ -> likes[1] }, {}, {}, {}, { "" to emptyMap() }),
+                onBack = {}, today = today,
+            )
+        }
+    }
+
+    /** A phone with three lenses and the maker's Night and Portrait: lens buttons, modes, looks. */
+    @Test fun cameraFull() = camera(
+        folder("Family", true),
+        ui = CameraUi(
+            prefs = com.dragonsoath.hearthcamera.core.CameraPrefs(flash = com.dragonsoath.hearthcamera.core.Flash.ON, grid = true, timer = com.dragonsoath.hearthcamera.core.Timer.THREE),
+            support = com.dragonsoath.hearthcamera.CameraSupport(
+                modes = listOf(com.dragonsoath.hearthcamera.core.Shoot.PHOTO, com.dragonsoath.hearthcamera.core.Shoot.VIDEO, com.dragonsoath.hearthcamera.core.Shoot.NIGHT, com.dragonsoath.hearthcamera.core.Shoot.PORTRAIT),
+                zoomMin = 0.5f, zoomMax = 10f, exposure = -12..12,
+            ),
+            zoom = 2f,
+            focus = androidx.compose.ui.geometry.Offset(420f, 900f),
+            locked = true,
+            savedCount = 1,
+            last = gradient(3, 120, 120),
+        ),
+    )
+
+    @Test fun cameraRecording() = camera(
+        folder("Lake trip", false),
+        ui = CameraUi(
+            prefs = com.dragonsoath.hearthcamera.core.CameraPrefs(shoot = com.dragonsoath.hearthcamera.core.Shoot.VIDEO),
+            recording = true, seconds = 75,
+        ),
     )
 }

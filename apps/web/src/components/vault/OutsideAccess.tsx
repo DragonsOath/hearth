@@ -1,9 +1,14 @@
-import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Globe, Power, ShieldCheck } from "lucide-react";
-import type { CloudflareDashboard } from "@dragon-control/core";
+import { vaultNameWarning, type CloudflareDashboard } from "@dragon-control/core";
 import { useDashboard } from "../../data/dashboards";
-import { addCloudflare, useVaultOutside, vaultOutsideSteps } from "../../data/sharedVault";
+import {
+  addCloudflare,
+  useVaultOutside,
+  vaultOutsideNames,
+  vaultOutsideSteps,
+} from "../../data/sharedVault";
 import { ApproveDialog, useApproveHere } from "../jobs/ApproveHere";
 import { Button } from "../ui";
 import { Dialog } from "./Dialog";
@@ -25,9 +30,32 @@ const TOKEN_PAGE = `https://dash.cloudflare.com/profile/api-tokens?permissionGro
 
 const link = "inline-flex items-center gap-1 text-gold underline-offset-2 hover:underline";
 
-export function OutsideAccess() {
+/** The value once typing has paused, so each keystroke doesn't look the name up. */
+function useSettled<T>(value: T, ms = 700): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return settled;
+}
+
+export function OutsideAccess({
+  startOpen = false,
+  onStarted,
+}: {
+  startOpen?: boolean;
+  /** Ember's request was carried out: it opens the setup once, not on every refresh. */
+  onStarted?: () => void;
+}) {
   const q = useVaultOutside();
-  const [open, setOpen] = useState(false);
+  const [opened, setOpen] = useState(false);
+  // Ember's open_vault_setup (step outside) opens it too, until the owner closes it.
+  const open = opened || startOpen;
+  const close = () => {
+    setOpen(false);
+    onStarted?.();
+  };
   const cf = q.data?.cloudflare[0];
   const c = useApproveHere(cf?.id ?? "", "From Shared Vault in Hearth: outside access.");
   if (!q.data) return null;
@@ -98,7 +126,7 @@ export function OutsideAccess() {
       <Button tone="primary" onClick={() => setOpen(true)} data-testid="vault-outside-setup">
         Set up outside access
       </Button>
-      {open && <SetUp cloudflareId={cf?.id} onClose={() => setOpen(false)} />}
+      {open && <SetUp cloudflareId={cf?.id} onClose={close} />}
     </section>
   );
 }
@@ -180,8 +208,48 @@ function Choose({ cloudflareId, onClose }: { cloudflareId: string; onClose: () =
   const chosen = zone ?? zones[0]?.name;
   const [joinHost, setJoin] = useState<string>();
   const [photosHost, setPhotos] = useState<string>();
+  // Names the owner saw a warning for and chose to use anyway.
+  const [useAnyway, setUseAnyway] = useState<Set<string>>(new Set());
   const c = useApproveHere(cloudflareId, "From Shared Vault in Hearth: outside access.");
-  if (c.job?.status === "succeeded" && !c.open) onClose();
+  // Two names nothing uses yet (12-21: a wildcard made photos.<domain> look free while a site at
+  // home answered there), and then whether the names typed already reach something.
+  const suggested = useQuery({
+    queryKey: ["shared-vault", "outside", "names", chosen ?? ""],
+    queryFn: () => vaultOutsideNames({ zone: chosen! }),
+    enabled: Boolean(chosen),
+    staleTime: 5 * 60_000,
+  });
+  const join = (joinHost ?? suggested.data?.join?.host ?? "").trim().toLowerCase();
+  const photos = (photosHost ?? suggested.data?.photos?.host ?? "").trim().toLowerCase();
+  const typed = joinHost !== undefined || photosHost !== undefined;
+  const settledJoin = useSettled(join);
+  const settledPhotos = useSettled(photos);
+  const checked = useQuery({
+    queryKey: ["shared-vault", "outside", "names", chosen ?? "", settledJoin, settledPhotos],
+    queryFn: () =>
+      vaultOutsideNames({ zone: chosen!, joinHost: settledJoin, photosHost: settledPhotos }),
+    enabled: Boolean(chosen && typed && settledJoin && settledPhotos),
+    staleTime: 60_000,
+  });
+  const checks = typed ? checked.data : suggested.data;
+  const warning = (role: "join" | "photos", host: string) => {
+    const x = checks?.[role];
+    return x && x.host === host ? vaultNameWarning(x, role) : undefined;
+  };
+  const warnings = { join: warning("join", join), photos: warning("photos", photos) };
+  const checking =
+    suggested.isFetching ||
+    checked.isFetching ||
+    (typed && (settledJoin !== join || settledPhotos !== photos)) ||
+    checks?.join?.host !== join ||
+    checks?.photos?.host !== photos;
+  const unanswered = (["join", "photos"] as const).filter(
+    (r) => warnings[r] && !useAnyway.has(r === "join" ? join : photos),
+  );
+  // Set up: close (the card shows it is on) so it can't be sent a second time.
+  useEffect(() => {
+    if (c.done && !c.open) onClose();
+  }, [c.done, c.open, onClose]);
   if (d.isLoading) return <p className="text-[0.86rem] text-muted">Reading Cloudflare…</p>;
   if (d.data?.error || !data)
     return (
@@ -196,20 +264,22 @@ function Choose({ cloudflareId, onClose }: { cloudflareId: string; onClose: () =
         that includes it.
       </p>
     );
-  const join = joinHost ?? `join.${chosen}`;
-  const photos = photosHost ?? `photos.${chosen}`;
   const input = "min-h-11 w-full rounded-lg border border-line bg-raised px-3 text-ink";
   return (
     <form
       className="space-y-3 text-[0.86rem]"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (c.sent || c.busy || checking || unanswered.length) return;
         const { steps } = await vaultOutsideSteps({
           serviceId: cloudflareId,
           turn: "on",
           zone: chosen!,
           joinHost: join,
           photosHost: photos,
+          inUseOk: [join, photos].filter(
+            (h, i) => useAnyway.has(h) && warnings[i === 0 ? "join" : "photos"],
+          ),
         });
         void c.proposeMany(steps, "Set up Shared Vault's outside access");
       }}
@@ -222,6 +292,7 @@ function Choose({ cloudflareId, onClose }: { cloudflareId: string; onClose: () =
             setZone(e.target.value);
             setJoin(undefined);
             setPhotos(undefined);
+            setUseAnyway(new Set());
           }}
           className={input}
           data-testid="vault-outside-zone"
@@ -240,6 +311,13 @@ function Choose({ cloudflareId, onClose }: { cloudflareId: string; onClose: () =
           data-testid="vault-outside-join"
         />
       </label>
+      <NameWarning
+        text={warnings.join}
+        host={join}
+        useAnyway={useAnyway}
+        setUseAnyway={setUseAnyway}
+        testId="vault-outside-join-warning"
+      />
       <label className="block space-y-1 text-muted">
         Phones send photos to
         <input
@@ -249,21 +327,77 @@ function Choose({ cloudflareId, onClose }: { cloudflareId: string; onClose: () =
           data-testid="vault-outside-photos"
         />
       </label>
+      <NameWarning
+        text={warnings.photos}
+        host={photos}
+        useAnyway={useAnyway}
+        setUseAnyway={setUseAnyway}
+        testId="vault-outside-photos-warning"
+      />
+      {checking && join && photos && (
+        <p className="text-[0.8rem] text-muted" data-testid="vault-outside-checking">
+          Checking that nothing uses these names yet…
+        </p>
+      )}
       <p className="text-[0.8rem] text-muted">
         Hearth makes a tunnel only for Shared Vault and adds these two addresses to your domain. It
-        never changes an address you already use. You approve it in the next step and confirm it is
-        you.
+        checks first that nothing answers at them, and never changes an address you already use
+        without asking. You approve it in the next step and confirm it is you.
       </p>
       {c.error && <p className="text-amber">{c.error}</p>}
       <div className="flex justify-end gap-2">
         <Button tone="quiet" type="button" onClick={onClose}>
           Cancel
         </Button>
-        <Button tone="primary" type="submit" disabled={c.busy} data-testid="vault-outside-go">
+        <Button
+          tone="primary"
+          type="submit"
+          disabled={c.busy || c.sent || checking || unanswered.length > 0 || !join || !photos}
+          data-testid="vault-outside-go"
+        >
           Set it up
         </Button>
       </div>
       <ApproveDialog c={c} />
     </form>
+  );
+}
+
+/** Under an address: what already answers there, and the owner's choice to use it anyway. */
+function NameWarning({
+  text,
+  host,
+  useAnyway,
+  setUseAnyway,
+  testId,
+}: {
+  text: string | undefined;
+  host: string;
+  useAnyway: Set<string>;
+  setUseAnyway: (s: Set<string>) => void;
+  testId: string;
+}) {
+  if (!text) return null;
+  return (
+    <div
+      className="space-y-1.5 rounded-lg border border-amber/40 bg-amber/5 p-2.5 text-[0.8rem]"
+      role="alert"
+      data-testid={testId}
+    >
+      <p className="text-ink">{text}</p>
+      <label className="flex items-center gap-2 text-muted">
+        <input
+          type="checkbox"
+          checked={useAnyway.has(host)}
+          onChange={(e) => {
+            const next = new Set(useAnyway);
+            if (e.target.checked) next.add(host);
+            else next.delete(host);
+            setUseAnyway(next);
+          }}
+        />
+        Use {host} anyway
+      </label>
+    </div>
   );
 }

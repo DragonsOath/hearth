@@ -59,6 +59,9 @@ const CHANGES = [
   /^\/api\/crucible\/suggestions(\/|$)/,
   // Checking a torrent app's VPN protection again (12-10): it only looks, from inside its network.
   /^\/api\/torrent-protection\/[^/]+\/check$/,
+  // Shared Vault's setup (12-21, part E): checking outside access's names (public DNS and HTTPS)
+  // and describing its steps only look; setting it up is still the plan the owner approves.
+  /^\/api\/shared-vault\/outside\/(names|steps)$/,
 ];
 
 export type HearthMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

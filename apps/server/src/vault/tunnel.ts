@@ -8,6 +8,7 @@ import {
   type VaultTunnelState,
 } from "@dragon-control/core";
 import type { VaultTunnelHooks } from "../apps/cloudflare-control";
+import type { CheckName } from "./names";
 
 /**
  * Shared Vault's side of its tunnel: where its two addresses lead at home, what Hearth keeps
@@ -32,10 +33,13 @@ export function vaultTunnelHooks(opts: {
   joinPort: number | undefined;
   /** Immich's address at home (the one Hearth reaches it at). */
   immichOrigin: () => Promise<string | undefined>;
+  /** Whether a name already answers outside Cloudflare's records (vault/names.ts). */
+  checkName?: CheckName;
   now?: () => Date;
 }): VaultTunnelHooks {
   const file = tokenFileOf(opts.dataDir);
   return {
+    ...(opts.checkName ? { checkName: opts.checkName } : {}),
     async origins() {
       if (!opts.joinPort)
         throw new Error(
@@ -107,6 +111,8 @@ export function outsideUpSteps(p: {
   zone: string;
   joinHost?: string;
   photosHost?: string;
+  /** Names the owner chose to use after a warning that something answers there. */
+  inUseOk?: string;
   tokenFile: string;
 }): JobStepInput[] {
   return [
@@ -118,6 +124,7 @@ export function outsideUpSteps(p: {
         zone: p.zone,
         ...(p.joinHost ? { joinHost: p.joinHost } : {}),
         ...(p.photosHost ? { photosHost: p.photosHost } : {}),
+        ...(p.inUseOk ? { inUseOk: p.inUseOk } : {}),
       },
     },
     {

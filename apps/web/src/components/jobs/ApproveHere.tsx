@@ -31,13 +31,19 @@ export function useApproveHere(
   const [approveError, setApproveError] = useState<Error | null>(null);
   // Sent now (a confirm sheet's Request was the approval): no pop-up unless something goes wrong.
   const [quiet, setQuiet] = useState(false);
+  // Kept after the pop-up closes, so the form that asked can close too (12-21: a New Folder
+  // dialog stayed open after the folder was made, with Make it still there to press again).
+  const [succeeded, setSucceeded] = useState(false);
   const job = useJob(jobId, pc);
   const status = job.data?.status;
   const finished = status === "succeeded" || status === "failed" || status === "refused";
   useEffect(() => {
     if (!finished) return;
     // The panel shows the result now, and again once the server's short cache has passed.
-    const refresh = () => void qc.invalidateQueries({ queryKey: ["dashboard"] });
+    const refresh = () => {
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["shared-vault"] });
+    };
     refresh();
     // Not cancelled when the pop-up closes: closing it right away must not leave the panel
     // showing what the server had cached just before the change.
@@ -46,6 +52,7 @@ export function useApproveHere(
 
   const proposeMany = async (steps: Step[], title: string, now = false) => {
     setError(undefined);
+    setSucceeded(false);
     setApproveError(null);
     setQuiet(now);
     try {
@@ -91,6 +98,8 @@ export function useApproveHere(
     approveError,
     pending: plan.isPending,
     busy: plan.isPending || decide.isPending || status === "running",
+    /** The plan this asked for has run and worked, whether or not its pop-up is still open. */
+    done: succeeded || status === "succeeded",
     proposeMany,
     propose: (kind: ActionKind, params: StepParams, title: string, target?: string) =>
       proposeMany([{ kind, params, ...(target ? { serviceId: target } : {}) }], title),
@@ -115,6 +124,7 @@ export function useApproveHere(
     /** Closes the pop-up; a plan still waiting for you is declined, so nothing changes. */
     close: async () => {
       const j = job.data;
+      if (j?.status === "succeeded") setSucceeded(true);
       setJobId(undefined);
       setApproveError(null);
       if (j?.status === "awaiting-approval")

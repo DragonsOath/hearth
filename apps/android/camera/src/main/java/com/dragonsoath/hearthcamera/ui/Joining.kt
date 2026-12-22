@@ -27,6 +27,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,16 +99,37 @@ fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) = Button
     colors = ButtonDefaults.buttonColors(containerColor = Hearth.Ember, contentColor = androidx.compose.ui.graphics.Color(0xFF1A0D05)),
 ) { Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
 
-/** No folder yet: open the invite link, or paste it here. */
+/**
+ * No folder yet. The invite page copies the invite when Download is tapped, so it is picked up
+ * from the clipboard once, as soon as the app can read it (Android says it was read). Otherwise
+ * scan its QR code, and pasting is kept as the last way (12-21: a person who scanned the invite's
+ * QR code had no link to paste after installing).
+ */
 @Composable
-fun Welcome(allowPlain: Boolean, onInvite: (Invite) -> Unit) {
+fun Welcome(allowPlain: Boolean, onInvite: (Invite) -> Unit, clipboard: () -> String? = { null }) {
     var text by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
+    var looked by rememberSaveable { mutableStateOf(false) }
+    // Android lets an app read the clipboard only while its window has focus.
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) {
+        if (focused && !looked) {
+            looked = true
+            clipboard()?.let { Invites.parse(it, allowPlain) }?.let(onInvite)
+        }
+    }
+    if (scanning) {
+        ScanInvite(allowPlain, onInvite = { scanning = false; onInvite(it) }, onCancel = { scanning = false })
+        return
+    }
     val invite = Invites.parse(text, allowPlain)
     Page {
         Mark()
         Eyebrow("Hearth Camera")
         Title("Open your invite")
-        Lead("Tap the invite link you were sent, then Open Hearth Camera. Or paste the link here.")
+        Lead("Scan the invite's QR code, or tap the invite link you were sent and then Open Hearth Camera.")
+        Primary("Scan the invite's QR code") { scanning = true }
+        Text("Or paste the link here", color = Hearth.Muted, fontSize = 14.sp)
         OutlinedTextField(
             text, { text = it }, Modifier.fillMaxWidth(), singleLine = true,
             placeholder = { Text("Paste your invite link") },
@@ -114,7 +137,7 @@ fun Welcome(allowPlain: Boolean, onInvite: (Invite) -> Unit) {
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Hearth.Ember, unfocusedBorderColor = Hearth.Line),
         )
         if (text.isNotBlank() && invite == null) Text("That isn't an invite link.", color = Hearth.Brass, fontSize = 14.sp)
-        Primary("Continue", enabled = invite != null) { invite?.let(onInvite) }
+        if (invite != null) Primary("Continue") { onInvite(invite) }
     }
 }
 

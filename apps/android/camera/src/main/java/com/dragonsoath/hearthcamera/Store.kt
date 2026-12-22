@@ -195,7 +195,7 @@ class Store(private val context: Context) {
 
     fun immich(folder: Folder): Immich? {
         val key = key("key:${folder.server}:${folder.userId}") ?: return null
-        return Immich(folder.server, key, UrlHttp())
+        return Immich(folder.server, key, UrlHttp(), FileSaved(File(context.filesDir, "sync/uploads.json")))
     }
 
     fun ledger(folder: Folder) = FileSaved(ledgerFile(folder))
@@ -231,6 +231,24 @@ class Store(private val context: Context) {
     var status: String
         get() = prefs.getString("status", "") ?: ""
         set(v) = prefs.edit().putString("status", v).apply()
+
+    /** When the person last looked at a folder in the viewer ("12 new" counts from here). */
+    fun lastLooked(albumId: String): java.time.Instant? =
+        prefs.getString("looked.$albumId", null)?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    fun looked(albumId: String, at: java.time.Instant = java.time.Instant.now()) =
+        prefs.edit().putString("looked.$albumId", at.toString()).apply()
+
+    /** The camera's settings, remembered between uses. */
+    var cameraPrefs: com.dragonsoath.hearthcamera.core.CameraPrefs
+        get() = com.dragonsoath.hearthcamera.core.CameraPrefs.fromJson(prefs.getString("camera", null))
+        set(v) = prefs.edit().putString("camera", v.toJson()).apply()
+
+    /** "3 new photos in Beach day": off unless the person turns it on (at most one per folder an hour). */
+    var notifyNew: Boolean
+        get() = prefs.getBoolean("notifyNew", false)
+        set(v) = prefs.edit().putBoolean("notifyNew", v).apply()
+    fun lastNotified(albumId: String): Long = prefs.getLong("notified.$albumId", 0)
+    fun notified(albumId: String, at: Long = System.currentTimeMillis()) = prefs.edit().putLong("notified.$albumId", at).apply()
 
     /* ---------- vault keys, encrypted with the phone's keystore ---------- */
 

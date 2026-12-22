@@ -80,8 +80,15 @@ class InviteTest {
     }
 
     @Test fun `the update check finds a newer release`() {
-        assertEquals("0.118.0", Updates.newer("0.117.2", """{"tag_name":"v0.118.0"}"""))
-        assertNull(Updates.newer("0.118.0", """{"tag_name":"v0.118.0"}"""))
+        val withApp = """{"tag_name":"v0.118.0","assets":[{"name":"hearth-camera.apk"}]}"""
+        assertEquals("0.118.0", Updates.newer("0.117.2", withApp))
+        assertNull(Updates.newer("0.118.0", withApp))
+        // A release without the camera app: nothing to download, so no update is offered.
+        assertNull(Updates.newer("0.117.2", """{"tag_name":"v0.118.0","assets":[{"name":"hearth-0.118.0-android.apk"}]}"""))
+        assertEquals(
+            "https://github.com/DragonsOath/hearth/releases/download/v0.118.0/hearth-camera.apk",
+            Updates.download("0.118.0"),
+        )
         assertNull(Updates.newer("0.118.0", "not json"))
         assertTrue(Updates.compare("1.0.10", "1.0.9") > 0)
     }

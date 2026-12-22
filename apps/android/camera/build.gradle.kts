@@ -78,7 +78,13 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("androidx.camera:camera-video:$camerax")
+    // Night, Portrait, HDR and Face retouch, where the phone's maker offers them to other apps.
+    implementation("androidx.camera:camera-extensions:$camerax")
+    // A filtered or square photo keeps its date and place when it is saved again.
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // Reads an invite's QR code (pure Java, no Google services needed).
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
     // Android's own org.json is only a stub in unit tests: the real one, for the core's tests.

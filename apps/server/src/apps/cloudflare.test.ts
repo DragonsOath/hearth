@@ -13,6 +13,7 @@ import { CloudflareOperations } from "./cloudflare-control";
 import { fakeCloudflare, FAKE_CF_ZONE } from "./fake-cloudflare";
 import type { Fetch } from "./http";
 import { outsideUpSteps, tokenFileOf, tunnelAppCompose, vaultTunnelHooks } from "../vault/tunnel";
+import { describeAnswer, nameChecker, suggestNames } from "../vault/names";
 
 /**
  * Shared Vault's outside access on Cloudflare, against the stand-in API: a tunnel only for Shared
@@ -80,8 +81,8 @@ describe("Shared Vault's tunnel on Cloudflare", () => {
     const planned = await ops.plan(service, { op: "vault-tunnel-up", zone: FAKE_CF_ZONE }, base);
     expect(planned.params).toMatchObject({
       op: "vault-tunnel-up",
-      joinHost: "join.example.com",
-      photosHost: "photos.example.com",
+      joinHost: "vault.example.com",
+      photosHost: "vault-photos.example.com",
       protected: "yes",
     });
     const rows = JSON.stringify(planned.change);
@@ -123,18 +124,94 @@ describe("Shared Vault's tunnel on Cloudflare", () => {
     ).rejects.toThrow(/two different addresses/);
   });
 
+  it("a name with no record of its own that still answers (a wildcard) is never taken quietly", async () => {
+    // 12-21: *.<domain> led home, photos.<domain> was a site there, and the tunnel took it over.
+    const { hooks, ops, run, cf } = await setup();
+    const atHome = new Map([["photos.example.com", 'a page called "Immich"']]);
+    hooks.checkName = nameChecker({
+      resolve: async (h) => (h.endsWith(".example.com") ? ["203.0.113.9"] : []),
+      probe: async (h) => atHome.get(h),
+    });
+    const up = { op: "vault-tunnel-up", zone: FAKE_CF_ZONE, photosHost: "photos.example.com" };
+    await expect(ops.plan(service, { ...up, inUseOk: "vault.example.com" }, base)).rejects.toThrow(
+      'photos.example.com already reaches something (a page called "Immich"). Shared Vault would take it over. Choose another name, or continue only if that is Immich.',
+    );
+    // vault.example.com: only the wildcard, and nothing answered.
+    await expect(
+      ops.plan(service, { ...up, photosHost: "vault-photos.example.com" }, base),
+    ).rejects.toThrow(
+      /vault.example.com has no address of its own, but your \*.example.com record/,
+    );
+    expect(cf.records().filter((r) => r.name.startsWith("photos"))).toHaveLength(0);
+
+    // The owner saw both warnings and chose to use them: the plan says what they reach now.
+    const { planned, outcome } = await run({
+      ...up,
+      inUseOk: "photos.example.com,vault.example.com",
+    });
+    expect(planned.change!.settings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "photos.example.com",
+          before: 'Reaches a page called "Immich" now (you chose to use it)',
+        }),
+        expect.objectContaining({
+          name: "vault.example.com",
+          before: "Covered by *.example.com (nothing answered)",
+        }),
+      ]),
+    );
+    expect(outcome).toMatchObject({ ok: true });
+  });
+
+  it("checks names over public DNS: free, a wildcard, its own address, or unknown", async () => {
+    const dns: Record<string, string[]> = { "vault.example.com": ["203.0.113.9"] };
+    const check = (wildcard: boolean, answers?: string) =>
+      nameChecker({
+        resolve: async (h) => {
+          if (h === "down.example.com") throw Object.assign(new Error("x"), { code: "ETIMEOUT" });
+          return dns[h] ?? (wildcard ? ["203.0.113.9"] : []);
+        },
+        probe: async () => answers,
+        random: () => "hearth-check-x",
+      });
+    expect(await check(false)("free.example.com", "example.com")).toEqual({
+      host: "free.example.com",
+      state: "free",
+    });
+    expect((await check(true)("free.example.com", "example.com")).state).toBe("wildcard");
+    expect(await check(true, "a web server (Caddy)")("x.example.com", "example.com")).toEqual({
+      host: "x.example.com",
+      state: "in-use",
+      what: "a web server (Caddy)",
+    });
+    // Its own address (not the wildcard) is someone's even when nothing answers from here.
+    expect((await check(false)("vault.example.com", "example.com")).state).toBe("in-use");
+    expect((await check(false)("down.example.com", "example.com")).state).toBe("unknown");
+    // Suggestions: the first pair nothing uses (vault. is taken here, so join. and photos.).
+    const s = await suggestNames("example.com", check(false));
+    expect([s.join.host, s.photos.host]).toEqual(["join.example.com", "photos.example.com"]);
+    expect(describeAnswer(200, null, "<title>Immich &amp; friends</title>")).toBe(
+      'a page called "Immich & friends"',
+    );
+    expect(describeAnswer(404, "Caddy", "")).toBe("a web server (Caddy)");
+  });
+
   it("sets it up, writes the token only to Hearth's file, and Cloudflare confirms it", async () => {
     const { cf, settings, dataDir, handle, run } = await setup();
     const { planned, outcome } = await run({ op: "vault-tunnel-up", zone: FAKE_CF_ZONE });
     expect(outcome).toMatchObject({ ok: true, verified: true });
     const tunnel = cf.tunnels().find((x) => x.name === "hearth-shared-vault")!;
     expect(tunnel.ingress).toEqual([
-      { hostname: "join.example.com", service: "http://127.0.0.1:7461" },
-      { hostname: "photos.example.com", service: "http://192.168.1.20:2283" },
+      { hostname: "vault.example.com", service: "http://127.0.0.1:7461" },
+      { hostname: "vault-photos.example.com", service: "http://192.168.1.20:2283" },
       { service: "http_status:404" },
     ]);
     const mine = cf.records().filter((r) => r.content === `${tunnel.id}.cfargotunnel.com`);
-    expect(mine.map((r) => r.name).sort()).toEqual(["join.example.com", "photos.example.com"]);
+    expect(mine.map((r) => r.name).sort()).toEqual([
+      "vault-photos.example.com",
+      "vault.example.com",
+    ]);
     // The owner's own records are untouched.
     expect(cf.records().map((r) => r.id)).toEqual(expect.arrayContaining(["rec-www", "rec-taken"]));
     // The token: in the file, readable only by Hearth's user, and nowhere else.
@@ -150,8 +227,8 @@ describe("Shared Vault's tunnel on Cloudflare", () => {
       JSON.stringify([...settings]),
     ])
       expect(where).not.toContain("TUNNEL-SECRET");
-    expect(settings.get("invite")).toBe("https://join.example.com");
-    expect(settings.get("photos")).toBe("https://photos.example.com");
+    expect(settings.get("invite")).toBe("https://vault.example.com");
+    expect(settings.get("photos")).toBe("https://vault-photos.example.com");
   });
 
   it("setting it up again reuses the tunnel and its addresses", async () => {
@@ -162,7 +239,7 @@ describe("Shared Vault's tunnel on Cloudflare", () => {
     expect(cf.tunnels().filter((x) => x.name === "hearth-shared-vault" && !x.deleted)).toHaveLength(
       1,
     );
-    expect(cf.records().filter((r) => r.name === "join.example.com")).toHaveLength(1);
+    expect(cf.records().filter((r) => r.name === "vault.example.com")).toHaveLength(1);
   });
 
   it("turning it off (and the undo) removes only what Hearth made", async () => {
@@ -196,7 +273,11 @@ describe("Shared Vault's tunnel on Cloudflare", () => {
       {
         method: "POST",
         headers: { Authorization: `Bearer ${KEY}` },
-        body: JSON.stringify({ type: "A", name: "photos.example.com", content: "203.0.113.9" }),
+        body: JSON.stringify({
+          type: "A",
+          name: "vault-photos.example.com",
+          content: "203.0.113.9",
+        }),
         signal: AbortSignal.timeout(5_000),
       },
     );
@@ -208,7 +289,7 @@ describe("Shared Vault's tunnel on Cloudflare", () => {
     };
     expect(await ops.run(step, service)).toMatchObject({ ok: false, stale: true });
     const tunnel = cf.tunnels().find((x) => x.name === "hearth-shared-vault" && !x.deleted)!;
-    const joinRecord = cf.records().find((r) => r.name === "join.example.com")!;
+    const joinRecord = cf.records().find((r) => r.name === "vault.example.com")!;
     expect(joinRecord.content).toBe(`${tunnel.id}.cfargotunnel.com`);
     // Kept for turning off, but no invite links on a half-made setup.
     expect(JSON.parse(settings.get("tunnel")!)).toMatchObject({
@@ -221,7 +302,7 @@ describe("Shared Vault's tunnel on Cloudflare", () => {
     expect(cf.records().some((r) => r.id === joinRecord.id)).toBe(false);
     expect(cf.tunnels().find((x) => x.id === tunnel.id)?.deleted).toBe(true);
     // The other address was never Hearth's.
-    expect(cf.records().some((r) => r.name === "photos.example.com")).toBe(true);
+    expect(cf.records().some((r) => r.name === "vault-photos.example.com")).toBe(true);
   });
 
   it("a failure after the addresses are made still lets turning off remove them", async () => {

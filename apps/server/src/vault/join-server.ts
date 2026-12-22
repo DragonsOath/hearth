@@ -25,9 +25,6 @@ import { VaultJoinRefused, type SharedVault } from "./service";
 /** The Android app's address inside a link the page opens once it is installed. */
 export const HEARTH_CAMERA_SCHEME = "hearthcamera";
 const ANDROID_PACKAGE = "com.dragonsoath.hearthcamera";
-/** Where Hearth Camera downloads from: every Hearth release carries it under this one name. */
-export const HEARTH_CAMERA_DOWNLOAD =
-  "https://github.com/DragonsOath/hearth/releases/latest/download/hearth-camera.apk";
 /**
  * The iPhone shortcut's iCloud link (Set up sharing), published from Dragon's Oath's own Apple ID
  * (docs/SHARED_VAULT_IPHONE.md). Until there is one, the page says how to make the album in
@@ -102,7 +99,11 @@ body{margin:0;min-height:100vh;color:var(--text);font:16px/1.62 Inter,ui-sans-se
 h1{margin:0;color:#fff;font-size:clamp(1.7rem,5vw,2.45rem);line-height:1.1;letter-spacing:-.03em;text-wrap:balance}
 .lead{max-width:540px;margin:.8rem auto 0;color:var(--muted);font-size:clamp(1rem,2.2vw,1.08rem);text-wrap:pretty}
 .progress{display:grid;gap:.55rem;margin:.4rem 0 1.25rem}
-.progress.p2{grid-template-columns:repeat(2,1fr)}.progress.p3{grid-template-columns:repeat(3,1fr)}
+.progress.p2{grid-template-columns:repeat(2,1fr)}.progress.p3{grid-template-columns:repeat(3,1fr)}.progress.p4{grid-template-columns:repeat(4,1fr)}
+.progress span{transition:background .26s cubic-bezier(.2,.8,.2,1)}
+.done-btn{margin-top:.7rem;background:transparent;border:1px solid rgba(255,255,255,.18);color:inherit;border-radius:10px;padding:.5rem .9rem;font:inherit;cursor:pointer}
+.is-done .num{background:linear-gradient(145deg,#3ddc97,#1f9e6a)}.is-done .done-btn{opacity:.6}
+@media (prefers-reduced-motion:reduce){.progress span{transition:none}}
 .progress span{min-height:5px;border-radius:999px;background:rgba(255,255,255,.10)}
 .progress .on{background:linear-gradient(90deg,var(--ember-deep),var(--brass));box-shadow:0 0 18px rgba(240,138,60,.34)}
 .panel{position:relative;margin:.9rem 0;padding:clamp(1rem,3vw,1.35rem);border:1px solid var(--border);border-radius:1.1rem;background:linear-gradient(145deg,var(--card-strong),var(--card));box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
@@ -139,8 +140,8 @@ button.btn{font:inherit;font-weight:800;cursor:pointer}
 @media (prefers-reduced-motion:reduce){.btn{transition:none}.btn:hover{transform:none}}
 `;
 
-function step(n: number, title: string, inner: string, featured = false): string {
-  return `<section class="panel${featured ? " featured" : ""}"><div class="step"><span class="num" aria-hidden="true">${n}</span><div><h2>${title}</h2>${inner}</div></div></section>`;
+function step(n: number, title: string, inner: string, featured = false, id = ""): string {
+  return `<section class="panel${featured ? " featured" : ""}"${id ? ` id="${id}"` : ""}><div class="step"><span class="num" aria-hidden="true">${n}</span><div><h2>${title}</h2>${inner}</div></div></section>`;
 }
 
 export function joinPage(p: {
@@ -160,6 +161,7 @@ export function joinPage(p: {
   let lead: string;
   let main = "";
   let progress = 0;
+  let script = "";
   if (!info) {
     title = "This link isn't an invite";
     lead = "Check you have the whole link, or ask for a new one.";
@@ -184,7 +186,7 @@ export function joinPage(p: {
           1,
           "Get the Hearth Camera app",
           p.androidApp
-            ? `<p>A small camera and sharing app. Free, no account, no ads.</p><div class="actions"><a class="btn" href="${esc(p.androidApp)}" data-testid="join-get-app">Download Hearth Camera</a></div>`
+            ? `<p>Hearth Camera shares your photos and shows everyone's. Free, no account, no ads.</p><div class="actions"><a class="btn" href="${esc(p.androidApp)}" id="join-get-app" data-testid="join-get-app">Download Hearth Camera</a></div><p class="soon" id="join-copied" data-testid="join-copied" hidden>Your invite is copied. Open the app after it installs: it finds the invite by itself.</p>`
             : `<p class="soon" data-testid="join-app-soon">The Hearth Camera app is almost ready. Keep this link: it works for 7 days.</p>`,
           true,
         ) +
@@ -197,7 +199,13 @@ export function joinPage(p: {
           3,
           "Open it from here",
           `<p>Your invite goes straight into the app. There's nothing to type.</p><div class="actions"><a class="btn" href="${esc(open)}" data-testid="join-open-app">Open Hearth Camera</a></div>`,
+          false,
+          "join-step-open",
         );
+      // Download also copies the invite (12-21: after installing, the app opened with nothing to
+      // paste), and coming back from the install brings Open Hearth Camera into view.
+      const invite = `${p.origin}/join/${token}`;
+      script = `<script nonce="${nonce}">(function(){var got=document.getElementById("join-get-app"),away=false;if(!got)return;got.addEventListener("click",function(){away=true;var t=${JSON.stringify(invite).replace(/</g, "\\u003c")};if(navigator.clipboard)navigator.clipboard.writeText(t).then(function(){document.getElementById("join-copied").hidden=false},function(){});});document.addEventListener("visibilitychange",function(){if(away&&document.visibilityState==="visible"){var s=document.getElementById("join-step-open");s.classList.add("featured");s.scrollIntoView({behavior:"smooth",block:"center"});}});})();</script>`;
     } else if (device === "iphone") {
       progress = 3;
       main =
@@ -224,7 +232,7 @@ export function joinPage(p: {
         ? `<section class="panel featured qr" data-testid="join-qr"><span class="badge">On your phone</span><div class="tile">${qrSvg(p.link)}</div><h2>Scan this with your phone.</h2><p>Joining happens on the phone you take photos with. Point its camera at the code and tap the link.</p></section>`
         : `<section class="panel featured"><h2>Open this on your phone</h2><p>Joining happens on the phone you take photos with.</p></section>`;
     }
-    main += `<section class="panel calm"><h2>How it works</h2><ul class="list"><li>Only what you put in the <b>Hearth Shared</b> folder is shared. Nothing else on your phone is read.</li><li>${device === "iphone" ? `Delete something in the photo app and it's gone from ${esc(info.folder)} too.` : `Take something out of the folder and it's gone from ${esc(info.folder)} too.`}</li><li>The photos are kept on ${esc(info.owner)}'s own computer at home, not in a company's cloud.</li></ul></section>`;
+    main += `<section class="panel calm"><h2>How it works</h2><ul class="list"><li>Only what you put in the <b>Hearth Shared</b> folder is shared. Nothing else on your phone is read.</li><li>${device === "iphone" ? `Delete something in the photo app and it's gone from ${esc(info.folder)} too.` : `Take something out of the folder and it's gone from ${esc(info.folder)} too.`}</li>${device === "iphone" ? `<li>Very long videos (over 100 MB, about a minute of 4K) can't be sent from the Immich app through this link. Hearth Camera on Android sends them in pieces.</li>` : ""}<li>The photos are kept on ${esc(info.owner)}'s own computer at home, not in a company's cloud.</li></ul></section>`;
     main += `<nav class="switch" aria-label="Choose your device"><span class="label">Not your phone? Switch:</span> ${DEVICES.filter(
       (d) => d.id !== device,
     )
@@ -238,36 +246,36 @@ export function joinPage(p: {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="theme-color" content="#0b0f1a"><title>${info ? `${esc(info.owner)}'s shared photos` : "Invite"}</title>
 <style nonce="${nonce}">${STYLE}</style></head>
-<body><main class="shell" data-device="${device}"><div class="content"><header class="hero"><div class="mark">${MARK}</div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1><p class="lead">${lead}</p></header>${bars}${main}<p class="foot">Shared through Hearth, on ${info ? `${esc(info.owner)}'s` : "a"} own computer at home.${info?.status === "ready" ? " Please don't pass this link on: it's just for you." : ""}</p></div></main></body></html>`;
+<body><main class="shell" data-device="${device}"><div class="content"><header class="hero"><div class="mark">${MARK}</div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1><p class="lead">${lead}</p></header>${bars}${main}<p class="foot">Shared through Hearth, on ${info ? `${esc(info.owner)}'s` : "a"} own computer at home.${info?.status === "ready" ? " Please don't pass this link on: it's just for you." : ""}</p></div></main>${script}</body></html>`;
 }
 
 /** After an iPhone accepts: the Immich sign-in, shown once, and what to turn on in the app. */
 export function iphoneSignInPage(j: VaultIphoneJoined, nonce: string): string {
   const field = (label: string, value: string, id: string) =>
     `<div class="field"><div><small>${label}</small><code id="${id}">${esc(value)}</code></div><button class="copy" type="button" data-copy="${id}">Copy</button></div>`;
+  // Each step has a Done tick, and the bar fills as they are ticked (round two, B1: the person
+  // knows where they are and when they're finished). Immich's app has no sign-in link, so Copy is
+  // the quickest way in; once in, immich://album opens the folder (Immich handles that link).
+  const done = (n: number) =>
+    `<button class="done-btn" type="button" data-done="${n}" data-testid="iphone-done-${n}">Done</button>`;
   const main =
-    `<section class="panel featured" data-testid="iphone-signin"><span class="badge">Shown once</span><h2>Your sign-in for Immich</h2><p>Open <b>Immich</b>, paste each part where it asks, then tap <b>Login</b>.</p>` +
+    `<div class="progress p4" aria-hidden="true" data-testid="iphone-progress"><span></span><span></span><span></span><span></span></div>` +
+    `<section class="panel featured" data-step="1" data-testid="iphone-signin"><span class="badge">Shown once</span><div class="step"><span class="num" aria-hidden="true">1</span><div><h2>Sign in to Immich</h2><p>Open <b>Immich</b>, tap <b>Copy</b> and paste each part where it asks, then tap <b>Login</b>.</p>` +
     field("Server address", j.server, "f-server") +
     field("Email", j.email, "f-email") +
     field("Password", j.password, "f-password") +
-    `<p>Keep this page open until you're signed in. If it closes first, ask for a new invite.</p></section>` +
-    step(
-      1,
-      "Choose what to share",
-      `<p>In Immich, tap the <b>cloud</b> at the top, then <b>Select albums</b>, and choose only <b>${VAULT_IPHONE_ALBUM}</b>.</p>`,
-    ) +
-    step(
-      2,
-      "Turn on Sync albums",
-      `<p>Still there, tap the <b>cog</b> and turn on <b>Sync albums</b>, then turn on <b>Backup</b>. That's it: what you put in ${VAULT_IPHONE_ALBUM} goes to ${esc(j.folder.name)}.</p>`,
-    ) +
+    `<p>Keep this page open until you're signed in. If it closes first, ask for a new invite.</p>${done(1)}</div></div></section>` +
+    `<section class="panel" data-step="2"><div class="step"><span class="num" aria-hidden="true">2</span><div><h2>See everyone's photos</h2><p>${esc(j.folder.name)} is already in your Immich, under <b>Albums</b>, with everyone's photos. This opens it:</p><div class="actions"><a class="btn" href="immich://album?id=${encodeURIComponent(j.folder.albumId)}" data-testid="iphone-open-album">Open ${esc(j.folder.name)} in Immich</a></div>${done(2)}</div></div></section>` +
+    `<section class="panel" data-step="3"><div class="step"><span class="num" aria-hidden="true">3</span><div><h2>Choose what to share</h2><p>In Immich, tap the <b>cloud</b> at the top, then <b>Select albums</b>, and choose only <b>${VAULT_IPHONE_ALBUM}</b>.</p>${done(3)}</div></div></section>` +
+    `<section class="panel" data-step="4"><div class="step"><span class="num" aria-hidden="true">4</span><div><h2>Turn on Sync albums</h2><p>Still there, tap the <b>cog</b> and turn on <b>Sync albums</b>, then turn on <b>Backup</b>. That's it: what you put in ${VAULT_IPHONE_ALBUM} goes to ${esc(j.folder.name)}.</p>${done(4)}</div></div></section>` +
+    `<p class="lead" id="all-done" data-testid="iphone-all-done" hidden>All done. Immich shows everyone's photos, and what you put in ${VAULT_IPHONE_ALBUM} is shared.</p>` +
     `<section class="panel calm"><h2>Your account</h2><p>This is your own account on the photo app: you see the shared folders you're in there too. Hearth itself only ever reads your ${VAULT_IPHONE_ALBUM} album.</p></section><section class="panel calm"><h2>Taking something back</h2><p>Delete it in the Immich app and it leaves ${esc(j.folder.name)} for everyone. Removing it from the album on your phone keeps it shared.</p></section>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="theme-color" content="#0b0f1a"><title>Your sign-in</title>
 <style nonce="${nonce}">${STYLE}</style></head>
 <body><main class="shell" data-device="iphone"><div class="content"><header class="hero"><div class="mark">${MARK}</div><p class="eyebrow">You're in</p><h1>${esc(j.folder.name)}</h1><p class="lead">Hi ${esc(j.name)}. One more thing: sign in to the photo app.</p></header>${main}<p class="foot">Shared through Hearth. Please don't pass this page on: it's your own sign-in.</p></div></main>
-<script nonce="${nonce}">document.querySelectorAll("[data-copy]").forEach(function(b){b.addEventListener("click",function(){var t=document.getElementById(b.getAttribute("data-copy")).textContent;navigator.clipboard.writeText(t).then(function(){b.textContent="Copied";setTimeout(function(){b.textContent="Copy"},1600)})})})</script></body></html>`;
+<script nonce="${nonce}">document.querySelectorAll("[data-copy]").forEach(function(b){b.addEventListener("click",function(){var t=document.getElementById(b.getAttribute("data-copy")).textContent;navigator.clipboard.writeText(t).then(function(){b.textContent="Copied";setTimeout(function(){b.textContent="Copy"},1600)})})});(function(){var bars=document.querySelectorAll(".progress span");document.querySelectorAll("[data-done]").forEach(function(b){b.addEventListener("click",function(){var s=b.closest("[data-step]");var on=!s.classList.contains("is-done");s.classList.toggle("is-done",on);b.textContent=on?"Done ✓":"Done";var n=document.querySelectorAll("[data-step].is-done").length;bars.forEach(function(x,i){x.classList.toggle("on",i<n)});document.getElementById("all-done").hidden=n<4;if(on){var next=document.querySelector('[data-step="'+(Number(s.getAttribute("data-step"))+1)+'"]');if(next)next.scrollIntoView({behavior:"smooth",block:"center"});}});});})();</script></body></html>`;
 }
 
 /**
@@ -382,6 +390,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
           ? as
           : vaultDeviceOf(request.headers["user-agent"]);
       const base = await opts.inviteBase();
+      const androidApp = await opts.androidApp?.().catch(() => undefined);
       const nonce = randomBytes(16).toString("base64");
       const origin = base
         ? new URL(base).origin
@@ -393,7 +402,7 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
         nonce,
         origin,
         ...(base ? { link: `${base.replace(/\/+$/, "")}/join/${token}` } : {}),
-        ...((await opts.androidApp?.()) ? { androidApp: (await opts.androidApp!())! } : {}),
+        ...(androidApp ? { androidApp } : {}),
         ...((await opts.iphoneShortcut?.())
           ? { iphoneShortcut: (await opts.iphoneShortcut!())! }
           : {}),
@@ -402,7 +411,8 @@ export function buildJoinServer(vault: SharedVault, opts: JoinServerOptions): Fa
         .code(info ? 200 : 404)
         .header(
           "content-security-policy",
-          `default-src 'none'; style-src 'nonce-${nonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+          // A script only on the Android page (copy the invite on Download), and only its own.
+          `default-src 'none'; style-src 'nonce-${nonce}';${html.includes(`<script nonce="${nonce}">`) ? ` script-src 'nonce-${nonce}';` : ""} img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
         )
         .type("text/html; charset=utf-8")
         .send(html);

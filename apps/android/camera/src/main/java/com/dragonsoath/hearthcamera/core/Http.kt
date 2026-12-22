@@ -8,14 +8,20 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
-/** What the app sends: JSON, a file in a multipart form, or nothing. */
+/** What the app sends: JSON, a file in a multipart form, part of a file, an empty body, or nothing. */
 sealed interface Body {
     data class Json(val text: String) : Body
     data class Form(val fields: List<Pair<String, String>>, val fileField: String, val file: File, val fileName: String, val mime: String) : Body
+    /** [length] bytes of [file] from [offset], as they are (a piece of a long video). */
+    data class Part(val file: File, val offset: Long, val length: Long, val contentType: String) : Body
+    /** A body of no bytes (Content-Length: 0). */
+    data object Empty : Body
 }
 
-data class Response(val status: Int, val text: String) {
+/** [headers] by lower-case name (only the ones a caller reads; never logged). */
+data class Response(val status: Int, val text: String, val headers: Map<String, String> = emptyMap()) {
     val ok: Boolean get() = status in 200..299
+    fun header(name: String): String? = headers[name.lowercase()]
 }
 
 /** The network, swappable in tests. Never logs a header (the key travels in one). */
@@ -26,6 +32,14 @@ interface Http {
     /** A file's bytes (thumbnails), or null when the answer isn't 200. */
     @Throws(IOException::class)
     fun bytes(url: String, headers: Map<String, String> = emptyMap()): ByteArray?
+
+    /** A file streamed into [sink] (originals can be big videos); returns the status. */
+    @Throws(IOException::class)
+    fun download(url: String, headers: Map<String, String>, sink: (InputStream) -> Unit): Int {
+        val b = bytes(url, headers) ?: return 404
+        sink(b.inputStream())
+        return 200
+    }
 }
 
 /** The real network, through HttpURLConnection: no extra library, streams big videos. */
@@ -49,12 +63,41 @@ class UrlHttp(private val connectMs: Int = 15_000, private val readMs: Int = 120
                     c.setFixedLengthStreamingMode(form.length)
                     c.outputStream.use { form.writeTo(it) }
                 }
+                is Body.Part -> {
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", body.contentType)
+                    c.setFixedLengthStreamingMode(body.length)
+                    c.outputStream.use { out ->
+                        java.io.RandomAccessFile(body.file, "r").use { f ->
+                            f.seek(body.offset)
+                            val buf = ByteArray(64 * 1024)
+                            var left = body.length
+                            while (left > 0) {
+                                val n = f.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                                if (n < 0) throw IOException("The file got shorter while it was being sent.")
+                                out.write(buf, 0, n)
+                                left -= n
+                            }
+                        }
+                    }
+                }
+                Body.Empty -> {
+                    c.doOutput = true
+                    c.setFixedLengthStreamingMode(0)
+                    c.outputStream.close()
+                }
                 null -> Unit
             }
             val status = c.responseCode
-            val stream: InputStream? = if (status >= 400) c.errorStream else c.inputStream
+            // A 1xx (Immich's 104 when an upload can be resumed) has no body.
+            val stream: InputStream? = when {
+                status < 200 || method == "HEAD" -> null
+                status >= 400 -> c.errorStream
+                else -> c.inputStream
+            }
             val text = stream?.use { it.readBytes().decodeToString() } ?: ""
-            return Response(status, text)
+            val headers = c.headerFields.orEmpty().mapNotNull { (k, v) -> k?.let { it.lowercase() to v.lastOrNull().orEmpty() } }.toMap()
+            return Response(status, text, headers)
         } finally {
             c.disconnect()
         }
@@ -65,6 +108,17 @@ class UrlHttp(private val connectMs: Int = 15_000, private val readMs: Int = 120
         try {
             if (c.responseCode != 200) return null
             return c.inputStream.use { it.readBytes() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    override fun download(url: String, headers: Map<String, String>, sink: (InputStream) -> Unit): Int {
+        val c = open(url, headers)
+        try {
+            val status = c.responseCode
+            if (status in 200..299) c.inputStream.use(sink)
+            return status
         } finally {
             c.disconnect()
         }

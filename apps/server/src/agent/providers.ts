@@ -457,6 +457,108 @@ export function scriptedProvider(
             durationMs: Date.now() - started,
           };
         const now = task.prompt.slice(task.prompt.lastIndexOf("Owner, now:"));
+        // Shared Vault set up with Ember (e2e, round two part E): the status, then one step at a
+        // time, through the same tools the real Ember uses. The token and links never come here.
+        if (/set up (the )?shared vault|where were we with shared vault/i.test(now)) {
+          const say = (r: unknown) =>
+            ((r as { content?: { text?: string }[] }).content ?? [])
+              .map((c) => c.text ?? "")
+              .join("");
+          const tool = async (name: string, args: Record<string, unknown> = {}) =>
+            say(await client.callTool({ name, arguments: args }));
+          // A tool's answer can carry a note after its JSON: read only the first JSON value.
+          const json = (t: string): unknown => {
+            let depth = 0;
+            let quoted = false;
+            let escaped = false;
+            for (let i = 0; i < t.length; i++) {
+              const ch = t[i];
+              if (quoted) {
+                if (escaped) escaped = false;
+                else if (ch === "\\") escaped = true;
+                else if (ch === '"') quoted = false;
+              } else if (ch === '"') quoted = true;
+              else if (ch === "{" || ch === "[") depth++;
+              else if ((ch === "}" || ch === "]") && --depth === 0)
+                return JSON.parse(t.slice(0, i + 1));
+            }
+            return JSON.parse(t);
+          };
+          const api = async (method: string, path: string, body?: unknown) =>
+            (
+              json(
+                await tool("hearth_api", {
+                  method,
+                  path,
+                  ...(body ? { body: JSON.stringify(body) } : {}),
+                }),
+              ) as { answer: Record<string, unknown> }
+            ).answer;
+          const status = json(await tool("vault_setup_status")) as {
+            next: string;
+            ids: Record<string, string | undefined>;
+          };
+          let reply = "";
+          if (status.next === "cloudflare") {
+            await tool("open_vault_setup", { step: "outside" });
+            reply =
+              "Next is outside access: a free tunnel on your own Cloudflare account, so invite links work from anywhere. No ports are opened, and Hearth itself stays private. I've opened Set up outside access: tap Make a token on Cloudflare, create it, and paste it there. Tell me when it's in.";
+          } else if (status.next === "outside") {
+            const cf = status.ids.cloudflareServiceId!;
+            const dash = (await api("GET", `/api/services/${cf}/dashboard`)) as {
+              data?: { zones?: { name: string }[] };
+            };
+            const zone = dash.data?.zones?.[0]?.name ?? "example.com";
+            const names = (await api("POST", "/api/shared-vault/outside/names", { zone })) as {
+              join: { host: string };
+              photos: { host: string };
+            };
+            if (!names?.join)
+              return {
+                text: `The name check answered ${JSON.stringify(names).slice(0, 300)}`,
+                durationMs: Date.now() - started,
+              };
+            const { steps } = (await api("POST", "/api/shared-vault/outside/steps", {
+              serviceId: cf,
+              turn: "on",
+              zone,
+              joinHost: names.join.host,
+              photosHost: names.photos.host,
+            })) as { steps: unknown[] };
+            const planned = await tool("propose_job", {
+              title: "Set up Shared Vault's outside access",
+              reason: `Invite links open at ${names.join.host}, and phones away from home send to ${names.photos.host}.`,
+              steps,
+            });
+            reply = `I checked the names: ${names.join.host} and ${names.photos.host} are free. Hearth on the plan: ${planned.slice(0, 400)}`;
+          } else if (status.next === "folder") {
+            await tool("propose_job", {
+              title: 'Make the Shared Vault folder "Family"',
+              reason: "The everyday folder, for family photos.",
+              steps: [
+                {
+                  kind: "app-immich-control",
+                  serviceId: status.ids.immichServiceId,
+                  params: {
+                    op: "vault-folder-create",
+                    name: "Family",
+                    color: "plain",
+                    isDefault: true,
+                  },
+                },
+              ],
+            });
+            reply = "Your first folder, Family, is ready to approve.";
+          } else if (status.next === "invite") {
+            await tool("draft_vault_invite", { folderId: status.ids.firstFolderId, name: "Robin" });
+            reply =
+              "Robin's invite is ready in Shared Vault: tap Make the invite and send it. On Android, Hearth Camera shares their photos and shows everyone's; on an iPhone, the Immich app shows everyone's.";
+          } else if (status.next === "done") {
+            reply =
+              "Shared Vault is set up: outside access is on, Family is there, and Robin is invited.";
+          } else reply = "First, Immich needs connecting.";
+          return { text: reply, durationMs: Date.now() - started };
+        }
         // The Forge pick layout (e2e): choose a set of N from M sample films.
         // "... on plex <id>": a sheet of that Plex's titles (Curator's section shows on it).
         const pickAsk =

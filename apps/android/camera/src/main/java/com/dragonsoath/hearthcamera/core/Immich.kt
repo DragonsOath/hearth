@@ -6,8 +6,11 @@ import java.io.File
 import java.io.IOException
 import java.time.Instant
 
-/** Something the app can say to the person, in plain words (never a server's raw answer). */
-class HearthCameraError(message: String, val retry: Boolean = true) : IOException(message)
+/**
+ * Something the app can say to the person, in plain words (never a server's raw answer).
+ * [thisFileOnly]: only this file can't go now; the sync carries on with the rest.
+ */
+class HearthCameraError(message: String, val retry: Boolean = true, val thisFileOnly: Boolean = false) : IOException(message)
 
 /** Who is inviting, shown before the person accepts. */
 data class JoinInfo(val status: String, val owner: String, val person: String, val folder: String)
@@ -64,19 +67,62 @@ data class RemoteAsset(
     val video: Boolean,
     val takenAt: Instant?,
     val name: String,
+    /** When it arrived in the vault (for "12 new"). */
+    val addedAt: Instant? = null,
+    /** A video's length ("0:00:12.345000"), as Immich gives it. */
+    val duration: String? = null,
 )
 
 /**
  * Immich, with the person's own key (only upload, view, download, delete their own, and add to
  * the folder). Calls follow Immich's API (v3.2 and later; older servers are asked the older way).
  */
-class Immich(private val server: String, private val key: String, private val http: Http) {
-    private val auth get() = mapOf("x-api-key" to key)
-    private val api get() = "$server/api"
+class Immich(
+    internal val server: String,
+    private val key: String,
+    internal val http: Http,
+    /** Where a long video's upload address is kept, so a send that stopped picks up where it was. */
+    private val resumes: Saved? = null,
+    /** Bigger than this goes in pieces: Cloudflare's free tunnel takes at most 100 MB a request. */
+    private val big: Long = BIG,
+    private val piece: Long = PIECE,
+) {
+    internal val auth get() = mapOf("x-api-key" to key)
+    internal val api get() = "$server/api"
 
     data class Uploaded(val id: String, val duplicate: Boolean)
 
+    companion object {
+        const val BIG = 90L * 1024 * 1024
+        const val PIECE = 64L * 1024 * 1024
+        /** Immich's feature level for resumable uploads (Immich 4.0, ServerFeatureLevel.ResumableUploads). */
+        const val RESUMABLE = 5
+
+        /** A string in an HTTP structured field (RFC 9651): plain when it can be, else a display string. */
+        fun sfString(s: String): String =
+            if (s.all { it.code in 0x20..0x7e }) "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+            else "%\"" + s.toByteArray(Charsets.UTF_8).joinToString("") { b ->
+                val c = b.toInt() and 0xff
+                if (c in 0x20..0x7e && c != '%'.code && c != '"'.code) c.toChar().toString() else "%" + "%02x".format(c)
+            } + "\""
+    }
+
+    private var level: Int? = null
+
+    /** Immich's feature level (0 when it doesn't say: before 4.0). */
+    private fun featureLevel(): Int = level ?: run {
+        val r = http.call("GET", "$api/server/version", auth)
+        (if (r.ok) runCatching { JSONObject(r.text).optInt("featureLevel", 0) }.getOrDefault(0) else 0).also { level = it }
+    }
+
     fun upload(file: File, checksum: String, name: String, mime: String, takenAt: Instant, modifiedAt: Instant): Uploaded {
+        if (file.length() > big) {
+            if (featureLevel() >= RESUMABLE) return uploadInPieces(file, checksum, name, takenAt, modifiedAt)
+            throw HearthCameraError(
+                "$name is too long to send through the vault's internet address. It waits on this phone and sends once the vault's Immich is updated to 4.0 or later.",
+                thisFileOnly = true,
+            )
+        }
         val r = http.call(
             "POST",
             "$api/assets",
@@ -93,6 +139,88 @@ class Immich(private val server: String, private val key: String, private val ht
         val o = JSONObject(r.text)
         return Uploaded(o.getString("id"), o.optString("status") == "duplicate")
     }
+
+    /**
+     * Immich's resumable upload (RUFH, /api/uploads): an empty start, then pieces of at most
+     * [piece] bytes, each under Cloudflare's limit. The upload's address is kept until it is done.
+     * Immich answers a start with a 104 before its 201; either one carries the address.
+     */
+    private fun uploadInPieces(file: File, checksum: String, name: String, takenAt: Instant, modifiedAt: Instant): Uploaded {
+        val total = file.length()
+        val kept = resumes?.read()?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        fun keep(location: String?) {
+            if (location == null) kept.remove(checksum) else kept.put(checksum, location)
+            resumes?.write(kept.toString())
+        }
+        var location = kept.optString(checksum).takeIf { it.isNotBlank() }
+        var offset = 0L
+        if (location != null) {
+            val h = http.call("HEAD", absolute(location), auth)
+            val at = h.header("Upload-Offset")?.toLongOrNull()
+            // Gone (Immich clears unfinished uploads after a while) or already complete: start again;
+            // a finished one answers the new start as a duplicate, with its id.
+            if (h.status == 204 && at != null && h.header("Upload-Complete") != "?1") offset = at
+            else { keep(null); location = null }
+        }
+        if (location == null) {
+            val start = http.call(
+                "POST", "$api/uploads",
+                auth + mapOf(
+                    "Upload-Complete" to "?0",
+                    "Upload-Length" to total.toString(),
+                    "Repr-Digest" to "sha=:$checksum:",
+                    "x-immich-asset-data" to "original-file-name=${sfString(name)}, file-created-at=${sfString(takenAt.toString())}, file-modified-at=${sfString(modifiedAt.toString())}",
+                    // The 104 may arrive alone: never reuse this connection for the next request.
+                    "Connection" to "close",
+                ),
+                Body.Empty,
+            )
+            if (start.status == 200) return done(start)
+            if (start.status == 409) throw HearthCameraError("$name is already being sent from another phone. It'll try again by itself.", thisFileOnly = true)
+            if (start.status != 104) check(start, "send a video")
+            location = start.header("Location") ?: throw HearthCameraError("Couldn't send $name just now. It'll try again by itself.", thisFileOnly = true)
+            keep(location)
+        }
+        val url = absolute(location!!)
+        var tries = 0
+        while (true) {
+            val length = minOf(piece, total - offset)
+            val last = offset + length >= total
+            val r = try {
+                http.call(
+                    "PATCH", url,
+                    auth + mapOf("Upload-Offset" to offset.toString(), "Upload-Complete" to if (last) "?1" else "?0"),
+                    Body.Part(file, offset, length, "application/partial-upload"),
+                )
+            } catch (e: IOException) {
+                // The connection dropped mid-piece: ask how much arrived and carry on from there.
+                if (++tries > 3) throw HearthCameraError("Couldn't finish sending $name just now. It'll carry on from where it stopped.", thisFileOnly = true)
+                val h = runCatching { http.call("HEAD", url, auth) }.getOrNull()
+                offset = h?.header("Upload-Offset")?.toLongOrNull() ?: offset
+                continue
+            }
+            when {
+                r.status == 200 -> { keep(null); return done(r) }
+                r.status == 204 -> { offset = r.header("Upload-Offset")?.toLongOrNull() ?: (offset + length); tries = 0 }
+                // Immich has a different amount than this phone thought: carry on from Immich's.
+                r.status == 409 && r.header("Upload-Offset") != null && ++tries <= 3 -> offset = r.header("Upload-Offset")!!.toLong()
+                r.status == 404 || r.status == 400 -> {
+                    keep(null)
+                    throw HearthCameraError("Sending $name has to start over. It'll try again by itself.", thisFileOnly = true)
+                }
+                r.status == 413 -> throw HearthCameraError("$name is too big for the vault.", retry = false, thisFileOnly = true)
+                else -> { check(r, "send a video"); throw HearthCameraError("Couldn't send $name just now. It'll try again by itself.", thisFileOnly = true) }
+            }
+        }
+    }
+
+    private fun done(r: Response): Uploaded {
+        val o = JSONObject(r.text)
+        return Uploaded(o.getString("id"), o.optString("status") == "duplicate")
+    }
+
+    private fun absolute(location: String) =
+        if (location.startsWith("https://") || location.startsWith("http://")) location else server + location
 
     fun addToFolder(albumId: String, ids: List<String>) {
         if (ids.isEmpty()) return
@@ -155,10 +283,12 @@ class Immich(private val server: String, private val key: String, private val ht
             video = o.optString("type") == "VIDEO",
             takenAt = taken,
             name = o.optString("originalFileName"),
+            addedAt = o.optString("createdAt", "").takeIf { it.isNotBlank() }?.let { runCatching { Instant.parse(it) }.getOrNull() },
+            duration = o.optString("duration", "").takeIf { it.isNotBlank() && it != "null" && !it.startsWith("0:00:00.000") },
         )
     }
 
-    private fun check(r: Response, doing: String) {
+    internal fun check(r: Response, doing: String) {
         if (r.ok) return
         when (r.status) {
             401 -> throw HearthCameraError("The vault doesn't recognise this phone any more. Ask for a new invite.", retry = false)

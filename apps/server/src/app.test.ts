@@ -9939,6 +9939,8 @@ describe("the AI operator", () => {
         "homelab_build",
         "open_panel",
         "draft_vault_invite",
+        "vault_setup_status",
+        "open_vault_setup",
         "get_incident",
         "get_overview",
         "get_service",

@@ -78,13 +78,25 @@ object Days {
 /** The in-app update check: Hearth Camera ships with each Hearth release on GitHub. */
 object Updates {
     const val LATEST = "https://api.github.com/repos/DragonsOath/hearth/releases/latest"
-    const val DOWNLOAD = "https://github.com/DragonsOath/hearth/releases/latest/download/hearth-camera.apk"
 
-    /** The newer version from GitHub's latest-release answer, or null when this one is current. */
+    /**
+     * That version's own camera app. Never .../latest/download/...: a release without the app
+     * there answers 404 (12-21).
+     */
+    fun download(version: String) =
+        "https://github.com/DragonsOath/hearth/releases/download/v$version/hearth-camera.apk"
+
+    /**
+     * The newer version from GitHub's latest-release answer, or null when this one is current or
+     * that release doesn't carry the camera app (nothing to download yet).
+     */
     fun newer(current: String, latestJson: String): String? {
-        val tag = runCatching { JSONObject(latestJson).getString("tag_name") }.getOrNull() ?: return null
+        val o = runCatching { JSONObject(latestJson) }.getOrNull() ?: return null
+        val tag = o.optString("tag_name").takeIf { it.isNotBlank() } ?: return null
+        val assets = o.optJSONArray("assets") ?: return null
+        val hasApp = (0 until assets.length()).any { assets.optJSONObject(it)?.optString("name") == "hearth-camera.apk" }
         val latest = tag.removePrefix("v")
-        return if (compare(latest, current) > 0) latest else null
+        return if (hasApp && compare(latest, current) > 0) latest else null
     }
 
     fun compare(a: String, b: String): Int {

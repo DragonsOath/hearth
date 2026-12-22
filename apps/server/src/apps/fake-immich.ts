@@ -11,6 +11,8 @@ import { placeholderArt } from "./fake-jellyfin";
 export interface FakeImmich {
   fetch: Fetch;
   reset(): void;
+  /** Which Immich it acts as ("4.0.1": resumable uploads for long videos). */
+  setVersion(v: string): void;
   /** Adds albums named Album 1 to Album n, two photos each, the last one newest. */
   seedAlbums(n: number): void;
   /**
@@ -174,6 +176,8 @@ export function fakeImmich(): FakeImmich {
   >();
   let sessionSeq = 0;
   let trashed = new Set<string>();
+  /** Immich's version: 4.0 and later take long videos in pieces (resumable uploads). */
+  let version: number[] = [3, 2, 4];
   /** A file's size: photos 2 to 6 MB, videos 80 to 300 MB, the same every time. */
   const sizeOf = (id: string) => {
     const n = Number(id.slice(-4)) || 1;
@@ -277,7 +281,14 @@ export function fakeImmich(): FakeImmich {
     const body = init.body
       ? (JSON.parse(String(init.body)) as { isPaused?: boolean; command?: string; name?: string })
       : {};
-    if (p === "/server/about") return reply(200, { version: "v3.2.4" });
+    if (p === "/server/about") return reply(200, { version: `v${version.join(".")}` });
+    if (p === "/server/version")
+      return reply(200, {
+        major: version[0],
+        minor: version[1],
+        patch: version[2],
+        ...(version[0]! >= 4 ? { featureLevel: 5 } : {}),
+      });
     if (p === "/server/statistics")
       return reply(200, {
         photos: 48210,
@@ -415,16 +426,20 @@ export function fakeImmich(): FakeImmich {
     if (p === "/search/statistics" && method === "POST") {
       const want = body as { type?: string; albumIds?: string[] };
       const inAlbum = albums.find((a) => a.id === want.albumIds?.[0])?.ids ?? new Set<string>();
+      // Like Immich: search leaves out what is in the trash.
       const total = [...inAlbum].filter(
-        (id) => !want.type || (want.type === "VIDEO") === Boolean(added.get(id)?.video),
+        (id) =>
+          !trashed.has(id) &&
+          (!want.type || (want.type === "VIDEO") === Boolean(added.get(id)?.video)),
       ).length;
       return reply(200, { total });
     }
     if (p === "/admin/users" && method === "GET") return reply(200, people);
     if (p === "/assets" && method === "DELETE") {
       for (const id of (body as { ids?: string[] }).ids ?? []) {
+        // Like Immich: a trashed asset stays in its albums (their assetCount still counts it, 12-21)
+        // until the trash is emptied; search and the album's own page leave it out.
         trashed.add(id);
-        for (const a of albums) a.ids.delete(id);
       }
       return reply(204, null);
     }
@@ -658,6 +673,10 @@ export function fakeImmich(): FakeImmich {
   };
   return {
     fetch: fetchImpl,
+    /** Which Immich it acts as ("4.0.1": resumable uploads). */
+    setVersion: (v: string) => {
+      version = v.split(".").map(Number);
+    },
     seedAlbums: (n: number) => {
       for (let k = 1; k <= n; k++) {
         albumSeq += 1;

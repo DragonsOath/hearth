@@ -1,4 +1,4 @@
-import { HeartPulse, Images, ListMusic, PlayCircle } from "lucide-react";
+import { HeartPulse, ListMusic, PlayCircle } from "lucide-react";
 
 /**
  * The pictures of Hearth's own panels (the owner's Ember mascot artwork, 2026-11-02): Ember at the
@@ -31,14 +31,14 @@ export const TOOL_IMAGES = {
   plezy: "",
   // Ember with headphones and a download, for the Media Importer (the owner's artwork, 2026-12-14).
   importer: "/brand/ember-importer.webp",
-  // Shared Vault (12-20): no Ember artwork yet, so it shows a photos mark.
-  "shared-vault": "",
+  // Ember the photographer with her camera and a treasure chest of photos, for Shared Vault (the
+  // owner's artwork, 2026-12-21).
+  "shared-vault": "/brand/ember-shared-vault.webp",
 } as const;
 
 const FALLBACK_ICONS: Partial<Record<keyof typeof TOOL_IMAGES, typeof HeartPulse>> = {
   plezy: PlayCircle,
   importer: ListMusic,
-  "shared-vault": Images,
 };
 
 export function ToolImage({

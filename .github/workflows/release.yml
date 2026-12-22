@@ -215,8 +215,8 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon -q
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/hearth-$v-android.apk"
-          # Hearth Camera (Shared Vault's camera app) keeps one name, so invite pages can always
-          # link to .../releases/latest/download/hearth-camera.apk.
+          # Hearth Camera (Shared Vault's camera app) keeps one name, so invite pages can link to
+          # .../releases/download/v<their Hearth's version>/hearth-camera.apk.
           cp camera/build/outputs/apk/release/camera-release.apk "$GITHUB_WORKSPACE/hearth-camera.apk"
           rm -f "$RUNNER_TEMP/hearth.jks"
       - name: Attest the app's build provenance
@@ -234,3 +234,15 @@ jobs:
           v="${{ inputs.version }}"
           v="${v:-${GITHUB_REF_NAME#v}}"
           gh release upload "v$v" "hearth-$v-android.apk" hearth-camera.apk --clobber
+      - name: Check the release carries Hearth Camera
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Invite pages link to hearth-camera.apk in the release that matches the owner's Hearth,
+          # so a release without it leaves new people with a broken download (12-21).
+          v="${{ inputs.version }}"
+          v="${v:-${GITHUB_REF_NAME#v}}"
+          if ! gh release view "v$v" --json assets --jq '.assets[].name' | grep -qx 'hearth-camera.apk'; then
+            echo "::error::Release v$v has no hearth-camera.apk. Invite pages would link to a missing file."
+            exit 1
+          fi

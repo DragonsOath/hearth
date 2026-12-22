@@ -27,7 +27,9 @@ address. IPv6 is counted by its /64. The limiter stops taking new clients past 5
 rebinding).
 
 **Every page** is sent with `no-store`, `no-referrer`, `nosniff`, `DENY` framing and a nonce CSP.
-The iPhone sign-in page is the only one with a script (the Copy buttons).
+Two pages have a script, each only its own (the nonce): the iPhone sign-in page (the Copy
+buttons), and the Android invite page, where **Download Hearth Camera** also copies the invite
+link to the clipboard so the app finds it after installing. Every other page runs no script.
 
 ## Secrets
 
@@ -36,7 +38,11 @@ The iPhone sign-in page is the only one with a script (the Copy buttons).
 - **Hearth Camera's app key:** 32 random bytes, kept as SHA-256 (vault_app_keys). It is not an
   Immich key.
 - **Phone Immich keys:**
-  - Android: VAULT_APP_PERMISSIONS, held only by the phone (keystore-encrypted).
+  - Android: VAULT_APP_PERMISSIONS, held only by the phone (keystore-encrypted). Since round two
+    it also reads and writes the folder's activity (likes and comments: activity.read, .create,
+    .delete, .statistics) and reads profile pictures (userProfileImage.read), for the viewer.
+    Immich limits each of these to the albums the person is in. Older keys lack them; the app
+    says a new invite turns likes and comments on.
   - iPhone: Hearth keeps a VAULT_IPHONE_PERMISSIONS key (read albums, add to them) in its secret
     store.
 - **Joining again** (a new or lost phone) cancels the older key of the same kind, in Immich and in
@@ -105,6 +111,44 @@ written by Hearth or not, gets the next free name.
 - **Turning it off** forgets the tunnel only once Cloudflare no longer lists it. Otherwise it stays
   "partly set up", so trying again finishes the job.
 - **The invite page's own errors** go to Hearth's log. The internet only sees a fixed message.
+- **Never taking an address already in use.** Cloudflare's own records are checked when the plan
+  is made and again when it runs. A wildcard (`*.domain` to the home address) gives every name an
+  answer without a record of its own, so each name is also looked up over public DNS (1.1.1.1 and
+  8.8.8.8, never the home's own resolver) and asked over HTTPS what answers there (only a page
+  title or server name is kept, at most 60 characters, shown only to the owner). A name that
+  answers, or is covered by a wildcard, is shown in the setup form in plain words, and the plan
+  uses it only if the owner ticks **Use <that name> anyway**. The suggested names are the first pair
+  nothing uses (vault. and vault-photos., then others). The probe goes only to names under the
+  owner's own domain.
+- **The camera app's download** links to the release that matches the owner's Hearth
+  (`releases/download/v<version>/hearth-camera.apk`), or the newest release that carries it, never
+  `releases/latest`, which can be an older stable release without it. The release workflow fails
+  if a release has no `hearth-camera.apk`.
+
+## The viewer and the camera (Hearth Camera, round two)
+
+- **Everything the viewer shows is read with the person's own key**, so they see only the folders
+  they are in. Thumbnails are cached in the app's own cache folder (Android may clear it).
+- **Save to my phone** writes the original into Pictures/Hearth Camera, never into Hearth Shared,
+  so a saved photo is never sent back. **Share** copies it into the app's cache (cleared before
+  each share) and hands it out through a FileProvider limited to that folder.
+- **Delete** in the viewer is offered only on their own photos. With a copy in the phone's folder,
+  Android's own confirmation deletes the copy and the next sync removes it for everyone; without
+  one, Immich deletes it (to its trash) and it is never sent again from that phone.
+- **The camera** asks for location only when the person turns on the location tag; the tag uses
+  the phone's last known place, nothing more. Filters and 1:1 rewrite the photo on the phone and
+  keep its date and place. The volume buttons act as a shutter only while the camera is open.
+
+## Ember sets it up (round two, part E)
+
+- `vault_setup_status` only reads (the panel's own GET routes). `open_vault_setup` only opens
+  the panel; the owner pastes the Cloudflare token into the secure field, and Ember never sees it.
+- Ember's hearth_api may POST to `/api/shared-vault/outside/names` and `/outside/steps` directly:
+  the first only looks the names up (public DNS and HTTPS), the second only describes the steps.
+  Setting up, turning off, folders and invites stay plans the owner approves, and the owner alone
+  makes an invite's link (draft_vault_invite only fills in the dialog).
+- Ember stays within the owner's per-area levels: with the photos' area at Diagnose, Hearth
+  refuses Ember's folder plan, as it should.
 
 ## Accepted risks and known limits
 
@@ -115,9 +159,23 @@ written by Hearth or not, gets the next free name.
   PRIVATE_ONLY holds.
 - A folder name a person can't see can be probed by trying it (409 against a new folder). Names
   only.
+- **Long videos and Cloudflare's 100 MB limit.** The free tunnel refuses a request over 100 MB.
+  Hearth Camera sends anything over 90 MB in pieces of 64 MiB through Immich's resumable uploads
+  (Immich 4.0 and later, `/api/uploads`), keeps the upload's address so a send that stopped picks
+  up where it was, and the server checks the whole file's SHA-1 at the end. On an older Immich a
+  long video waits on the phone with a plain note, and the rest of the folder still sends. The
+  Immich app (iPhone) sends a file in one request, so its very long videos can't go through the
+  tunnel; the invite page says so on the iPhone steps.
 
 ## Still to check on a real Immich
 
 - That a key cancelled this way gets 401 at once. Removal no longer relies on Immich's soft delete
   for this.
 - Immich's album sync on a real iPhone.
+- The viewer, the camera's options and the notifications on a real Android phone (so far: unit
+  tests against a stand-in Immich and screens drawn on a computer). Which of Night, Portrait,
+  HDR and Retouch the owner's phone offers other apps is up to its maker.
+- A long video (over 100 MB) from Hearth Camera through the real tunnel. Immich answers a
+  resumable start with a 104 before its 201; Android's HTTP client may stop at the 104, which the
+  app handles (it reads the address from either and never reuses that connection), but this is
+  only tested against a stand-in so far.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
@@ -8,6 +8,8 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Film,
+  MessageCircle,
   FolderPlus,
   HardDrive,
   Image as ImageIcon,
@@ -55,6 +57,7 @@ import { Dialog } from "./Dialog";
 import { FreeUpSpace } from "./FreeUpSpace";
 import { OutsideAccess } from "./OutsideAccess";
 import { Button, EmptyState, Monogram, Segmented, Skeleton, Tag, cx } from "../ui";
+import { useCaveMaybe } from "../shell/cave-context";
 
 /**
  * Shared Vault (12-20): friends and family photo sharing in the owner's own Immich. Folders are
@@ -105,6 +108,26 @@ export function inviteDraft(
 export function SharedVaultPanel({ onClose, draft }: { onClose: () => void; draft?: string }) {
   const q = useSharedVault();
   const [drafted, setDrafted] = useState(() => inviteDraft(draft));
+  // Ember's open_vault_setup: "outside" opens Set up outside access (the owner pastes the token),
+  // once per request.
+  const [setupOutside, setSetupOutside] = useState(draft === "outside");
+  // A new request from Ember while the panel is open (React's "adjust state when a prop changes").
+  const [lastDraft, setLastDraft] = useState(draft);
+  if (draft !== lastDraft) {
+    setLastDraft(draft);
+    if (draft === "outside") setSetupOutside(true);
+  }
+  const setupStarted = useCallback(() => setSetupOutside(false), []);
+  const cave = useCaveMaybe();
+  const withEmber = cave && (
+    <Button
+      onClick={() => cave.ask("Set up Shared Vault for me.")}
+      className="gap-1.5"
+      data-testid="vault-setup-ember"
+    >
+      <MessageCircle strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Set it up with Ember
+    </Button>
+  );
   const [tab, setTab] = useState<Tab>("folders");
   const [open, setOpen] = useState<string>();
   const v = q.data;
@@ -136,7 +159,7 @@ export function SharedVaultPanel({ onClose, draft }: { onClose: () => void; draf
           <Skeleton className="h-48" />
         </div>
       ) : !v.immich ? (
-        <EmptyState title="Shared Vault keeps photos in Immich">
+        <EmptyState title="Shared Vault keeps photos in Immich" action={withEmber}>
           Add Immich to Hearth, with its administrator key, and Shared Vault opens here. Ask Ember
           to set it up if you don't have it yet.
         </EmptyState>
@@ -149,6 +172,9 @@ export function SharedVaultPanel({ onClose, draft }: { onClose: () => void; draf
       ) : (
         <Folders
           view={v}
+          setupOutside={setupOutside}
+          onSetupStarted={setupStarted}
+          withEmber={withEmber}
           onOpen={setOpen}
           onPeople={() => setTab("people")}
           onSpace={() => setTab("space")}
@@ -174,11 +200,17 @@ export function SharedVaultPanel({ onClose, draft }: { onClose: () => void; draf
 
 function Folders({
   view,
+  setupOutside,
+  onSetupStarted,
+  withEmber,
   onOpen,
   onPeople,
   onSpace,
 }: {
   view: SharedVaultView;
+  setupOutside: boolean;
+  onSetupStarted: () => void;
+  withEmber: ReactNode;
   onOpen: (id: string) => void;
   onPeople: () => void;
   onSpace: () => void;
@@ -211,6 +243,7 @@ function Folders({
           </Button>
         </div>
       )}
+      {view.immichOld && view.inviteBase && <OldImmich view={view} old={view.immichOld} />}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           tone="primary"
@@ -245,15 +278,18 @@ function Folders({
           <HardDrive strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Free up space
         </button>
       </div>
-      <OutsideAccess />
+      <OutsideAccess startOpen={setupOutside} onStarted={onSetupStarted} />
 
       {!view.folders.length ? (
         <EmptyState
           title="No folders yet"
           action={
-            <Button tone="primary" onClick={() => setMaking(true)}>
-              Make the first folder
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button tone="primary" onClick={() => setMaking(true)}>
+                Make the first folder
+              </Button>
+              {withEmber}
+            </div>
           }
         >
           A folder is one shared album: an everyday one for family photos, or one per event (a
@@ -1197,14 +1233,19 @@ function NewFolderDialog({ view, onClose }: { view: SharedVaultView; onClose: ()
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const c = useApproveHere(view.immich!.serviceId, "From Shared Vault in Hearth: a new folder.");
   const clean = name.trim().replace(/\s+/g, " ");
-  if (c.job?.status === "succeeded" && !c.open) onClose();
+  const duplicate = view.folders.some((f) => f.name.toLowerCase() === clean.toLowerCase());
+  // Made: close, so the new folder shows in the list (refreshed when the plan finished) and Make it
+  // can't be pressed again for a second copy.
+  useEffect(() => {
+    if (c.done && !c.open) onClose();
+  }, [c.done, c.open, onClose]);
   return (
     <Dialog title="New Folder" onClose={onClose} testId="vault-new-folder-dialog">
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!clean) return;
+          if (!clean || duplicate || c.sent || c.busy) return;
           void c.propose(
             "app-immich-control",
             {
@@ -1276,9 +1317,15 @@ function NewFolderDialog({ view, onClose }: { view: SharedVaultView; onClose: ()
             ))}
           </fieldset>
         )}
-        <p className="text-[0.8rem] text-muted">
-          You approve it in the next step. New people join with an invite.
-        </p>
+        {duplicate ? (
+          <p className="text-[0.84rem] text-amber" data-testid="vault-folder-duplicate">
+            There is already a folder called {clean}. Choose another name.
+          </p>
+        ) : (
+          <p className="text-[0.8rem] text-muted">
+            You approve it in the next step. New people join with an invite.
+          </p>
+        )}
         {c.error && <p className="text-[0.84rem] text-amber">{c.error}</p>}
         <div className="flex justify-end gap-2">
           <Button tone="quiet" type="button" onClick={onClose}>
@@ -1287,7 +1334,7 @@ function NewFolderDialog({ view, onClose }: { view: SharedVaultView; onClose: ()
           <Button
             tone="primary"
             type="submit"
-            disabled={!clean || c.busy}
+            disabled={!clean || duplicate || c.busy || c.sent}
             data-testid="vault-folder-make"
           >
             Make it
@@ -1316,9 +1363,14 @@ function InviteDialog({
   onClose: () => void;
 }) {
   const active = view.folders.filter((f) => f.status === "active");
-  const [folder, setFolder] = useState(
-    folderId && active.some((f) => f.id === folderId) ? folderId : (active[0]?.id ?? ""),
-  );
+  const [picked, setFolder] = useState(folderId ?? "");
+  // From the folders as they are now: Ember can get an invite ready for a folder made a moment
+  // ago, before the panel has read it (12-21), and the list can change while this is open.
+  const folder = active.some((f) => f.id === picked)
+    ? picked
+    : folderId && active.some((f) => f.id === folderId)
+      ? folderId
+      : (active[0]?.id ?? "");
   const [name, setName] = useState(initialName);
   const [made, setMade] = useState<VaultInviteMade>();
   const [copied, setCopied] = useState(false);
@@ -1653,6 +1705,43 @@ function People({ view }: { view: SharedVaultView }) {
           }}
         />
       )}
+      <ApproveDialog c={c} />
+    </div>
+  );
+}
+
+/**
+ * Immich before 4.0 can't take a video over 100 MB through the tunnel (Cloudflare's limit per
+ * request; 4.0 takes it in pieces). Updating is a plan the owner approves, never automatic.
+ */
+function OldImmich({ view, old }: { view: SharedVaultView; old: { version: string } }) {
+  const c = useApproveHere(view.immich!.serviceId, "From Shared Vault in Hearth: long videos.");
+  return (
+    <div
+      className="flex flex-wrap items-center gap-3 rounded-xl border border-gold/40 bg-gold/5 p-3"
+      data-testid="vault-immich-old"
+    >
+      <Film strokeWidth={1.5} className="h-5 w-5 shrink-0 text-gold" aria-hidden />
+      <p className="min-w-0 flex-1 text-[0.86rem] text-ink">
+        Long videos over 100 MB need Immich 4.0 or newer to come in from outside. Yours is{" "}
+        {old.version}: update Immich to fix it. Until then they wait on the phone, and everything
+        else still comes in.
+      </p>
+      <Button
+        tone="primary"
+        disabled={c.busy || c.sent}
+        onClick={() =>
+          void c.propose(
+            "compose-update-image",
+            {},
+            "Update Immich so long videos can come in from outside",
+          )
+        }
+        data-testid="vault-immich-update"
+      >
+        Update Immich
+      </Button>
+      {c.error && <p className="w-full text-[0.82rem] text-amber">{c.error}</p>}
       <ApproveDialog c={c} />
     </div>
   );

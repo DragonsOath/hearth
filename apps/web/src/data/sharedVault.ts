@@ -8,6 +8,7 @@ import type {
   VaultEventView,
   VaultInviteMade,
   VaultItemPage,
+  VaultNameCheck,
 } from "@dragon-control/core";
 import { api } from "./api";
 
@@ -157,10 +158,23 @@ export function vaultOutsideSteps(b: {
   zone?: string;
   joinHost?: string;
   photosHost?: string;
+  inUseOk?: string[];
 }) {
   return api<{ steps: { kind: ActionKind; serviceId: string; params: StepParams }[] }>(
     "POST",
     "/api/shared-vault/outside/steps",
+    b,
+  );
+}
+
+/**
+ * Outside access's two addresses: with only the domain, two names nothing uses yet; with names,
+ * whether each already reaches something (a wildcard, a site at home).
+ */
+export function vaultOutsideNames(b: { zone: string; joinHost?: string; photosHost?: string }) {
+  return api<{ join?: VaultNameCheck; photos?: VaultNameCheck }>(
+    "POST",
+    "/api/shared-vault/outside/names",
     b,
   );
 }

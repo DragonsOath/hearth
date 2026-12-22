@@ -507,6 +507,19 @@ export async function runVault(c: VaultCtx, handle: DbHandle, p: StepParams): Pr
   if (op === "vault-folder-create") {
     const name = String(p.name);
     const members = ids(p.body);
+    // Two plans made before either ran (a second press of Make it): only the first makes it.
+    const already = (
+      await handle.db
+        .select()
+        .from(t.vaultFolders)
+        .where(eq(t.vaultFolders.serviceId, c.service.id))
+        .all()
+    ).some((f) => f.name.toLowerCase() === name.toLowerCase());
+    if (already)
+      return {
+        ok: false,
+        result: `There is already a Shared Vault folder called "${name}", so nothing was made.`,
+      };
     const made = await makeVaultAlbum(c, name, members);
     if (!made.ok) return made;
     const back = made.album;

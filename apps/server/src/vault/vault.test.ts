@@ -177,6 +177,34 @@ describe("Shared Vault folders", () => {
     ).rejects.toThrow(/no account in Immich/);
   });
 
+  it("two plans for the same folder made before either ran: only the first makes it", async () => {
+    const { ops, handle, im } = await setup();
+    const albums = async () =>
+      (
+        (await (
+          await im.fetch(`${BASE}/api/albums`, {
+            headers: { "x-api-key": KEY },
+            signal: AbortSignal.timeout(5_000),
+          })
+        ).json()) as unknown[]
+      ).length;
+    const first = await ops.plan(service, { op: "vault-folder-create", name: "Test" }, base);
+    const second = await ops.plan(service, { op: "vault-folder-create", name: "Test" }, base);
+    const run = (p: PlannedStep) =>
+      ops.run(
+        { kind: "app-immich-control", serviceId: "im", requestedBy: "you", params: p.params! },
+        service,
+      );
+    expect(await run(first)).toMatchObject({ ok: true });
+    const made = await albums();
+    expect(await run(second)).toMatchObject({
+      ok: false,
+      result: expect.stringMatching(/already a Shared Vault folder called "Test"/),
+    });
+    expect(await handle.db.select().from(t.vaultFolders).all()).toHaveLength(1);
+    expect(await albums()).toBe(made);
+  });
+
   it("renames, adds and removes a member, and deletes, each read back from Immich", async () => {
     const { vault, go, handle } = await setup();
     await addPerson(handle, FAKE_SAM, "Sam");
@@ -224,6 +252,47 @@ describe("Shared Vault folders", () => {
     expect(page.items.map((i) => i.by)).toEqual(["Jordan", "Jordan", "Jordan"]);
     const vids = await vault.items(f.id, { videos: true });
     expect(vids.items.map((i) => i.type)).toEqual(["video", "video"]);
+  });
+
+  it("counts drop as soon as a phone removes photos, though Immich's album count lags", async () => {
+    // 12-21: the panel said 2 photos after the phone removed both (they sit in Immich's trash,
+    // which the album's own assetCount still counts).
+    const { vault, im, handle } = await setup();
+    const albumId = im.seedVault(NOW);
+    await handle.db
+      .insert(t.vaultFolders)
+      .values({
+        id: crypto.randomUUID(),
+        serviceId: "im",
+        albumId,
+        name: "Beach weekend",
+        createdAt: NOW.toISOString(),
+      })
+      .run();
+    const jordans = (
+      await vault.items((await vault.view()).folders[0]!.id, { userId: FAKE_JORDAN })
+    ).items;
+    await im.fetch(`${BASE}/api/assets`, {
+      method: "DELETE",
+      headers: { "x-api-key": KEY, "content-type": "application/json" },
+      body: JSON.stringify({ ids: jordans.slice(0, 2).map((i) => i.id), force: false }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    const album = (await (
+      await im.fetch(`${BASE}/api/albums/${albumId}`, {
+        headers: { "x-api-key": KEY },
+        signal: AbortSignal.timeout(5_000),
+      })
+    ).json()) as { assetCount: number };
+    expect(album.assetCount).toBe(17);
+    expect((await vault.view()).folders[0]).toMatchObject({ photos: 13, videos: 2 });
+  });
+
+  it("says when Immich is too old for long videos from outside (before 4.0)", async () => {
+    const { vault, im } = await setup();
+    expect((await vault.view()).immichOld).toEqual({ version: "3.2.4" });
+    im.setVersion("4.0.1");
+    expect((await vault.view()).immichOld).toBeUndefined();
   });
 
   it("gives each photo a readable name, and the owner's own name sticks until cleared", async () => {
@@ -692,7 +761,10 @@ describe("Shared Vault: accepting an invite", () => {
 
 describe("Shared Vault's invite page (its own server, what the tunnel reaches)", () => {
   const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile";
-  async function page(opts: { photosBase?: string } = {}) {
+  async function page(
+    opts: { photosBase?: string } = {},
+    extra: { androidApp?: () => Promise<string | undefined> } = {},
+  ) {
     const x = await setup({
       inviteBase: "https://join.example.com",
       photosBase: "https://photos.example.com",
@@ -705,6 +777,7 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     const server = buildJoinServer(x.vault, {
       inviteBase: async () => "https://join.example.com",
       hosts: async () => ["join.example.com"],
+      ...extra,
     });
     return { ...x, server, token };
   }
@@ -753,6 +826,28 @@ describe("Shared Vault's invite page (its own server, what the tunnel reaches)",
     });
     expect(none.statusCode).toBe(404);
     expect(none.json().message).toMatch(/doesn't work/);
+  });
+
+  it("Download also copies the invite, so the app finds it after installing", async () => {
+    // 12-21: after installing, the app opened on "paste your invite" with nothing to paste.
+    const app =
+      "https://github.com/DragonsOath/hearth/releases/download/v0.118.0/hearth-camera.apk";
+    const { server, token, vault } = await page({}, { androidApp: async () => app });
+    const r = await server.inject({ url: `/join/${token}?as=android` });
+    expect(r.body).toContain(`href="${app}"`);
+    const nonce = /<script nonce="([^"]+)">/.exec(r.body)![1]!;
+    expect(String(r.headers["content-security-policy"])).toContain(`script-src 'nonce-${nonce}'`);
+    expect(r.body.match(/<script/g)).toHaveLength(1);
+    expect(r.body).toContain(`writeText(t)`);
+    expect(r.body).toContain(`"https://join.example.com/join/${token}"`);
+    expect(r.body).toContain("Your invite is copied. Open the app after it installs");
+    expect(r.body).toContain('id="join-step-open"');
+    // Opening the page still never uses the invite up.
+    expect((await vault.joinInfo(token))?.status).toBe("ready");
+    // Other phones' pages still run no script at all.
+    const iphone = await server.inject({ url: `/join/${token}?as=iphone` });
+    expect(iphone.body).not.toMatch(/<script/i);
+    expect(String(iphone.headers["content-security-policy"])).not.toMatch(/script-src/);
   });
 
   it("keeps the token private and runs no scripts", async () => {
@@ -1234,6 +1329,22 @@ describe("Shared Vault on an iPhone (the Immich app, and Hearth moving photos in
     expect(r.body).toContain("https://photos.example.com");
     expect(r.body).toMatch(/mindy-[0-9a-f]{8}@hearth\.invalid/);
     expect(r.body).toContain("Sync albums");
+    // Round two (B1): four steps with a progress bar, and the folder opens straight in Immich
+    // (its app handles immich://album?id=...; it has no sign-in link, so Copy is the fast way in).
+    expect(r.body).toContain('data-testid="iphone-progress"');
+    for (const n of [1, 2, 3, 4]) expect(r.body).toContain(`data-testid="iphone-done-${n}"`);
+    expect(r.body).toContain(`href="immich://album?id=${folder.albumId}"`);
+    expect(r.body).toMatch(/already in your Immich, under <b>Albums<\/b>/);
+    // B2: their account is in the folder's album the moment they join, so Immich shows it.
+    const album = (await (
+      await im.fetch(`${BASE}/api/albums/${folder.albumId}`, {
+        headers: { "x-api-key": KEY },
+        signal: AbortSignal.timeout(5_000),
+      })
+    ).json()) as { albumUsers: { user: { email?: string; name?: string } }[] };
+    expect(album.albumUsers.some((u) => /mindy/i.test(`${u.user.email} ${u.user.name}`))).toBe(
+      true,
+    );
     const csp = String(r.headers["content-security-policy"]);
     expect(csp).toMatch(/script-src 'nonce-[^']+'/);
     expect(r.headers["cache-control"]).toBe("no-store");

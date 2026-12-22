@@ -63,7 +63,7 @@ key never acts on an id a caller chose.
 "Who can see this" changes only people in Shared Vault. Anyone else in the folder (someone the
 owner added in Immich itself) is shown as fixed and always kept.
 
-### An exception to "approvals are never bypassed" (for the owner to confirm)
+### An exception to "approvals are never bypassed" (confirmed by the owner on 2026-12-21)
 
 The camera's **+** and **Who can see this** change Immich straight from the internet, with no plan
 for the owner to approve. Every other Shared Vault change in Immich is a plan the owner approves.

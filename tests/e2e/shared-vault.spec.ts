@@ -309,6 +309,38 @@ test("Shared Vault: outside access through Cloudflare, and the invite page a per
   await expect(visit.locator("body")).toContainText("already used");
   await guest.close();
   await invite.getByRole("button", { name: "Close" }).click();
+
+  // An iPhone guest (round two, B): sign in with Copy, open the folder in Immich, and the steps
+  // fill a progress bar until "All done".
+  await panel.getByTestId("vault-send-invite").click();
+  await invite.getByTestId("vault-invite-name").fill(`Kim ${run}`);
+  await invite.getByRole("combobox").selectOption({ label: name });
+  await invite.getByTestId("vault-invite-make").click();
+  const kimLink = (await invite.getByTestId("qr-code").getAttribute("data-text"))!;
+  const phone = await page
+    .context()
+    .browser()!
+    .newContext({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148",
+      viewport: { width: 390, height: 844 },
+    });
+  const kim = await phone.newPage();
+  await kim.goto(kimLink);
+  await kim.getByTestId("join-iphone-signin").click();
+  await expect(kim.getByTestId("iphone-signin")).toContainText("Server address");
+  await expect(kim.getByTestId("iphone-open-album")).toHaveAttribute(
+    "href",
+    /^immich:\/\/album\?id=/,
+  );
+  for (const n of [1, 2, 3, 4]) await kim.getByTestId(`iphone-done-${n}`).click();
+  await expect(kim.locator('[data-testid="iphone-progress"] span.on')).toHaveCount(4);
+  await expect(kim.getByTestId("iphone-all-done")).toBeVisible();
+  await kim.screenshot({
+    path: `test-results/screens/${device()}/shared-vault-iphone-signin.png`,
+    fullPage: true,
+  });
+  await phone.close();
+  await invite.getByRole("button", { name: "Close" }).click();
   await page.reload();
   await panel.getByTestId("vault-manage-people").click();
   await expect(

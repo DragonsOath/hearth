@@ -1329,6 +1329,22 @@ describe("Shared Vault on an iPhone (the Immich app, and Hearth moving photos in
     expect(r.body).toContain("https://photos.example.com");
     expect(r.body).toMatch(/mindy-[0-9a-f]{8}@hearth\.invalid/);
     expect(r.body).toContain("Sync albums");
+    // Round two (B1): four steps with a progress bar, and the folder opens straight in Immich
+    // (its app handles immich://album?id=...; it has no sign-in link, so Copy is the fast way in).
+    expect(r.body).toContain('data-testid="iphone-progress"');
+    for (const n of [1, 2, 3, 4]) expect(r.body).toContain(`data-testid="iphone-done-${n}"`);
+    expect(r.body).toContain(`href="immich://album?id=${folder.albumId}"`);
+    expect(r.body).toMatch(/already in your Immich, under <b>Albums<\/b>/);
+    // B2: their account is in the folder's album the moment they join, so Immich shows it.
+    const album = (await (
+      await im.fetch(`${BASE}/api/albums/${folder.albumId}`, {
+        headers: { "x-api-key": KEY },
+        signal: AbortSignal.timeout(5_000),
+      })
+    ).json()) as { albumUsers: { user: { email?: string; name?: string } }[] };
+    expect(album.albumUsers.some((u) => /mindy/i.test(`${u.user.email} ${u.user.name}`))).toBe(
+      true,
+    );
     const csp = String(r.headers["content-security-policy"]);
     expect(csp).toMatch(/script-src 'nonce-[^']+'/);
     expect(r.headers["cache-control"]).toBe("no-store");

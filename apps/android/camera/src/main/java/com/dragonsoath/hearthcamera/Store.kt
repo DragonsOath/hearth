@@ -238,6 +238,11 @@ class Store(private val context: Context) {
     fun looked(albumId: String, at: java.time.Instant = java.time.Instant.now()) =
         prefs.edit().putString("looked.$albumId", at.toString()).apply()
 
+    /** The camera's settings, remembered between uses. */
+    var cameraPrefs: com.dragonsoath.hearthcamera.core.CameraPrefs
+        get() = com.dragonsoath.hearthcamera.core.CameraPrefs.fromJson(prefs.getString("camera", null))
+        set(v) = prefs.edit().putString("camera", v.toJson()).apply()
+
     /** "3 new photos in Beach day": off unless the person turns it on (at most one per folder an hour). */
     var notifyNew: Boolean
         get() = prefs.getBoolean("notifyNew", false)

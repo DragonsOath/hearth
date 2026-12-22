@@ -45,12 +45,13 @@ class ScreensTest {
         HearthTheme { MoveScreen(3, listOf(folder("Family", true), folder("Lake trip", false)), listOf(folder("Mum's 60th", false)), {}, {}) }
     }
 
-    private fun camera(current: Folder, notes: List<String> = emptyList()) = paparazzi.snapshot {
+    private fun camera(current: Folder, notes: List<String> = emptyList(), ui: CameraUi = CameraUi()) = paparazzi.snapshot {
         val family = folder("Family", true)
         HearthTheme {
             CameraLayout(
                 CameraState(current, family, listOf(family, folder("Lake trip", false)), false, "All sent", notes, emptyMap(), null),
                 CameraActions({}, {}, {}, {}, {}, {}, {}),
+                ui, CameraControls(),
                 preview = {
                     androidx.compose.foundation.layout.Box(
                         androidx.compose.ui.Modifier.fillMaxSize().background(
@@ -58,7 +59,6 @@ class ScreensTest {
                         ),
                     )
                 },
-                video = false, setVideo = {}, recording = false, flash = false, onShoot = {}, onFlip = {},
             )
         }
     }
@@ -143,4 +143,29 @@ class ScreensTest {
             )
         }
     }
+
+    /** A phone with three lenses and the maker's Night and Portrait: lens buttons, modes, looks. */
+    @Test fun cameraFull() = camera(
+        folder("Family", true),
+        ui = CameraUi(
+            prefs = com.dragonsoath.hearthcamera.core.CameraPrefs(flash = com.dragonsoath.hearthcamera.core.Flash.ON, grid = true, timer = com.dragonsoath.hearthcamera.core.Timer.THREE),
+            support = com.dragonsoath.hearthcamera.CameraSupport(
+                modes = listOf(com.dragonsoath.hearthcamera.core.Shoot.PHOTO, com.dragonsoath.hearthcamera.core.Shoot.VIDEO, com.dragonsoath.hearthcamera.core.Shoot.NIGHT, com.dragonsoath.hearthcamera.core.Shoot.PORTRAIT),
+                zoomMin = 0.5f, zoomMax = 10f, exposure = -12..12,
+            ),
+            zoom = 2f,
+            focus = androidx.compose.ui.geometry.Offset(420f, 900f),
+            locked = true,
+            savedCount = 1,
+            last = gradient(3, 120, 120),
+        ),
+    )
+
+    @Test fun cameraRecording() = camera(
+        folder("Lake trip", false),
+        ui = CameraUi(
+            prefs = com.dragonsoath.hearthcamera.core.CameraPrefs(shoot = com.dragonsoath.hearthcamera.core.Shoot.VIDEO),
+            recording = true, seconds = 75,
+        ),
+    )
 }

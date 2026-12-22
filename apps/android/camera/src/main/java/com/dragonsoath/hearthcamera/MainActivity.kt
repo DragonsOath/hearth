@@ -84,6 +84,16 @@ class MainActivity : ComponentActivity() {
         read(intent)
     }
 
+    /** While the camera is open, the volume buttons take the photo (a setting in the camera). */
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        val press = VolumeShutter.press
+        if (press != null && (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (event?.repeatCount == 0) press()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onResume() {
         super.onResume()
         refresh++
@@ -342,7 +352,10 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         whoCanSee = { whoSees = it },
+                        home = { cameraOpen = false },
+                        savePrefs = { store.cameraPrefs = it },
                     ),
+                    initial = remember { store.cameraPrefs },
                 )
             }
         }

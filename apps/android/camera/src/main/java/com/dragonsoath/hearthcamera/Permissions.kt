@@ -28,4 +28,9 @@ object Permissions {
 
     fun camera(context: Context) = granted(context, Manifest.permission.CAMERA)
     fun microphone(context: Context) = granted(context, Manifest.permission.RECORD_AUDIO)
+
+    /** The location tag (asked only when the person turns it on in the camera's settings). */
+    fun location(context: Context) =
+        granted(context, Manifest.permission.ACCESS_FINE_LOCATION) || granted(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+    val locationAsk = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 }

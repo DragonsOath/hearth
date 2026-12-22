@@ -116,8 +116,8 @@ importers:
         specifier: 5.0.1
         version: 5.0.1
       systeminformation:
-        specifier: ^5.33.32
-        version: 5.33.34
+        specifier: ^6.0.4
+        version: 6.0.4
       web-push:
         specifier: 3.6.7
         version: 3.6.7
@@ -3499,9 +3499,9 @@ packages:
     engines: {node: '>=16 || 14 >=14.17'}
     hasBin: true
 
-  systeminformation@5.33.34:
-    resolution: {integrity: sha512-BZiyKcaViToXdvv29HerUu0KMaT1oCv4Z4pX93W6ev3SRDvLEVYnVWVH7FIEb720lypG6fes7jElG1Wyfyk8QA==}
-    engines: {node: '>=10.0.0'}
+  systeminformation@6.0.4:
+    resolution: {integrity: sha512-QpQyjF5qQqb9WZK6ZlXE3QB2T3kTkUw7+j8an981U0GFGLbf1bhH3GjmRjLBtkQG8Yav+Wg7eKaALqW/jcau6w==}
+    engines: {node: '>=20.0.0'}
     os: [darwin, linux, win32, freebsd, openbsd, netbsd, sunos, android]
     hasBin: true
 
@@ -6655,7 +6655,7 @@ snapshots:
       tinyglobby: 0.2.17
       ts-interface-checker: 0.1.13
 
-  systeminformation@5.33.34: {}
+  systeminformation@6.0.4: {}
 
   tailwindcss@4.3.5: {}
 

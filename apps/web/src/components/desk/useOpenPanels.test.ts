@@ -9,6 +9,12 @@ describe("openedPanel", () => {
       id: "shared-vault",
       tab: "invite:f1:n:Mindy",
     });
+    // Ember's open_vault_setup: Shared Vault at Set up outside access.
+    expect(openedPanel("open:tool:shared-vault@outside")).toEqual({
+      kind: "tool",
+      id: "shared-vault",
+      tab: "outside",
+    });
     // Only Shared Vault among the tool panels.
     expect(openedPanel("open:tool:browser")).toBeUndefined();
     expect(openedPanel("open:service:qbit@torrents")).toEqual({

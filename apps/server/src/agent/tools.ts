@@ -31,6 +31,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ActionRunner } from "../actions/service";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
+import { appOf } from "../apps/service";
+import { vaultSetupStatus } from "../vault/setup";
 import { loadWorkspace } from "../store/workspace";
 import { withTransaction } from "../db/tx";
 import { addTimeline } from "../monitor/engine";
@@ -40,7 +42,7 @@ import type { Activity, Turn } from "./activity";
 import { searchUnreviewed, termsOf } from "../cave/unreviewed";
 import { effective, workspacePatch, workspaceSpec } from "../workspaces/service";
 import { describeCapture, toAttachment } from "../cave/attachments";
-import { GAP_LABEL, trend, type GapKind } from "@dragon-control/core";
+import { CLOUDFLARE_OPS, GAP_LABEL, trend, VAULT_OPS, type GapKind } from "@dragon-control/core";
 import { BrowserError, hostOf, isRefusal } from "../browser/manager";
 import { GapError } from "../admin/scope";
 import { DIAGNOSTICS } from "../admin/host";
@@ -843,6 +845,9 @@ const JOB_STEP = z.object({
           "label-delete",
           "labels-on",
           "file-priority",
+          // Shared Vault (app-immich-control) and its outside access (app-cloudflare-control).
+          ...VAULT_OPS,
+          ...CLOUDFLARE_OPS,
         ])
         .optional()
         .describe(
@@ -1608,6 +1613,47 @@ const JOB_STEP = z.object({
         .describe(
           "For app-wizarr-setup settings: where the join page's posters come from (a value the Settings tab lists).",
         ),
+      color: z
+        .enum(["plain", "ember", "gold", "rose", "sky", "leaf", "violet"])
+        .optional()
+        .describe("For vault-folder-create: the folder's colour (plain for the everyday one)."),
+      isDefault: z
+        .boolean()
+        .optional()
+        .describe(
+          "For vault-folder-create: the everyday folder, where photos go when no event is on.",
+        ),
+      quotaGB: z
+        .number()
+        .int()
+        .min(1)
+        .max(100_000)
+        .optional()
+        .describe("For vault-quota: the person's space in Immich, in GB."),
+      zone: z
+        .string()
+        .max(253)
+        .optional()
+        .describe(
+          "For vault-tunnel-up: the domain on Cloudflare (from POST /api/shared-vault/outside/steps).",
+        ),
+      joinHost: z
+        .string()
+        .max(253)
+        .optional()
+        .describe("For vault-tunnel-up: the invite page's address."),
+      photosHost: z
+        .string()
+        .max(253)
+        .optional()
+        .describe("For vault-tunnel-up: the photos' address."),
+      inUseOk: z
+        .string()
+        .max(600)
+        .optional()
+        .describe(
+          "For vault-tunnel-up: names, comma separated, the owner chose to use after a warning that something already answers there.",
+        ),
     })
     .strict()
     .optional(),
@@ -1669,10 +1715,12 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "hearth_help",
   "list_capabilities",
   "app_health",
+  "vault_setup_status",
 ]);
 export const CHANGING_TOOLS: ReadonlySet<string> = new Set([
   "open_panel",
   "draft_vault_invite",
+  "open_vault_setup",
   "run_check",
   "confirm_memory",
   "long_work",
@@ -1924,6 +1972,17 @@ async function describeTool(
         ref: id ? `open:service:${id}${tab}` : undefined,
       };
     }
+    case "vault_setup_status":
+      return {
+        running: "Checking how far Shared Vault is set up",
+        done: "Checked how far Shared Vault is set up",
+      };
+    case "open_vault_setup":
+      return {
+        running: "Opening Shared Vault's setup",
+        done: "Opened Shared Vault's setup",
+        ref: `open:tool:shared-vault@${args.step === "folders" ? "folders" : "outside"}`,
+      };
     case "draft_vault_invite": {
       // The owner's chat opens Shared Vault with this invite filled in; the owner makes the link.
       const folder = String(args.folderId ?? "");
@@ -2617,6 +2676,54 @@ export function registerTools(
         `Shared Vault opens beside the owner's chat with an invite ready: ${person?.name ?? name!.trim()} to "${folder.name}". Tell the owner to tap Make the invite, then share it. You never see the link.`,
       );
     },
+  );
+
+  server.registerTool(
+    "vault_setup_status",
+    {
+      description:
+        'Where Shared Vault\'s setup stands, for "set up the shared vault for me" or "where were we with Shared Vault?": a checklist (Immich connected, Cloudflare added, outside access, a first folder, someone invited), the next step, how to do it with your tools, and the ids those calls need. Read only. Walk the owner through it a step at a time, doing everything you can; the owner only approves plans and pastes the Cloudflare token into the secure field (you never see it or an invite link). Call it again after each step.',
+      inputSchema: {},
+    },
+    async () => {
+      const call = deps.cave?.hearthApi;
+      if (!call) return text("Shared Vault's setup can't be read here.");
+      const [vault, outside] = await Promise.all([
+        call({ method: "GET", path: "/api/shared-vault" }),
+        call({ method: "GET", path: "/api/shared-vault/outside" }),
+      ]);
+      if (!vault.ok || !outside.ok)
+        return text("Shared Vault didn't answer just now. Try again in a moment.");
+      const rows = await db.select().from(t.services).all();
+      const immichInstalled = rows.some((r) => appOf(r) === "immich");
+      consulted({
+        label: "Hearth: Shared Vault setup",
+        ref: "hearth:/api/shared-vault",
+        kind: "record",
+      });
+      return text(
+        vaultSetupStatus({
+          immichInstalled,
+          view: vault.body as Parameters<typeof vaultSetupStatus>[0]["view"],
+          outside: outside.body as Parameters<typeof vaultSetupStatus>[0]["outside"],
+        }),
+      );
+    },
+  );
+
+  server.registerTool(
+    "open_vault_setup",
+    {
+      description:
+        "Opens Shared Vault beside the owner's chat at a setup step: outside (Set up outside access, where the owner makes a Cloudflare token and pastes it into the secure field; you never see it) or folders. Changes nothing by itself.",
+      inputSchema: { step: z.enum(["outside", "folders"]).describe("Where to open it.") },
+    },
+    async ({ step }) =>
+      text(
+        step === "outside"
+          ? "Shared Vault opens beside the owner's chat at Set up outside access. Ask them to tap Make a token on Cloudflare, create it, and paste it there (it goes straight into Secure Vault). Then call vault_setup_status again."
+          : "Shared Vault opens beside the owner's chat at its folders.",
+      ),
   );
 
   server.registerTool(

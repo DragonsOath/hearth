@@ -5110,7 +5110,7 @@ export const FEATURES: Feature[] = [
     id: "shared-vault",
     name: "Shared Vault",
     summary:
-      "Friends and family photo sharing in your own Immich. Each folder is a shared album: invite people with a personal link, see who added what, mark an event done when it is over, and manage everyone's space. Nothing is hosted by anyone but you.",
+      "Friends and family photo sharing in your own Immich. Each folder is a shared album: invite people with a personal link, see who added what, mark an event done when it is over, and manage everyone's space. On Android, Hearth Camera shares their photos and shows everyone's (likes, comments, save, share), with a full camera; iPhones use the Immich app. Ember can set it all up with you. Nothing is hosted by anyone but you.",
     aliases: [
       "share photos with family",
       "free up space in the vault",
@@ -5123,6 +5123,11 @@ export const FEATURES: Feature[] = [
       "drop it in the vault",
       "hearth camera",
       "camera app for family",
+      "set up the shared vault",
+      "where were we with shared vault",
+      "see everyone's photos",
+      "likes and comments on photos",
+      "long videos from outside",
     ],
     where: { route: "/", path: "The Lair: Shared Vault (once Immich is connected)" },
     open: { panel: "shared-vault" },
@@ -5137,25 +5142,27 @@ export const FEATURES: Feature[] = [
       "Set up outside access",
       "Add Cloudflare",
       "Set it up",
+      "Set it up with Ember",
+      "Update Immich",
     ],
     needs: [{ anyApp: ["immich"], why: "Shared Vault keeps the photos in your own Immich." }],
     ownerOnly:
       "Making invites: the owner makes each personal link in the panel, so a link is never made without them.",
     ember: {
       prepare: {
-        what: "Read the folders, who is in them, who hasn't joined yet and pending invites (hearth_api GET /api/shared-vault)",
-        tools: ["hearth_api"],
+        what: "Read where setup stands and the next step (vault_setup_status), the folders, who is in them, who hasn't joined yet and pending invites (hearth_api GET /api/shared-vault), check outside access's names, open Set up outside access for the owner to paste the Cloudflare token (open_vault_setup), and get an invite ready (draft_vault_invite)",
+        tools: ["vault_setup_status", "hearth_api", "open_vault_setup", "draft_vault_invite"],
         approval: "none",
       },
       execute: {
-        what: "Make, rename or delete folders, add or take out people, and change someone's space: app-immich-control vault-* plans the owner approves",
+        what: "Set up or turn off outside access (app-cloudflare-control), make, rename or delete folders, add or take out people, change someone's space, and update Immich for long videos: plans the owner approves",
         tools: ["hearth_api", "propose_job"],
         approval: "plan",
       },
     },
     status: "preview",
     statusNote:
-      "Folders, people, invites, the viewer, Free up space, the invite page, outside access through the owner's Cloudflare tunnel, and the Hearth Camera app for Android, tested against stand-ins for Immich and Cloudflare only (the app's screens drawn on a computer, not yet run on a phone), including making a folder from the camera and choosing who sees it, and iPhones through the Immich app (its Sync albums not yet tried on a real iPhone; the iPhone shortcut is not yet published), readable names, events, and copies for Studio and the TV. Shrinking videos waits for Immich to allow replacing a file.",
+      "Folders, people, invites, the viewer, Free up space, the invite page, outside access through the owner's Cloudflare tunnel, and the Hearth Camera app for Android, tested against stand-ins for Immich and Cloudflare only (the app's screens drawn on a computer, not yet run on a phone), including making a folder from the camera and choosing who sees it, and iPhones through the Immich app (its Sync albums not yet tried on a real iPhone; the iPhone shortcut is not yet published), readable names, events, and copies for Studio and the TV. Shrinking videos waits for Immich to allow replacing a file. Round two (12-21): Hearth Camera as the viewer, the full camera, resumable uploads for long videos (Immich 4.0 and later), setup with Ember, and the fixes from the first real-phone test; the viewer and camera are tested on stand-ins and screens drawn on a computer, not yet on a phone.",
     evidence: [
       {
         file: "apps/server/src/vault/vault.test.ts",
@@ -5200,6 +5207,26 @@ export const FEATURES: Feature[] = [
       {
         file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FolderSyncTest.kt",
         test: "renaming a file on the phone never sends it again or removes it",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FolderSyncTest.kt",
+        test: "a long video goes in pieces under the tunnel's limit, and photos as before",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/GalleryTest.kt",
+        test: "likes and comments go to the folder's activity, and a like is taken back",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/CameraOptionsTest.kt",
+        test: "quick zoom buttons follow the phone's lenses",
+      },
+      {
+        file: "apps/server/src/apps/cloudflare.test.ts",
+        test: "a name with no record of its own that still answers (a wildcard) is never taken quietly",
+      },
+      {
+        file: E2E("shared-vault.spec.ts"),
+        test: "Ember sets up Shared Vault with the owner, one step at a time",
       },
     ],
   },

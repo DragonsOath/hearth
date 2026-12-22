@@ -351,3 +351,146 @@ test("Shared Vault: outside access through Cloudflare, and the invite page a per
     data: { vaultBases: { invite: null, photos: null } },
   });
 });
+
+// "Can you set up the shared vault for me?" (round two, part E): Ember walks it with the owner,
+// one step at a time, doing all it can. The owner only pastes the Cloudflare token into the secure
+// field and approves plans; the token and the invite link never reach the AI.
+test("Ember sets up Shared Vault with the owner, one step at a time", async ({ page, request }) => {
+  test.skip(device() === "mobile", "one conversation is enough");
+  test.setTimeout(240_000);
+  const run = String(Date.now()).slice(-6);
+  await request.post("/api/test/fake-apps", {
+    data: { vaultReset: true, vaultTunnel: null, vaultBases: { invite: null, photos: null } },
+  });
+  await request.post("/api/agent/providers/claude-code/connect", { data: {} });
+  const immichId = await addImmich(request, `e${run}`);
+  // Ember's plans for Immich need its area at "ask first" (the test install keeps it at Diagnose,
+  // where Hearth refuses them, as it should); put back as it was at the end.
+  const ws = (await (await request.get("/api/workspace")).json()) as {
+    services: { id: string; autonomyArea: string }[];
+    autonomyDefault: string;
+    autonomyRules: { id: string; level: string }[];
+  };
+  const autonomy = {
+    default: ws.autonomyDefault,
+    rules: ws.autonomyRules.map((r) => ({ id: r.id, level: r.level })),
+  };
+  const area = ws.services.find((x) => x.id === immichId)!.autonomyArea;
+  await request.put("/api/autonomy", {
+    data: {
+      default: autonomy.default,
+      rules: [...autonomy.rules.filter((r) => r.id !== area), { id: area, level: "ask" }],
+    },
+  });
+  // The owner starts from the panel: Set it up with Ember asks in the chat beside it.
+  const panel = await openPanel(page);
+  // The chat moves beside the panel when Ember opens Shared Vault: answers are found by what
+  // they say, wherever the chat is.
+  const ask = async (words: string, says: string) => {
+    const answer = page.getByTestId("answer").filter({ hasText: says });
+    const before = await answer.count();
+    await page.locator("textarea").first().fill(words);
+    await page.getByRole("button", { name: "Send" }).first().click();
+    await expect(answer).toHaveCount(before + 1, { timeout: 40_000 });
+  };
+
+  // 1. Outside access needs Cloudflare: Ember opens the secure field; the owner pastes the token.
+  const token = `e2e-cf-token-${run}-0123456789`;
+  const first = page.getByTestId("answer").filter({ hasText: "Make a token on Cloudflare" });
+  const firstBefore = await first.count();
+  await panel.getByTestId("vault-setup-ember").first().click();
+  await expect(first).toHaveCount(firstBefore + 1, { timeout: 40_000 });
+  const setup = page.getByTestId("vault-outside-dialog");
+  await expect(setup).toBeVisible({ timeout: 20_000 });
+  await setup.getByTestId("vault-cf-token").fill(token);
+  await setup.getByRole("button", { name: "Add Cloudflare" }).click();
+  await expect(setup.getByTestId("vault-outside-zone")).toHaveValue("example.com", {
+    timeout: 20_000,
+  });
+  await shot(page, "shared-vault-ember-token");
+  await setup.getByRole("button", { name: "Cancel" }).click();
+
+  // 2. Ember checks the names and plans outside access for the owner to approve.
+  await ask(
+    "It's in. Where were we with Shared Vault?",
+    "vault.example.com and vault-photos.example.com are free",
+  );
+  // The plan went to Hearth. The test machine has Administration switched off (and no Docker),
+  // so Hearth refuses the tunnel app's install and says where to allow it; on a real Hearth the
+  // owner approves it here.
+  await expect(
+    page.getByTestId("answer").filter({ hasText: "Hearth on the plan" }).last(),
+  ).toContainText("Administration");
+  // The test machine can't run the tunnel app (no Docker): the tunnel is marked on, as the
+  // finished plan leaves it.
+  await request.post("/api/test/fake-apps", {
+    data: {
+      vaultTunnel: {
+        zone: "example.com",
+        joinHost: "vault.example.com",
+        photosHost: "vault-photos.example.com",
+      },
+    },
+  });
+
+  // 3. The first folder, approved in the chat.
+  await ask("Where were we with Shared Vault?", "Your first folder, Family");
+  const plan = page.getByTestId("cave-job").last();
+  await expect(plan).toContainText('Make the Shared Vault folder "Family"');
+  await plan.scrollIntoViewIfNeeded();
+  await plan
+    .getByRole("button", { name: /^Approve/ })
+    .first()
+    .click();
+  await expect(plan.getByTestId("job-approved")).toBeVisible({ timeout: 20_000 });
+  await expect
+    .poll(
+      async () =>
+        (
+          (await (await request.get("/api/shared-vault")).json()) as { folders: { name: string }[] }
+        ).folders.map((f) => f.name),
+      { timeout: 30_000 },
+    )
+    .toContain("Family");
+
+  // 4. The first invite: Ember gets it ready; only the owner makes and sees the link.
+  await ask("Where were we with Shared Vault?", "Robin's invite is ready");
+  const invite = page.getByTestId("vault-invite-dialog");
+  await expect(invite).toBeVisible({ timeout: 20_000 });
+  await expect(invite.getByTestId("vault-invite-name")).toHaveValue("Robin");
+  await invite.getByTestId("vault-invite-make").click();
+  await expect(invite.getByTestId("vault-invite-message")).toContainText("invited you to Family");
+  const link = (await invite.getByTestId("qr-code").getAttribute("data-text"))!;
+  await invite.getByRole("button", { name: "Close" }).click();
+
+  // 5. Done.
+  await ask("Where were we with Shared Vault?", "Shared Vault is set up");
+  await shot(page, "shared-vault-ember-done");
+
+  // The token and the invite link never reached the AI: not in what it was told, nor in its
+  // tools' answers shown in the conversation.
+  const list = (await (await request.get("/api/agent/conversations")).json()) as {
+    conversations?: { id: string }[];
+  } & { id: string }[];
+  const convs = Array.isArray(list) ? list : (list.conversations ?? []);
+  expect(convs.length).toBeGreaterThan(0);
+  const all = await Promise.all(
+    convs
+      .slice(0, 3)
+      .map(async (c) => (await request.get(`/api/agent/conversations/${c.id}`)).text()),
+  );
+  // The conversation is really there (Ember's own words), and holds neither.
+  expect(all.join("")).toContain("Robin's invite is ready");
+  for (const text of all) {
+    expect(text).not.toContain(token);
+    expect(text).not.toContain(link.split("/join/")[1]!);
+  }
+
+  // Put back what the other tests expect: no tunnel, no outside addresses, the same levels.
+  await request.put("/api/autonomy", {
+    data: { default: autonomy.default, rules: autonomy.rules },
+  });
+  await request.post("/api/test/fake-apps", {
+    data: { vaultTunnel: null, vaultBases: { invite: null, photos: null } },
+  });
+});

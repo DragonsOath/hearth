@@ -97,6 +97,39 @@ CameraX; each feature appears only where the phone supports it (never a button t
 If something the owner expects isn't available to third-party apps on his phone (some maker-only
 modes are), list it plainly in the report rather than faking it.
 
+## Part E: Ember sets it up with you (owner, 12-21: "The user should be able to tell Ember 'can you set up the shared vault for me' and it should")
+
+Asked to set up Shared Vault (any wording), Ember runs the whole setup as a conversation, doing
+every step it can and handing the owner only what must be theirs: approving plans (as always) and
+pasting the Cloudflare token (the AI never sees secrets).
+
+1. **Ember checks where things stand** (a read tool, e.g. `vault_setup_status`): Immich found?
+   connected with an administrator key? Cloudflare connected? outside access on, partly set up, or
+   off? any folders? anyone invited? the Immich version (long videos need 4.0+)? The answer is a
+   short checklist Ember can read back in plain words, with the next step.
+2. **Immich missing or not connected:** Ember offers to install Immich (the existing install plan)
+   or to connect it, opening the panel's connect step where the owner pastes the admin key.
+3. **Outside access:** Ember explains it in two sentences (a free tunnel on the owner's own
+   Cloudflare account; no ports opened; Hearth itself stays private), opens **Make a token on
+   Cloudflare** for the owner, and waits while they paste it into the secure field (Ember is told
+   when it's added, never sees it). Then Ember picks the domain with them, checks the two names
+   with Part C1's check, suggests free ones, and prepares the **Set up outside access** plan for
+   the owner to approve. Ember follows the job and says when it's done, or what went wrong.
+4. **The first folder:** Ember asks what it's for (family everyday, or an event), prepares the New
+   Folder plan, and the owner approves.
+5. **The first invite:** Ember asks who, prepares it with `draft_vault_invite`, and the owner taps
+   **Make the invite** (only the owner ever sees the link). Ember explains what the person will see
+   on Android and iPhone.
+6. **Resumable:** if the owner stops halfway, "where were we with Shared Vault?" picks up from the
+   status check. The panel also offers **Set it up with Ember** on its empty state.
+7. Ember never changes anything without a plan the owner approves, never handles the token or the
+   invite link, and stays in the owner's per-area ask level (security settings apply).
+
+Tests: a scripted conversation (the fake AI) from "set up the shared vault for me" through status,
+outside access (token added by the test as the owner), a folder and an invite, asserting every
+change went through an approved plan and the token and link never reached the AI.
+HEARTH_FOR_AI.md gets the flow in a few lines, under its 12,000-character limit.
+
 ## Done when
 
 - Unit and browser tests for each part; Android unit tests, lint, a Paparazzi screen for each new

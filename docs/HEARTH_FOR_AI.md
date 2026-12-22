@@ -56,7 +56,8 @@ The full-screen workspace: the AI conversation, projects, and Hearth's panels.
   watch?, More like this, Not in your library.
 - **Screening Room** (panel, Plezy users): Plex in an app's style; buttons open Plezy.
 - **Media Importer** (panel): links into tagged music and Plex playlists.
-- **Shared Vault** (panel): family photos in Immich via a Cloudflare tunnel; Android app, iPhone via Immich.
+- **Shared Vault** (panel): family photos in Immich; Hearth Camera (Android) shares and shows
+  them, iPhones use Immich. To set it up, follow vault_setup_status.
 - **Projects**: each keeps its own conversation. Right-click one to edit or delete it.
 - **AI tabs** (top): **Claude Code**, **Codex**, and **Ollama**. Ollama is free AI on the
   owner's hardware: Hearth runs the same Claude Code with an Ollama model as its brain, so it
@@ -80,7 +81,6 @@ The full-screen workspace: the AI conversation, projects, and Hearth's panels.
 - **Lair panels**: three beside the chat at most; more queue, arrows top right slide them.
   Phone chat: **+** (attach, Forge, voice), menu (three lines: status, AI, panels, chats).
 - **GitHub** (top bar): repos, pull requests, commits, checks and diffs (read only, gh).
-- **Free up voice memory** (memory-chip button): stops the voice program until next used.
 - **Terminal view**: a real terminal for the project, running until exited.
 - **/rc** (War Room or Lair): the chat, live in the Claude app ("Hearth • PC • Lair • Main");
   again turns it off. **/login** signs Claude Code back in from the chat.
@@ -90,8 +90,8 @@ The full-screen workspace: the AI conversation, projects, and Hearth's panels.
 
 The chat from anywhere (The Lair button); it follows the owner until minimized. On a phone, Ember
 and the open panels form a ring (swipe or the bar); **Panels** (top) adds one.
-Tablets get the desktop layout. Waveform: voice chat; **ear**: stop hearing (replies still spoken);
-mic dictates, Send sends. Settings, General hides message pictures. Asked to open an
+Tablets get the desktop layout; voice and mic work as in the War Room. Settings, General hides
+message pictures. Asked to open an
 app: open_panel, Show & Tell or not.
 
 **The Forge** (`/forge`): your sheets beside the chat (workspace_create); the
@@ -117,7 +117,7 @@ Link a place: `/?panels=service:<id>@overview/missing`.
 What usually uses Hearth's memory, and what to tell the owner:
 
 - **The voice program** (Standard voice): 1.5 to 2 GB while loaded; it stops after 10 minutes
-  unused, or with **Free up voice memory**.
+  unused, or with **Free up voice memory** (memory-chip button).
 - **The Hearth window**: the app itself. A reload (Ctrl+R) brings it back down if it has grown.
 - **Claude or Codex sessions**: a Claude Code or Ollama conversation stays running ten minutes
   after its last message (a few hundred MB each, at most four); Codex closes after each reply. A

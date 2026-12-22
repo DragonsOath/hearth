@@ -1509,7 +1509,11 @@ yt-dlp** in Settings.
 
 Share photos and videos with friends and family, kept in your own Immich (nothing is hosted by
 anyone else). Open **Shared Vault** in the Lair once Immich is connected with its administrator
-key. Each folder is one Immich shared album: an everyday one for family photos, or one per event
+key. The easiest start is **Set it up with Ember** (or ask Ember "can you set up the shared vault
+for me?"): Ember checks where things stand and walks through outside access, the first folder and
+the first invite with you, doing everything it can. You only paste the Cloudflare token into the
+secure field and approve its plans; it never sees the token or an invite link, and "where were we
+with Shared Vault?" picks up where you left off. Each folder is one Immich shared album: an everyday one for family photos, or one per event
 (a wedding, a trip) in its own colour. Press **New Folder**, name it, and approve the plan; press
 **Send Invite**, type the person's name and pick the folder, and Hearth makes a personal link for
 them that works once and stops working after 7 days, with a ready-made message to **Copy** or
@@ -1559,14 +1563,17 @@ at** and **Phones send photos to**; Hearth suggests two names nothing uses yet, 
 vault.yourdomain and vault-photos.yourdomain) and press **Set it up**. Hearth checks each name
 over the internet first: if one already reaches something (for example through a wildcard record
 that sends every name to your home), the form says what answers there, and you choose another
-name or tick **Use it anyway**. That is one protected plan of two steps: Hearth makes a tunnel only for Shared
+name or tick **Use <that name> anyway**. That is one protected plan of two steps: Hearth makes a tunnel only for Shared
 Vault on Cloudflare, where the first address leads to the invite page and the second to Immich,
 and anything else answers "not found", so Hearth itself is never reachable from outside; then it
 installs the tunnel app (cloudflared) at home. It never replaces an address you already use, and
 the tunnel's token is kept in a file only Hearth can read. Installing the tunnel app needs
 administration on in **Settings > Ember > Administration**. **Turn off** removes the tunnel and
 only the addresses Hearth made. If setting it up stops part way, the card says **Outside access is
-only partly set up**; **Turn off** removes what was made, and you can set it up again.
+only partly set up**; **Turn off** removes what was made, and you can set it up again. Folder
+counts come from Immich's search, so photos a phone removed drop off at once. Long videos (over
+100 MB) need Immich 4.0 or newer to come in from outside; with an older Immich the Folders tab says
+so, with **Update Immich** (a plan you approve).
 
 The invite page shows only the steps for the phone it is opened on (Android, iPhone, or a QR code
 on a computer, with **Not your phone? Switch**). Opening it never uses the invite up, so a
@@ -1574,7 +1581,8 @@ messaging app's preview is harmless; the person's app accepts it once, which mak
 account with their space limit and adds them to the folder. The invite page runs on its own small
 server inside Hearth that has nothing else on it.
 
-**Hearth Camera** is the Android app for the people you invite. It is one free app from Dragon's
+**Hearth Camera shares your photos and shows everyone's.** It is the Android app for the people
+you invite: one free app from Dragon's
 Oath, the same for every Hearth, downloaded from the invite page (the version that matches your
 Hearth). **Download Hearth Camera** also copies the invite, so the app finds it by itself when it
 first opens (Android shows that it read the clipboard). The invite page's **Open Hearth Camera**
@@ -1591,6 +1599,28 @@ you delete something from the vault, their copy is never touched and never sent 
 videos (over 90 MB) are sent in pieces, so they get through the tunnel's 100 MB limit; that needs
 Immich 4.0 or later, and on an older Immich they wait on the phone, with a note, until it is
 updated. On an iPhone, the Immich app can't send a video over 100 MB through the tunnel.
+
+It opens on the folders they're in, each with its cover, what's in it and **12 new** since they
+last looked, and a **Camera** button that's always there. A folder shows everyone's photos and
+videos by day, each with a small picture of who shared it, and **Everyone**, **Only mine**, one
+person, or **Videos**; pull down to refresh. Full screen, they swipe between them, pinch or
+double-tap to zoom, play videos, see who shared it and when, **Like** it, read and add
+**Comments** (Immich's likes and comments, seen by everyone in the folder), **Save to my phone**
+(into Pictures, Hearth Camera, never sent again), **Share**, and **Delete** their own (like taking
+it out of the folder: Android asks before the phone's copy goes). The settings button turns on
+"new photos" notifications (off unless they choose it, at most once an hour per folder). **Open in
+Immich** in a folder's menu is there for people who have that app too. Likes and comments need an
+invite from this release on; earlier phones are told a new invite turns them on.
+
+The camera has what a phone's own camera has, each shown only where the phone supports it: pinch
+to zoom with quick lens buttons (0.5x, 1x, 2x and so on, from the phone's ultra-wide to its
+telephoto), front and back (or double-tap), flash off, auto or on, a torch for video and the
+screen as a flash for selfies, tap to focus and set the brightness (hold to lock), Photo, Video,
+and Night, Portrait, HDR and Retouch where the phone's maker offers them to other apps, video in
+720p, 1080p or 4K with 60 frames a second and steady video where offered (and pause), looks
+(Natural, Warm, Cool, Vivid, Mono, Film), a timer, a grid, 4:3, 16:9, 1:1 or full, the volume
+buttons as a shutter, a burst when the shutter is held, and a location tag (off unless chosen).
+The last photo sits by the shutter and opens the folder. Its settings are remembered.
 
 The camera shows **Saving to: <folder>** above the shutter, in colour for an event, with a
 one-tap way back to the default folder that offers **Done with <folder>?**. Tap the label to
@@ -1610,9 +1640,13 @@ writes each one to its log, shows **Made by <name>** on the folder's card, and a
 person. Folders others make and share with someone, and your renames and finished events, reach
 their app by themselves; a renamed folder keeps its old name on the phone, so nothing moves.
 
-**On an iPhone**, the invite page asks for a **Hearth Shared** album in Photos (the Hearth Camera
-shortcut makes it, once Dragon's Oath publishes it), the Immich app, and **Show my sign-in**, which
-accepts the invite once and shows the address, email and password with Copy buttons. In Immich
+**On an iPhone**, the Immich app shows everyone's photos and a **Hearth Shared** album shares
+theirs. The invite page asks for that album in Photos (the Hearth Camera shortcut makes it, once
+Dragon's Oath publishes it), the Immich app, and **Show my sign-in**, which accepts the invite once
+and shows four steps with a bar that fills as they tick **Done**: sign in (the address, email and
+password, each with **Copy**; Immich's app has no quicker way in), **Open <folder> in Immich**
+(the folder is already under Albums, with everyone's photos), choose what to share, and turn on
+**Sync albums**. In Immich
 they back up only the Hearth Shared album, with **Sync albums** on; every five minutes Hearth adds
 what arrives to the folder they joined last, reading nothing else of theirs. To take something
 back, they delete it in Immich (taking it out of the album on the phone isn't enough there). The

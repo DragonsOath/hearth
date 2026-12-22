@@ -44,6 +44,11 @@ describe("briefs and watches (11-13)", () => {
     expect(emberRefusal("PATCH", "/api/briefs/b1")).toBeUndefined();
     expect(emberRefusal("POST", "/api/briefs/b1/send")).toBeUndefined();
     expect(emberRefusal("PUT", "/api/notifications/channels/webhook")).toBeDefined();
+    // Shared Vault's setup with Ember (part E): checking names and describing steps only look;
+    // setting it up, turning it off and every folder are still plans.
+    expect(emberRefusal("POST", "/api/shared-vault/outside/names")).toBeUndefined();
+    expect(emberRefusal("POST", "/api/shared-vault/outside/steps")).toBeUndefined();
+    expect(emberRefusal("POST", "/api/shared-vault/invites")).toMatch(/Not changed directly/);
     expect(help("briefs").whatYouCanDo.carryOut).toMatchObject({ tools: ["hearth_api"] });
   });
 });

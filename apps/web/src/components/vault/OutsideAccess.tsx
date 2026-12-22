@@ -40,9 +40,22 @@ function useSettled<T>(value: T, ms = 700): T {
   return settled;
 }
 
-export function OutsideAccess() {
+export function OutsideAccess({
+  startOpen = false,
+  onStarted,
+}: {
+  startOpen?: boolean;
+  /** Ember's request was carried out: it opens the setup once, not on every refresh. */
+  onStarted?: () => void;
+}) {
   const q = useVaultOutside();
-  const [open, setOpen] = useState(false);
+  const [opened, setOpen] = useState(false);
+  // Ember's open_vault_setup (step outside) opens it too, until the owner closes it.
+  const open = opened || startOpen;
+  const close = () => {
+    setOpen(false);
+    onStarted?.();
+  };
   const cf = q.data?.cloudflare[0];
   const c = useApproveHere(cf?.id ?? "", "From Shared Vault in Hearth: outside access.");
   if (!q.data) return null;
@@ -113,7 +126,7 @@ export function OutsideAccess() {
       <Button tone="primary" onClick={() => setOpen(true)} data-testid="vault-outside-setup">
         Set up outside access
       </Button>
-      {open && <SetUp cloudflareId={cf?.id} onClose={() => setOpen(false)} />}
+      {open && <SetUp cloudflareId={cf?.id} onClose={close} />}
     </section>
   );
 }

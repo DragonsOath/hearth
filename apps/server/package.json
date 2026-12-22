@@ -31,7 +31,7 @@
     "qrcode-generator": "2.0.4",
     "sigstore": "5.0.1",
     "systeminformation": "^5.33.32",
-    "web-push": "3.6.7",
+    "web-push": "4.0.0",
     "ws": "8.23.2",
     "zod": "^4.6.6"
   },

@@ -145,6 +145,7 @@ const STEP_KIND_LABEL: Record<ActionKind, string> = {
   "app-paperless-control": "Documents (Paperless-ngx)",
   "app-vaultwarden-control": "Accounts (Vaultwarden)",
   "app-tailscale-control": "Devices (Tailscale)",
+  "app-cloudflare-control": "Outside access (Cloudflare)",
   "app-wgeasy-control": "WireGuard clients (wg-easy)",
   "app-navidrome-control": "Music library (Navidrome)",
   "app-komga-control": "Comics library (Komga)",

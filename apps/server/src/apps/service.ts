@@ -184,6 +184,7 @@ import { kumaDashboard, readUptimeKuma } from "./uptimekuma";
 import { nextcloudApps, nextcloudDashboard, readNextcloud } from "./nextcloud";
 import { paperlessDashboard, paperlessDocuments, readPaperless } from "./paperless";
 import { readVaultwarden, vaultwardenDashboard } from "./vaultwarden";
+import { CLOUDFLARE_API, cloudflareDashboard, readCloudflare } from "./cloudflare";
 import { readTailscale, TAILSCALE_API, tailscaleDashboard } from "./tailscale";
 import { readWgEasy, wgEasyDashboard } from "./wgeasy";
 import { navidromeCover, navidromeDashboard, readNavidrome } from "./navidrome";
@@ -253,6 +254,7 @@ import {
   sampleNextcloudApps,
   samplePaperless,
   sampleVaultwarden,
+  sampleCloudflare,
   sampleTailscale,
   sampleWgEasy,
   sampleNavidrome,
@@ -487,6 +489,10 @@ function demoReport(
     wgeasy: [
       { label: "Connected now", value: "2 of 4" },
       { label: "Turned off", value: "1" },
+    ],
+    cloudflare: [
+      { label: "Domains", value: "1" },
+      { label: "Tunnels up", value: "2 of 2" },
     ],
     tailscale: [
       { label: "Devices online", value: "5 of 6" },
@@ -783,6 +789,7 @@ export class AppWatcher {
     serviceId: string,
     purpose: string,
     read: (fetchImpl: Fetch, base: string, key: string) => Promise<T>,
+    access: "read" | "change" = "read",
   ): Promise<T> {
     const target = (await this.targets([serviceId]))[0];
     if (!target || target.app !== "immich") throw new NotFoundError("Not a watched Immich.");
@@ -794,9 +801,33 @@ export class AppWatcher {
     if (!service.localUrl)
       throw new ConflictError(`Hearth does not know ${service.name}'s address.`);
     const base = service.localUrl;
-    return this.broker.use({ serviceId, purpose, access: "read", destination: base }, ({ value }) =>
+    return this.broker.use({ serviceId, purpose, access, destination: base }, ({ value }) =>
       read(this.fetchImpl ?? (fetch as unknown as Fetch), base, value),
     );
+  }
+
+  /** The Immich apps Hearth watches (Shared Vault keeps photos in the first one). */
+  async immichServices(): Promise<{ id: string; name: string }[]> {
+    // A real Immich first: the sample data's stand-in only when there is nothing else.
+    const sample = (x: { service: { checkTarget?: string | null } }) =>
+      Boolean(x.service.checkTarget?.startsWith("demo:"));
+    return (await this.targets())
+      .filter((x) => x.app === "immich")
+      .sort((a, b) => Number(sample(a)) - Number(sample(b)))
+      .map((x) => ({ id: x.service.id, name: x.service.name }));
+  }
+
+  /**
+   * One read or change in an Immich with its key (Shared Vault); the key never leaves Hearth. A
+   * change here is one the owner already approved another way (an invite they made being accepted).
+   */
+  immichWith<T>(
+    serviceId: string,
+    purpose: string,
+    fn: (fetchImpl: Fetch, base: string, key: string) => Promise<T>,
+    access: "read" | "change" = "read",
+  ): Promise<T> {
+    return this.immichRead(serviceId, purpose, fn, access);
   }
 
   /** A photo's picture for the Immich panel, through Immich (its key stays here). */
@@ -1774,57 +1805,60 @@ export class AppWatcher {
                                                       ? sampleVaultwarden()
                                                       : target.app === "tailscale"
                                                         ? sampleTailscale()
-                                                        : target.app === "wgeasy"
-                                                          ? sampleWgEasy()
-                                                          : target.app === "navidrome"
-                                                            ? sampleNavidrome()
-                                                            : target.app === "komga"
-                                                              ? sampleKomga()
-                                                              : target.app === "mealie"
-                                                                ? sampleMealie()
-                                                                : target.app === "actual"
-                                                                  ? sampleActual()
-                                                                  : target.app === "authentik"
-                                                                    ? sampleAuthentik()
-                                                                    : target.app === "frigate"
-                                                                      ? sampleFrigate()
-                                                                      : target.app === "authelia"
-                                                                        ? sampleAuthelia()
-                                                                        : target.app === "gitea"
-                                                                          ? sampleGitea()
-                                                                          : target.app === "traefik"
-                                                                            ? sampleTraefik()
-                                                                            : target.app === "npm"
-                                                                              ? sampleNpm()
-                                                                              : target.app ===
-                                                                                  "proxmox"
-                                                                                ? sampleProxmox()
+                                                        : target.app === "cloudflare"
+                                                          ? sampleCloudflare()
+                                                          : target.app === "wgeasy"
+                                                            ? sampleWgEasy()
+                                                            : target.app === "navidrome"
+                                                              ? sampleNavidrome()
+                                                              : target.app === "komga"
+                                                                ? sampleKomga()
+                                                                : target.app === "mealie"
+                                                                  ? sampleMealie()
+                                                                  : target.app === "actual"
+                                                                    ? sampleActual()
+                                                                    : target.app === "authentik"
+                                                                      ? sampleAuthentik()
+                                                                      : target.app === "frigate"
+                                                                        ? sampleFrigate()
+                                                                        : target.app === "authelia"
+                                                                          ? sampleAuthelia()
+                                                                          : target.app === "gitea"
+                                                                            ? sampleGitea()
+                                                                            : target.app ===
+                                                                                "traefik"
+                                                                              ? sampleTraefik()
+                                                                              : target.app === "npm"
+                                                                                ? sampleNpm()
                                                                                 : target.app ===
-                                                                                    "pihole"
-                                                                                  ? samplePihole()
+                                                                                    "proxmox"
+                                                                                  ? sampleProxmox()
                                                                                   : target.app ===
-                                                                                      "adguard"
-                                                                                    ? sampleAdguard()
+                                                                                      "pihole"
+                                                                                    ? samplePihole()
                                                                                     : target.app ===
-                                                                                        "romm"
-                                                                                      ? sampleRomm()
+                                                                                        "adguard"
+                                                                                      ? sampleAdguard()
                                                                                       : target.app ===
-                                                                                          "ersatztv"
-                                                                                        ? sampleErsatz()
+                                                                                          "romm"
+                                                                                        ? sampleRomm()
                                                                                         : target.app ===
-                                                                                            "transmission"
-                                                                                          ? {
-                                                                                              ...sampleQbittorrent(),
-                                                                                              app: "transmission" as const,
-                                                                                              labelsEnabled: true,
-                                                                                              alternativeLimits: false,
-                                                                                            }
-                                                                                          : {
-                                                                                              ...sampleQbittorrent(),
-                                                                                              vpn: await this.vpnOf(
-                                                                                                service.id,
-                                                                                              ),
-                                                                                            },
+                                                                                            "ersatztv"
+                                                                                          ? sampleErsatz()
+                                                                                          : target.app ===
+                                                                                              "transmission"
+                                                                                            ? {
+                                                                                                ...sampleQbittorrent(),
+                                                                                                app: "transmission" as const,
+                                                                                                labelsEnabled: true,
+                                                                                                alternativeLimits: false,
+                                                                                              }
+                                                                                            : {
+                                                                                                ...sampleQbittorrent(),
+                                                                                                vpn: await this.vpnOf(
+                                                                                                  service.id,
+                                                                                                ),
+                                                                                              },
       };
     }
     if (target.app === "authelia") {
@@ -1895,7 +1929,7 @@ export class AppWatcher {
         error: { kind: "needs-key", message: key.problem ?? "No credential." },
       };
     // Tailscale keeps its devices in its own service: Hearth reads its cloud API, not the address.
-    if (!service.localUrl && target.app !== "tailscale") {
+    if (!service.localUrl && target.app !== "tailscale" && target.app !== "cloudflare") {
       return {
         serviceId,
         at,
@@ -1905,7 +1939,12 @@ export class AppWatcher {
         },
       };
     }
-    const base = target.app === "tailscale" ? TAILSCALE_API : service.localUrl!;
+    const base =
+      target.app === "tailscale"
+        ? TAILSCALE_API
+        : target.app === "cloudflare"
+          ? CLOUDFLARE_API
+          : service.localUrl!;
     this.live ??= new QbittorrentLive(this.fetchImpl ?? (fetch as unknown as Fetch));
     this.plex ??= new PlexLive(this.fetchImpl ?? (fetch as unknown as Fetch));
     try {
@@ -2057,6 +2096,12 @@ export class AppWatcher {
       if (target.app === "tailscale") {
         const data = await this.broker.use(use, ({ value }) =>
           tailscaleDashboard(this.fetchImpl ?? (fetch as unknown as Fetch), value),
+        );
+        return { serviceId, at: new Date().toISOString(), data };
+      }
+      if (target.app === "cloudflare") {
+        const data = await this.broker.use(use, ({ value }) =>
+          cloudflareDashboard(this.fetchImpl ?? (fetch as unknown as Fetch), value),
         );
         return { serviceId, at: new Date().toISOString(), data };
       }
@@ -5125,7 +5170,7 @@ export class AppWatcher {
     }
     const key = await this.keyFor(service, app);
     if (!key.id) return { app, status: "needs-key", issues: [], facts: [], detail: key.problem };
-    if (!service.localUrl && app !== "tailscale") {
+    if (!service.localUrl && app !== "tailscale" && app !== "cloudflare") {
       return {
         app,
         status: "unreachable",
@@ -5135,7 +5180,12 @@ export class AppWatcher {
       };
     }
     const fetchImpl = this.fetchImpl ?? (fetch as unknown as Fetch);
-    const base = app === "tailscale" ? TAILSCALE_API : service.localUrl!;
+    const base =
+      app === "tailscale"
+        ? TAILSCALE_API
+        : app === "cloudflare"
+          ? CLOUDFLARE_API
+          : service.localUrl!;
     try {
       // Through the broker: only to this service's address, scrubbed errors, track record kept.
       // Each use shows in this table's checkedAt rather than one audit entry every five minutes.
@@ -5205,45 +5255,38 @@ export class AppWatcher {
                                                       ? readVaultwarden(base, value, fetchImpl)
                                                       : app === "tailscale"
                                                         ? readTailscale(value, fetchImpl)
-                                                        : app === "komga"
-                                                          ? readKomga(base, value, fetchImpl)
-                                                          : app === "mealie"
-                                                            ? readMealie(base, value, fetchImpl)
-                                                            : app === "actual"
-                                                              ? readActual(base, value, fetchImpl)
-                                                              : app === "frigate"
-                                                                ? readFrigate(
-                                                                    base,
-                                                                    {
-                                                                      username: username ?? "",
-                                                                      password: value,
-                                                                    },
-                                                                    this.fetchImpl ?? localTlsFetch,
-                                                                  )
-                                                                : app === "authentik"
-                                                                  ? readAuthentik(
+                                                        : app === "cloudflare"
+                                                          ? readCloudflare(value, fetchImpl)
+                                                          : app === "komga"
+                                                            ? readKomga(base, value, fetchImpl)
+                                                            : app === "mealie"
+                                                              ? readMealie(base, value, fetchImpl)
+                                                              : app === "actual"
+                                                                ? readActual(base, value, fetchImpl)
+                                                                : app === "frigate"
+                                                                  ? readFrigate(
                                                                       base,
-                                                                      value,
-                                                                      fetchImpl,
+                                                                      {
+                                                                        username: username ?? "",
+                                                                        password: value,
+                                                                      },
+                                                                      this.fetchImpl ??
+                                                                        localTlsFetch,
                                                                     )
-                                                                  : app === "gitea"
-                                                                    ? readGitea(
+                                                                  : app === "authentik"
+                                                                    ? readAuthentik(
                                                                         base,
                                                                         value,
                                                                         fetchImpl,
                                                                       )
-                                                                    : app === "navidrome"
-                                                                      ? readNavidrome(
+                                                                    : app === "gitea"
+                                                                      ? readGitea(
                                                                           base,
-                                                                          {
-                                                                            username:
-                                                                              username ?? "",
-                                                                            password: value,
-                                                                          },
+                                                                          value,
                                                                           fetchImpl,
                                                                         )
-                                                                      : app === "wgeasy"
-                                                                        ? readWgEasy(
+                                                                      : app === "navidrome"
+                                                                        ? readNavidrome(
                                                                             base,
                                                                             {
                                                                               username:
@@ -5252,8 +5295,8 @@ export class AppWatcher {
                                                                             },
                                                                             fetchImpl,
                                                                           )
-                                                                        : app === "nextcloud"
-                                                                          ? readNextcloud(
+                                                                        : app === "wgeasy"
+                                                                          ? readWgEasy(
                                                                               base,
                                                                               {
                                                                                 username:
@@ -5262,8 +5305,8 @@ export class AppWatcher {
                                                                               },
                                                                               fetchImpl,
                                                                             )
-                                                                          : app === "npm"
-                                                                            ? readNpm(
+                                                                          : app === "nextcloud"
+                                                                            ? readNextcloud(
                                                                                 base,
                                                                                 {
                                                                                   username:
@@ -5272,68 +5315,82 @@ export class AppWatcher {
                                                                                 },
                                                                                 fetchImpl,
                                                                               )
-                                                                            : app === "proxmox"
-                                                                              ? readProxmox(
+                                                                            : app === "npm"
+                                                                              ? readNpm(
                                                                                   base,
-                                                                                  value,
-                                                                                  this.fetchImpl ??
-                                                                                    localTlsFetch,
+                                                                                  {
+                                                                                    username:
+                                                                                      username ??
+                                                                                      "",
+                                                                                    password: value,
+                                                                                  },
+                                                                                  fetchImpl,
                                                                                 )
-                                                                              : app === "pihole"
-                                                                                ? readPihole(
+                                                                              : app === "proxmox"
+                                                                                ? readProxmox(
                                                                                     base,
                                                                                     value,
-                                                                                    fetchImpl,
+                                                                                    this
+                                                                                      .fetchImpl ??
+                                                                                      localTlsFetch,
                                                                                   )
-                                                                                : app === "adguard"
-                                                                                  ? readAdguard(
+                                                                                : app === "pihole"
+                                                                                  ? readPihole(
                                                                                       base,
-                                                                                      {
-                                                                                        username:
-                                                                                          username ??
-                                                                                          "",
-                                                                                        password:
-                                                                                          value,
-                                                                                      },
+                                                                                      value,
                                                                                       fetchImpl,
                                                                                     )
-                                                                                  : app === "romm"
-                                                                                    ? readRomm(
+                                                                                  : app ===
+                                                                                      "adguard"
+                                                                                    ? readAdguard(
                                                                                         base,
                                                                                         {
-                                                                                          value,
-                                                                                          ...(username
-                                                                                            ? {
-                                                                                                username,
-                                                                                              }
-                                                                                            : {}),
+                                                                                          username:
+                                                                                            username ??
+                                                                                            "",
+                                                                                          password:
+                                                                                            value,
                                                                                         },
                                                                                         fetchImpl,
                                                                                       )
-                                                                                    : app === "plex"
-                                                                                      ? (this.plex ??=
-                                                                                          new PlexLive(
-                                                                                            fetchImpl,
-                                                                                          ))
-                                                                                          .dashboard(
-                                                                                            service.id,
-                                                                                            base,
-                                                                                            value,
-                                                                                          )
-                                                                                          .then(
-                                                                                            plexReport,
-                                                                                          )
-                                                                                      : readQbittorrent(
+                                                                                    : app === "romm"
+                                                                                      ? readRomm(
                                                                                           base,
                                                                                           {
-                                                                                            username:
-                                                                                              username ??
-                                                                                              "",
-                                                                                            password:
-                                                                                              value,
+                                                                                            value,
+                                                                                            ...(username
+                                                                                              ? {
+                                                                                                  username,
+                                                                                                }
+                                                                                              : {}),
                                                                                           },
                                                                                           fetchImpl,
-                                                                                        ),
+                                                                                        )
+                                                                                      : app ===
+                                                                                          "plex"
+                                                                                        ? (this.plex ??=
+                                                                                            new PlexLive(
+                                                                                              fetchImpl,
+                                                                                            ))
+                                                                                            .dashboard(
+                                                                                              service.id,
+                                                                                              base,
+                                                                                              value,
+                                                                                            )
+                                                                                            .then(
+                                                                                              plexReport,
+                                                                                            )
+                                                                                        : readQbittorrent(
+                                                                                            base,
+                                                                                            {
+                                                                                              username:
+                                                                                                username ??
+                                                                                                "",
+                                                                                              password:
+                                                                                                value,
+                                                                                            },
+                                                                                            fetchImpl,
+                                                                                          ),
       );
     } catch (error) {
       return {

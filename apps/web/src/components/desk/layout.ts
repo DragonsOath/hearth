@@ -26,6 +26,7 @@ export const TOOL_PANELS = {
   premieres: "Studio",
   plezy: "Screening Room",
   importer: "Media Importer",
+  "shared-vault": "Shared Vault",
 } as const;
 
 export interface Panel {

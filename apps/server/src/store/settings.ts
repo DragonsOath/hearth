@@ -88,6 +88,15 @@ export interface SettingValues {
   };
   /** Sites always allowed to open in a visible browser window when they refuse the background one. */
   browser_visible_sites: string[];
+  /**
+   * Shared Vault: the address invite links open (the invite page reached from outside), set when
+   * outside access is set up. Unset: invites are made, but there is no link to send yet.
+   */
+  shared_vault_invite_base: string;
+  /** Immich's outside address through the tunnel (joined phones upload there). */
+  shared_vault_photos_base: string;
+  /** Shared Vault's tunnel on Cloudflare (VaultTunnelState as JSON), what Hearth made there. */
+  shared_vault_tunnel: string;
   /** How each Immich panel shows photos (blurred, hidden, Recent photos off), by service id. */
   immich_photo_prefs: Record<string, import("@dragon-control/core").ImmichPhotoPrefs>;
   /** Seeding rules per qBittorrent (11-11), and what they have noted. */

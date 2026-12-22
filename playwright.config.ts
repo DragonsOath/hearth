@@ -24,6 +24,9 @@ process.env.DC_E2E_WELCOME_MOBILE = `${onboardPorts.mobile}|${onboardDirs.mobile
 
 // Another PC, not set up, that joins the main installation (devices.spec.ts: one account).
 const pcPort = port + 4;
+// Shared Vault's invite page (its own server, what the tunnel reaches), on the main server only.
+const joinPort = port + 5;
+process.env.DC_E2E_JOIN = String(joinPort);
 const pcDir = path.join(tmpdir(), `dragon-control-e2e-pc-${stamp}`);
 process.env.DC_E2E_PC = `${pcPort}|${pcDir}`;
 
@@ -38,6 +41,7 @@ const serverEnv = (p: number, dir: string) => ({
   NODE_ENV: "production",
   DC_PORT: String(p),
   DC_DATA_DIR: dir,
+  DC_VAULT_JOIN_PORT: p === port ? String(joinPort) : "off",
   // A stand-in add-on (the Premium split): one screen in Settings > Premium, nothing else.
   // The Premium repo runs its own browser tests against this core with DC_E2E_ADDONS_DIR set to a
   // folder holding its built package (and this stand-in).
@@ -123,7 +127,7 @@ export default defineConfig({
     {
       name: "desktop",
       testMatch:
-        /(smoke|addons|systems|rules|onboarding|getting-started|plan|war-room|devices|updates|zones|panels|project-colors|panel-links|panel-branding|radarr-panel|sonarr-panel|prowlarr-panel|lidarr-panel|wizarr-panel|wizarr-setup|qbittorrent-settings|seerr-panel|jellyfin-panel|plex-panel|plezy-panel|tautulli-panel|panel-swipe|ai-picture|lair-chat|lair-remote|todo-panel|qbittorrent-torrents|sabnzbd-downloads|romm-panel|immich-photos|immich-organize|immich-files|home-dashboard|home-widgets|home-music|home-calendar|home-scenes|home-speaker|home-weather|lair-arrange|edit-projects|memory|show-free|browser|forge-pick|forge-switch|blueprint|home-rows|manual-sort|audiobook-intake|download-health|premium|model-switch|curator|curator-for-you|jellyfin-sign-in-key|copy-password|ai-use|briefs|settings-fold|monitoring-tabs|notify-change|notify-broken|reload-on-update|pihole-panel|adguard-panel|proxmox-panel|npm-panel|traefik-panel|portainer-panel|uptimekuma-panel|generic-panel|custom-panels-free|deluge-panel|transmission-panel|nzbget-panel|emby-panel|nextcloud-panel|paperless-panel|vaultwarden-panel|tailscale-panel|wgeasy-panel|navidrome-panel|komga-panel|gitea-panel|mealie-panel|actual-panel|authentik-panel|frigate-panel|authelia-panel|sign-in-card|sign-in-plex|speaker-names|phone-fit|ember-mark|show-pause|screen-capture|crucible|premieres|media-importer|mini-player|projects-folder|tv-sign-in|root-approval).spec\.ts/,
+        /(smoke|addons|systems|rules|onboarding|getting-started|plan|war-room|devices|updates|zones|panels|project-colors|panel-links|panel-branding|radarr-panel|sonarr-panel|prowlarr-panel|lidarr-panel|wizarr-panel|wizarr-setup|qbittorrent-settings|seerr-panel|jellyfin-panel|plex-panel|plezy-panel|tautulli-panel|panel-swipe|ai-picture|lair-chat|lair-remote|todo-panel|qbittorrent-torrents|sabnzbd-downloads|romm-panel|immich-photos|immich-organize|immich-files|home-dashboard|home-widgets|home-music|home-calendar|home-scenes|home-speaker|home-weather|lair-arrange|edit-projects|memory|show-free|browser|forge-pick|forge-switch|blueprint|home-rows|manual-sort|audiobook-intake|download-health|premium|model-switch|curator|curator-for-you|jellyfin-sign-in-key|copy-password|ai-use|briefs|settings-fold|monitoring-tabs|notify-change|notify-broken|reload-on-update|pihole-panel|adguard-panel|proxmox-panel|npm-panel|traefik-panel|portainer-panel|uptimekuma-panel|generic-panel|custom-panels-free|deluge-panel|transmission-panel|nzbget-panel|emby-panel|nextcloud-panel|paperless-panel|vaultwarden-panel|tailscale-panel|wgeasy-panel|navidrome-panel|komga-panel|gitea-panel|mealie-panel|actual-panel|authentik-panel|frigate-panel|authelia-panel|sign-in-card|sign-in-plex|speaker-names|phone-fit|ember-mark|show-pause|screen-capture|crucible|premieres|media-importer|shared-vault|mini-player|projects-folder|tv-sign-in|root-approval).spec\.ts/,
       dependencies: ["claim"],
       use: {
         ...devices["Desktop Chrome"],
@@ -135,7 +139,7 @@ export default defineConfig({
     {
       name: "mobile",
       testMatch:
-        /(smoke|addons|systems|rules|onboarding|getting-started|plan|project-colors|panel-branding|radarr-panel|sonarr-panel|prowlarr-panel|lidarr-panel|wizarr-panel|wizarr-setup|qbittorrent-settings|seerr-panel|jellyfin-panel|plex-panel|plezy-panel|tautulli-panel|panel-swipe|ai-picture|lair-chat|lair-remote|todo-panel|qbittorrent-torrents|sabnzbd-downloads|romm-panel|immich-photos|immich-organize|immich-files|home-dashboard|home-widgets|home-music|home-calendar|home-scenes|home-speaker|home-weather|memory|show-free|browser|forge-pick|forge-switch|home-rows|manual-sort|audiobook-intake|download-health|premium|model-switch|curator|jellyfin-sign-in-key|copy-password|ai-use|briefs|settings-fold|monitoring-tabs|notify-change|notify-broken|reload-on-update|pihole-panel|adguard-panel|proxmox-panel|npm-panel|traefik-panel|portainer-panel|uptimekuma-panel|generic-panel|custom-panels-free|deluge-panel|transmission-panel|nzbget-panel|emby-panel|nextcloud-panel|paperless-panel|vaultwarden-panel|tailscale-panel|wgeasy-panel|navidrome-panel|komga-panel|gitea-panel|mealie-panel|actual-panel|authentik-panel|frigate-panel|authelia-panel|sign-in-card|sign-in-plex|speaker-names|phone-fit|phone-chat-room|ember-mark|curator-for-you|show-pause|touch-picker|screen-capture|crucible|premieres|mini-player|projects-folder|root-approval).spec\.ts/,
+        /(smoke|addons|systems|rules|onboarding|getting-started|plan|project-colors|panel-branding|radarr-panel|sonarr-panel|prowlarr-panel|lidarr-panel|wizarr-panel|wizarr-setup|qbittorrent-settings|seerr-panel|jellyfin-panel|plex-panel|plezy-panel|tautulli-panel|panel-swipe|ai-picture|lair-chat|lair-remote|todo-panel|qbittorrent-torrents|sabnzbd-downloads|romm-panel|immich-photos|immich-organize|immich-files|home-dashboard|home-widgets|home-music|home-calendar|home-scenes|home-speaker|home-weather|memory|show-free|browser|forge-pick|forge-switch|home-rows|manual-sort|audiobook-intake|download-health|premium|model-switch|curator|jellyfin-sign-in-key|copy-password|ai-use|briefs|settings-fold|monitoring-tabs|notify-change|notify-broken|reload-on-update|pihole-panel|adguard-panel|proxmox-panel|npm-panel|traefik-panel|portainer-panel|uptimekuma-panel|generic-panel|custom-panels-free|deluge-panel|transmission-panel|nzbget-panel|emby-panel|nextcloud-panel|paperless-panel|vaultwarden-panel|tailscale-panel|wgeasy-panel|navidrome-panel|komga-panel|gitea-panel|mealie-panel|actual-panel|authentik-panel|frigate-panel|authelia-panel|sign-in-card|sign-in-plex|speaker-names|phone-fit|phone-chat-room|ember-mark|curator-for-you|show-pause|touch-picker|screen-capture|crucible|premieres|shared-vault|mini-player|projects-folder|root-approval).spec\.ts/,
       dependencies: ["claim"],
       use: { ...devices["Pixel 7"], storageState: OWNER_STATE, ...fakeMic },
     },

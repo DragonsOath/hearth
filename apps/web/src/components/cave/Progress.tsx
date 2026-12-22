@@ -258,7 +258,7 @@ export function JobCard({
                 )}
                 {s.change && (
                   <span
-                    className="mt-1 block space-y-0.5 [overflow-wrap:anywhere]"
+                    className="mt-1 block space-y-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]"
                     data-testid="step-change"
                   >
                     {s.change.settings.map((c) =>

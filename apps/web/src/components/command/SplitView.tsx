@@ -37,6 +37,7 @@ import { HomeRowsPanel } from "../homeRows/HomeRowsPanel";
 import { PremieresPanel } from "../premieres/PremieresPanel";
 import { PlezyPanel } from "../plezy/PlezyPanel";
 import { MediaImporterPanel } from "../importer/MediaImporterPanel";
+import { SharedVaultPanel } from "../vault/SharedVaultPanel";
 import { CuratorPanel } from "../curator/CuratorPanel";
 import { MovieNightsPanel } from "../notify/MovieNightsPanel";
 import { CruciblePanel } from "../crucible/CruciblePanel";
@@ -213,6 +214,8 @@ export function SplitView({ ws }: { ws: Workspace }) {
         <PlezyPanel onClose={() => closePanel(p)} />
       ) : p.kind === "tool" && p.id === "importer" ? (
         <MediaImporterPanel onClose={() => closePanel(p)} />
+      ) : p.kind === "tool" && p.id === "shared-vault" ? (
+        <SharedVaultPanel onClose={() => closePanel(p)} />
       ) : p.kind === "tool" && p.id === "home-rows" ? (
         <HomeRowsPanel
           tab={p.tab ?? null}

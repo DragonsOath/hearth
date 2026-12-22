@@ -14,6 +14,7 @@ import { fakeNzbget } from "./fake-nzbget";
 import { fakeNextcloud } from "./fake-nextcloud";
 import { fakePaperless } from "./fake-paperless";
 import { fakeVaultwarden } from "./fake-vaultwarden";
+import { fakeCloudflare } from "./fake-cloudflare";
 import { fakeTailscale } from "./fake-tailscale";
 import { fakeWgEasy } from "./fake-wgeasy";
 import { fakeNavidrome } from "./fake-navidrome";
@@ -131,6 +132,8 @@ export interface FakeApps {
     absArrival?: string;
     /** The stand-in Immich gets this many albums (Album 1 is the oldest). */
     immichAlbums?: number;
+    /** Shared Vault: Sam and Jordan share photos and videos into the album with this name. */
+    immichVault?: string;
     /** The stand-in Home Assistant: its weather, the sun, or not answering. */
     home?: {
       condition?: string;
@@ -196,6 +199,8 @@ export function fakeApps(): FakeApps {
   const vaultwarden = fakeVaultwarden();
   // And a stand-in for Tailscale's cloud API (api.tailscale.com).
   const tailscale = fakeTailscale();
+  // And a stand-in for Cloudflare's API (api.cloudflare.com), for Shared Vault's tunnel.
+  const cloudflare = fakeCloudflare();
   // And a stand-in wg-easy 15 (port 51821).
   const wgeasy = fakeWgEasy();
   // And a stand-in Navidrome 0.64 (port 4533).
@@ -448,6 +453,7 @@ export function fakeApps(): FakeApps {
     if (u.port === "8099")
       return musicAssistant.fetch(url, init as Parameters<typeof musicAssistant.fetch>[1]) as never;
     if (u.hostname === "api.tailscale.com") return tailscale.fetch(url, init);
+    if (u.hostname === "api.cloudflare.com") return cloudflare.fetch(url, init);
     if (u.port === "51821") return wgeasy.fetch(url, init);
     if (u.port === "4533") return navidrome.fetch(url, init);
     if (u.port === "25600") return komga.fetch(url, init);
@@ -727,6 +733,7 @@ export function fakeApps(): FakeApps {
         paperless.reset();
         vaultwarden.reset();
         tailscale.reset();
+        cloudflare.reset();
         wgeasy.reset();
         navidrome.reset();
         komga.reset();
@@ -767,6 +774,7 @@ export function fakeApps(): FakeApps {
       if (c.media) media.control(c.media);
       if (c.zoneminder) zoneminder.control(c.zoneminder);
       if (c.immichAlbums) immich.seedAlbums(c.immichAlbums);
+      if (c.immichVault) immich.seedVault(new Date(), c.immichVault);
       if (c.manualTorrents) qbt.addManual();
       if (c.absArrival) abs.arrive(c.absArrival);
       if (c.home) ha.home(c.home);

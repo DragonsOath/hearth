@@ -12,6 +12,9 @@ export default tseslint.config(
       "data/**",
       "test-results/**",
       "playwright-report/**",
+      // The Android apps' build output (Gradle, Paparazzi's screenshot reports).
+      "apps/android/**/build/**",
+      "apps/android/.gradle/**",
       "integrations/claude-code/plugin/companion/**",
     ],
   },

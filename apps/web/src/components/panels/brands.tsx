@@ -122,6 +122,7 @@ export const BRAND_COLORS: Record<string, string> = {
   plex: "#e5a00d",
   portainer: "#13bef9",
   tailscale: "#9aa4b2",
+  cloudflare: "#f6821f",
   "uptime-kuma": "#5cdd8b",
   "wg-easy": "#e2463f",
   vaultwarden: "#3b82f6",

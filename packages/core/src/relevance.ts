@@ -55,6 +55,7 @@ export const HOMELAB_WORDS = [
   "nginx proxy manager",
   "reverse proxy",
   "tailscale",
+  "cloudflare",
   "wireguard",
   "syncthing",
   "home assistant",

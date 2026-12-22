@@ -1989,3 +1989,170 @@ export const importerEntries = sqliteTable(
     index("importer_entries_track").on(x.trackId),
   ],
 );
+
+/**
+ * Shared Vault (12-20): friends and family photo sharing in the owner's Immich. A folder is an
+ * Immich shared album (Immich keeps the photos and who is in it); Hearth keeps its colour, whether
+ * the event is finished, the people it invited and their invites. An invite's token is never
+ * stored, only its SHA-256.
+ */
+export const vaultFolders = sqliteTable(
+  "vault_folders",
+  {
+    id: text("id").primaryKey(),
+    serviceId: text("service_id").notNull(),
+    albumId: text("album_id").notNull(),
+    name: text("name").notNull(),
+    color: text("color").notNull().default("plain"),
+    status: text("status", { enum: ["active", "done"] })
+      .notNull()
+      .default("active"),
+    isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
+    createdAt: text("created_at").notNull(),
+    doneAt: text("done_at"),
+    /** The person (Immich user id) who made it from Hearth Camera; null when the owner made it. */
+    createdBy: text("created_by"),
+  },
+  (x) => [uniqueIndex("vault_folders_album").on(x.serviceId, x.albumId)],
+);
+
+/**
+ * Shared Vault: folders the owner asked Hearth to copy to a drive (for Studio and the TV), kept in
+ * step, and each file it wrote (only those are ever removed again).
+ */
+export const vaultCopies = sqliteTable("vault_copies", {
+  folderId: text("folder_id").primaryKey(),
+  rootId: text("root_id").notNull(),
+  /** Inside that drive: "Shared Vault/<folder>". */
+  path: text("path").notNull(),
+  createdAt: text("created_at").notNull(),
+  lastSyncAt: text("last_sync_at"),
+  problem: text("problem"),
+});
+
+export const vaultCopyFiles = sqliteTable(
+  "vault_copy_files",
+  {
+    folderId: text("folder_id").notNull(),
+    assetId: text("asset_id").notNull(),
+    file: text("file").notNull(),
+    bytes: integer("bytes").notNull().default(0),
+  },
+  (x) => [uniqueIndex("vault_copy_files_pk").on(x.folderId, x.assetId)],
+);
+
+/** Shared Vault: names the owner gave events in the everyday folder (they stick). */
+export const vaultEventNames = sqliteTable("vault_event_names", {
+  eventId: text("event_id").primaryKey(),
+  name: text("name").notNull(),
+  at: text("at").notNull(),
+});
+
+/** Shared Vault: names the owner gave photos and videos in the panel (they stick). */
+export const vaultNames = sqliteTable("vault_names", {
+  assetId: text("asset_id").primaryKey(),
+  name: text("name").notNull(),
+  at: text("at").notNull(),
+});
+
+/**
+ * Shared Vault: people who joined on an iPhone. Their Immich app copies the phone's Hearth Shared
+ * album to the server; Hearth adds what arrives to their folder with a key it keeps in the secret
+ * store (secretId), and remembers each photo it added so it is never added twice.
+ */
+export const vaultIphones = sqliteTable("vault_iphones", {
+  personId: text("person_id").primaryKey(),
+  /** Their Immich user id. */
+  userId: text("user_id").notNull(),
+  /** Hearth's key for them, in the secret store (never here). */
+  secretId: text("secret_id").notNull(),
+  /** The folder their photos go to: the one they joined last. */
+  albumId: text("album_id").notNull(),
+  createdAt: text("created_at").notNull(),
+  lastSyncAt: text("last_sync_at"),
+  /** What went wrong last time, in plain words (shown on the panel). */
+  problem: text("problem"),
+});
+
+export const vaultIphoneSent = sqliteTable(
+  "vault_iphone_sent",
+  {
+    assetId: text("asset_id").primaryKey(),
+    personId: text("person_id").notNull(),
+    albumId: text("album_id").notNull(),
+    sentAt: text("sent_at").notNull(),
+  },
+  (x) => [index("vault_iphone_sent_person").on(x.personId)],
+);
+
+/**
+ * Shared Vault: the keys people's apps use for the invite page's folder routes (making a folder
+ * from the camera). Only each key's SHA-256 is kept. A person's keys go when they are removed.
+ */
+export const vaultAppKeys = sqliteTable(
+  "vault_app_keys",
+  {
+    keyHash: text("key_hash").primaryKey(),
+    personId: text("person_id").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (x) => [index("vault_app_keys_person").on(x.personId)],
+);
+
+export const vaultPeople = sqliteTable(
+  "vault_people",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    status: text("status", { enum: ["invited", "active", "removed"] })
+      .notNull()
+      .default("invited"),
+    /** Their Immich user id, once they joined. */
+    userId: text("user_id"),
+    quotaGb: integer("quota_gb").notNull(),
+    createdAt: text("created_at").notNull(),
+    removedAt: text("removed_at"),
+  },
+  (x) => [index("vault_people_user").on(x.userId)],
+);
+
+export const vaultInvites = sqliteTable(
+  "vault_invites",
+  {
+    id: text("id").primaryKey(),
+    personId: text("person_id").notNull(),
+    folderId: text("folder_id").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    usedAt: text("used_at"),
+    cancelledAt: text("cancelled_at"),
+  },
+  (x) => [
+    uniqueIndex("vault_invites_token").on(x.tokenHash),
+    index("vault_invites_person").on(x.personId),
+  ],
+);
+
+/**
+ * Shared Vault: what the owner removed from the vault (Free up space). A phone never sends these
+ * again (matched by Immich's checksum of the file), and the person who shared it gets a note.
+ */
+export const vaultRemoved = sqliteTable(
+  "vault_removed",
+  {
+    assetId: text("asset_id").primaryKey(),
+    /** Immich's checksum of the file (base64 SHA-1), what a phone's copy is matched by. */
+    checksum: text("checksum"),
+    /** Who shared it (their Immich user id). */
+    ownerId: text("owner_id"),
+    bytes: integer("bytes"),
+    removedAt: text("removed_at").notNull(),
+    /** When their app showed the note ("The vault owner removed 12 photos..."). */
+    notedAt: text("noted_at"),
+  },
+  (x) => [
+    index("vault_removed_checksum").on(x.checksum),
+    index("vault_removed_owner").on(x.ownerId),
+  ],
+);

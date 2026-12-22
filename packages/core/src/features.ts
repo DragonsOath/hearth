@@ -75,6 +75,7 @@ export type FeatureOpen =
         | "downloads"
         | "curator"
         | "movie-nights"
+        | "shared-vault"
         | "crucible"
         | "premieres"
         | "plezy"
@@ -5104,6 +5105,136 @@ export const FEATURES: Feature[] = [
         test: "Media Importer: playlists in, unsure songs reviewed, playlists made in Plex",
       },
     ],
+  },
+  {
+    id: "shared-vault",
+    name: "Shared Vault",
+    summary:
+      "Friends and family photo sharing in your own Immich. Each folder is a shared album: invite people with a personal link, see who added what, mark an event done when it is over, and manage everyone's space. Nothing is hosted by anyone but you.",
+    aliases: [
+      "share photos with family",
+      "free up space in the vault",
+      "delete duplicate photos",
+      "family photo sharing",
+      "invite someone to share photos",
+      "shared album",
+      "who hasn't joined",
+      "photo folder for an event",
+      "drop it in the vault",
+      "hearth camera",
+      "camera app for family",
+    ],
+    where: { route: "/", path: "The Lair: Shared Vault (once Immich is connected)" },
+    open: { panel: "shared-vault" },
+    labels: [
+      "Send Invite",
+      "New Folder",
+      "Manage People",
+      "Mark done",
+      "Download original",
+      "Free up space",
+      "Delete from the vault",
+      "Set up outside access",
+      "Add Cloudflare",
+      "Set it up",
+    ],
+    needs: [{ anyApp: ["immich"], why: "Shared Vault keeps the photos in your own Immich." }],
+    ownerOnly:
+      "Making invites: the owner makes each personal link in the panel, so a link is never made without them.",
+    ember: {
+      prepare: {
+        what: "Read the folders, who is in them, who hasn't joined yet and pending invites (hearth_api GET /api/shared-vault)",
+        tools: ["hearth_api"],
+        approval: "none",
+      },
+      execute: {
+        what: "Make, rename or delete folders, add or take out people, and change someone's space: app-immich-control vault-* plans the owner approves",
+        tools: ["hearth_api", "propose_job"],
+        approval: "plan",
+      },
+    },
+    status: "preview",
+    statusNote:
+      "Folders, people, invites, the viewer, Free up space, the invite page, outside access through the owner's Cloudflare tunnel, and the Hearth Camera app for Android, tested against stand-ins for Immich and Cloudflare only (the app's screens drawn on a computer, not yet run on a phone), including making a folder from the camera and choosing who sees it, and iPhones through the Immich app (its Sync albums not yet tried on a real iPhone; the iPhone shortcut is not yet published), readable names, events, and copies for Studio and the TV. Shrinking videos waits for Immich to allow replacing a file.",
+    evidence: [
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "makes a folder as a shared album, records it, and shows it on the panel",
+      },
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "keeps only the token's hash, and the link works once outside access is set up",
+      },
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "makes their Immich account and a limited key once, then the link stops working",
+      },
+      {
+        file: "apps/server/src/apps/cloudflare.test.ts",
+        test: "sets it up, writes the token only to Hearth's file, and Cloudflare confirms it",
+      },
+      {
+        file: E2E("shared-vault.spec.ts"),
+        test: "Shared Vault: outside access through Cloudflare, and the invite page a person opens",
+      },
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "+ makes a folder with the same people as the one they were in, once per name",
+      },
+      {
+        file: "apps/server/src/vault/vault.test.ts",
+        test: "moves what their phone's Hearth Shared album sends into the folder, once each",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FoldersTest.kt",
+        test: "the + makes a folder shared like the one they were in, and the same name gives it back",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FolderSyncTest.kt",
+        test: "a photo taken out of the phone's folder is removed from the vault for everyone",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FolderSyncTest.kt",
+        test: "an owner delete is one way, the phone copy stays and it is never sent again",
+      },
+      {
+        file: "apps/android/camera/src/test/java/com/dragonsoath/hearthcamera/core/FolderSyncTest.kt",
+        test: "renaming a file on the phone never sends it again or removes it",
+      },
+    ],
+  },
+  {
+    id: "cloudflare-panel",
+    name: "Cloudflare's panel",
+    summary:
+      "Cloudflare, read from its own API: your domains, and every tunnel up or down with its connections and which address leads where. Shared Vault uses it for outside access through a tunnel only for Shared Vault. Not yet checked against a real Cloudflare account.",
+    aliases: ["cloudflare", "cloudflare tunnel", "tunnel", "domain", "outside access"],
+    where: { route: "/services", path: "Open Cloudflare" },
+    open: { app: ["cloudflare"] },
+    labels: ["Tunnels", "Domains", "Open Cloudflare"],
+    status: "preview",
+    statusNote:
+      "Tested against a stand-in that follows Cloudflare's v4 API (cfd_tunnel, configurations, dns_records); not yet run against a real account.",
+    evidence: [
+      {
+        file: "apps/server/src/apps/cloudflare.test.ts",
+        test: "health says when Shared Vault's tunnel is down",
+      },
+    ],
+    needs: [
+      {
+        anyApp: ["cloudflare"],
+        why: "Cloudflare, with an API token in the vault given the address https://api.cloudflare.com",
+      },
+    ],
+    ember: {
+      prepare: READS("Read the domains and tunnels", ["hearth_api"]),
+      execute: {
+        what: "Set up or turn off Shared Vault's outside access: app-cloudflare-control plans the owner approves, each confirming it is them",
+        tools: ["hearth_api", "propose_job"],
+        approval: "plan",
+      },
+    },
   },
   {
     id: "movie-nights",

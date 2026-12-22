@@ -254,6 +254,15 @@ import { MediaImporter } from "./importer/importer";
 import { MusicBrainz } from "./importer/musicbrainz";
 import { ImporterPlex } from "./importer/plex";
 import { registerImporterRoutes } from "./importer/routes";
+import { OWNER_FALLBACK, SharedVault } from "./vault/service";
+import { vaultTunnelHooks as cloudflareVault } from "./apps/cloudflare-control";
+import {
+  buildJoinServer,
+  HEARTH_CAMERA_DOWNLOAD,
+  HEARTH_IPHONE_SHORTCUT,
+} from "./vault/join-server";
+import { tokenFileOf, vaultTunnelHooks } from "./vault/tunnel";
+import { registerSharedVaultRoutes } from "./vault/routes";
 import { DockerTools } from "./importer/tools";
 import { registerCaptureFolderRoutes } from "./cave/capture-folder";
 import { WorkspacePlans } from "./workspaces/plans";
@@ -362,6 +371,10 @@ const LONG_PARAMS = new Map([
   ["setup", 50_000],
   // A book to add to Chaptarr (the Curator's request): Chaptarr's own lookup record.
   ["book", 50_000],
+  // A new app's Compose file (compose-install). Installs planned on the web page were refused
+  // once their file passed 200 characters. The approval shows the whole file (secrets masked);
+  // compose-ops.ts caps the file itself at 64 KB too.
+  ["compose", 65_536],
 ]);
 const LONG_PARAM_MAX = 6_000_000;
 
@@ -375,6 +388,7 @@ export interface AppDeps {
     addonsDir?: string;
     /** The custom panel submission service (Panel Builder); unset: none. */
     panelIntakeUrl?: string;
+    vaultJoinPort?: number;
     /** Where Hearth listens, for the addresses other devices can open it at. */
     host?: string;
     port?: number;
@@ -1741,6 +1755,15 @@ export async function buildApp({
           /** For You starts over: no hidden titles, no kept lists (desktop and phone runs share it). */
           forYouReset: z.boolean().optional(),
           immichAlbums: z.number().int().min(1).max(30).optional(),
+          immichVault: z.string().min(1).max(60).optional(),
+          /** Shared Vault's outside addresses, as a tunnel would set them (null: none). */
+          vaultBases: z
+            .object({
+              invite: z.string().url().max(200).nullable(),
+              photos: z.string().url().max(200).nullable(),
+            })
+            .strict()
+            .optional(),
           manualTorrents: z.boolean().optional(),
           plexNewReleases: z.boolean().optional(),
           plexKidsTv: z.boolean().optional(),
@@ -1787,7 +1810,13 @@ export async function buildApp({
         })
         .strict()
         .parse(request.body);
-      const { panelIntake: intakeControl, forYouReset, ...rest } = body;
+      const { panelIntake: intakeControl, forYouReset, vaultBases, ...rest } = body;
+      if (vaultBases) {
+        if (vaultBases.invite) await setSetting(db, "shared_vault_invite_base", vaultBases.invite);
+        else await deleteSetting(db, "shared_vault_invite_base");
+        if (vaultBases.photos) await setSetting(db, "shared_vault_photos_base", vaultBases.photos);
+        else await deleteSetting(db, "shared_vault_photos_base");
+      }
       if (forYouReset) {
         await db.delete(tables.settings).where(like(tables.settings.key, "for_you%"));
         // Seen it is shared with Curator's Discover, which hides what was seen.
@@ -8173,6 +8202,147 @@ export async function buildApp({
       },
     }),
   );
+  // Shared Vault (12-20): friends and family photo sharing in the owner's Immich. Changes to
+  // Immich are app-immich-control vault-* plans; these routes read and keep Hearth's own records.
+  const secretStore = vault;
+  {
+    const vault = new SharedVault({
+      handle,
+      // The key Hearth keeps for each iPhone, in the secret store (unattended, never shown).
+      secrets: {
+        keep: async (name, value) =>
+          (
+            await secretStore.add({
+              name,
+              kind: "api-key",
+              tier: "automation",
+              value,
+              actor: "dragon-control",
+              source: "generated: Shared Vault iPhone join",
+            })
+          ).id,
+        use: (id, purpose) => secretStore.use(id, purpose, { actor: "dragon-control" }),
+        drop: (id) => secretStore.removeInternal(id),
+      },
+      immichServices: () => apps.immichServices(),
+      immichWith: (serviceId, purpose, fn, access) =>
+        apps.immichWith(serviceId, purpose, fn, access),
+      inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
+      // Copies for Studio and the TV: written only through Storage & Files' drives.
+      files: { absolute: (rootId, rel) => fileManager.absolute(rootId, rel) },
+      mediaServers: async () => {
+        const out: {
+          id: string;
+          name: string;
+          app: "jellyfin" | "emby" | "plex";
+          mounts: { source: string; destination: string }[];
+        }[] = [];
+        for (const r of await db.select().from(tables.services).all()) {
+          const app = appOf(r);
+          if (r.lifecycle !== "active" || (app !== "jellyfin" && app !== "emby" && app !== "plex"))
+            continue;
+          const c = containerOf(r);
+          const mounts = c ? await runner.containerTools.mounts(c).catch(() => []) : [];
+          out.push({ id: r.id, name: r.name, app, mounts });
+        }
+        return out;
+      },
+      ownerName: async () => (await getSetting(db, "owner_name")) || OWNER_FALLBACK,
+      photosBase: async () => (await getSetting(db, "shared_vault_photos_base")) || undefined,
+    });
+    // The invite page, on its own loopback port: what the tunnel reaches (vault/join-server.ts).
+    const joinPort = config.vaultJoinPort;
+    // Its tunnel on the owner's Cloudflare (apps/cloudflare-control.ts): where the addresses
+    // lead, what Hearth made there, and the token file the tunnel app reads.
+    const tokenFile = tokenFileOf(config.dataDir ?? config.keyDir);
+    cloudflareVault.current = vaultTunnelHooks({
+      store: {
+        get: async () => (await getSetting(db, "shared_vault_tunnel")) || undefined,
+        set: async (v) =>
+          v ? setSetting(db, "shared_vault_tunnel", v) : deleteSetting(db, "shared_vault_tunnel"),
+        setBases: async (invite, photos) => {
+          if (invite) await setSetting(db, "shared_vault_invite_base", invite);
+          else await deleteSetting(db, "shared_vault_invite_base");
+          if (photos) await setSetting(db, "shared_vault_photos_base", photos);
+          else await deleteSetting(db, "shared_vault_photos_base");
+        },
+      },
+      dataDir: config.dataDir ?? config.keyDir,
+      joinPort,
+      immichOrigin: async () => {
+        const first = (await apps.immichServices())[0];
+        if (!first) return undefined;
+        const row = await db
+          .select()
+          .from(tables.services)
+          .where(eq(tables.services.id, first.id))
+          .get();
+        return row?.localUrl ?? undefined;
+      },
+    });
+    if (joinPort && config.mode !== "test") {
+      const join = buildJoinServer(vault, {
+        inviteBase: async () => (await getSetting(db, "shared_vault_invite_base")) || undefined,
+        androidApp: async () => HEARTH_CAMERA_DOWNLOAD,
+        iphoneShortcut: async () => HEARTH_IPHONE_SHORTCUT,
+        warn: (err, what) => app.log.warn({ err }, what),
+        // The invite address the owner set up: from Hearth's own tunnel settings and invite base.
+        hosts: async () => {
+          const names: string[] = [];
+          const on = await cloudflareVault.current?.current().catch(() => undefined);
+          if (on?.joinHost) names.push(on.joinHost);
+          const base = await getSetting(db, "shared_vault_invite_base").catch(() => undefined);
+          try {
+            if (base) names.push(new URL(base).hostname);
+          } catch {
+            // Not an address: nothing to trust.
+          }
+          return names;
+        },
+      });
+      app.addHook("onListen", async () => {
+        await join.listen({ host: "127.0.0.1", port: joinPort }).catch((error: unknown) => {
+          app.log.warn(
+            { err: error, port: joinPort },
+            "Shared Vault's invite page could not start",
+          );
+        });
+      });
+      app.addHook("onClose", async () => {
+        await join.close();
+      });
+    }
+    // iPhones: what their Immich app copied from the Hearth Shared album goes to their folder.
+    const iphoneTimer = setInterval(
+      () =>
+        void vault
+          .syncIphones()
+          .catch((e: unknown) => app.log.warn({ err: e }, "Shared Vault iPhone sync failed")),
+      5 * 60_000,
+    );
+    iphoneTimer.unref?.();
+    // Copies on a drive for Studio and the TV, kept in step every half hour.
+    const copyTimer = setInterval(
+      () =>
+        void vault
+          .syncCopies()
+          .catch((e: unknown) => app.log.warn({ err: e }, "Shared Vault copies failed")),
+      30 * 60_000,
+    );
+    copyTimer.unref?.();
+    app.addHook("onClose", async () => clearInterval(copyTimer));
+    app.addHook("onClose", async () => clearInterval(iphoneTimer));
+    registerSharedVaultRoutes(app, vault, {
+      tokenFile,
+      tunnel: () => cloudflareVault.current!.current(),
+      cloudflareServices: async () =>
+        (await db.select().from(tables.services).all())
+          .filter((r) => appOf(r) === "cloudflare" && r.lifecycle === "active")
+          .map((r) => ({ id: r.id, name: r.name })),
+      immichFetch: (serviceId, purpose, fn) =>
+        apps.immichWith(serviceId, purpose, (_f, base, key) => fn(base, key)),
+    });
+  }
   // Media Importer (12-14): songs and playlists into the music folder, then Plex playlists. The sample Hearth uses stand-ins.
   {
     const samplePlex = fakeApps

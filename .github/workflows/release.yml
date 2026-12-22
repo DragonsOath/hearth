@@ -215,12 +215,17 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon -q
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/hearth-$v-android.apk"
+          # Hearth Camera (Shared Vault's camera app) keeps one name, so invite pages can always
+          # link to .../releases/latest/download/hearth-camera.apk.
+          cp camera/build/outputs/apk/release/camera-release.apk "$GITHUB_WORKSPACE/hearth-camera.apk"
           rm -f "$RUNNER_TEMP/hearth.jks"
       - name: Attest the app's build provenance
         if: steps.changed.outputs.build == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: hearth-*-android.apk
+          subject-path: |
+            hearth-*-android.apk
+            hearth-camera.apk
       - name: Attach to the release
         if: steps.changed.outputs.build == 'true'
         env:
@@ -228,4 +233,4 @@ jobs:
         run: |
           v="${{ inputs.version }}"
           v="${v:-${GITHUB_REF_NAME#v}}"
-          gh release upload "v$v" "hearth-$v-android.apk" --clobber
+          gh release upload "v$v" "hearth-$v-android.apk" hearth-camera.apk --clobber

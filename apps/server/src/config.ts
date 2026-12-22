@@ -37,6 +37,11 @@ export interface Config {
    * service, so the free plan's "submit to unlock" step is off and installs stay open.
    */
   panelIntakeUrl?: string;
+  /**
+   * Shared Vault's invite page, on its own port on loopback (DC_VAULT_JOIN_PORT, default 7461):
+   * the Cloudflare tunnel reaches it there, and never the rest of Hearth. "off" turns it off.
+   */
+  vaultJoinPort?: number;
 }
 
 function parsePort(raw: string | undefined, fallback: number): number {
@@ -77,5 +82,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     claudeBinary: env.DC_CLAUDE_BIN?.trim() || env.DC_CLAUDE_PATH?.trim() || undefined,
     codexBinary: env.DC_CODEX_BIN?.trim() || undefined,
     panelIntakeUrl: env.DC_PANEL_INTAKE_URL?.trim() || undefined,
+    ...(env.DC_VAULT_JOIN_PORT === "off"
+      ? {}
+      : { vaultJoinPort: parsePort(env.DC_VAULT_JOIN_PORT, 7461) }),
   };
 }

@@ -1503,6 +1503,120 @@ leave a playlist, and playlists you remove, keep their files: the importer never
 replaces anything in your library. If songs start failing because a site changed, **Update
 yt-dlp** in Settings.
 
+<!-- feature: shared-vault -->
+
+### Shared Vault
+
+Share photos and videos with friends and family, kept in your own Immich (nothing is hosted by
+anyone else). Open **Shared Vault** in the Lair once Immich is connected with its administrator
+key. Each folder is one Immich shared album: an everyday one for family photos, or one per event
+(a wedding, a trip) in its own colour. Press **New Folder**, name it, and approve the plan; press
+**Send Invite**, type the person's name and pick the folder, and Hearth makes a personal link for
+them that works once and stops working after 7 days, with a ready-made message to **Copy** or
+**Share** and a QR code to scan. Hearth keeps only a fingerprint of each link, never the link
+itself. Each folder's card shows its cover, who is in it, how many photos and videos it holds and
+the latest activity ("Sam added 12 photos, 2 hours ago"). Inside a folder, photos are grouped by
+day; show one person's or **Videos only**, open one full screen to see who shared it and when,
+**Download original**, or **Set as folder cover**. When an event is over, **Mark done** from the
+folder's menu: it moves to Finished (Reopen brings it back). **Manage People** lists everyone,
+their folders, how much they have shared and their space (50 GB each unless you change it), with
+**Resend** and **Cancel** for invites nobody has used yet, and **Remove person**. Every change to
+Immich is a plan you approve, and each is read back from Immich before it counts as done.
+
+Photos get readable names in Hearth, like "2026-12-15 Tue 4.53pm · Jon · Mindy and Sam.jpg": when,
+who shared it, and who Immich recognised in it (or the town it was taken in), videos with their
+length. **Rename** in the viewer gives one your own name, which sticks; the file in Immich keeps
+its own name. In the everyday folder, **Events** groups everything by time and place ("Dec 15 Tue
+· Lakeside", "Everyday · December", with screenshots and saved images on their own) and says when
+an event was taken at the same time as another folder's photos. Renaming an event changes only
+what Hearth shows; nothing moves in Immich. When the drive the photos are on passes 85%, the
+Folders tab says so with a **Free up space** button. **Copy for Studio and TV** in a folder's
+menu copies it to a Shared Vault folder on a drive you choose, with readable names, and keeps it
+in step every half hour (new photos are added, removed ones go; nothing else there is touched).
+Then **Send to Studio** opens it in Studio for posters, trailers and cast bubbles, and **Show on
+TV** adds it as a Home videos and photos library in Jellyfin or Emby (a plan you approve), or
+gives the steps for Plex, which Hearth can't add libraries to. **Stop keeping the copy** leaves
+the files where they are. Ember can get an invite ready for you
+(who and which folder): Shared Vault opens with it filled in, and you tap **Make the invite**, so
+only you ever see the link.
+
+**Free up space** shows how much the vault holds and how full Immich's drive is. **Quick wins**
+lists the duplicates Immich found (**Keep one copy of each**) and the biggest files; **Browse**
+sorts everything by size or date and filters by person, folder, type or date; **Usage** shows a
+bar per person and per folder. Choose files (the running total shows what you get back) and press
+**Delete from the vault**, then approve it. Deleted files wait in Immich's trash until it empties.
+Deleting never touches anyone's phone: their copy stays, their phone never sends it again, and
+they get a short note. Shrinking videos comes later.
+
+**Outside access** makes invite links work from anywhere, so set it up before your first invite
+(Hearth makes an invite only once its link can work). It is a free tunnel on your own
+Cloudflare account, using a domain you have there; nothing is hosted by anyone else and no port is
+opened at home. Press **Set up outside access** on the Folders tab. The first time, **Make a token
+on Cloudflare** opens Cloudflare's token page with the right permissions chosen (Cloudflare
+Tunnel: Edit, DNS: Edit, Zone: Read); create it, paste it, and press **Add Cloudflare**: it goes
+straight into Secure Vault. Then choose your domain and the two addresses (**Invite links open
+at**, join.yourdomain by default, and **Phones send photos to**, photos.yourdomain) and press
+**Set it up**. That is one protected plan of two steps: Hearth makes a tunnel only for Shared
+Vault on Cloudflare, where the first address leads to the invite page and the second to Immich,
+and anything else answers "not found", so Hearth itself is never reachable from outside; then it
+installs the tunnel app (cloudflared) at home. It never replaces an address you already use, and
+the tunnel's token is kept in a file only Hearth can read. Installing the tunnel app needs
+administration on in **Settings > Ember > Administration**. **Turn off** removes the tunnel and
+only the addresses Hearth made. If setting it up stops part way, the card says **Outside access is
+only partly set up**; **Turn off** removes what was made, and you can set it up again.
+
+The invite page shows only the steps for the phone it is opened on (Android, iPhone, or a QR code
+on a computer, with **Not your phone? Switch**). Opening it never uses the invite up, so a
+messaging app's preview is harmless; the person's app accepts it once, which makes their Immich
+account with their space limit and adds them to the folder. The invite page runs on its own small
+server inside Hearth that has nothing else on it.
+
+**Hearth Camera** is the Android app for the people you invite. It is one free app from Dragon's
+Oath, the same for every Hearth, downloaded from the invite page (each Hearth release carries
+it). The invite page's **Open Hearth Camera** passes the invite straight in, so nothing is typed;
+the app shows who invited them and to which folder, and **Join** accepts it once. It asks for one
+photo permission (**Allow all**) and makes the folder Pictures, Hearth Shared, <folder> on the
+phone. Anything put in that folder, or taken with Hearth Camera, is sent in the background;
+anything taken out of it is removed from the vault for everyone (if many leave at once, the app
+asks first, in case the folder was emptied by mistake). Nothing outside Hearth Shared is ever read
+or sent, and files are matched by content, so renaming one on the phone changes nothing. When
+you delete something from the vault, their copy is never touched and never sent again; they see
+"The vault owner removed 12 photos to free up space. Your copies on this phone are safe."
+
+The camera shows **Saving to: <folder>** above the shutter, in colour for an event, with a
+one-tap way back to the default folder that offers **Done with <folder>?**. Tap the label to
+switch folders; press and hold an event to mark it done. On the first open of a new day while
+still in an event, the label pulses once. A second invite adds another folder to the same app.
+In the phone's gallery, **Share** then **Move to a shared folder** moves photos into a folder
+(Android asks before the originals go). The folder screen shows the group's photos and videos
+from everyone, **Send now**, and **Leave**, which removes everything that person shared there.
+The app checks for a newer version on its own and offers **Get it**.
+
+In the folder picker, **New folder** makes a folder by name and the camera saves there straight
+away. It is shared with the same people as the folder they were in, and **Who can see this** under
+the label lets them tick who else sees it (only people they already share a folder with). Someone
+you added to the folder in Immich itself is shown there but stays in; only you can take them out.
+Hearth
+writes each one to its log, shows **Made by <name>** on the folder's card, and allows ten a day per
+person. Folders others make and share with someone, and your renames and finished events, reach
+their app by themselves; a renamed folder keeps its old name on the phone, so nothing moves.
+
+**On an iPhone**, the invite page asks for a **Hearth Shared** album in Photos (the Hearth Camera
+shortcut makes it, once Dragon's Oath publishes it), the Immich app, and **Show my sign-in**, which
+accepts the invite once and shows the address, email and password with Copy buttons. In Immich
+they back up only the Hearth Shared album, with **Sync albums** on; every five minutes Hearth adds
+what arrives to the folder they joined last, reading nothing else of theirs. To take something
+back, they delete it in Immich (taking it out of the album on the phone isn't enough there). The
+panel shows **on an iPhone** next to them, and says plainly if nothing has arrived yet.
+
+<!-- feature: cloudflare-panel -->
+
+- **Cloudflare** (read from Cloudflare's own API: an API token in the vault with the address
+  `https://api.cloudflare.com`; Shared Vault's **Set up outside access** adds it for you). Its
+  panel lists your **Tunnels**, each up or down with how many connections it holds and which
+  address leads where (Shared Vault's first, with a link to its panel), and your **Domains**.
+  **Open Cloudflare** for everything else. Not yet checked against a real Cloudflare account.
+
 <!-- feature: curator -->
 
 ### Curator

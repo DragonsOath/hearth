@@ -899,6 +899,13 @@ export const APP_PANELS: Partial<Record<AppKind, AppPanel>> = {
       },
     ],
   },
+  cloudflare: {
+    overview: view(
+      () => import("../dashboards/CloudflareDashboard"),
+      (m) => m.CloudflareDashboard,
+    ),
+    tabs: [],
+  },
   tailscale: {
     overview: view(
       () => import("../dashboards/TailscaleDashboard"),

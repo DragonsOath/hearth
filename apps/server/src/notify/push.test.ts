@@ -3,15 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const sent: { endpoint: string; payload: string }[] = [];
 let answer: (endpoint: string) => number = () => 201;
 
+// web-push 4 is ESM with named exports only (no default export).
 vi.mock("web-push", () => ({
-  default: {
-    generateVAPIDKeys: () => ({ publicKey: "BPUB", privateKey: "PRIV" }),
-    sendNotification: async (sub: { endpoint: string }, payload: string) => {
-      const status = answer(sub.endpoint);
-      if (status >= 300) throw Object.assign(new Error("push failed"), { statusCode: status });
-      sent.push({ endpoint: sub.endpoint, payload });
-      return { statusCode: status };
-    },
+  generateVAPIDKeys: () => ({ publicKey: "BPUB", privateKey: "PRIV" }),
+  sendNotification: async (sub: { endpoint: string }, payload: string) => {
+    const status = answer(sub.endpoint);
+    if (status >= 300) throw Object.assign(new Error("push failed"), { statusCode: status });
+    sent.push({ endpoint: sub.endpoint, payload });
+    return { statusCode: status };
   },
 }));
 

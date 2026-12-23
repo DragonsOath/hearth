@@ -61,9 +61,9 @@ async function probeLocalHost(): Promise<DiscoveryReport["host"]> {
   const [os, cpu, load, mem, time, fsSizes, address] = await Promise.all([
     si.osInfo(),
     si.cpu(),
-    si.currentLoad(),
+    si.cpuCurrentLoad(),
     si.mem(),
-    Promise.resolve(si.time()),
+    si.time(),
     si.fsSize(),
     defaultAddress(),
   ]);
@@ -92,7 +92,7 @@ async function probeLocalHost(): Promise<DiscoveryReport["host"]> {
       usagePct: Math.round(load.currentLoad),
     },
     memory: { totalGb: mem.total / 1e9, usedGb: mem.active / 1e9 },
-    uptimeHours: time.uptime / 3600,
+    uptimeHours: (time?.uptime ?? 0) / 3600,
     connection: "this-machine",
     docker: false,
     volumes,

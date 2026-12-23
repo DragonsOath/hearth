@@ -1,4 +1,6 @@
+import type { IncomingHttpHeaders } from "node:http";
 import { randomBytes } from "node:crypto";
+import { sameSecret } from "../auth/crypto";
 
 /**
  * The link between your Hearth and a PC that joined it (docs/design/ONE_ACCOUNT.md). The PC
@@ -12,6 +14,11 @@ import { randomBytes } from "node:crypto";
  */
 export const LINK_SECRET = randomBytes(32).toString("base64url");
 export const LINK_HEADER = "x-hearth-link";
+/** Whether a request carries the link secret, checked in constant time like every other secret. */
+export const fromLink = (headers: IncomingHttpHeaders) => {
+  const got = headers[LINK_HEADER];
+  return typeof got === "string" && sameSecret(got, LINK_SECRET);
+};
 /** When your Hearth's owner last proved it was them, for sensitive steps on the PC. */
 export const LINK_VERIFIED_HEADER = "x-hearth-verified-at";
 

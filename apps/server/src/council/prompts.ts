@@ -183,7 +183,7 @@ export function workPrompt(t: TurnContext, step: CouncilStep): string {
     step.outside
       ? `This step reaches outside this computer, so you prepare it and the owner approves it.\n${OUTSIDE_FORM}`
       : OUTSIDE_FORM,
-    "Finish with a short report: what you did, and which file to open to see it.",
+    "Finish with a short report: what you did, and which file to open to see it. The two agents who review it cannot open files, so quote the lines that matter (the whole thing when it is under about 20 lines).",
   ].join("\n\n");
 }
 

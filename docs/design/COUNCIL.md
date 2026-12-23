@@ -14,9 +14,9 @@ Code: `packages/core/src/council.ts` (rules shared with the web app), `apps/serv
 
 | Seat | Program | What it can do |
 |---|---|---|
-| Claude Code | `claude` | Works in the Council's folder: reads the web and files, writes files while a step is being done. No shell, no connectors. |
+| Claude Code | `claude` | Works in the Council's folder and can look things up on the web (WebSearch, WebFetch): reads files, writes files while a step is being done. No shell, no connectors. |
 | Claude | `claude` | Talks only. No tools at all. |
-| Codex | `codex` | Works in the Council's folder in Codex's own sandbox (read-only while talking, workspace-write while working, no network). No add-ons or connectors. |
+| Codex | `codex` | Works in the Council's folder in Codex's own sandbox (read-only while talking, workspace-write while working; its shell has no network) and can look things up with Codex's own web search. No add-ons or connectors. |
 | ChatGPT | `codex` | Talks only. Its shell and every tool are switched off. |
 
 Claude Code and Claude run on the owner's Claude sign-in, Codex and ChatGPT on their ChatGPT
@@ -27,13 +27,17 @@ out, the page says which and why, and the Council runs with the rest.
 The switches, checked against Claude Code 2.1.330 and Codex 0.177.3 with `--help` and one small
 live run each:
 
+- Both Claude seats: `--safe-mode`, so a seat is the plain program with none of the owner's own
+  instructions, memory, skills, add-ons or hooks (the first real run showed a seat opening its
+  plan with its skill notes and a homelab briefing). Deny rules passed with `--settings` still
+  apply in that mode.
 - Claude (chat): `--tools "" --strict-mcp-config --disable-slash-commands --permission-prompts
   none --system-prompt <chat persona>`.
 - Claude Code: `--tools` and `--allowedTools` set to `Read,Glob,Grep,WebSearch,WebFetch` (plus
   `Edit,Write` and `--permission-mode acceptEdits` while working), `--strict-mcp-config`,
   `--disable-slash-commands`, `--permission-prompts none`.
 - Codex: `-s read-only` or `-s workspace-write`, `-c approval_policy="never"`,
-  `-c mcp_servers={}`, `--disable plugins|apps|browser_use|computer_use`. The owner's Codex
+  `-c mcp_servers={}`, `--disable plugins|apps|browser_use|computer_use`, `-c web_search="live"`. The owner's Codex
   settings are kept, because on Windows they hold the sandbox's setup and without them every
   command is refused.
 - ChatGPT: `-s read-only --ignore-user-config --ignore-rules --disable shell_tool` (and the
@@ -80,7 +84,8 @@ Anything that touches the outside world (sending an email, submitting a form, po
 is a Hearth plan step the owner approves. Approvals are never bypassed:
 
 - **In a Council an agent cannot do it.** Claude Code has no shell and no connectors, Codex has
-  no network and no add-ons, and the chat seats have no tools. This is enforced by the programs'
+  no network for its shell and no add-ons, and the chat seats have no tools. Both doers can
+  search and read the web, which only reads. This is enforced by the programs'
   own switches above, not only asked of the agent.
 - **What it asks for becomes a plan.** A step marked `OUTSIDE:`, or an `OUTSIDE ACTION:` /
   `CONTENT:` block in an agent's report, is recorded and proposed as a `council-outside-action`

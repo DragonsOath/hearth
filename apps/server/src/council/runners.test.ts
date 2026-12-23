@@ -104,6 +104,8 @@ describe("the Council's seats, as programs", () => {
     expect(args).toContain("--disable-slash-commands");
     expect(after(args, "--permission-prompts")).toBe("none");
     expect(after(args, "--system-prompt")).toBe(chatPersona("Claude"));
+    // A regular Claude: none of the owner's own instructions, memory, skills or hooks.
+    expect(args).toContain("--safe-mode");
     // A new seat leaves no chat behind.
     expect(args).toContain("--no-session-persistence");
     expect(args).not.toContain("--permission-mode");
@@ -116,6 +118,7 @@ describe("the Council's seats, as programs", () => {
       prompt: "You are Claude Code.\n\nYOUR TURN: DO STEP 1\n\nWrite the plan.",
     });
     const [talk, work] = runs().map((r) => r.args) as [string[], string[]];
+    // Looking things up on the web is there in both modes; a shell never is.
     expect(after(talk, "--tools")).toBe("Read,Glob,Grep,WebSearch,WebFetch");
     expect(talk).not.toContain("--permission-mode");
     expect(after(work, "--tools")).toBe("Read,Glob,Grep,WebSearch,WebFetch,Edit,Write");
@@ -124,6 +127,7 @@ describe("the Council's seats, as programs", () => {
       expect(after(args, "--tools")).not.toMatch(/Bash|PowerShell/);
       expect(after(args, "--allowedTools")).toBe(after(args, "--tools"));
       expect(args).toContain("--strict-mcp-config");
+      expect(args).toContain("--safe-mode");
       expect(after(args, "--permission-prompts")).toBe("none");
       expect(args).not.toContain("bypassPermissions");
     }
@@ -142,6 +146,8 @@ describe("the Council's seats, as programs", () => {
     expect(after(args, "--permission-mode")).toBe("bypassPermissions");
     expect(args).not.toContain("--tools");
     expect(args).not.toContain("--strict-mcp-config");
+    // Its add-ons are how it would send anything, so here the owner's own setup is kept.
+    expect(args).not.toContain("--safe-mode");
   });
 
   it("Codex talks read-only, works in its sandbox, and has no add-ons or connectors", async () => {
@@ -157,6 +163,8 @@ describe("the Council's seats, as programs", () => {
     for (const args of [talk, work]) {
       expect(after(args, "-C")).toBe(path.join(dir, "work"));
       expect(args.join(" ")).toContain('-c approval_policy="never" -c mcp_servers={}');
+      // It can look things up (read only); its shell has no network in either sandbox.
+      expect(args.join(" ")).toContain('-c web_search="live"');
       for (const off of ["plugins", "apps", "browser_use", "computer_use"])
         expect(args.join(" ")).toContain(`--disable ${off}`);
       expect(args).toContain("--ephemeral");
@@ -219,6 +227,7 @@ describe("a seat resumed from a past chat, as programs", () => {
     expect(args.join(" ")).toContain(`--resume ${FAKE_CHATS.claude[0].id} --fork-session`);
     expect(after(args, "--tools")).toBe("");
     expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain("--safe-mode");
   });
 
   it("Codex seats join as a copy too (codex exec fork <id> -), then continue the copy", async () => {

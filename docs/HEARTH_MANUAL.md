@@ -537,7 +537,8 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
 on one task. It is made for a phone: one column, each agent's messages under its own name, color
 and icon, and the message box always at the bottom.
 
-- **The four seats.** **Claude Code** and **Codex** can work in the Council's own project folder.
+- **The four seats.** **Claude Code** and **Codex** can work in the Council's own project folder
+  and look things up on the web.
   **Claude** and **ChatGPT** only talk: they have no tools at all. Claude Code and Claude run on
   your Claude sign-in, Codex and ChatGPT on your ChatGPT sign-in, on the PC Hearth runs on. No API
   keys and no other services. A program that is missing or signed out is named on the page
@@ -558,8 +559,9 @@ and icon, and the message box always at the bottom.
   it waits for you: **Approve plan**, **Edit** (change any step's words or owner, add or remove
   steps), or **Send back** with a note, which buys exactly one more round and a new draft.
 - **Doing the work.** After you approve, the steps run in order. Claude Code and Codex do theirs
-  in the project folder (Claude Code can read the web and write files; Codex works in its own
-  sandbox with no internet); Claude and ChatGPT review each result. A step that is yours waits
+  in the project folder, and both can search and read the web (job boards, guides, anything
+  public); Claude Code has no shell, and Codex's shell is sandboxed with no internet. Claude and
+  ChatGPT review each result. A step that is yours waits
   for **I did this** or **Skip it**.
 - **Anything outside this computer** (sending an email, submitting a form, posting, spending) is
   never done by an agent in a Council: they have no way to. The agent prepares it, and it becomes

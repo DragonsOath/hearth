@@ -22,10 +22,11 @@ import { claudeForkArgs } from "../engine/session-picker";
  * What each seat can do is set here by the programs' own switches (checked against Claude Code
  * 2.1.330 and Codex 0.177.3 with --help and a live run each, 12-23):
  *
- *   talk     The discussion. Doers may read the web and the project folder, nothing else. Chat
+ *   talk     The discussion. Doers may search and read the web (Claude Code's WebSearch and
+ *            WebFetch, Codex's own web search) and read the project folder, nothing else. Chat
  *            seats have no tools at all.
  *   work     An approved step. Claude Code may also write files in the project folder; Codex
- *            works in its own sandbox there (workspace-write), with no network. Neither has a connector (no email,
+ *            works in its own sandbox there (workspace-write), its shell with no network. Neither has a connector (no email,
  *            no browser, no add-on tools), and Claude Code has no shell, so nothing they do can
  *            send, submit, post or spend.
  *   outside  One outside action, only from a Hearth plan step the owner approved
@@ -95,6 +96,11 @@ export class CouncilClaudeCode extends ClaudeCode {
       // Writing files in the project folder needs no question while working; talking writes nothing.
       if (this.turn.mode === "work") a.push("--permission-mode", "acceptEdits");
       a.push(
+        // A seat is the plain program: none of the owner's own instructions, memory, skills,
+        // add-ons or hooks (the first real Council, 12-23: a seat opened its plan with "Skills:
+        // none loaded" and a homelab briefing, and their hooks ran on every turn). Sign-in and
+        // the rules Hearth passes below still apply in this mode (checked live).
+        "--safe-mode",
         // Only these built-in tools exist for the run (no Bash, no PowerShell)...
         "--tools",
         tools.join(","),
@@ -136,6 +142,8 @@ export class CouncilClaude extends ClaudeCode {
       "--output-format",
       "stream-json",
       "--verbose",
+      // The plain program: none of the owner's instructions, memory, skills, add-ons or hooks.
+      "--safe-mode",
       // "" means no built-in tools at all.
       "--tools",
       "",
@@ -201,6 +209,11 @@ export class CouncilCodex extends Codex {
             "browser_use",
             "--disable",
             "computer_use",
+            // Looking things up: Codex's own web search (it searches and reads pages on OpenAI's
+            // side, read only). Its shell stays in the sandbox with no network, so nothing can be
+            // posted or submitted from here (checked live 12-23: the search ran, curl was refused).
+            "-c",
+            'web_search="live"',
           ]),
       ...(this.turn.persist ? [] : ["--ephemeral"]),
       // F20: each shell command checked by Hearth first, as in the War Room.

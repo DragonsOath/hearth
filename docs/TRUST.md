@@ -29,8 +29,9 @@ facts.
 - **From the internet.** Setup, pairing, access keys and the AI's tool endpoint only work at home
   or on Tailscale, whatever reverse proxy is in front of Hearth.
 - **A Council's agents** ([design note](design/COUNCIL.md)). In a Council, Claude and ChatGPT have
-  no tools at all, Claude Code has no shell and no connectors, and Codex works in its own sandbox
-  with no network. Nothing they do there can send, submit, post or spend. What they ask to do
+  no tools at all, Claude Code has no shell and no connectors, and Codex's shell is in its own
+  sandbox with no network. Claude Code and Codex can search and read the web, which only reads.
+  Nothing they do there can send, submit, post or spend. What they ask to do
   outside this computer becomes a plan with the exact words on it, and only your approval runs
   it, once.
 - **A record.** Every change is logged with who asked for it, what changed and how it was checked.

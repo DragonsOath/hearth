@@ -33,7 +33,7 @@ export const COUNCIL_SEATS: readonly CouncilSeat[] = [
     name: "Claude Code",
     cli: "claude",
     kind: "doer",
-    about: "Works in the Council's folder: reads, writes files, looks things up.",
+    about: "Works in the Council's folder and can look things up on the web.",
     color: "tint-gold",
   },
   {
@@ -49,7 +49,7 @@ export const COUNCIL_SEATS: readonly CouncilSeat[] = [
     name: "Codex",
     cli: "codex",
     kind: "doer",
-    about: "Works in the Council's folder, in a sandbox with no internet.",
+    about: "Works in the Council's folder and can look things up on the web.",
     color: "tint-teal",
   },
   {

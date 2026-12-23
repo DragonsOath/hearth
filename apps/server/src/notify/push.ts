@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import * as webpush from "web-push";
 
 /**
  * Browser push (11-13, Talome Gap Plan item 4): Hearth's messages as notifications on the devices

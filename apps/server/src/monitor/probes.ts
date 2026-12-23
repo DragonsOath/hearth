@@ -177,11 +177,17 @@ export const realMonitorProbes: MonitorProbes = {
   },
   http: (url) => httpCheck(url),
   async host() {
-    const [load, mem, fsSizes] = await Promise.all([si.currentLoad(), si.mem(), si.fsSize()]);
+    // systeminformation 6: time() is async like every other call.
+    const [load, mem, fsSizes, time] = await Promise.all([
+      si.cpuCurrentLoad(),
+      si.mem(),
+      si.fsSize(),
+      si.time(),
+    ]);
     return {
       cpuPct: Math.round(load.currentLoad),
       memUsedGb: mem.active / 1e9,
-      uptimeHours: si.time().uptime / 3600,
+      uptimeHours: (time?.uptime ?? 0) / 3600,
       volumes: fsSizes.map((f) => ({
         mount: f.mount,
         usedTb: f.used / 1e12,

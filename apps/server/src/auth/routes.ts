@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { noteDirectReach } from "./exposure";
 import fastifyCookie from "@fastify/cookie";
 import type { SecretLink } from "./link-secret";
-import { LINK_HEADER, LINK_SECRET, LINK_VERIFIED_HEADER } from "../pcs/link";
+import { fromLink, LINK_VERIFIED_HEADER } from "../pcs/link";
 import {
   EMBER_HEADER,
   EMBER_PLAN_SECRET,
@@ -416,7 +416,7 @@ export async function registerAuth(
       return;
     }
     // Over this PC's link from your Hearth, where the owner is signed in (docs/design/ONE_ACCOUNT.md).
-    if (request.headers[LINK_HEADER] === LINK_SECRET) {
+    if (fromLink(request.headers)) {
       const at = String(request.headers[LINK_VERIFIED_HEADER] ?? "");
       request.session = {
         id: "hub-link",

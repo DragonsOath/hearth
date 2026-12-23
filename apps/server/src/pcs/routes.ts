@@ -15,7 +15,7 @@ import { findHearths, type FoundHearth } from "./discover";
 import type { HearthKey } from "./hearth-key";
 import { ConflictError } from "../store/errors";
 import { PcOfflineError, type Pcs } from "./hub";
-import { LINK_HEADER, LINK_SECRET, LINK_VERIFIED_HEADER, MAX_BODY, type InstallInfo } from "./link";
+import { fromLink, LINK_VERIFIED_HEADER, MAX_BODY, type InstallInfo } from "./link";
 import { osName, type HubMember } from "./member";
 
 /**
@@ -569,7 +569,7 @@ function cookieValue(header: string | undefined): string | undefined {
 }
 
 /** Whether a request came over this PC's link (set only inside the process). */
-export const viaLink = (headers: http.IncomingHttpHeaders) => headers[LINK_HEADER] === LINK_SECRET;
+export const viaLink = fromLink;
 
 /**
  * Whether a request came from a browser on this computer itself: from the loopback address,

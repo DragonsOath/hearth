@@ -33,7 +33,7 @@ import {
 import { loadPty, ptyLoaded, Terminals } from "./terminal";
 import { Remotes, remoteTitle } from "./remote";
 import { CODE_ENTERED, type ChatLogin, LOGIN_COMMAND, signedOutHint } from "../agent/login-chat";
-import { LINK_HEADER, LINK_SECRET } from "../pcs/link";
+import { fromLink } from "../pcs/link";
 import { contentType, ProjectError, projectGitEnv, Projects } from "./projects";
 import {
   DEFAULT_ALLOWED_TOOLS,
@@ -1443,7 +1443,7 @@ export function registerEngine(
       );
     void (async () => {
       // From your Hearth over this PC's link (docs/design/ONE_ACCOUNT.md), or the owner's page.
-      if (req.headers[LINK_HEADER] !== LINK_SECRET) {
+      if (!fromLink(req.headers)) {
         if (!sameOrigin(req.headers)) return refuse(403, "Forbidden");
         const session = await engine.opts
           .session(cookieValue(req.headers.cookie, engine.opts.cookieName))

@@ -1,0 +1,1069 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { ArrowUp, ChevronLeft, ExternalLink, Play, Plus, Square, Trash2 } from "lucide-react";
+import {
+  COUNCIL_DEFAULT_ROUNDS,
+  COUNCIL_MAX_ROUNDS,
+  COUNCIL_MAX_STEPS,
+  COUNCIL_MIN_ROUNDS,
+  COUNCIL_PHASE_NAMES,
+  COUNCIL_SEATS,
+  COUNCIL_TEXT_MAX,
+  councilSeat,
+  type CouncilMessage,
+  type CouncilOutsideAction,
+  type CouncilSeatHealth,
+  type CouncilSeatId,
+  type CouncilStep,
+  type PastChat,
+} from "@dragon-control/core";
+import { Button, EmptyState, ErrorState, PageHeader, cx } from "../components/ui";
+import { PastChatPicker } from "../components/council/PastChatPicker";
+import {
+  Card,
+  OWNER_CHOICES,
+  OwnerChip,
+  SeatAvatar,
+  SuccessCheck,
+  SwapText,
+  Thinking,
+  speakerColor,
+  speakerName,
+  useShake,
+} from "../components/council/parts";
+import {
+  loadPastChats,
+  useCouncil,
+  useCouncilMove,
+  useCouncils,
+  useCreateCouncil,
+  useRemoveCouncil,
+  type CouncilRoom,
+  type PlanStepInput,
+  type SeatChoice,
+} from "../data/council";
+import { ago } from "../lib/format";
+
+/**
+ * The Council (docs/design/COUNCIL.md): you and four AI agents on one task. Built for a phone
+ * first: one column, each agent's messages under its own name, color and icon, and the message
+ * box always within reach at the bottom.
+ */
+
+const field =
+  "w-full rounded-lg border border-line-strong bg-bg px-3 py-2.5 text-[0.95rem] leading-relaxed text-ink placeholder:text-faint focus:border-gold focus:outline-none";
+
+const healthOf = (health: CouncilSeatHealth[] | undefined, seat: CouncilSeatId) =>
+  health?.find((h) => h.seat === seat);
+
+/* ---------- The list, and a new Council ---------- */
+
+export function CouncilPage() {
+  const q = useCouncils();
+  const [making, setMaking] = useState(false);
+  useEffect(() => {
+    document.title = "Council · Hearth";
+  }, []);
+  if (q.isError) return <ErrorState message={q.error.message} onRetry={() => void q.refetch()} />;
+  const councils = q.data?.councils ?? [];
+  return (
+    <div data-testid="council-page">
+      <PageHeader
+        eyebrow="Ember"
+        title="Council"
+        subtitle="You and four AI agents on one task. Each proposes a plan, they argue it out with one of them playing devil's advocate, agree on one plan, and then do the work together once you approve it."
+        actions={
+          !making && (
+            <Button tone="primary" onClick={() => setMaking(true)} data-testid="council-new">
+              <Plus aria-hidden strokeWidth={1.75} className="h-4 w-4" />
+              New Council
+            </Button>
+          )
+        }
+      />
+      {making && (
+        <NewCouncil health={q.data?.seats} pc={q.data?.pc} onCancel={() => setMaking(false)} />
+      )}
+      {!q.data ? (
+        <div className="space-y-3" aria-busy="true">
+          {[0, 1].map((i) => (
+            <div key={i} className="shimmer h-20 rounded-xl" />
+          ))}
+        </div>
+      ) : councils.length === 0 ? (
+        !making && (
+          <EmptyState title="No Councils yet">
+            Start one for anything you would rather think through with more than one mind: plan a
+            garden, launch a bake sale, choose between two options.
+          </EmptyState>
+        )
+      ) : (
+        <ul className="space-y-3" data-testid="council-list">
+          {councils.map((c, i) => (
+            <li key={c.id} className="council-reveal" style={{ ["--i" as string]: Math.min(i, 8) }}>
+              <Link
+                to={`/council/${c.id}`}
+                className="block rounded-xl border border-line bg-panel p-4 transition-colors duration-150 hover:border-gold focus-visible:border-gold focus-visible:outline-none"
+              >
+                <span className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 text-[1.05rem] leading-snug break-words text-ink">
+                    {c.title}
+                  </span>
+                  {c.running && (
+                    <span className="council-shimmer shrink-0 text-[0.8rem]">Working</span>
+                  )}
+                </span>
+                <span className="mt-1 block text-[0.82rem] text-muted">
+                  {COUNCIL_PHASE_NAMES[c.phase]}
+                  {c.phase === "rounds" && ` · Round ${c.round} of ${c.maxRounds}`}
+                  {" · "}
+                  {ago(c.updatedAt)}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function NewCouncil({
+  health,
+  pc,
+  onCancel,
+}: {
+  health: CouncilSeatHealth[] | undefined;
+  pc: string | undefined;
+  onCancel: () => void;
+}) {
+  const navigate = useNavigate();
+  const create = useCreateCouncil();
+  const [title, setTitle] = useState("");
+  const [task, setTask] = useState("");
+  const [background, setBackground] = useState("");
+  const [rounds, setRounds] = useState(COUNCIL_DEFAULT_ROUNDS);
+  const [seats, setSeats] = useState<Partial<Record<CouncilSeatId, PastChat>>>({});
+  const [picking, setPicking] = useState<CouncilSeatId | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [refused, setRefused] = useState(0);
+  const form = useShake<HTMLFormElement>(refused);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const taskRef = useRef<HTMLTextAreaElement>(null);
+  const loaders = useMemo(
+    () => ({ claude: loadPastChats("claude"), codex: loadPastChats("codex") }),
+    [],
+  );
+
+  const refuse = (why: string, focus?: HTMLElement | null) => {
+    setProblem(why);
+    setRefused((n) => n + 1);
+    focus?.focus();
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return refuse("Give the Council a title.", titleRef.current);
+    if (!task.trim()) return refuse("Say what the task is.", taskRef.current);
+    setProblem(null);
+    const chosen: Partial<Record<CouncilSeatId, SeatChoice>> = {};
+    for (const s of COUNCIL_SEATS) {
+      const chat = seats[s.id];
+      chosen[s.id] = chat ? { mode: "resume", session: chat.id } : { mode: "new" };
+    }
+    create.mutate(
+      { title, task, background, maxRounds: rounds, seats: chosen, start: true },
+      {
+        onSuccess: (c) => void navigate(`/council/${c.id}`),
+        onError: (err) => refuse(err.message),
+      },
+    );
+  };
+
+  return (
+    <form
+      ref={form}
+      onSubmit={submit}
+      noValidate
+      className="mb-8 rounded-xl border border-gold/30 bg-panel p-4 sm:p-6"
+      data-testid="council-form"
+    >
+      <h2 className="font-display text-[1.4rem] text-ink">New Council</h2>
+      <label className="mt-4 block">
+        <span className="mb-1.5 block text-[0.85rem] text-muted">Title</span>
+        <input
+          ref={titleRef}
+          value={title}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            setProblem(null);
+          }}
+          maxLength={COUNCIL_TEXT_MAX.title}
+          placeholder="Plan a garden"
+          className={cx(field, "min-h-11")}
+          data-testid="council-title"
+        />
+      </label>
+      <label className="mt-4 block">
+        <span className="mb-1.5 block text-[0.85rem] text-muted">The task</span>
+        <textarea
+          ref={taskRef}
+          value={task}
+          onChange={(e) => {
+            setTask(e.target.value);
+            setProblem(null);
+          }}
+          maxLength={COUNCIL_TEXT_MAX.task}
+          rows={3}
+          placeholder="What should the Council work out, and then do?"
+          className={field}
+          data-testid="council-task"
+        />
+      </label>
+      <label className="mt-4 block">
+        <span className="mb-1.5 block text-[0.85rem] text-muted">Background</span>
+        <textarea
+          value={background}
+          onChange={(e) => setBackground(e.target.value)}
+          maxLength={COUNCIL_TEXT_MAX.background}
+          rows={5}
+          placeholder="What the agents should know about you and your situation: skills, limits, what you have tried."
+          className={field}
+          data-testid="council-background"
+        />
+        <span className="mt-1.5 block text-[0.8rem] leading-relaxed text-faint">
+          Written once. Every agent reads it on every turn. It stays in Hearth and is never written
+          into the project folder.
+        </span>
+      </label>
+
+      <fieldset className="mt-5">
+        <legend className="mb-2 text-[0.85rem] text-muted">The four seats</legend>
+        <ul className="space-y-2">
+          {COUNCIL_SEATS.map((s) => {
+            const h = healthOf(health, s.id);
+            const chat = seats[s.id];
+            return (
+              <li
+                key={s.id}
+                className="rounded-lg border border-line bg-raised/50 p-3"
+                data-testid={`seat-${s.id}`}
+              >
+                <div className="flex items-start gap-3">
+                  <SeatAvatar who={s.id} off={h?.ready === false} />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[0.95rem] text-ink" style={{ color: speakerColor(s.id) }}>
+                      {s.name}
+                    </p>
+                    <p className="text-[0.8rem] leading-snug text-muted">{s.about}</p>
+                    {h?.ready === false && (
+                      <p className="mt-1 text-[0.8rem] leading-snug text-warn" role="status">
+                        Sitting out: {h.reason}
+                      </p>
+                    )}
+                    {chat && (
+                      <p
+                        className="mt-1.5 text-[0.8rem] leading-snug text-ink"
+                        data-testid="seat-chat"
+                      >
+                        Resumes &ldquo;{chat.title}&rdquo;. Joins as a copy; your original chat
+                        stays as it is.
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-2 pl-12">
+                  <button
+                    type="button"
+                    aria-pressed={!chat}
+                    onClick={() => setSeats((v) => ({ ...v, [s.id]: undefined }))}
+                    className={cx(
+                      "min-h-10 rounded-full border px-3.5 text-[0.82rem] transition-colors duration-150",
+                      !chat
+                        ? "border-gold text-gold"
+                        : "border-line-strong text-muted hover:text-ink",
+                    )}
+                  >
+                    New chat
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(chat)}
+                    onClick={() => setPicking(s.id)}
+                    data-testid={`seat-resume-${s.id}`}
+                    className={cx(
+                      "min-h-10 rounded-full border px-3.5 text-[0.82rem] transition-colors duration-150",
+                      chat
+                        ? "border-gold text-gold"
+                        : "border-line-strong text-muted hover:text-ink",
+                    )}
+                  >
+                    Resume a past chat
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {pc && (
+          <p className="mt-2 text-[0.8rem] text-faint">
+            The agents run on {pc}, on your own Claude and ChatGPT sign-ins there.
+          </p>
+        )}
+      </fieldset>
+
+      <label className="mt-5 block">
+        <span className="mb-1.5 block text-[0.85rem] text-muted">Rounds of discussion</span>
+        <select
+          value={rounds}
+          onChange={(e) => setRounds(Number(e.target.value))}
+          className={cx(field, "min-h-11")}
+          data-testid="council-rounds"
+        >
+          {Array.from(
+            { length: COUNCIL_MAX_ROUNDS - COUNCIL_MIN_ROUNDS + 1 },
+            (_, i) => i + COUNCIL_MIN_ROUNDS,
+          ).map((n) => (
+            <option key={n} value={n}>
+              {n} rounds at most
+            </option>
+          ))}
+        </select>
+        <span className="mt-1.5 block text-[0.8rem] leading-relaxed text-faint">
+          Round 1 is each agent&apos;s own plan. The rest are debate. They stop early when everyone
+          agrees, and never go past this number without you.
+        </span>
+      </label>
+
+      {problem && (
+        <p role="alert" className="mt-4 text-[0.9rem] text-bad" data-testid="council-form-error">
+          {problem}
+        </p>
+      )}
+      <div className="mt-5 flex flex-wrap gap-3">
+        <Button
+          type="submit"
+          tone="primary"
+          disabled={create.isPending}
+          data-testid="council-start"
+        >
+          <SwapText>{create.isPending ? "Starting" : "Start the Council"}</SwapText>
+        </Button>
+        <Button onClick={onCancel}>Cancel</Button>
+      </div>
+      {picking && (
+        <PastChatPicker
+          who={councilSeat(picking).name}
+          load={loaders[councilSeat(picking).cli]}
+          onClose={() => setPicking(null)}
+          onPick={(chat) => {
+            setSeats((v) => ({ ...v, [picking]: chat }));
+            setPicking(null);
+          }}
+        />
+      )}
+    </form>
+  );
+}
+
+/* ---------- The room ---------- */
+
+const KIND_NOTE: Partial<Record<CouncilMessage["kind"], string>> = {
+  synthesis: "Drafted the plan",
+  objection: "On the plan",
+  answer: "Answer",
+};
+
+function Message({ m }: { m: CouncilMessage }) {
+  if (m.author === "system")
+    return (
+      <p
+        className="council-reveal mx-auto max-w-prose text-center text-[0.82rem] leading-relaxed text-muted"
+        data-testid="council-note"
+      >
+        {m.body}
+      </p>
+    );
+  const mine = m.author === "owner";
+  const color = speakerColor(m.author);
+  const note = m.devil
+    ? "Devil's advocate"
+    : m.kind === "work"
+      ? `Step ${m.step ?? ""}`
+      : m.kind === "review"
+        ? `Review of step ${m.step ?? ""}`
+        : KIND_NOTE[m.kind];
+  return (
+    <article
+      className={cx("council-reveal flex gap-3", mine && "flex-row-reverse")}
+      data-testid="council-message"
+      data-author={m.author}
+      data-kind={m.kind}
+    >
+      <SeatAvatar who={m.author} />
+      <div className={cx("min-w-0 max-w-[calc(100%-3rem)] sm:max-w-[85%]", mine && "text-right")}>
+        <p className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8rem]">
+          <span className="font-medium" style={{ color }}>
+            {speakerName(m.author)}
+          </span>
+          {note && (
+            <span
+              className={cx(
+                "rounded-full border px-2 py-0.5 text-[0.7rem] leading-none",
+                m.devil ? "border-warn/50 text-warn" : "border-line-strong text-muted",
+              )}
+            >
+              {note}
+            </span>
+          )}
+        </p>
+        <div
+          className="inline-block rounded-xl border bg-panel px-3.5 py-2.5 text-left text-[0.93rem] leading-relaxed break-words whitespace-pre-wrap text-ink"
+          style={{ borderColor: `color-mix(in srgb, ${color} 28%, var(--color-line))` }}
+        >
+          {m.body}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+const STEP_STATUS: Record<CouncilStep["status"], string> = {
+  waiting: "Waiting",
+  working: "Working",
+  "needs-approval": "Needs your approval",
+  yours: "Yours to do",
+  done: "Done",
+  skipped: "Skipped",
+  failed: "Did not work",
+};
+
+function PlanCard({ room }: { room: CouncilRoom }) {
+  const move = useCouncilMove(room.id);
+  const [editing, setEditing] = useState<PlanStepInput[] | null>(null);
+  const [sending, setSending] = useState(false);
+  const [note, setNote] = useState("");
+  const review = room.phase === "review";
+  const busy = move.isPending;
+  const did = move.variables?.do;
+
+  if (editing)
+    return (
+      <Card testId="council-plan-edit" className="border-gold/40">
+        <h2 className="font-display text-[1.25rem] text-ink">Edit the plan</h2>
+        <ol className="mt-3 space-y-3">
+          {editing.map((s, i) => (
+            <li key={i} className="rounded-lg border border-line bg-raised/50 p-3">
+              <div className="flex items-center gap-2">
+                <span className="text-[0.85rem] text-faint">{i + 1}.</span>
+                <select
+                  aria-label={`Who does step ${i + 1}`}
+                  value={s.owner}
+                  onChange={(e) =>
+                    setEditing(
+                      editing.map((x, j) =>
+                        j === i ? { ...x, owner: e.target.value as PlanStepInput["owner"] } : x,
+                      ),
+                    )
+                  }
+                  className="min-h-10 flex-1 rounded-lg border border-line-strong bg-bg px-2 text-[0.88rem] text-ink"
+                >
+                  {OWNER_CHOICES.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  aria-label={`Remove step ${i + 1}`}
+                  onClick={() => setEditing(editing.filter((_, j) => j !== i))}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:text-bad"
+                >
+                  <Trash2 aria-hidden strokeWidth={1.5} className="h-4 w-4" />
+                </button>
+              </div>
+              <textarea
+                aria-label={`Step ${i + 1}`}
+                value={s.text}
+                rows={2}
+                maxLength={500}
+                onChange={(e) =>
+                  setEditing(editing.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))
+                }
+                className={cx(field, "mt-2")}
+                data-testid="council-step-text"
+              />
+              <label className="mt-2 flex min-h-10 items-center gap-2 text-[0.85rem] text-muted">
+                <input
+                  type="checkbox"
+                  checked={s.outside}
+                  onChange={(e) =>
+                    setEditing(
+                      editing.map((x, j) => (j === i ? { ...x, outside: e.target.checked } : x)),
+                    )
+                  }
+                  className="h-4 w-4 accent-[var(--color-action)]"
+                />
+                Sends, submits, posts or spends (asks you first)
+              </label>
+            </li>
+          ))}
+        </ol>
+        {move.isError && (
+          <p role="alert" className="mt-3 text-[0.88rem] text-bad">
+            {move.error.message}
+          </p>
+        )}
+        <div className="mt-4 flex flex-wrap gap-3">
+          <Button
+            tone="primary"
+            disabled={busy || editing.length === 0}
+            onClick={() =>
+              move.mutate({ do: "edit", steps: editing }, { onSuccess: () => setEditing(null) })
+            }
+            data-testid="council-plan-save"
+          >
+            <SwapText>{busy ? "Saving" : "Save changes"}</SwapText>
+          </Button>
+          {editing.length < COUNCIL_MAX_STEPS && (
+            <Button
+              onClick={() =>
+                setEditing([...editing, { owner: "claude-code", text: "", outside: false }])
+              }
+            >
+              Add a step
+            </Button>
+          )}
+          <Button tone="quiet" onClick={() => setEditing(null)}>
+            Cancel
+          </Button>
+        </div>
+      </Card>
+    );
+
+  return (
+    <Card testId="council-plan" className={review ? "border-gold/50" : undefined}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="font-display text-[1.25rem] text-ink">The plan</h2>
+        {room.phase === "done" ? (
+          <SuccessCheck label="Finished" />
+        ) : (
+          room.phase === "doing" && <SuccessCheck label="Approved" />
+        )}
+      </div>
+      {room.draftedBy && (
+        <p className="mt-0.5 text-[0.8rem] text-muted">
+          Drafted by {councilSeat(room.draftedBy).name}
+          {review && ". Nothing is done until you approve it."}
+        </p>
+      )}
+      <ol className="mt-3 space-y-2.5">
+        {room.steps.map((s) => (
+          <li
+            key={s.n}
+            className="rounded-lg border border-line bg-raised/50 p-3"
+            data-testid="council-step"
+            data-status={s.status}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[0.85rem] text-faint">{s.n}.</span>
+              <OwnerChip owner={s.owner} />
+              {s.outside && (
+                <span className="rounded-full border border-amber/50 px-2 py-0.5 text-[0.7rem] leading-none text-amber">
+                  Asks you first
+                </span>
+              )}
+              {!review && (
+                <span
+                  className={cx(
+                    "ml-auto text-[0.78rem]",
+                    s.status === "done"
+                      ? "text-live"
+                      : s.status === "failed"
+                        ? "text-bad"
+                        : s.status === "needs-approval" || s.status === "yours"
+                          ? "text-amber"
+                          : s.status === "working"
+                            ? "council-shimmer"
+                            : "text-muted",
+                  )}
+                >
+                  {STEP_STATUS[s.status]}
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 text-[0.93rem] leading-relaxed break-words text-ink">{s.text}</p>
+            {s.status === "yours" && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <Button
+                  tone="primary"
+                  disabled={busy}
+                  onClick={() => move.mutate({ do: "step", n: s.n, how: "done" })}
+                  data-testid="council-step-done"
+                >
+                  I did this
+                </Button>
+                <Button
+                  disabled={busy}
+                  onClick={() => move.mutate({ do: "step", n: s.n, how: "skipped" })}
+                >
+                  Skip it
+                </Button>
+              </div>
+            )}
+            {room.actions
+              .filter((a) => a.step === s.n)
+              .map((a) => (
+                <OutsideAction key={a.id} a={a} roomId={room.id} />
+              ))}
+          </li>
+        ))}
+      </ol>
+      {review && (
+        <>
+          {sending ? (
+            <div className="mt-4">
+              <label className="block">
+                <span className="mb-1.5 block text-[0.85rem] text-muted">
+                  What should change? The agents get one more round with your note.
+                </span>
+                <textarea
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  rows={3}
+                  maxLength={COUNCIL_TEXT_MAX.message}
+                  className={field}
+                  data-testid="council-send-back-note"
+                />
+              </label>
+              <div className="mt-3 flex flex-wrap gap-3">
+                <Button
+                  tone="primary"
+                  disabled={busy}
+                  onClick={() => move.mutate({ do: "send-back", note })}
+                  data-testid="council-send-back-go"
+                >
+                  <SwapText>
+                    {busy && did === "send-back" ? "Sending back" : "Send it back"}
+                  </SwapText>
+                </Button>
+                <Button tone="quiet" onClick={() => setSending(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-4 flex flex-wrap gap-3">
+              <Button
+                tone="primary"
+                disabled={busy}
+                onClick={() => move.mutate({ do: "approve" })}
+                data-testid="council-approve"
+              >
+                <SwapText>{busy && did === "approve" ? "Approving" : "Approve plan"}</SwapText>
+              </Button>
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  setEditing(
+                    room.steps.map((s) => ({ owner: s.owner, text: s.text, outside: s.outside })),
+                  )
+                }
+                data-testid="council-edit"
+              >
+                Edit
+              </Button>
+              <Button
+                disabled={busy}
+                onClick={() => setSending(true)}
+                data-testid="council-send-back"
+              >
+                Send back
+              </Button>
+            </div>
+          )}
+          {move.isError && (
+            <p role="alert" className="mt-3 text-[0.88rem] text-bad">
+              {move.error.message}
+            </p>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+const ACTION_STATUS: Record<CouncilOutsideAction["status"], string> = {
+  pending: "Waiting for your approval",
+  running: "Approved: being done now",
+  done: "Done",
+  failed: "Did not work",
+  declined: "Not done",
+  yours: "Yours to do",
+};
+
+/** Something an agent wants to do outside this computer: always a Hearth plan you approve. */
+function OutsideAction({ a, roomId }: { a: CouncilOutsideAction; roomId: string }) {
+  const move = useCouncilMove(roomId);
+  return (
+    <div
+      className="mt-3 rounded-lg border border-amber/40 bg-bg/60 p-3"
+      data-testid="council-outside"
+      data-status={a.status}
+    >
+      <p className="text-[0.75rem] tracking-wide text-amber uppercase">Outside this computer</p>
+      <p className="mt-1 text-[0.92rem] leading-snug break-words text-ink">{a.what}</p>
+      <pre className="mt-2 max-h-48 overflow-y-auto rounded-md border border-line bg-bg p-2.5 font-sans text-[0.85rem] leading-relaxed break-words whitespace-pre-wrap text-muted">
+        {a.content}
+      </pre>
+      <p className="mt-2 text-[0.82rem] text-muted" role="status">
+        {ACTION_STATUS[a.status]}
+        {a.result && a.status !== "pending" ? `: ${a.result}` : ""}
+      </p>
+      {a.status === "pending" && a.jobId && (
+        <Link
+          to={`/jobs/${a.jobId}`}
+          className="dc-primary mt-2.5 inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-[0.85rem] font-medium"
+          data-testid="council-outside-review"
+        >
+          Review and approve
+          <ExternalLink aria-hidden strokeWidth={1.75} className="h-4 w-4" />
+        </Link>
+      )}
+      {a.status === "yours" && (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          <Button
+            tone="primary"
+            disabled={move.isPending}
+            onClick={() => move.mutate({ do: "action", action: a.id, how: "done" })}
+          >
+            I did it myself
+          </Button>
+          <Button
+            disabled={move.isPending}
+            onClick={() => move.mutate({ do: "action", action: a.id, how: "declined" })}
+          >
+            Drop it
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A heading between parts of the transcript: each round, the plan, each step. */
+function dividerFor(m: CouncilMessage, prev: CouncilMessage | undefined): string | null {
+  if (m.kind === "proposal" && prev?.kind !== "proposal") return "Round 1: each agent's own plan";
+  if (m.kind === "critique" && (prev?.kind !== "critique" || prev.round !== m.round))
+    return `Round ${m.round}: debate`;
+  if (m.kind === "synthesis") return "One plan, written down";
+  if (m.kind === "work" && !(prev?.kind === "work" && prev.step === m.step))
+    return `Step ${m.step ?? ""}`;
+  return null;
+}
+
+function nearBottom(): boolean {
+  const main = document.getElementById("main");
+  const inMain =
+    main && main.scrollHeight > main.clientHeight + 4
+      ? main.scrollHeight - main.scrollTop - main.clientHeight < 320
+      : true;
+  const doc = document.documentElement;
+  return inMain && doc.scrollHeight - window.scrollY - window.innerHeight < 320;
+}
+
+export function CouncilRoomPage() {
+  const { id = "" } = useParams();
+  const q = useCouncil(id);
+  const move = useCouncilMove(id);
+  const remove = useRemoveCouncil();
+  const navigate = useNavigate();
+  const [text, setText] = useState("");
+  const [picking, setPicking] = useState<CouncilSeatId | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const room = q.data;
+  const count = (room?.messages.length ?? 0) + (room?.thinking.length ?? 0);
+  const seen = useRef(0);
+  const loaders = useMemo(
+    () => ({ claude: loadPastChats("claude"), codex: loadPastChats("codex") }),
+    [],
+  );
+
+  useEffect(() => {
+    document.title = room ? `${room.title} · Council · Hearth` : "Council · Hearth";
+  }, [room]);
+  // New messages come into view when you were already reading the latest ones.
+  useEffect(() => {
+    if (count > seen.current && seen.current > 0 && nearBottom())
+      end.current?.scrollIntoView({ block: "end" });
+    seen.current = count;
+  }, [count]);
+
+  if (q.isError)
+    return (
+      <>
+        <BackToList />
+        <ErrorState message={q.error.message} onRetry={() => void q.refetch()} />
+      </>
+    );
+  if (!room)
+    return (
+      <div aria-busy="true" data-testid="council-loading">
+        <BackToList />
+        <div className="shimmer h-10 w-2/3 rounded-lg" />
+        <div className="mt-6 space-y-4">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex gap-3">
+              <div className="shimmer h-9 w-9 rounded-full" />
+              <div className="shimmer h-20 flex-1 rounded-xl" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+
+  const canRun = ["draft", "rounds", "synthesis", "doing"].includes(room.phase);
+  const send = (e: FormEvent) => {
+    e.preventDefault();
+    const body = text.trim();
+    if (!body || move.isPending) return;
+    move.mutate({ do: "message", text: body }, { onSuccess: () => setText("") });
+  };
+  const sittingOut = COUNCIL_SEATS.filter(
+    (s) => room.seats[s.id].problem || healthOf(room.health, s.id)?.ready === false,
+  );
+
+  return (
+    <div data-testid="council-room" data-phase={room.phase} data-running={room.running}>
+      <BackToList />
+      <header className="mb-5">
+        <h1 className="font-display text-[1.9rem] leading-tight break-words text-ink sm:text-[2.4rem]">
+          {room.title}
+        </h1>
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span
+            className="rounded-full border border-gold/40 px-3 py-1 text-[0.8rem] text-gold"
+            data-testid="council-phase"
+          >
+            {COUNCIL_PHASE_NAMES[room.phase]}
+          </span>
+          {room.round > 0 && room.phase !== "doing" && room.phase !== "done" && (
+            <span className="text-[0.82rem] text-muted" data-testid="council-round">
+              Round {room.round} of {room.maxRounds}
+            </span>
+          )}
+          {(room.running || canRun) && (
+            <button
+              type="button"
+              disabled={move.isPending}
+              onClick={() => move.mutate({ do: room.running ? "stop" : "start" })}
+              aria-label={room.running ? "Stop" : room.phase === "draft" ? "Start" : "Continue"}
+              data-testid={room.running ? "council-stop" : "council-continue"}
+              className={cx(
+                "ml-auto inline-flex min-h-11 items-center gap-2 rounded-lg border px-4 text-[0.85rem] font-medium transition-colors duration-150 disabled:opacity-40",
+                room.running
+                  ? "border-bad/60 text-bad hover:bg-bad/10"
+                  : "border-gold/60 text-gold hover:bg-gold/10",
+              )}
+            >
+              <span className="council-icon-swap" aria-hidden>
+                <Square
+                  data-shown={room.running ? "true" : "false"}
+                  strokeWidth={1.75}
+                  className="h-4 w-4"
+                />
+                <Play
+                  data-shown={room.running ? "false" : "true"}
+                  strokeWidth={1.75}
+                  className="h-4 w-4"
+                />
+              </span>
+              <SwapText>
+                {room.running ? "Stop" : room.phase === "draft" ? "Start" : "Continue"}
+              </SwapText>
+            </button>
+          )}
+        </div>
+        <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-2" aria-label="The four seats">
+          {COUNCIL_SEATS.map((s) => {
+            const thinking = room.thinking.some((t) => t.seat === s.id);
+            const off = sittingOut.includes(s);
+            return (
+              <li key={s.id} className="flex items-center gap-2 text-[0.8rem]">
+                <SeatAvatar who={s.id} size="sm" thinking={thinking} off={off} />
+                <span className={off ? "text-faint line-through" : "text-muted"}>{s.name}</span>
+              </li>
+            );
+          })}
+        </ul>
+        {sittingOut.map((s) => (
+          <div
+            key={s.id}
+            className="mt-3 rounded-lg border border-warn/40 bg-panel p-3 text-[0.85rem] leading-relaxed text-ink"
+            data-testid="council-sitting-out"
+          >
+            <p>
+              <span style={{ color: speakerColor(s.id) }}>{s.name}</span> is sitting out:{" "}
+              {room.seats[s.id].problem ?? healthOf(room.health, s.id)?.reason}
+            </p>
+            {room.seats[s.id].problem && !room.running && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button onClick={() => setPicking(s.id)}>Pick another chat</Button>
+                <Button onClick={() => move.mutate({ do: "seat", seat: s.id, mode: "new" })}>
+                  Start it new
+                </Button>
+              </div>
+            )}
+          </div>
+        ))}
+        <details className="mt-4 rounded-lg border border-line bg-panel">
+          <summary className="flex min-h-11 cursor-pointer items-center px-3.5 text-[0.88rem] text-muted">
+            Task and background
+          </summary>
+          <div className="space-y-3 px-3.5 pb-3.5 text-[0.9rem] leading-relaxed text-ink">
+            <p className="break-words whitespace-pre-wrap" data-testid="council-task-text">
+              {room.task}
+            </p>
+            {room.background && (
+              <p className="break-words whitespace-pre-wrap text-muted">{room.background}</p>
+            )}
+            {room.folder && (
+              <p className="text-[0.8rem] break-all text-faint">
+                The work happens in {room.folder}
+              </p>
+            )}
+            <Button
+              tone="quiet"
+              className="px-0"
+              disabled={remove.isPending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Remove this Council from Hearth? Its project folder and files stay.",
+                  )
+                )
+                  remove.mutate(room.id, { onSuccess: () => void navigate("/council") });
+              }}
+            >
+              <Trash2 aria-hidden strokeWidth={1.5} className="h-4 w-4" />
+              Remove this Council
+            </Button>
+          </div>
+        </details>
+      </header>
+
+      <div className="space-y-5" data-testid="council-transcript">
+        {room.messages.length === 0 && !room.running && (
+          <p className="py-6 text-center text-[0.9rem] text-muted">
+            Nothing has been said yet. Press Start and the four agents each write their own plan.
+          </p>
+        )}
+        {room.messages.map((m, i) => {
+          const divider = dividerFor(m, room.messages[i - 1]);
+          return (
+            <div key={m.id} className="space-y-5">
+              {divider && (
+                <h2
+                  className="flex items-center gap-3 pt-2 text-[0.75rem] tracking-[0.12em] text-faint uppercase"
+                  data-testid="council-divider"
+                >
+                  <span className="h-px flex-1 bg-line" />
+                  {divider}
+                  <span className="h-px flex-1 bg-line" />
+                </h2>
+              )}
+              <Message m={m} />
+            </div>
+          );
+        })}
+        {room.steps.length > 0 && <PlanCard room={room} />}
+        {room.thinking.map((t) => (
+          <Thinking key={t.seat} who={t.seat} what={t.what} />
+        ))}
+        {room.stopped && (
+          <p
+            className="rounded-lg border border-amber/40 bg-panel p-3 text-[0.88rem] leading-relaxed text-ink"
+            role="status"
+            data-testid="council-stopped"
+          >
+            {room.stopped}
+          </p>
+        )}
+        <div ref={end} />
+      </div>
+
+      <form onSubmit={send} className="council-composer" data-testid="council-composer">
+        <div className="mb-2 flex gap-2 overflow-x-auto pb-0.5">
+          {COUNCIL_SEATS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setText((v) => `@${s.name} ${v}`)}
+              className="min-h-9 shrink-0 rounded-full border border-line-strong px-3 text-[0.78rem] text-muted transition-colors duration-150 hover:text-ink"
+              style={{ borderColor: `color-mix(in srgb, ${speakerColor(s.id)} 40%, transparent)` }}
+            >
+              @{s.name}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-end gap-2">
+          <label className="min-w-0 flex-1">
+            <span className="sr-only">Message the Council</span>
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(e);
+              }}
+              rows={text.length > 80 || text.includes("\n") ? 3 : 1}
+              maxLength={COUNCIL_TEXT_MAX.message}
+              placeholder={
+                room.running ? "Say something: they see it next turn" : "Message the Council"
+              }
+              className={cx(field, "min-h-11 resize-none")}
+              data-testid="council-input"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={!text.trim() || move.isPending}
+            aria-label="Send"
+            data-testid="council-send"
+            className="dc-primary flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-transform duration-100 active:scale-95 disabled:opacity-40"
+          >
+            <ArrowUp aria-hidden strokeWidth={2} className="h-5 w-5" />
+          </button>
+        </div>
+        {move.isError && move.variables?.do === "message" && (
+          <p role="alert" className="mt-2 text-[0.85rem] text-bad">
+            {move.error.message}
+          </p>
+        )}
+      </form>
+
+      {picking && (
+        <PastChatPicker
+          who={councilSeat(picking).name}
+          load={loaders[councilSeat(picking).cli]}
+          onClose={() => setPicking(null)}
+          onPick={(chat) => {
+            move.mutate({ do: "seat", seat: picking, mode: "resume", session: chat.id });
+            setPicking(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function BackToList() {
+  return (
+    <Link
+      to="/council"
+      className="mb-4 inline-flex min-h-11 items-center gap-1 text-[0.85rem] text-muted hover:text-gold"
+    >
+      <ChevronLeft aria-hidden strokeWidth={1.5} className="h-4 w-4" />
+      Council
+    </Link>
+  );
+}

@@ -57,6 +57,14 @@ import { Usage } from "./usage";
 import { isFullSession } from "../auth/limited";
 import { viaPublic } from "../auth/routes";
 import { findCompanion } from "./companion";
+import {
+  listPastChats,
+  requirePastChat,
+  SessionError,
+  storeNote,
+  type SessionStores,
+} from "./session-picker";
+import type { CouncilCli, PastChatList } from "@dragon-control/core";
 import { GitHub, GitHubError, fakeGhApi, ghApi, repoOfRemote } from "./github";
 
 /** Names a preview never serves, besides hidden files: keys, credentials, secrets, databases. */
@@ -91,6 +99,8 @@ export interface EngineOptions {
   fakeRunner?: boolean;
   /** Tests and demos: how Ollama is reached (a stand-in under DC_FAKE_AGENT). */
   ollamaFetch?: typeof fetch;
+  /** Where past chats are read from (tests: stand-in stores, never this machine's own). */
+  sessionStores?: SessionStores;
 }
 
 const RC_CMD = /^\/(?:rc|remote-control)(?:\s+(\w+))?\s*$/i;
@@ -333,6 +343,52 @@ export class Engine {
   private send(ev: Record<string, unknown>) {
     const text = JSON.stringify(ev);
     for (const s of this.sockets) if (s.readyState === s.OPEN) s.send(text);
+  }
+
+  /* ---------- Resume a past chat (session-picker.ts) ---------- */
+
+  /** Past chats of Claude Code or Codex on this PC, newest first. Read only. */
+  pastChats(cli: CouncilCli, query?: string): PastChatList {
+    const note = storeNote(cli, this.opts.sessionStores);
+    return {
+      pc: this.opts.pcName?.() ?? hostname(),
+      cli,
+      chats: note ? [] : listPastChats(cli, { query, stores: this.opts.sessionStores }),
+      ...(note ? { note } : {}),
+    };
+  }
+
+  /**
+   * The owner picked a past chat for a project: the next message to that AI starts from a copy of
+   * it (the original stays as it is), and the copy is the project's conversation from then on.
+   */
+  resumeFrom(slug: string, engineName: string, session: string): { title: string } {
+    this.projects.get(slug);
+    if (engineName !== "claude-code" && engineName !== "codex")
+      throw new QueueError("Past chats can be resumed for Claude Code and Codex.");
+    let chat;
+    try {
+      chat = requirePastChat(
+        engineName === "codex" ? "codex" : "claude",
+        session,
+        this.opts.sessionStores,
+      );
+    } catch (e) {
+      if (e instanceof SessionError) throw new QueueError(e.message);
+      throw e;
+    }
+    this.store.setSetting(`fork:${slug}:${engineName}`, { id: chat.id, title: chat.title });
+    const label = this.engines[engineName]?.label ?? engineName;
+    this.send({
+      type: "message",
+      message: this.store.addMessage(
+        slug,
+        "sys",
+        `Your next message to ${label} continues from a copy of "${chat.title}". The original chat stays as it is.`,
+        "resume",
+      ),
+    });
+    return { title: chat.title };
   }
 
   /* ---------- the live terminal ---------- */
@@ -1158,6 +1214,40 @@ export function registerEngine(
     }
   });
   app.get("/api/engine/projects", async () => engine.projects.list());
+  // "Resume a past chat": the chats Claude Code and Codex keep on this PC. They are the owner's
+  // own conversations, so only the owner sees them: not an access key, a tablet, a TV or Ember
+  // (agent/hearth-api.ts keeps this address on its never-list).
+  app.get<{ Querystring: { engine?: string; q?: string } }>(
+    "/api/engine/sessions",
+    async (r, reply) => {
+      if (!r.session || !isFullSession(r.session) || r.session.id === "ember" || r.key)
+        return reply
+          .code(403)
+          .send({ error: "owner-only", message: "Only you can see your past chats." });
+      return engine.pastChats(
+        r.query.engine === "codex" ? "codex" : "claude",
+        String(r.query.q ?? "").slice(0, 200),
+      );
+    },
+  );
+  app.post<{ Params: { slug: string }; Body: { engine?: string; session?: string } }>(
+    "/api/engine/projects/:slug/resume-from",
+    async (r, reply) => {
+      if (!r.session || !isFullSession(r.session) || r.session.id === "ember" || r.key)
+        return reply
+          .code(403)
+          .send({ error: "owner-only", message: "Only you can resume one of your chats." });
+      try {
+        return engine.resumeFrom(
+          r.params.slug,
+          String(r.body?.engine ?? "claude-code"),
+          String(r.body?.session ?? ""),
+        );
+      } catch (e) {
+        return fail(reply, e);
+      }
+    },
+  );
   // Settings, PCs and devices: this PC's Projects folder, and moving it (with its projects).
   app.get("/api/engine/projects-folder", async () => ({
     folder: engine.projects.workspaces,

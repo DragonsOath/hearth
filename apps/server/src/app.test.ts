@@ -100,6 +100,7 @@ import { fileKeyGuard, memoryKeyGuard } from "./auth/keyguard";
 import { Auth } from "./auth/service";
 import { RateLimiter } from "./auth/rate-limit";
 import { Engine } from "./engine/service";
+import { FAKE_CHATS, seedFakeStores } from "./council/fake-stores";
 import { fakeOllamaFetch, ollamaIsLocalOnly } from "./engine/ollama";
 import WebSocket from "ws";
 import { Vault } from "./auth/vault";
@@ -16862,5 +16863,115 @@ describe("Settings > Security (one page, three presets)", () => {
     expect(emberRefusal("GET", "/api/security")).toBeUndefined();
     expect(emberRefusal("PUT", "/api/security")).toMatch(/owner's to change/);
     expect(emberRefusal("PUT", "/api/security/network")).toMatch(/owner's to change/);
+  });
+});
+
+describe("the Council and past chats belong to the owner", () => {
+  const withEngine = () =>
+    makeApp({
+      scenario: "calm",
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+          // Stand-in chats: never this machine's own.
+          sessionStores: seedFakeStores(path.join(dir, "chats")),
+          pcName: () => "Test PC",
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+
+  it("the signed-in owner makes a Council and sees their past chats; nobody else reaches either", async () => {
+    const app = await withEngine();
+    const list = await app.call("GET", "/api/council");
+    expect(list.statusCode).toBe(200);
+    expect(list.json<{ pc: string; councils: unknown[] }>()).toMatchObject({
+      pc: "Test PC",
+      councils: [],
+    });
+    const made = await app.call("POST", "/api/council", {
+      title: "Plan a garden",
+      task: "Plan a small vegetable garden.",
+      seats: { codex: { mode: "resume", session: FAKE_CHATS.codex[0].id } },
+    });
+    expect(made.statusCode).toBe(200);
+    const council = made.json<{ id: string; phase: string; seats: Record<string, unknown> }>();
+    expect(council.phase).toBe("draft");
+    expect(council.seats.codex).toMatchObject({
+      mode: "resume",
+      source: { title: "Bake sale price list" },
+    });
+    // The picker: this PC's chats, named.
+    const chats = await app.call("GET", "/api/engine/sessions?engine=codex&q=bake");
+    expect(chats.json<{ pc: string; chats: { title: string }[] }>()).toMatchObject({
+      pc: "Test PC",
+      chats: [{ title: "Bake sale price list" }],
+    });
+    // A plain mistake is said plainly.
+    const bad = await app.call("POST", "/api/council", { title: "", task: "x" });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json<{ message: string }>().message).toBe("Give the Council a title.");
+    // Without a session: nothing, for every Council and past-chat address.
+    for (const [method, url] of [
+      ["GET", "/api/council"],
+      ["GET", `/api/council/${council.id}`],
+      ["POST", `/api/council/${council.id}/start`],
+      ["POST", `/api/council/${council.id}/plan/approve`],
+      ["GET", "/api/engine/sessions"],
+      ["POST", "/api/engine/projects/sandbox/resume-from"],
+    ] as const) {
+      const res = await app.app.inject({ method, url });
+      expect(res.statusCode, `${method} ${url}`).toBe(401);
+    }
+    // An access key reaches none of it either (no scope opens these addresses).
+    const key = (await app.call("POST", "/api/keys", { name: "t", scopes: ["read"] })).json<{
+      key: string;
+    }>().key;
+    const keyed = await app.app.inject({
+      method: "GET",
+      url: "/api/council",
+      headers: { authorization: `Bearer ${key}` },
+    });
+    expect(keyed.statusCode).toBe(403);
+  });
+
+  it("Ember cannot read a Council or the owner's past chats, and no plan can approve for them", () => {
+    for (const url of [
+      "/api/council",
+      "/api/council/abc",
+      "/api/engine/sessions",
+      "/api/engine/sessions?engine=codex",
+    ])
+      expect(emberRefusal("GET", url), url).toMatch(/owner's alone/);
+    expect(emberRefusal("POST", "/api/council/abc/plan/approve")).toMatch(/owner's alone/);
+    expect(emberRefusal("POST", "/api/engine/projects/sandbox/resume-from")).toMatch(
+      /owner's alone/,
+    );
+    expect(planRefusal("POST", "/api/council/abc/plan/approve")).toMatch(
+      /Not even with your approval/,
+    );
+    expect(planRefusal("POST", "/api/council")).toMatch(/Not even with your approval/);
+  });
+
+  it("the War Room route copies a past chat into a project, for the owner only", async () => {
+    const app = await withEngine();
+    const ok = await app.call("POST", "/api/engine/projects/sandbox/resume-from", {
+      engine: "claude-code",
+      session: FAKE_CHATS.claude[0].id,
+    });
+    expect(ok.json()).toEqual({ title: "Plan a vegetable garden" });
+    const gone = await app.call("POST", "/api/engine/projects/sandbox/resume-from", {
+      engine: "codex",
+      session: "01a2b3c4-2222-7bbb-9bbb-0000000000ff",
+    });
+    expect(gone.statusCode).toBe(400);
+    expect(gone.json<{ message: string }>().message).toMatch(/not on this PC any more/);
   });
 });

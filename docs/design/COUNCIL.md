@@ -1,0 +1,158 @@
+# The Council
+
+A room where the owner and four AI agents work on one task: they each propose a plan, argue it
+out, agree on one, and then do the work together once the owner approves it. Asked for on
+2026-12-23, to be usable from a phone. The same day the owner added "Resume a past chat": an
+agent they have already been talking to, with all it knows, can take one of the four seats, and
+the same picker works for a War Room project.
+
+Code: `packages/core/src/council.ts` (rules shared with the web app), `apps/server/src/council/`
+(the service, the seats, the routes), `apps/server/src/engine/session-picker.ts` (past chats),
+`apps/web/src/pages/Council.tsx`.
+
+## The four seats
+
+| Seat | Program | What it can do |
+|---|---|---|
+| Claude Code | `claude` | Works in the Council's folder: reads the web and files, writes files while a step is being done. No shell, no connectors. |
+| Claude | `claude` | Talks only. No tools at all. |
+| Codex | `codex` | Works in the Council's folder in Codex's own sandbox (read-only while talking, workspace-write while working, no network). No add-ons or connectors. |
+| ChatGPT | `codex` | Talks only. Its shell and every tool are switched off. |
+
+Claude Code and Claude run on the owner's Claude sign-in, Codex and ChatGPT on their ChatGPT
+sign-in, through the programs already on the PC. No API keys and no new services. If a program
+is missing or signed out (`claude auth status --json`, `codex login status`), its two seats sit
+out, the page says which and why, and the Council runs with the rest.
+
+The switches, checked against Claude Code 2.1.330 and Codex 0.177.3 with `--help` and one small
+live run each:
+
+- Claude (chat): `--tools "" --strict-mcp-config --disable-slash-commands --permission-prompts
+  none --system-prompt <chat persona>`.
+- Claude Code: `--tools` and `--allowedTools` set to `Read,Glob,Grep,WebSearch,WebFetch` (plus
+  `Edit,Write` and `--permission-mode acceptEdits` while working), `--strict-mcp-config`,
+  `--disable-slash-commands`, `--permission-prompts none`.
+- Codex: `-s read-only` or `-s workspace-write`, `-c approval_policy="never"`,
+  `-c mcp_servers={}`, `--disable plugins|apps|browser_use|computer_use`. The owner's Codex
+  settings are kept, because on Windows they hold the sandbox's setup and without them every
+  command is refused.
+- ChatGPT: `-s read-only --ignore-user-config --ignore-rules --disable shell_tool` (and the
+  others), `-c web_search="disabled"`, with the chat persona in front of each turn (Codex has no
+  system prompt switch).
+
+A seat never gets Hearth's own tools (the vault's keys, `app_api`, plans): a Council's agents
+have less reach than a War Room run, not more. Each turn is one run of the program that ends when
+it answers; a new seat leaves no chat behind (`--no-session-persistence`, `--ephemeral`).
+
+## How a Council goes
+
+`draft -> rounds -> synthesis -> review -> doing -> done`
+
+1. **Round 1, independent.** Every agent writes its own plan at the same time. None sees
+   another's: the prompts are built before any reply exists, the replies are added to the
+   transcript together afterwards, and the other plans of that round are also filtered out of
+   what a seat is shown.
+2. **Round 2 and later, debate.** Each agent says what is wrong with the others' plans and
+   revises its own, ending with `VERDICT: AGREE` or `VERDICT: KEEP DEBATING`. One agent per round
+   is the devil's advocate, told to argue the other side as well as it can be argued. The role
+   rotates through the seats taking part.
+3. **The cap.** The debate stops when everyone agrees, or at the number of rounds the owner chose
+   (2 to 6, 3 by default), whichever comes first.
+4. **Synthesis.** One agent drafts a single plan: numbered steps, an owner for each (a seat, or
+   You), steps that reach outside marked `OUTSIDE:`. Claude Code drafts first; each time the owner
+   sends the plan back, the next seat does. The others may object once.
+5. **Review.** Nothing more happens until the owner approves the plan, edits it, or sends it
+   back. Sending it back buys exactly one more round and a new draft.
+6. **Doing.** Steps run in order. Claude Code and Codex carry theirs out in the Council's project
+   folder (a War Room project, so the same folders and the same runners, `engine/runners.ts`). The
+   two chat seats review each result. A step owned by a chat seat is written in its reply. A step
+   owned by You waits for the owner.
+
+Every agent is given the whole task, the owner's background and the transcript on every turn.
+The owner can post at any time: agents see it on their next turn, and when nothing is running the
+agents they name answer at once. Stop ends every running agent together; Continue picks the same
+phase up again. A Council found running when Hearth starts is marked interrupted, never resumed
+by itself.
+
+## Outside actions
+
+Anything that touches the outside world (sending an email, submitting a form, posting, spending)
+is a Hearth plan step the owner approves. Approvals are never bypassed:
+
+- **In a Council an agent cannot do it.** Claude Code has no shell and no connectors, Codex has
+  no network and no add-ons, and the chat seats have no tools. This is enforced by the programs'
+  own switches above, not only asked of the agent.
+- **What it asks for becomes a plan.** A step marked `OUTSIDE:`, or an `OUTSIDE ACTION:` /
+  `CONTENT:` block in an agent's report, is recorded and proposed as a `council-outside-action`
+  step (`packages/core/src/policy.ts`, always approve-first). The plan's page shows the exact
+  words. The Council stops at that step until it is decided.
+- **Only that plan runs it.** The step is planned only for an action a Council recorded, word for
+  word; it runs only inside the plan the Council made, only once, and only when that plan was
+  approved. Then the one agent is run for that one action as the War Room runs it with Full
+  access, with the owner's own add-ons (that is where an email or a browser tool would come
+  from), and each shell command still checked by Hearth.
+- **Full access off means Hearth does not run it.** If Settings, Security does not allow Full
+  access, the plan is refused and the owner does it by hand with what was prepared.
+
+Hearth cannot look outside this computer, so the result is the agent's own report, kept in the
+Council. Nothing sent can be taken back, and the plan says so.
+
+## Resume a past chat
+
+`engine/session-picker.ts` lists the chats Claude Code and Codex keep on a PC, read only:
+`~/.claude/projects/<folder>/<id>.jsonl` and `~/.codex/sessions/<year>/<month>/<day>/rollout-*.jsonl`
+(names from `~/.codex/session_index.jsonl`). Only the start and end of each file are read: one on
+the test PC was over 500 MB. A chat's title, first words, folder and date are all that leave the
+files.
+
+The chosen chat joins as a copy made by the program itself, so the original is untouched:
+`claude --resume <id> --fork-session`, and `codex exec fork <id> -`. The copy's new id (Claude's
+`session_id`, Codex's `thread_id`) is kept, and later turns continue the copy (`--resume <new id>`,
+`codex exec resume <new id> -`).
+
+- **Council seat.** Its first turn makes the copy and carries the Council's task, background and
+  transcript; later turns continue the copy and are sent only what is new. A resumed Claude or
+  ChatGPT seat runs with the same no-tools switches as a new one.
+- **War Room project.** The next message to that AI starts from the copy, which is the project's
+  conversation from then on. The existing in-place continuation is unchanged.
+- Chats stay on the PC they were made on. The picker names the PC; the War Room lists the PC the
+  project is on, the Council the PC Hearth runs on.
+- A chat that is gone fails clearly ("is not on this PC any more") and is not retried without it.
+
+## Privacy and access
+
+- The task and the background live in Hearth's database. They go to the agents in their prompts
+  and are never written into the project folder (its description holds the title only).
+- Council and past-chat routes need the signed-in owner like every route (default deny), and on
+  top of that refuse access keys, home tablets, TVs and Ember. Ember cannot read a Council or the
+  owner's past chats, and no plan can approve for them (`agent/hearth-api.ts`).
+- The AI never sees secrets: a seat has no vault access at all.
+
+## On a phone
+
+One column. Each agent has its own name, color and icon. The message box is sticky above the tab
+bar. The room refreshes itself every second or so while agents are working.
+
+Motion (the owner's standing palette, used sparingly): words that shimmer only while an agent is
+working, a ring around the seat that is thinking, a short rise for each arriving message, button
+labels that swap (Approve plan, Approving), Stop and Continue swapping icons in one button, a tick
+that draws itself when the plan is approved and when the work is done, and a shake with the
+message when the new-Council form is refused. All of it stops under reduced motion.
+
+## Choices the owner may want to change
+
+- Claude Code has no shell in a Council (so it cannot run programs or tests there). It keeps
+  outside actions impossible rather than merely discouraged.
+- Ember cannot read Councils at all.
+- An approved outside action needs Full access to be allowed in Security; it does not ask for a
+  passkey like a protected system does.
+- A Council's copies of past chats are chats of their own afterwards, so they show in the picker.
+- The room polls; it does not use the War Room's live connection.
+
+## Not built yet
+
+- A Council on another PC of the account (seats run on the PC Hearth runs on).
+- Attachments in the room, voice, and a bell notice when the plan is ready.
+- Models and thinking levels per seat (each program's default is used).
+- Running approved outside actions against real services is untested: it depends on which
+  add-ons the owner's Claude Code and Codex have.

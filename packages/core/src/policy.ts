@@ -126,7 +126,8 @@ export type ActionKind =
   | "build-tailscale"
   | "build-app"
   | "build-connect"
-  | "build-confirm";
+  | "build-confirm"
+  | "council-outside-action";
 
 export const ACTION_KINDS: readonly ActionKind[] = [
   "run-check",
@@ -245,6 +246,7 @@ export const ACTION_KINDS: readonly ActionKind[] = [
   "build-app",
   "build-connect",
   "build-confirm",
+  "council-outside-action",
 ];
 
 /**
@@ -497,6 +499,13 @@ export const BUILD_ACTIONS: readonly ActionKind[] = [
   "build-connect",
   "build-confirm",
 ];
+
+/**
+ * A Council's outside action (docs/design/COUNCIL.md): sending a message, submitting a form,
+ * posting or spending, asked for by an agent in a Council. Always a plan step the owner approves,
+ * and only for an action that Council recorded: the exact words approved are the ones carried out.
+ */
+export const COUNCIL_ACTIONS: readonly ActionKind[] = ["council-outside-action"];
 
 /** The service id a step uses when it acts on the machine rather than an existing service. */
 export const THIS_HOST = "this-host";
@@ -1154,6 +1163,12 @@ export const ACTIONS: Record<ActionKind, ActionDefinition> = {
   "build-confirm": {
     kind: "build-confirm",
     describe: (name) => `You checked ${name} yourself: it works, so the build carries on`,
+    changes: true,
+    guardrail: true,
+  },
+  "council-outside-action": {
+    kind: "council-outside-action",
+    describe: () => "An action outside this computer, asked for by a Council",
     changes: true,
     guardrail: true,
   },

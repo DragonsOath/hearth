@@ -1,0 +1,227 @@
+import {
+  COUNCIL_MAX_STEPS,
+  COUNCIL_SEATS,
+  councilSeat,
+  type CouncilMessage,
+  type CouncilOutsideAction,
+  type CouncilSeatId,
+  type CouncilStep,
+} from "@dragon-control/core";
+import type { CouncilRow } from "./store";
+
+/**
+ * What each agent is told on its turn. Every turn carries the whole task, the owner's background
+ * and the transcript so far (a seat resumed from a past chat keeps its own history, so after its
+ * first turn it is sent only what is new).
+ *
+ * The lines starting "YOUR TURN:" are fixed: the stand-in programs in tests answer by them.
+ */
+
+const names = (ids: readonly CouncilSeatId[]) => ids.map((id) => councilSeat(id).name).join(", ");
+
+const AUTHOR: Record<string, string> = { owner: "The owner", system: "Hearth" };
+
+function label(m: CouncilMessage): string {
+  const who = AUTHOR[m.author] ?? councilSeat(m.author as CouncilSeatId).name;
+  const what =
+    m.kind === "proposal"
+      ? `round ${m.round}, own plan`
+      : m.kind === "critique"
+        ? `round ${m.round}${m.devil ? ", devil's advocate" : ""}`
+        : m.kind === "synthesis"
+          ? "the drafted plan"
+          : m.kind === "objection"
+            ? "on the drafted plan"
+            : m.kind === "work"
+              ? `work on step ${m.step ?? "?"}`
+              : m.kind === "review"
+                ? `review of step ${m.step ?? "?"}`
+                : m.kind === "answer"
+                  ? "answer"
+                  : "";
+  return what ? `${who} (${what})` : who;
+}
+
+export function transcriptText(messages: readonly CouncilMessage[]): string {
+  if (!messages.length) return "(nothing has been said yet)";
+  return messages.map((m) => `[${label(m)}]\n${m.body.trim()}`).join("\n\n");
+}
+
+/**
+ * What a seat may see on its turn. In the independent round, the other agents' plans from that
+ * round are left out, so each plan is its author's own. `since` leaves out what a resumed seat was
+ * already sent.
+ */
+export function visibleFor(
+  seat: CouncilSeatId,
+  messages: readonly CouncilMessage[],
+  opts: { independentRound?: number; since?: number } = {},
+): CouncilMessage[] {
+  return messages.filter((m) => {
+    if (opts.since !== undefined && m.id <= opts.since) return false;
+    if (
+      opts.independentRound !== undefined &&
+      m.round === opts.independentRound &&
+      m.kind === "proposal" &&
+      m.author !== seat
+    )
+      return false;
+    return true;
+  });
+}
+
+export interface TurnContext {
+  council: CouncilRow;
+  seat: CouncilSeatId;
+  /** The messages this seat may see (visibleFor). */
+  messages: readonly CouncilMessage[];
+  /** The seats taking part right now. */
+  present: readonly CouncilSeatId[];
+  /** A seat resumed from a past chat: "first" on the turn its copy is made, "later" after. */
+  resumed?: "first" | "later";
+}
+
+function header(t: TurnContext): string {
+  const me = councilSeat(t.seat);
+  const c = t.council;
+  if (t.resumed === "later")
+    return [
+      `Council "${c.title}". You are ${me.name}. New since your last turn:`,
+      `<transcript>\n${transcriptText(t.messages)}\n</transcript>`,
+    ].join("\n\n");
+  const absent = COUNCIL_SEATS.filter((s) => !t.present.includes(s.id)).map((s) => s.id);
+  return [
+    ...(t.resumed === "first"
+      ? [
+          "You are joining a Council as a copy of this earlier chat. Everything said in it before is still yours to use, and the original chat is left as it was.",
+        ]
+      : []),
+    `You are ${me.name}, one of four AI agents in a Council inside Hearth, the owner's home server app. The owner is in the room and reads everything.`,
+    `The seats: Claude Code and Codex can work in the Council's project folder. Claude and ChatGPT only talk.${absent.length ? ` Sitting out right now: ${names(absent)}.` : ""}`,
+    [
+      "How to take part:",
+      "- Write plain English. Be specific and brief: under 250 words unless you are drafting the plan.",
+      `- Speak only as yourself, ${me.name}. Never write another agent's lines.`,
+      "- The owner's background is private. Use it to give better advice; do not repeat it back at length.",
+      "- Nothing leaves this computer without the owner: no sending, submitting, posting or spending.",
+      me.kind === "chat"
+        ? "- You have no tools here: you cannot read files, browse or run anything. Never say you did."
+        : "- Here you can read the web and work with files in the project folder. You have no connectors.",
+      "- If the owner asked you something by name, answer that first.",
+    ].join("\n"),
+    `<task>\n${c.task.trim()}\n</task>`,
+    c.background.trim()
+      ? `<background>\n${c.background.trim()}\n</background>`
+      : "The owner gave no background.",
+    `<transcript>\n${transcriptText(t.messages)}\n</transcript>`,
+  ].join("\n\n");
+}
+
+export function roundPrompt(t: TurnContext, round: number, devil: boolean): string {
+  const max = t.council.maxRounds;
+  if (round === 1)
+    return [
+      header(t),
+      "YOUR TURN: ROUND 1 (independent)",
+      "Propose your own plan for the task. The other agents are writing theirs at the same time and you cannot see them yet, so do not guess at what they will say. Give the plan as short numbered steps, then one or two sentences on the biggest risk you see.",
+    ].join("\n\n");
+  return [
+    header(t),
+    `YOUR TURN: ROUND ${round} of ${max} (debate)`,
+    "Read the other agents' latest plans. Say what is wrong, weak or missing in them, plainly and by name. Then give your own plan again, revised with what you now think is best.",
+    ...(devil
+      ? [
+          "DEVIL'S ADVOCATE: this round that is you. Find the strongest objections to the plan the group is settling on, even if you like it. Argue the other side as well as it can be argued: what could go wrong, what is being assumed, what a skeptic would say. Do not soften it.",
+        ]
+      : []),
+    "End with one line, exactly `VERDICT: AGREE` if the group's plan is now good enough to write down, or `VERDICT: KEEP DEBATING` if it is not.",
+  ].join("\n\n");
+}
+
+export function synthesisPrompt(t: TurnContext): string {
+  return [
+    header(t),
+    "YOUR TURN: DRAFT THE PLAN",
+    `The discussion is over. Write the one plan the Council will follow, using the best of what was said. At most ${COUNCIL_MAX_STEPS} steps. Each step on its own line, in exactly this form:`,
+    "1. [Owner] What to do",
+    "Owner is one of: Claude Code, Codex, Claude, ChatGPT, You. Claude Code and Codex do the work in the project folder (research, writing files). Claude and ChatGPT write or check text. You is for things only the owner can do.",
+    "A step that sends, submits, posts or spends anything outside this computer starts its text with `OUTSIDE:`. Such a step only happens after the owner approves it, so keep those few and say exactly what would be sent and to whom.",
+    "After the steps, add two or three sentences on why this plan.",
+  ].join("\n\n");
+}
+
+export function objectionPrompt(t: TurnContext): string {
+  return [
+    header(t),
+    "YOUR TURN: OBJECT ONCE, OR NOT",
+    "The plan above was just drafted. You may object once. Reply with exactly `NO OBJECTION`, or with `OBJECTION:` followed by the reason and the change you want, in under 120 words.",
+  ].join("\n\n");
+}
+
+const stepList = (steps: readonly CouncilStep[]) =>
+  steps
+    .map(
+      (s) =>
+        `${s.n}. [${s.owner === "you" ? "You" : councilSeat(s.owner).name}] ${s.outside ? "OUTSIDE: " : ""}${s.text} (${s.status})`,
+    )
+    .join("\n");
+
+const OUTSIDE_FORM = [
+  "If this step needs something sent, submitted, posted or paid for, do not do it. Prepare it fully (the exact words, saved to a file when it is long), then end your reply with:",
+  "OUTSIDE ACTION: one line saying what would be done and to whom",
+  "CONTENT: the exact text, or the name of the file that holds it",
+  "Hearth turns that into a plan step the owner approves.",
+].join("\n");
+
+export function workPrompt(t: TurnContext, step: CouncilStep): string {
+  return [
+    header(t),
+    `YOUR TURN: DO STEP ${step.n}`,
+    `The owner approved this plan:\n${stepList(t.council.steps)}`,
+    `Carry out step ${step.n} now: ${step.text}`,
+    "Work only in this project folder. Use what earlier steps left there.",
+    step.outside
+      ? `This step reaches outside this computer, so you prepare it and the owner approves it.\n${OUTSIDE_FORM}`
+      : OUTSIDE_FORM,
+    "Finish with a short report: what you did, and which file to open to see it.",
+  ].join("\n\n");
+}
+
+/** A step that belongs to a chat seat: it writes the text itself, in its reply. */
+export function writePrompt(t: TurnContext, step: CouncilStep): string {
+  return [
+    header(t),
+    `YOUR TURN: DO STEP ${step.n}`,
+    `The owner approved this plan:\n${stepList(t.council.steps)}`,
+    `Step ${step.n} is yours: ${step.text}`,
+    "You have no tools, so give the finished text or the finished review in your reply, complete and ready to use.",
+  ].join("\n\n");
+}
+
+export function reviewPrompt(t: TurnContext, step: CouncilStep): string {
+  return [
+    header(t),
+    `YOUR TURN: REVIEW STEP ${step.n}`,
+    `Step ${step.n} was: ${step.text}. Its result is the last entry in the transcript. You cannot open files, so judge the report itself: does it do what the step asked, and is anything wrong or missing? Reply with exactly \`LOOKS GOOD\`, or list your concerns in under 120 words.`,
+  ].join("\n\n");
+}
+
+export function answerPrompt(t: TurnContext): string {
+  return [
+    header(t),
+    "YOUR TURN: ANSWER THE OWNER",
+    "The owner's latest message is the last entry in the transcript. Answer it directly and briefly. If it was not meant for you and you have nothing useful to add, reply with exactly `Nothing to add.`",
+  ].join("\n\n");
+}
+
+/** The one turn that may reach outside this computer: after the owner approved exactly this. */
+export function outsidePrompt(council: CouncilRow, action: CouncilOutsideAction): string {
+  return [
+    `You are ${councilSeat(action.by).name} in the Council "${council.title}" inside Hearth.`,
+    "YOUR TURN: APPROVED OUTSIDE ACTION",
+    "The owner approved exactly one action outside this computer. Do exactly this, once, and nothing else:",
+    `<action>\n${action.what}\n</action>`,
+    `<content>\n${action.content}\n</content>`,
+    "Use the content word for word. If you do not have a tool that can do it, say so plainly and stop: do not try another way, and do not do anything that was not approved. Then report in two or three sentences what happened, with any confirmation you were given.",
+  ].join("\n\n");
+}

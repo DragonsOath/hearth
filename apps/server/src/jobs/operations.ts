@@ -3,6 +3,7 @@ import {
   APP_ACTIONS,
   BUILD_ACTIONS,
   CONFIG_ACTIONS,
+  COUNCIL_ACTIONS,
   FILE_ACTIONS,
   MEMORY_ACTIONS,
   RAID_ACTIONS,
@@ -84,6 +85,8 @@ export interface JobOperations {
 }
 
 export const VERIFY_TEXT: Record<ActionKind, string> = {
+  "council-outside-action":
+    "Hearth cannot look outside this computer: the agent reports what happened, and its report is kept in the Council.",
   "build-docker":
     "Docker must answer Hearth afterwards (Hearth lists its containers), with Compose available.",
   "build-tailscale":
@@ -307,6 +310,8 @@ export const ROLLBACK_TEXT: Record<ActionKind, string> = {
   "build-confirm":
     "Nothing to undo: the app is not changed. Only the build's record of the step is.",
   "lab-transfer": "Nothing to undo: Hearth Transfer was removed.",
+  "council-outside-action":
+    "Cannot be undone by Hearth: a message that was sent, a form that was submitted or money that was spent stays that way.",
   "free-memory":
     "Nothing to put back: open the app again yourself; the voice starts again when used.",
   "run-check": "Nothing to undo: it only looks.",
@@ -527,6 +532,8 @@ export function runnerOperations(
   build?: { current?: import("../build/service").HomelabBuilder },
   /** Drive Health's actions (a self-test, a speed test, smartd), once it is set up. */
   drives?: { current?: DriveHealthService },
+  /** A Council's outside actions (council/outside.ts), once the Council exists. */
+  council?: { current?: import("../council/outside").CouncilOutsideOperations },
 ): JobOperations {
   return {
     async plan(step, requestedBy) {
@@ -537,6 +544,10 @@ export function runnerOperations(
       }
       if (TRANSFER_ACTIONS.includes(step.kind)) {
         return refusedPlan(step, "Hearth Transfer was removed from Hearth.");
+      }
+      if (COUNCIL_ACTIONS.includes(step.kind)) {
+        if (!council?.current) return refusedPlan(step, "The Council is not available here.");
+        return council.current.plan(step);
       }
       if (MEMORY_ACTIONS.includes(step.kind)) {
         if (!memory) return refusedPlan(step, "Freeing memory is not available here.");
@@ -618,6 +629,10 @@ export function runnerOperations(
       }
       if (TRANSFER_ACTIONS.includes(step.kind)) {
         return { ok: false, result: "Hearth Transfer was removed from Hearth." };
+      }
+      if (COUNCIL_ACTIONS.includes(step.kind)) {
+        if (!council?.current) return { ok: false, result: "The Council is not available here." };
+        return council.current.run(step);
       }
       if (MEMORY_ACTIONS.includes(step.kind)) {
         if (!memory) return { ok: false, result: "Freeing memory is not available here." };

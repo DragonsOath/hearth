@@ -319,7 +319,7 @@ instead** / **Keep my systems**.
   (**All systems online** or **N things need you**), the bell, **War Room**, **The Lair**, and
   **Update Hearth** when a new version is out. A **SAMPLE DATA** tag shows on sample data.
 - **Sidebar**: Home, Projects (All projects, Jobs), To-do, Releases, The Forge (Library, Open
-  now, Notes), Agents, Systems (All services, Machines; a filter box and each service with
+  now, Notes), Council, Agents, Systems (All services, Machines; a filter box and each service with
   its status dot), Storage, Secure Vault (the lock shows locked or open), Docker, Backups,
   Network, Monitoring (its tabs: Findings, Incidents, Autonomy, Notifications), Logs (Changes and
   activity, Memory, Integrations), Settings. The sidebar collapses with its edge button.
@@ -528,6 +528,78 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
 - **Screenshot**: capture the War Room, copy or save it, or attach it to your next message.
 - **Hearth menu**: every page of Hearth, and **Open the Lair**.
 - **Down arrow**: jumps to the newest message after you scroll up.
+
+<!-- feature: council -->
+
+### The Council
+
+**Council** (in the sidebar; under **More** on a phone) is a room where you and four AI agents work
+on one task. It is made for a phone: one column, each agent's messages under its own name, color
+and icon, and the message box always at the bottom.
+
+- **The four seats.** **Claude Code** and **Codex** can work in the Council's own project folder.
+  **Claude** and **ChatGPT** only talk: they have no tools at all. Claude Code and Claude run on
+  your Claude sign-in, Codex and ChatGPT on your ChatGPT sign-in, on the PC Hearth runs on. No API
+  keys and no other services. A program that is missing or signed out is named on the page
+  ("sitting out", with why), and the Council goes on with the rest.
+- **New Council**: a **Title**, **The task**, and a **Background** you write once (what the agents
+  should know about you and your situation). Every agent gets the task, the background and
+  everything said so far on every turn. The background stays in Hearth's database and is never
+  written into the project folder. Each seat is a **New chat** or **Resume a past chat** (see
+  below). **Rounds of discussion** sets the most rounds before the plan is written (2 to 6).
+  **Start the Council** begins.
+- **Round 1** is each agent's own plan, written at the same time: none of them sees another's.
+  **Round 2 and later** are debate: each says what is wrong with the others' plans and revises its
+  own. One agent per round is the **Devil's advocate** (marked on its message) and argues the
+  other side as hard as it can; the role rotates. The debate ends early when every agent says the
+  plan is good enough, and never goes past the number of rounds you chose.
+- **The plan.** One agent writes a single plan with numbered steps and an owner for each step
+  (Claude Code first; the next agent if you send it back). The others may object once each. Then
+  it waits for you: **Approve plan**, **Edit** (change any step's words or owner, add or remove
+  steps), or **Send back** with a note, which buys exactly one more round and a new draft.
+- **Doing the work.** After you approve, the steps run in order. Claude Code and Codex do theirs
+  in the project folder (Claude Code can read the web and write files; Codex works in its own
+  sandbox with no internet); Claude and ChatGPT review each result. A step that is yours waits
+  for **I did this** or **Skip it**.
+- **Anything outside this computer** (sending an email, submitting a form, posting, spending) is
+  never done by an agent in a Council: they have no way to. The agent prepares it, and it becomes
+  an ordinary Hearth plan with the exact words on it. **Review and approve** opens that plan in
+  **Jobs**; only your approval there runs it, once, by that one agent. If Full access is switched
+  off in Settings, Security, Hearth does not run it at all: do it yourself and press
+  **I did it myself**.
+- **Talking.** Type at any time. Agents see your message on their next turn. When nothing is
+  running, the agents you name (the **@Claude Code**, **@Claude**, **@Codex**, **@ChatGPT**
+  buttons) answer right away; a question with no name is answered by all of them.
+- **Stop** ends every agent at once. **Continue** picks up where it was. "Who is thinking" shows
+  by each seat and under the conversation.
+- The Council's folder is a War Room project with the Council's title, so you can open the same
+  files there. **Remove this Council** (under **Task and background**) takes it out of Hearth and
+  leaves the folder.
+- Only you, signed in, can open a Council. Ember cannot read one or approve anything in it.
+
+<!-- feature: resume-past-chat -->
+
+### Resume a past chat
+
+You have been talking something through with Claude Code or Codex, in a terminal or anywhere
+else on that PC, and want that chat, with everything it knows, to carry on in Hearth.
+
+- **In the War Room**: open a project's tab, choose **Claude Code** or **Codex** at the top, and
+  press **Resume a past chat** (top right). Pick the chat. Your next message to that AI in this
+  project continues from a copy of it, and the project's conversation is that copy from then on.
+- **In a Council**: on **New Council**, each seat has **Resume a past chat**. That agent joins
+  with its history, and gets the Council's task, background and conversation as its next message.
+  A resumed **Claude** or **ChatGPT** seat still has no tools, whatever the original chat had.
+- **Joins as a copy; your original chat stays as it is.** The program itself makes the copy
+  (Claude Code's own fork of a session, Codex's own fork of a thread), so you can keep using the
+  original on its own.
+- The list shows each chat's title or first message, the folder it was started in and when it
+  was last used, newest first, with a search box. It says which PC it is reading: a chat can only
+  be resumed on the PC it was made on. Hearth only reads the programs' own lists; it never changes
+  them.
+- If the chat has been deleted by the time it is needed, Hearth says so plainly and nothing else
+  changes: pick another, or carry on without it.
+- Only you, signed in, see the list.
 
 <!-- feature: remote-control -->
 

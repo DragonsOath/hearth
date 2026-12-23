@@ -36,6 +36,7 @@ import {
 import type { OllamaConfig } from "./ollama";
 import { now, TransitionError, type EngineStore, type Message, type Task } from "./store";
 import type { Projects } from "./projects";
+import { missingSession } from "./session-picker";
 
 /**
  * The engine's task queue (ported from EMBER). Rules that never bend:
@@ -507,6 +508,15 @@ export class EngineQueue {
     const convoKey = `session:${task.project}:${task.engine}`;
     // Continue the project's conversation, like the terminal.
     if (task.conversation && !resume) resume = this.store.setting<string | null>(convoKey, null);
+    // "Resume a past chat" (session-picker.ts): the owner chose a past chat for this project and
+    // AI. This message starts from a copy of it; the copy then is the project's conversation.
+    const forkKey = `fork:${task.project}:${task.engine}`;
+    const chosen = task.conversation
+      ? this.store.setting<{ id: string; title: string } | null>(forkKey, null)
+      : null;
+    const before = resume;
+    let copy = chosen?.id;
+    if (copy) resume = null;
     const t = this.store.transition(id, "running", {
       actor: "worker",
       detail: `attempt ${task.attempts + 1} in ${settings.path}` + (resume ? " (resume)" : ""),
@@ -614,6 +624,7 @@ export class EngineQueue {
         ...(quick ? { effort: "low" as const } : {}),
         project: settings,
         resume: from,
+        ...(copy && !from ? { fork: copy } : {}),
         attachments,
         timeoutMs: this.cfg.timeoutMinutes * 60_000,
         signal: ctl.signal,
@@ -666,6 +677,25 @@ export class EngineQueue {
         }
         if (task.conversation && res.sessionId && res.sawResult)
           this.store.setSetting(convoKey, res.sessionId);
+        if (copy && chosen) {
+          if (res.sawResult && !res.errorKind) {
+            // The copy is the project's conversation from here on.
+            this.store.setSetting(forkKey, null);
+            onLine("system", `continuing from a copy of "${chosen.title}"`);
+          } else if (missingSession(`${res.error} ${res.result} ${res.stderr}`)) {
+            this.store.setSetting(forkKey, null);
+            this.store.setSetting(convoKey, before);
+            res = {
+              ...res,
+              // Not tried again by itself: without the chat the owner chose, the answer would
+              // come from an agent that knows none of it.
+              errorKind: "check",
+              error: `The past chat "${chosen.title}" is not on this PC any more, so it could not be copied. Pick another one, or send your message again to carry on without it.`,
+              result: "",
+            };
+          }
+          copy = undefined;
+        }
         // The quick answer said this needs real work: the main model takes the same message.
         if (quick && asksFullMode(res.result) && !res.errorKind) {
           onLine("system", "this needs real work: handing it to the main model");

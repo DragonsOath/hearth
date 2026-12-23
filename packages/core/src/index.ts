@@ -68,6 +68,7 @@ export * from "./profile";
 export * from "./work";
 export * from "./getting-started";
 export * from "./features";
+export * from "./council";
 export * from "./findings";
 export * from "./investigation";
 export * from "./blockers";

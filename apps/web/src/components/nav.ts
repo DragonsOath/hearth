@@ -22,6 +22,7 @@ import {
   ServerCog,
   Settings2,
   SlidersHorizontal,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -43,6 +44,7 @@ export const moreNav: NavItem[] = [
   { to: "/todo", label: "To-do", icon: ListTodo },
   { to: "/releases", label: "Releases", icon: Clapperboard },
   { to: "/forge", label: "The Forge", icon: Anvil },
+  { to: "/council", label: "Council", icon: UsersRound },
   { to: "/incidents", label: "Monitoring", icon: Activity },
   { to: "/jobs", label: "Jobs", icon: ListChecks },
   { to: "/vault", label: "Secure Vault", icon: LockKeyhole },

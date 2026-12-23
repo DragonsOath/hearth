@@ -569,6 +569,90 @@ export const FEATURES: Feature[] = [
     ],
   },
   {
+    id: "council",
+    name: "The Council",
+    summary:
+      "You and four AI agents (Claude Code, Claude, Codex, ChatGPT) on one task: each proposes a plan, they debate with one devil's advocate per round, agree on one plan you approve, then carry it out in a project folder.",
+    aliases: [
+      "council",
+      "four agents",
+      "agents discuss",
+      "agents debate",
+      "devil's advocate",
+      "claude and chatgpt together",
+      "group chat with the ais",
+      "think it through together",
+    ],
+    where: { route: "/council", path: "Council (sidebar; under More on a phone)" },
+    labels: [
+      "Council",
+      "New Council",
+      "Start the Council",
+      "Resume a past chat",
+      "Approve plan",
+      "Send back",
+      "Review and approve",
+    ],
+    status: "working",
+    statusNote:
+      "Needs Claude Code or Codex installed and signed in on the PC Hearth runs on (your own Claude and ChatGPT sign-ins; no API keys). A program that is missing or signed out sits out, named on the page, and the Council runs with the rest. Works on a phone.",
+    evidence: [
+      {
+        file: E2E("council.spec.ts"),
+        test: "Council: make one with a seat resumed from a past chat, see the rounds, approve the plan",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "Council: the stop button stops it, and Continue picks it up",
+      },
+      {
+        file: "apps/server/src/council/council.test.ts",
+        test: "what an agent asks to send becomes a Hearth plan that waits; nothing is sent",
+      },
+    ],
+    ownerOnly:
+      "A Council holds your private background, and its approvals are yours: Ember cannot open, read or approve one. Ember can say where it is and how it works.",
+  },
+  {
+    id: "resume-past-chat",
+    name: "Resume a past chat (as a copy)",
+    summary:
+      "Carry on from a chat you already had with Claude Code or Codex: it joins a War Room project, or a Council seat, as a copy made by the program itself, and the original chat stays as it is.",
+    aliases: [
+      "resume a chat",
+      "resume a session",
+      "continue an old chat",
+      "past chats",
+      "fork a session",
+      "bring my claude chat into hearth",
+      "bring my codex chat into hearth",
+    ],
+    where: {
+      route: "/war-room",
+      path: "War Room, a project's tab, Resume a past chat (top right); or Council, New Council, a seat's Resume a past chat",
+    },
+    labels: ["Resume a past chat"],
+    status: "working",
+    statusNote:
+      "Lists the chats Claude Code and Codex keep on the PC the project or Council runs on, newest first, with search. A chat can only be resumed on the PC it was made on. Ollama has no past chats to resume.",
+    evidence: [
+      {
+        file: E2E("council.spec.ts"),
+        test: "War Room: Resume a past chat joins the project as a copy",
+      },
+      {
+        file: "apps/server/src/council/runners.test.ts",
+        test: "Claude seats join as a copy (--resume <id> --fork-session) and the original is untouched",
+      },
+      {
+        file: "apps/server/src/council/runners.test.ts",
+        test: "Codex seats join as a copy too (codex exec fork <id> -), then continue the copy",
+      },
+    ],
+    ownerOnly:
+      "Your past chats are your own conversations: only you, signed in, see the list. Ember cannot read it.",
+  },
+  {
     id: "remote-control",
     name: "Remote Control (/rc)",
     summary:

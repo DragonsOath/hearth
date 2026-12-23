@@ -194,6 +194,9 @@ import { NearMissWatch } from "./apps/crucible-near-miss";
 import { LifecycleWatch } from "./apps/crucible-lifecycle";
 import { readWatched } from "./apps/crucible-watched";
 import { registerEngine, type Engine } from "./engine/service";
+import { councilOutside, type CouncilOutsideOperations } from "./council/outside";
+import { registerCouncilRoutes } from "./council/routes";
+import { setUpCouncil } from "./council/setup";
 import type { Notifier } from "./notify/notifier";
 import { MediaWatcher, mediaWatcherFor } from "./media/watcher";
 import { MovieNights, movieNightsFor } from "./media/nights";
@@ -476,6 +479,8 @@ export interface AppDeps {
   homelabSteps?: { current?: HomelabBuilder };
   /** Where Drive Health's plan steps go (shared with a Jobs made outside buildApp). */
   driveSteps?: { current?: DriveHealthService };
+  /** A Council's outside actions as plan steps: set here once the Council exists. */
+  councilSteps?: { current?: CouncilOutsideOperations };
 }
 
 const autonomyLevel = z.enum(AUTONOMY_LEVELS as [string, ...string[]]);
@@ -874,6 +879,7 @@ export async function buildApp({
   rateLimiter,
   homelabSteps = {} as { current?: HomelabBuilder },
   driveSteps = {} as { current?: DriveHealthService },
+  councilSteps = {} as { current?: CouncilOutsideOperations },
   torrentProtection = new TorrentProtection({
     handle,
     run: realRun,
@@ -896,6 +902,7 @@ export async function buildApp({
         browserChangeOperations(handle, stagedChanges),
         homelabSteps,
         driveSteps,
+        councilSteps,
       ),
     ),
   ),
@@ -1382,6 +1389,20 @@ export async function buildApp({
         return { allowed: hours > 0, hours };
       },
     );
+  // The Council: the owner and four AI agents on one task (docs/design/COUNCIL.md). What its
+  // agents ask to do outside this computer becomes a plan step here, approved like any other.
+  if (engine) {
+    const council = setUpCouncil({
+      engine,
+      dataDir: engine.opts.dataDir,
+      jobs,
+      fullAccess: async () => withDefaults(await getSetting(db, "security")).fullAccessHours > 0,
+      fake: process.env.DC_FAKE_AGENT === "1",
+    });
+    councilSteps.current = councilOutside(council);
+    registerCouncilRoutes(app, council, () => engine.opts.pcName?.() ?? "This PC");
+    app.addHook("onClose", async () => council.stopAll());
+  }
   // Old notes are checked against your real systems, never against sample data.
   const imports = new Imports(handle, memory, async () => {
     const ws = await loadWorkspace(db, { demo: config.demo });

@@ -90,6 +90,8 @@ import { Dictation, canDictate, hearOnce, joinDictation } from "./dictation";
 import { useDragScroll } from "../../lib/dragScroll";
 import { GitHubMark, GitHubPanel, useGitHub, type GhItem } from "./GitHubPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
+import { PastChatPicker } from "../council/PastChatPicker";
+import type { PastChatList } from "@dragon-control/core";
 import {
   CopyButton,
   FilesList,
@@ -576,6 +578,19 @@ export function EmberRoom({
   const [modal, setModal] = useState<{ title: string; body: string } | null>(null);
   const [optsOpen, setOptsOpen] = useState(false);
   const [engineNote, setEngineNote] = useState<string | null>(null);
+  // "Resume a past chat" for this project's AI (12-23): its picker, open or not.
+  const [pickChat, setPickChat] = useState(false);
+  // The chats on the PC the War Room is on (a chat is resumed where it was made).
+  const loadPastChats = useCallback(
+    async (query: string): Promise<PastChatList> => {
+      const r = await emberFetch(
+        `sessions?engine=${engine === "codex" ? "codex" : "claude"}${query ? `&q=${encodeURIComponent(query)}` : ""}`,
+      );
+      if (!r.ok) throw new Error("Your past chats could not be read.");
+      return (await r.json()) as PastChatList;
+    },
+    [engine],
+  );
   const [art, setArt] = useState<{ open: boolean; start: ProjectFile | null }>({
     open: false,
     start: null,
@@ -2888,6 +2903,17 @@ export function EmberRoom({
           </div>
 
           <div className="top-right">
+            {lair === null && project && (engine === "claude-code" || engine === "codex") && (
+              <button
+                type="button"
+                className="btn small"
+                title="Carry on here from a chat you already had. It joins as a copy; the original stays as it is."
+                onClick={() => setPickChat(true)}
+                data-testid="resume-past-chat"
+              >
+                Resume a past chat
+              </button>
+            )}
             <button
               type="button"
               className="btn small js-pause tb tb-pause"
@@ -3787,6 +3813,26 @@ export function EmberRoom({
         )}
 
         {editLair && <EditProjectDialog target={editLair} onClose={() => setEditLair(null)} />}
+        {pickChat && (
+          <PastChatPicker
+            who={engineLabel(engine)}
+            load={loadPastChats}
+            onClose={() => setPickChat(false)}
+            onPick={(chat) => {
+              setPickChat(false);
+              // The project's next message to this AI starts from a copy of the chosen chat; the
+              // War Room says so in the conversation (the server's note arrives like any message).
+              void emberFetch(`projects/${encodeURIComponent(project)}/resume-from`, {
+                body: { engine, session: chat.id },
+              }).then(async (r) => {
+                if (r.ok) return;
+                const why = ((await r.json().catch(() => null)) as { message?: string } | null)
+                  ?.message;
+                setEngineNote(why ?? "That chat could not be resumed.");
+              });
+            }}
+          />
+        )}
         {editProj && (
           <div className="overlay">
             <form

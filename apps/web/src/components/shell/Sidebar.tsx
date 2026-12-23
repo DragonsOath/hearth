@@ -32,6 +32,7 @@ import {
   Server,
   Settings2,
   type LucideIcon,
+  UsersRound,
 } from "lucide-react";
 import type { Health, Service, Workspace } from "@dragon-control/core";
 import { useWorkspace } from "../../data/api";
@@ -427,6 +428,7 @@ export function Sidebar() {
         >
           <SavedList />
         </Item>
+        <Item to="/council" icon={UsersRound} label="Council" rail={rail} />
         <Item to="/agent" icon={Bot} label="Agents" rail={rail} />
         <Item
           to="/services"

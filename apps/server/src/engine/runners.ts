@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { lookPersonaInstruction } from "@dragon-control/core";
 import { COMPANION_NOTE, codexCompanionArgs } from "./companion";
 import { type OllamaConfig, ollamaEnv } from "./ollama";
+import { claudeForkArgs } from "./session-picker";
 
 /**
  * Runs Claude Code, Codex, or Claude Code on Ollama headless in a project folder (ported from EMBER's executor) and turns
@@ -196,6 +197,11 @@ export interface RunOptions {
   model: string | null;
   project: ProjectSettings;
   resume: string | null;
+  /**
+   * Start from a COPY of this past chat (session-picker.ts): the program forks it, so the
+   * original stays as it is. The copy's new id comes back as the run's session.
+   */
+  fork?: string;
   attachments: string[];
   timeoutMs: number;
   signal: AbortSignal;
@@ -319,7 +325,7 @@ export interface Runner {
   run(o: RunOptions): Promise<ExecResult>;
 }
 
-abstract class StreamRunner implements Runner {
+export abstract class StreamRunner implements Runner {
   abstract name: string;
   constructor(readonly binary: string) {}
   protected abstract build(o: RunOptions): string[];
@@ -439,13 +445,16 @@ export class ClaudeCode extends StreamRunner {
 
   /** The pool this runner's warm processes live in (tests pass their own). */
   pool: WarmPool = warmPool;
+  /** Kept running between messages. The Council's seats are not: each turn is its own run. */
+  protected warm = true;
 
   /**
    * A message to the conversation's warm process: the same program, arguments and permissions a
    * fresh run would have, kept running for the next message.
    */
   override run(o: RunOptions): Promise<ExecResult> {
-    if (process.env.DC_WARM === "off") return super.run(o);
+    // A copy of a past chat is made by a run of its own; the next message continues it warm.
+    if (process.env.DC_WARM === "off" || !this.warm || o.fork) return super.run(o);
     const res = emptyResult();
     let args: string[];
     try {
@@ -541,7 +550,8 @@ export class ClaudeCode extends StreamRunner {
     if (guide) a.push("--append-system-prompt-file", guide);
     if (o.model) a.push("--model", o.model);
     if (o.effort) a.push("--effort", o.effort);
-    if (o.resume) a.push("--resume", o.resume);
+    if (o.fork) a.push(...claudeForkArgs(o.fork));
+    else if (o.resume) a.push("--resume", o.resume);
     if (o.project.allowedTools.length) a.push("--allowedTools", o.project.allowedTools.join(","));
     // F20 and F21: the same rules as the Lair's runs: Hearth's own files denied, and every shell
     // command checked by Hearth first.
@@ -691,10 +701,11 @@ export class Codex extends StreamRunner {
 
   protected build(o: RunOptions): string[] {
     const sandbox = o.project.codexSandbox;
-    if (o.resume) {
+    // A copy of a past chat (`codex exec fork <id> -`) takes the same options as a resume.
+    if (o.resume || o.fork) {
       const a = [
         "exec",
-        "resume",
+        o.fork ? "fork" : "resume",
         "--json",
         "--skip-git-repo-check",
         "-c",
@@ -706,7 +717,7 @@ export class Codex extends StreamRunner {
       ];
       if (o.model) a.push("-c", `model="${o.model}"`);
       if (o.effort) a.push("-c", `model_reasoning_effort="${o.effort}"`);
-      return [...a, o.resume, "-"];
+      return [...a, (o.fork ?? o.resume)!, "-"];
     }
     const a = [
       "exec",
@@ -802,14 +813,17 @@ export class FakeRunner implements Runner {
     FakeRunner.prompts.push(o.prompt);
     const res = emptyResult();
     o.onStart(0);
-    const sid = o.resume ?? `fake-${Date.now()}`;
+    // A copy of a past chat gets its own id, as the real programs give it.
+    const sid = o.fork ? `fake-copy-${Date.now()}` : (o.resume ?? `fake-${Date.now()}`);
     res.sessionId = sid;
     o.onSession?.(sid);
     o.onLine("system", `session ${sid} · model fake · ${o.project.permissionMode}`);
     o.onLine("tool", "Read: CLAUDE.md");
     // A handover comes first; it answers the owner's new message after it.
     const asked = o.prompt.split("The owner's new message:\n\n").pop()!;
-    const reply = `Heard you: ${asked.split("\n")[0]}`;
+    const reply =
+      `Heard you: ${asked.split("\n")[0]}` +
+      (o.fork ? " (continuing from a copy of your past chat)" : "");
     o.onLine("text", reply);
     res.sawResult = true;
     res.isError = false;

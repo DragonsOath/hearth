@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
@@ -18,6 +18,7 @@ import {
   Play,
   Send,
   Share2,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -85,6 +86,46 @@ const bytes = (b?: number) =>
     : b >= 1024 ** 3
       ? `${(b / 1024 ** 3).toFixed(1)} GB`
       : `${Math.round(b / 1024 ** 2)} MB`;
+
+/**
+ * Deleting a folder (12-23: the owner couldn't find it under the "..." menu). The card's trash
+ * button, the folder's Delete button and the menu item all propose this one plan; its approval
+ * pop-up says what happens (the folder goes, the people it was shared with lose it, no photo is
+ * deleted), so there is no second confirm before it.
+ */
+export function deleteFolderPlan(folder: Pick<VaultFolder, "albumId" | "name">) {
+  return {
+    kind: "app-immich-control" as const,
+    params: { op: "vault-folder-delete", albumId: folder.albumId },
+    title: `Delete the folder "${folder.name}"`,
+  };
+}
+
+/**
+ * A list that lets a removed item stay a moment, marked leaving, so its card can fade out where it
+ * was instead of snapping away (the CSS does the motion; reduced motion makes it instant).
+ */
+export function useLeaving<T extends { id: string }>(items: T[], ms = 240) {
+  const [seen, setSeen] = useState(items);
+  const [ghosts, setGhosts] = useState<{ item: T; index: number }[]>([]);
+  if (items !== seen) {
+    const ids = new Set(items.map((i) => i.id));
+    const gone = seen.map((item, index) => ({ item, index })).filter((g) => !ids.has(g.item.id));
+    setSeen(items);
+    setGhosts([...ghosts.filter((g) => !ids.has(g.item.id)), ...gone]);
+  }
+  useEffect(() => {
+    if (!ghosts.length) return;
+    const t = setTimeout(() => setGhosts([]), ms);
+    return () => clearTimeout(t);
+  }, [ghosts, ms]);
+  const ids = new Set(items.map((i) => i.id));
+  const out = items.map((item) => ({ item, leaving: false }));
+  for (const g of ghosts)
+    if (!ids.has(g.item.id))
+      out.splice(Math.min(g.index, out.length), 0, { item: g.item, leaving: true });
+  return out;
+}
 
 /** Ember's draft_vault_invite: "invite:<folderId>:p:<personId>" or "invite:<folderId>:n:<name>". */
 export function inviteDraft(
@@ -217,8 +258,15 @@ function Folders({
 }) {
   const [inviting, setInviting] = useState<string | true>();
   const [making, setMaking] = useState(false);
-  const active = view.folders.filter((f) => f.status === "active");
-  const done = view.folders.filter((f) => f.status === "done");
+  const active = useMemo(() => view.folders.filter((f) => f.status === "active"), [view.folders]);
+  const done = useMemo(() => view.folders.filter((f) => f.status === "done"), [view.folders]);
+  const activeCards = useLeaving(active);
+  const doneCards = useLeaving(done);
+  const c = useApproveHere(view.immich!.serviceId, "From Shared Vault in Hearth.");
+  const remove = (f: VaultFolder) => {
+    const d = deleteFolderPlan(f);
+    void c.propose(d.kind, d.params, d.title);
+  };
   return (
     <div className="@container space-y-5">
       {view.problem && (
@@ -297,8 +345,15 @@ function Folders({
         </EmptyState>
       ) : (
         <ul className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3" aria-label="Active folders">
-          {active.map((f) => (
-            <FolderCard key={f.id} view={view} folder={f} onOpen={() => onOpen(f.id)} />
+          {activeCards.map(({ item: f, leaving }) => (
+            <FolderCard
+              key={f.id}
+              view={view}
+              folder={f}
+              leaving={leaving}
+              onOpen={() => onOpen(f.id)}
+              onDelete={() => remove(f)}
+            />
           ))}
         </ul>
       )}
@@ -308,8 +363,15 @@ function Folders({
             Finished
           </h3>
           <ul className="grid gap-3 @lg:grid-cols-2 @4xl:grid-cols-3" aria-label="Finished folders">
-            {done.map((f) => (
-              <FolderCard key={f.id} view={view} folder={f} onOpen={() => onOpen(f.id)} />
+            {doneCards.map(({ item: f, leaving }) => (
+              <FolderCard
+                key={f.id}
+                view={view}
+                folder={f}
+                leaving={leaving}
+                onOpen={() => onOpen(f.id)}
+                onDelete={() => remove(f)}
+              />
             ))}
           </ul>
         </section>
@@ -322,6 +384,7 @@ function Folders({
         />
       )}
       {making && <NewFolderDialog view={view} onClose={() => setMaking(false)} />}
+      <ApproveDialog c={c} />
     </div>
   );
 }
@@ -346,18 +409,27 @@ function Faces({ members }: { members: VaultFolder["members"] }) {
   );
 }
 
-function FolderCard({
+export function FolderCard({
   view,
   folder: f,
+  leaving = false,
   onOpen,
+  onDelete,
 }: {
   view: SharedVaultView;
   folder: VaultFolder;
+  /** Just deleted: it fades out where it was (useLeaving keeps it a moment). */
+  leaving?: boolean;
   onOpen: () => void;
+  onDelete: () => void;
 }) {
   const tint = TINT[f.color];
   return (
-    <li>
+    <li
+      className={cx("vault-card group/card relative", leaving && "vault-card-leaving")}
+      aria-hidden={leaving || undefined}
+      data-testid={leaving ? "vault-folder-leaving" : undefined}
+    >
       <button
         type="button"
         onClick={onOpen}
@@ -404,6 +476,22 @@ function FolderCard({
           </p>
         </div>
       </button>
+      {/* A sibling of the card's button, never inside it, so a tap here can't open the folder. */}
+      <button
+        type="button"
+        aria-label={`Delete ${f.name}`}
+        title="Delete folder"
+        tabIndex={leaving ? -1 : undefined}
+        onClick={(e: MouseEvent<HTMLButtonElement>) => {
+          e.stopPropagation();
+          e.preventDefault();
+          onDelete();
+        }}
+        className="vault-card-delete absolute top-2 right-2 grid h-10 w-10 place-items-center rounded-full border border-line-strong bg-panel/85 text-muted backdrop-blur-sm hover:border-bad/60 hover:bg-bad/15 hover:text-bad focus-visible:text-bad"
+        data-testid="vault-folder-delete"
+      >
+        <Trash2 strokeWidth={1.5} className="h-4 w-4" aria-hidden />
+      </button>
     </li>
   );
 }
@@ -437,6 +525,10 @@ function FolderView({
   const act = useVaultActions();
   const c = useApproveHere(view.immich!.serviceId, "From Shared Vault in Hearth.");
   const serviceId = view.immich!.serviceId;
+  const removeFolder = () => {
+    const d = deleteFolderPlan(folder);
+    void c.propose(d.kind, d.params, d.title);
+  };
 
   // Grouped by the day it was taken.
   const days = useMemo(() => {
@@ -516,15 +608,7 @@ function FolderView({
                   run: () =>
                     act.setDone.mutate({ folderId: folder.id, done: folder.status !== "done" }),
                 },
-                {
-                  label: "Delete folder",
-                  run: () =>
-                    void c.propose(
-                      "app-immich-control",
-                      { op: "vault-folder-delete", albumId: folder.albumId },
-                      `Delete the folder "${folder.name}"`,
-                    ),
-                },
+                { label: "Delete folder", run: removeFolder },
               ].map((m) => (
                 <button
                   key={m.label}
@@ -558,6 +642,15 @@ function FolderView({
             </div>
           )}
         </div>
+        <button
+          type="button"
+          onClick={removeFolder}
+          disabled={c.pending}
+          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-bad/50 px-4 text-[0.85rem] font-medium tracking-wide text-bad transition-colors duration-200 hover:border-bad hover:bg-bad/10 disabled:cursor-not-allowed disabled:opacity-40"
+          data-testid="vault-folder-delete-open"
+        >
+          <Trash2 strokeWidth={1.5} className="h-4 w-4" aria-hidden /> Delete
+        </button>
       </div>
 
       {folder.copy && (

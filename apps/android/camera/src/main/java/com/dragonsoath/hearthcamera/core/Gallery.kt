@@ -163,6 +163,32 @@ object Gallery {
         return if (parts.isEmpty()) "Nothing yet" else parts.joinToString(" · ")
     }
 
+    /**
+     * Who has actually shared something in the folder (not everyone who is in it), in the
+     * folder's own order of people, then anyone whose name the folder no longer gives.
+     */
+    fun sharers(items: List<RemoteAsset>, people: Map<String, String>): List<String> {
+        val owners = items.map { it.ownerId }.toSet()
+        return people.keys.filter { it in owners } + (owners - people.keys)
+    }
+
+    /**
+     * "12 photos · 2 videos from 3 people": how much is in the folder and how many people it came
+     * from. The people are the ones who shared something, never a count of who is in the folder:
+     * a folder's owner who also joined it from their own phone is in it twice (their Immich
+     * account and the one their invite made), and one person's photos are not "from 2 people".
+     */
+    fun summary(items: List<RemoteAsset>, people: Map<String, String>, me: String): String {
+        if (items.isEmpty()) return countWords(items)
+        val from = sharers(items, people)
+        val who = when {
+            from.size > 1 -> "${from.size} people"
+            from.single() == me -> "you"
+            else -> people[from.single()]?.takeIf { it.isNotBlank() } ?: "1 person"
+        }
+        return "${countWords(items)} from $who"
+    }
+
     /** "Shared by Sam, Dec 15 at 4:53 PM", or "Shared by you, Today at 9:05 AM". */
     fun sharedBy(asset: RemoteAsset, people: Map<String, String>, me: String, today: LocalDate, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         val who = if (asset.ownerId == me) "you" else people[asset.ownerId] ?: "someone in the folder"

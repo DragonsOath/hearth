@@ -185,4 +185,31 @@ class GalleryTest {
         assertEquals("1:02:03", Playback.clock(3_723_000))
         assertEquals("0:00", Playback.clock(-5))
     }
+
+    @Test fun `the folder says how many people its photos came from, not how many are in it`() {
+        // The owner's retest (12-23): the folder's owner joined it from their own phone, so the
+        // folder has two accounts with their name, and both items came from the phone's one.
+        val people = linkedMapOf("u-owner" to "Jon", "u-phone" to "Jon")
+        val mine = listOf(asset("a", "u-phone", "2026-12-21T09:00:00Z"), asset("b", "u-phone", "2026-12-21T09:05:00Z", video = true))
+        assertEquals("1 photo · 1 video from you", Gallery.summary(mine, people, "u-phone"))
+        assertEquals(listOf("u-phone"), Gallery.sharers(mine, people))
+        // Seen from the other account, the same two items came from one person, by name.
+        assertEquals("1 photo · 1 video from Jon", Gallery.summary(mine, people, "u-owner"))
+        // Once the other account shares something too, it counts.
+        val both = mine + asset("c", "u-owner", "2026-12-21T10:00:00Z")
+        assertEquals("2 photos · 1 video from 2 people", Gallery.summary(both, people, "u-phone"))
+        assertEquals(listOf("u-owner", "u-phone"), Gallery.sharers(both, people))
+    }
+
+    @Test fun `an empty folder is from no one, and someone who left still counts for what they shared`() {
+        val people = linkedMapOf("u-alex" to "Alex", "u-mindy" to "Mindy", "u-sam" to "Sam")
+        assertEquals("Nothing yet", Gallery.summary(emptyList(), people, "u-mindy"))
+        // Three people are in the folder; only Sam has shared anything.
+        assertEquals("1 photo from Sam", Gallery.summary(listOf(asset("a", "u-sam", "2026-12-21T09:00:00Z")), people, "u-mindy"))
+        // Kim was taken out of the folder but her photo is still in it.
+        val withKim = listOf(asset("a", "u-sam", "2026-12-21T09:00:00Z"), asset("b", "u-kim", "2026-12-21T09:01:00Z"))
+        assertEquals("2 photos from 2 people", Gallery.summary(withKim, people, "u-mindy"))
+        assertEquals(listOf("u-sam", "u-kim"), Gallery.sharers(withKim, people))
+        assertEquals("1 photo from 1 person", Gallery.summary(listOf(asset("b", "u-kim", "2026-12-21T09:01:00Z")), people, "u-mindy"))
+    }
 }

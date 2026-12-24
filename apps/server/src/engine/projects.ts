@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { insidePath } from "../security/inside-path";
 import { HOMELAB_SLUG } from "./homelab";
 import type { EngineStore } from "./store";
 
@@ -334,15 +335,22 @@ export class Projects {
     if (!slug) throw new ProjectError("use letters or numbers in the name");
     if (this.has(slug) || this.store.projectRow(slug))
       throw new ProjectError(`a project called '${slug}' already exists`);
-    const dir = path.join(this.workspaces, slug);
+    // The folder is always one inside the projects folder, whatever the slug holds: it comes
+    // from slugify today, and this is what holds if a caller ever passes something else.
+    let dir: string;
+    try {
+      dir = insidePath(this.workspaces, slug);
+    } catch {
+      throw new ProjectError("use letters or numbers in the name");
+    }
     if (existsSync(dir)) throw new ProjectError(`folder ${dir} already exists`);
     const desc = (description ?? "").trim() || `${name}.`;
     mkdirSync(dir, { recursive: true });
     const text = INSTRUCTIONS(name);
-    writeFileSync(path.join(dir, "CLAUDE.md"), text);
-    writeFileSync(path.join(dir, "AGENTS.md"), text);
+    writeFileSync(insidePath(dir, "CLAUDE.md"), text);
+    writeFileSync(insidePath(dir, "AGENTS.md"), text);
     writeFileSync(
-      path.join(dir, "README.md"),
+      insidePath(dir, "README.md"),
       `# ${name}\n\n${desc.split("\n")[0]}\n\nCreated with Hearth on ${new Date().toISOString().slice(0, 10)}.\n`,
     );
     try {

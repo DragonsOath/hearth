@@ -131,21 +131,24 @@ export function fillEmberPictures<K extends string>(
   order: readonly K[],
   chosen: Partial<Record<K, unknown>>,
 ): Record<K, EmberPictureId> {
-  const out = {} as Record<K, EmberPictureId>;
+  // Kept in a Map while it is filled: an id is whatever the caller has ("constructor" included),
+  // and a Map holds any of them as a plain key, where an object would not.
+  const out = new Map<K, EmberPictureId>();
   const used: EmberPictureId[] = [];
   for (const k of order) {
-    const pick = chosen[k];
+    const pick = Object.hasOwn(chosen, k) ? chosen[k] : undefined;
     if (isEmberPicture(pick) && !used.includes(pick)) {
-      out[k] = pick;
+      out.set(k, pick);
       used.push(pick);
     }
   }
   for (const k of order) {
-    if (out[k]) continue;
-    out[k] = suggestEmberPicture(used);
-    used.push(out[k]);
+    if (out.has(k)) continue;
+    const pick = suggestEmberPicture(used);
+    out.set(k, pick);
+    used.push(pick);
   }
-  return out;
+  return Object.fromEntries(out) as Record<K, EmberPictureId>;
 }
 
 /** "Ash", "Ash and Cinder", "Ash, Cinder and Spark". */

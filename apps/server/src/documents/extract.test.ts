@@ -437,3 +437,222 @@ describe("files an agent that only talks cannot read", () => {
     });
   });
 });
+
+/* ---------- files written to trip the reader up ---------- */
+
+/** How long a call takes, in milliseconds. */
+function took(run: () => unknown): number {
+  const from = performance.now();
+  run();
+  return performance.now() - from;
+}
+// Each of these took minutes before (the time grew with the square of the length). Read in one
+// pass they take a few thousandths of a second; the limit leaves room for a slow test computer.
+const QUICK = 3000;
+
+describe("a web page written to hide or reveal things", () => {
+  it("leaves out what a browser would not show, however the tags are written", () => {
+    // A closing tag is one in any letters, with spaces, or with words after its name.
+    expect(htmlToText("a<script>hidden()</script >b")).toBe("ab");
+    expect(htmlToText("a<SCRIPT type='x'>hidden()</ScRiPt\n>b")).toBe("ab");
+    expect(htmlToText("a<script>hidden()</script x='1'>b")).toBe("ab");
+    expect(htmlToText("a<style>p{color:red}</style/>b")).toBe("ab");
+    // What looks like a closing tag but has a longer name is not one.
+    expect(htmlToText("a<script>x</scripts>hidden()</script>b")).toBe("ab");
+    // A comment hides tags inside it, and a script hides a comment mark inside it.
+    expect(htmlToText("a<!-- <script>x</script> <p>hidden</p> -->b")).toBe("ab");
+    expect(htmlToText('a<script>var s = "<!--";</script>b<!-- c -->d')).toBe("abd");
+    expect(htmlToText("a<!---->b<!-->c<!--->d")).toBe("abcd");
+    // Never closed: the rest is hidden, as it is in a browser.
+    expect(htmlToText("shown<!-- hidden <p>still hidden</p>")).toBe("shown");
+    expect(htmlToText('shown<script>var s = "<p>hidden</p>";')).toBe("shown");
+    expect(htmlToText("shown<style>p{}")).toBe("shown");
+    // A <head> with no closing tag is common, and the page's words come after it.
+    expect(htmlToText("<head><title>T</title><body><p>Hello</p>")).toBe("THello\n");
+  });
+
+  it("reads each piece once: a tag taken out does not make a new tag of what is around it", () => {
+    // Taken out in passes, the pieces around the inner tag were joined and read again as a tag.
+    // Read once, they are what a browser makes of them: one odd tag, then text.
+    expect(htmlToText("<scr<script></script>ipt>shown")).toBe("ipt>shown");
+    expect(htmlToText("<<b>script>shown")).toBe("<script>shown");
+    expect(htmlToText("<!-<!-- x -->- shown")).toBe("- shown");
+    expect(htmlToText("a<b<i>c>d")).toBe("ac>d");
+    // What is inside a script, a style or a comment ends where it ends, whatever it holds.
+    for (const page of [
+      "<script><script>hidden()</script>shown",
+      "<script>a<!--</script>shown<!-- hidden() -->",
+      "<!--<script>-->shown<!--</script> hidden() -->",
+      "<style><!--</style>shown<style>hidden()</style>",
+    ])
+      expect(htmlToText(page), page).toBe("shown");
+  });
+
+  it("gives a page's own words as text, angle brackets included", () => {
+    // The result is text for an agent to read. It is not markup, and is never put in a page.
+    expect(htmlToText("<p>Use &lt;script&gt; with care</p>")).toBe("Use <script> with care\n");
+    expect(htmlToText("<p>1 < 2 and 3 > 2</p>")).toBe("1 < 2 and 3 > 2\n");
+    expect(htmlToText("a <- b, c -> d, e <= f")).toBe("a <- b, c -> d, e <= f");
+    expect(htmlToText("ends with <b")).toBe("ends with <b");
+    expect(htmlToText("line one<br clear='all'>line two<BR/>three")).toBe(
+      "line one\nline two\nthree",
+    );
+    expect(htmlToText("<table><tr><td>a</td><th>b</th ></tr></table>")).toBe("a b\n\n");
+  });
+
+  it("reads a page made to be slow in the time its length takes", () => {
+    const n = 300_000;
+    for (const [what, page] of [
+      ["comments opened and never closed", "<!--".repeat(n)],
+      ["comment marks without an end", "<!-- -".repeat(n)],
+      ["scripts opened and never closed", "<script>".repeat(n)],
+      ["templates opened and never closed", "<template>".repeat(n)],
+      ["heads opened and never closed", "<head>x".repeat(n)],
+      ["tags never closed", "<a".repeat(n)],
+      ["angle brackets", "<".repeat(n * 4)],
+      ["closing tags that are not", "<script></scriptx".repeat(n / 10)],
+      ["spaces", `<p>${" ".repeat(n * 4)}</p>`],
+    ] as const)
+      expect(
+        took(() => htmlToText(page)),
+        what,
+      ).toBeLessThan(QUICK);
+  });
+});
+
+describe("plain text, Word and OpenDocument files written to be slow", () => {
+  it("tidies lines the same as ever", () => {
+    expect(extractText("a.txt", Buffer.from("one  \t\ntwo\t \r\n\n\n\nthree   "))).toEqual({
+      text: "one\ntwo\n\nthree",
+    });
+    expect(extractText("a.txt", Buffer.from("  keeps its start\n\tand its tabs\tinside"))).toEqual({
+      text: "keeps its start\n\tand its tabs\tinside",
+    });
+  });
+
+  it("reads long runs of spaces and tabs in the time their length takes", () => {
+    const n = 2_000_000;
+    expect(took(() => extractText("a.txt", Buffer.from(`a${" ".repeat(n)}b`)))).toBeLessThan(QUICK);
+    expect(took(() => extractText("a.txt", Buffer.from(`a${"\t ".repeat(n / 2)}`)))).toBeLessThan(
+      QUICK,
+    );
+    expect(
+      extractText("a.txt", Buffer.from(`a${" ".repeat(1000)}b\nc${" ".repeat(1000)}\nd`)),
+    ).toEqual({
+      text: `a${" ".repeat(1000)}b\nc\nd`,
+    });
+  });
+
+  it("reads a Word file's text only from its text runs, in one pass", () => {
+    expect(
+      docxToText("<w:p><w:r><w:t>a</w:t><w:tab/><w:t xml:space='preserve'> b</w:t></w:r></w:p>"),
+    ).toBe("a\t b\n");
+    // Words outside a text run (a field's code, a tag's own letters) are not the document's.
+    expect(docxToText("<w:p><w:instrText>PAGE</w:instrText><w:t>1</w:t></w:p>")).toBe("1\n");
+    expect(docxToText("<w:p><w:t>kept</w:t><w:t>lost<w:x/>here</w:t><w:t/>tail</w:p>")).toBe(
+      "kept\n",
+    );
+    expect(
+      docxToText("<w:tabs><w:tab w:val='left'/></w:tabs><w:tc><w:p><w:t>cell</w:t></w:p></w:tc>"),
+    ).toBe("\tcell\t");
+    expect(docxToText("<w:p><w:t>a &lt;b&gt; &amp; c</w:t></w:p>")).toBe("a <b> & c\n");
+    const n = 300_000;
+    for (const xml of [
+      "<w:t\t".repeat(n),
+      "<w:t>".repeat(n),
+      "<w:tab/>".repeat(n),
+      `<w:p>${"<w:tab/>".repeat(n)}x</w:p>`,
+      "<w:t>a".repeat(n),
+    ])
+      expect(
+        took(() => docxToText(xml)),
+        xml.slice(0, 12),
+      ).toBeLessThan(QUICK);
+  });
+
+  it("reads an OpenDocument file in one pass", () => {
+    const body = (inside: string) =>
+      `<office:body><office:text>${inside}</office:text></office:body>`;
+    expect(
+      odtToText(body('<text:p>a<text:s/>b<text:s text:c="3"/>c<text:s text:c="5000"/>d</text:p>')),
+    ).toBe(`a b   c${" ".repeat(80)}d\n`);
+    expect(odtToText(body("<text:p>a<x<y>b>c</text:p>"))).toBe("ab>c\n");
+    expect(odtToText(body("<text:p>1 &lt; 2</text:p><!-- note --><text:h>3 > 2</text:h>"))).toBe(
+      "1 < 2\n3 > 2\n",
+    );
+    // Styles before the body are not the document's words.
+    expect(odtToText(`<style:style>not words</style:style>${body("<text:p>words</text:p>")}`)).toBe(
+      "words\n",
+    );
+    const n = 300_000;
+    for (const xml of [
+      body(`<text:s ${'text:c="0"'.repeat(n)}`),
+      body(`<text:s ${'text:c="0" '.repeat(n)}/>`),
+      body("<text:s".repeat(n)),
+      body("<text:p>".repeat(n)),
+    ])
+      expect(
+        took(() => odtToText(xml)),
+        xml.slice(0, 40),
+      ).toBeLessThan(QUICK);
+  });
+});
+
+describe("a PDF's letter table written to be slow or huge", () => {
+  it("reads the same tables as ever, and skips what is not a pair or a run", () => {
+    const { map, bytes } = parseCMap(
+      "1 begincodespacerange <0000> <FFFF> endcodespacerange\n" +
+        "3 beginbfchar <0001> junk <0002> <0041>\n<0003>\n\t<0042> <0004> endbfchar\n" +
+        "2 beginbfrange <0010> <0011> <0061> <0020> <> <0030> <0031> [<0058> oops <0059>] endbfrange",
+    );
+    expect(bytes).toBe(2);
+    expect([...map]).toEqual([
+      [2, "A"],
+      [3, "B"],
+      [0x10, "a"],
+      [0x11, "b"],
+      [0x30, "X"],
+      [0x31, "Y"],
+    ]);
+    // Only the first code space says how many bytes a code has; an empty one says nothing.
+    expect(parseCMap("begincodespacerange <> <00> <FF> endcodespacerange").bytes).toBe(1);
+    expect(parseCMap("begincodespacerange endcodespacerange").bytes).toBe(1);
+    // A table with no end is no table.
+    expect(parseCMap("beginbfchar <01> <0041>").map.size).toBe(0);
+    expect(parseCMap("beginbfrange <01> <02> [<0041> endbfrange").map.size).toBe(0);
+  });
+
+  it("keeps only codes a font can use, and stops a table of endless runs", () => {
+    // A code is one or two bytes: nothing above FFFF is ever looked up.
+    const wide = parseCMap("beginbfchar <00010000> <0041> <FFFF> <0042> endbfchar");
+    expect([...wide.map]).toEqual([[0xffff, "B"]]);
+    const run = parseCMap("beginbfrange <FFF0> <FFFFFF> <0041> endbfrange");
+    expect(run.map.size).toBe(16);
+    // Thousands of runs that each cover every code: once a small PDF could keep Hearth busy
+    // for minutes with this, and fill its memory.
+    const endless = `beginbfrange ${"<0000> <FFFF> <0041>\n".repeat(20_000)} endbfrange`;
+    let table = { map: new Map<number, string>() };
+    expect(took(() => (table = parseCMap(endless)))).toBeLessThan(QUICK);
+    expect(table.map.size).toBe(0x10000);
+    expect(table.map.get(1)).toBe("B");
+  });
+
+  it("reads a table made to be slow in the time its length takes", () => {
+    const n = 300_000;
+    for (const text of [
+      "beginbfchar".repeat(n),
+      "begincodespacerange".repeat(n),
+      "beginbfrange".repeat(n),
+      `beginbfrange ${"<00><01>[".repeat(n)} endbfrange`,
+      `beginbfrange ${"<00><01>[\\".repeat(n)} endbfrange`,
+      `beginbfchar ${"<00>".repeat(n)}< endbfchar`,
+      `beginbfchar ${"<0".repeat(n)} endbfchar`,
+      `beginbfchar ${"<00> ".repeat(n)} endbfchar`,
+      `begincodespacerange ${"<>".repeat(n)} endcodespacerange`,
+    ])
+      expect(
+        took(() => parseCMap(text)),
+        text.slice(0, 30),
+      ).toBeLessThan(QUICK);
+  });
+});

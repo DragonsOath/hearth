@@ -480,40 +480,138 @@ const hexBytes = (hex: string): string => {
   return out;
 };
 
+/* A ToUnicode table is read by hand, a character at a time. Patterns were used here once, and a
+ * table made to be slow ("beginbfchar" a thousand times over and never an "endbfchar", or a "["
+ * that is never closed) kept them busy for minutes: each one started its search again from every
+ * place the last one gave up. Every helper below only ever moves forward. */
+
+const isHexDigit = (c: number) =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+const isCMapSpace = (c: number) => c === 32 || (c >= 9 && c <= 13) || c === 160;
+
+/** What lies between each `begin` word and the next `end` word after it, in order. */
+function* blocksBetween(text: string, begin: string, end: string): Generator<string> {
+  let at = 0;
+  for (;;) {
+    const from = text.indexOf(begin, at);
+    if (from < 0) return;
+    const to = text.indexOf(end, from + begin.length);
+    // No end from here on, so none for any later start either.
+    if (to < 0) return;
+    yield text.slice(from + begin.length, to);
+    at = to + end.length;
+  }
+}
+
+interface HexString {
+  /** What is between "<" and ">": hex digits, perhaps with spaces. */
+  inner: string;
+  start: number;
+  /** Just past the ">". */
+  end: number;
+}
+
+/** The hex string ("<00 41>") that starts exactly at `at`, or null when that is not one. */
+function hexStringAt(text: string, at: number): HexString | null {
+  if (text.charCodeAt(at) !== 60) return null;
+  let i = at + 1;
+  while (i < text.length && (isHexDigit(text.charCodeAt(i)) || isCMapSpace(text.charCodeAt(i))))
+    i++;
+  return text.charCodeAt(i) === 62 ? { inner: text.slice(at + 1, i), start: at, end: i + 1 } : null;
+}
+
+/** The first hex string at or after `from`. */
+function nextHexString(text: string, from: number): HexString | null {
+  for (let at = text.indexOf("<", from); at >= 0; at = text.indexOf("<", at + 1)) {
+    const found = hexStringAt(text, at);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Where the spaces that start at `at` end. */
+function afterSpaces(text: string, at: number): number {
+  while (at < text.length && isCMapSpace(text.charCodeAt(at))) at++;
+  return at;
+}
+
+// A code is one or two bytes, so no table has a use for one above this.
+const CMAP_CODE_MAX = 0xffff;
+// The most entries one table may write, runs counted letter by letter. A real table has a few
+// thousand; one made of endless overlapping runs stops here instead of running for minutes.
+const CMAP_WORK_MAX = 0x10000 * 8;
+
 /** A ToUnicode table: "code 0x0024 is the letter A", one by one (bfchar) or in runs (bfrange). */
 export function parseCMap(text: string): { map: Map<number, string>; bytes: 1 | 2 } {
   const map = new Map<number, string>();
   let bytes: 1 | 2 = 1;
-  const space = /begincodespacerange([\s\S]*?)endcodespacerange/.exec(text);
-  if (space) {
-    const first = /<([0-9a-f\s]+)>/i.exec(space[1]!);
-    if (first && first[1]!.replace(/\s/g, "").length > 2) bytes = 2;
+  let work = 0;
+  const put = (code: number, letters: string) => {
+    work++;
+    if (code <= CMAP_CODE_MAX) map.set(code, letters);
+  };
+  const [space] = blocksBetween(text, "begincodespacerange", "endcodespacerange");
+  if (space !== undefined) {
+    // The first code of the first range says how many bytes a code has.
+    let first = nextHexString(space, 0);
+    while (first && !first.inner) first = nextHexString(space, first.end);
+    if (first && first.inner.replace(/\s/g, "").length > 2) bytes = 2;
   }
-  for (const block of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g))
-    for (const m of block[1]!.matchAll(/<([0-9a-f\s]+)>\s*<([0-9a-f\s]*)>/gi)) {
-      const src = hexBytes(m[1]!);
+  for (const block of blocksBetween(text, "beginbfchar", "endbfchar")) {
+    // Pairs: a code, then its letters.
+    for (let at = 0; work < CMAP_WORK_MAX;) {
+      const from = nextHexString(block, at);
+      if (!from) break;
+      const to = from.inner ? hexStringAt(block, afterSpaces(block, from.end)) : null;
+      at = to ? to.end : from.end;
+      if (!to) continue;
+      const src = hexBytes(from.inner);
       if (src.length > 1) bytes = 2;
-      map.set(codeOf(src), utf16be(hexBytes(m[2]!)));
+      put(codeOf(src), utf16be(hexBytes(to.inner)));
     }
-  for (const block of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g))
-    for (const m of block[1]!.matchAll(
-      /<([0-9a-f\s]+)>\s*<([0-9a-f\s]+)>\s*(?:<([0-9a-f\s]*)>|\[([^\]]*)\])/gi,
-    )) {
-      const loBytes = hexBytes(m[1]!);
-      if (loBytes.length > 1) bytes = 2;
+  }
+  for (const block of blocksBetween(text, "beginbfrange", "endbfrange")) {
+    // Threes: the first code, the last code, then the first one's letters or a list for each.
+    // Whether a "]" is still to come; once there is none, an open "[" is not looked into again.
+    let lists = true;
+    for (let at = 0; work < CMAP_WORK_MAX;) {
+      const first = nextHexString(block, at);
+      if (!first) break;
+      at = first.end;
+      const last = first.inner ? hexStringAt(block, afterSpaces(block, first.end)) : null;
+      if (!last?.inner) continue;
+      const then = afterSpaces(block, last.end);
+      const loBytes = hexBytes(first.inner);
       const lo = codeOf(loBytes);
-      const hi = Math.min(codeOf(hexBytes(m[2]!)), lo + 65535);
-      if (m[3] !== undefined) {
-        const start = utf16be(hexBytes(m[3]));
-        if (!start) continue;
-        const head = start.slice(0, -1);
-        const last = start.charCodeAt(start.length - 1);
-        for (let c = lo; c <= hi; c++) map.set(c, head + String.fromCharCode(last + (c - lo)));
-      } else {
-        const list = [...m[4]!.matchAll(/<([0-9a-f\s]*)>/gi)].map((x) => utf16be(hexBytes(x[1]!)));
-        for (let c = lo; c <= hi && c - lo < list.length; c++) map.set(c, list[c - lo]!);
+      const hi = Math.min(codeOf(hexBytes(last.inner)), lo + 65535);
+      if (block.charCodeAt(then) === 91 /* [ */) {
+        const close = lists ? block.indexOf("]", then + 1) : -1;
+        if (close < 0) {
+          lists = false;
+          continue;
+        }
+        at = close + 1;
+        if (loBytes.length > 1) bytes = 2;
+        const inList = block.slice(then + 1, close);
+        const list: string[] = [];
+        for (let x = nextHexString(inList, 0); x; x = nextHexString(inList, x.end))
+          list.push(utf16be(hexBytes(x.inner)));
+        for (let c = lo; c <= hi && c - lo < list.length && work < CMAP_WORK_MAX; c++)
+          put(c, list[c - lo]!);
+        continue;
       }
+      const letters = hexStringAt(block, then);
+      if (!letters) continue;
+      at = letters.end;
+      if (loBytes.length > 1) bytes = 2;
+      const start = utf16be(hexBytes(letters.inner));
+      if (!start) continue;
+      const head = start.slice(0, -1);
+      const tail = start.charCodeAt(start.length - 1);
+      for (let c = lo; c <= hi && work < CMAP_WORK_MAX; c++)
+        put(c, head + String.fromCharCode(tail + (c - lo)));
     }
+  }
   return { map, bytes };
 }
 

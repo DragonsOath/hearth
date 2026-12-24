@@ -126,7 +126,9 @@ export function RoomAgentsSheet({
   onForget: () => void;
   onClose: () => void;
 }) {
-  const [names, setNames] = useState<Record<string, string>>({});
+  // What is typed in each name box, by the agent's id. A Map, so any id is only ever a key.
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const typeName = (engine: string, name: string) => setNames((v) => new Map(v).set(engine, name));
   const [problem, setProblem] = useState<{ engine: string; why: string } | null>(null);
   const save = async (engine: string, change: { name?: string; image?: EmberPictureId }) => {
     const why = await onSave(engine, change);
@@ -143,7 +145,7 @@ export function RoomAgentsSheet({
         </p>
         <ul className="mt-4 space-y-2">
           {agents.map((a) => {
-            const typed = names[a.engine] ?? a.name;
+            const typed = names.get(a.engine) ?? a.name;
             const others = agents.filter((x) => x.engine !== a.engine);
             const taken: Partial<Record<EmberPictureId, string>> = {};
             for (const o of others) taken[o.image] = o.name;
@@ -174,18 +176,18 @@ export function RoomAgentsSheet({
                   <AgentNameField
                     value={typed}
                     onChange={(name) => {
-                      setNames((v) => ({ ...v, [a.engine]: name }));
+                      typeName(a.engine, name);
                       if (problem?.engine === a.engine) setProblem(null);
                     }}
                     onCommit={() => {
                       const next = cleanAgentName(typed);
                       if (!next || next === a.name) {
-                        setNames((v) => ({ ...v, [a.engine]: a.name }));
+                        typeName(a.engine, a.name);
                         if (!next) setProblem(null);
                         return;
                       }
                       void save(a.engine, { name: next }).then((ok) => {
-                        if (ok) setNames((v) => ({ ...v, [a.engine]: next }));
+                        if (ok) typeName(a.engine, next);
                       });
                     }}
                     label={`Name of the ${a.label} agent`}

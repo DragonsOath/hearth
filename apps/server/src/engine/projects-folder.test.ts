@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { SERVER_ROOT } from "../config";
-import { projectGitEnv, Projects } from "./projects";
+import { ProjectError, projectGitEnv, Projects } from "./projects";
 import { EngineStore } from "./store";
 
 // The engine's tables, as the homelab test reads them.
@@ -93,5 +93,32 @@ describe("project git under a parent git", () => {
       if (before === undefined) delete process.env.GIT_DIR;
       else process.env.GIT_DIR = before;
     }
+  });
+});
+
+describe("a new project's folder", () => {
+  it("is always one inside the Projects folder, whatever folder name is asked for", () => {
+    const { projects, dir } = setup();
+    writeFileSync(path.join(dir, "secret.txt"), "keep out");
+    const made = projects.create("Garden Planner", "Plan the beds.", "garden");
+    expect(made.path).toBe(path.join(dir, "old", "garden"));
+    expect(readFileSync(path.join(made.path, "README.md"), "utf8")).toContain("# Garden Planner");
+    for (const bad of [
+      "..",
+      "../escape",
+      "..\\escape",
+      "a/../../escape",
+      path.join(dir, "escape"),
+      "/escape",
+      ".",
+    ]) {
+      // On Linux a backslash is a letter in a name, so that one is a folder inside, not a way out.
+      if (bad === "..\\escape" && path.sep === "/") continue;
+      expect(() => projects.create("Escape", "x", bad), bad).toThrow(ProjectError);
+    }
+    expect(existsSync(path.join(dir, "escape"))).toBe(false);
+    expect(existsSync(path.join(dir, "old", "escape"))).toBe(false);
+    expect(projects.has("../escape")).toBe(false);
+    expect(readFileSync(path.join(dir, "secret.txt"), "utf8")).toBe("keep out");
   });
 });

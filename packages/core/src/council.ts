@@ -443,12 +443,33 @@ const AGENT_NAMES: [RegExp, CouncilAgent][] = [
 
 const escapeRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/*
+ * The patterns in this file read what agents and the owner wrote, which can be long and can be
+ * anything. Each is written so that it gives up at once where it cannot match: no two parts of a
+ * pattern that could swallow the same run of spaces stand next to each other, and what a pattern
+ * cannot do in one pass is done by hand, a line at a time. A pattern that tries the same run again
+ * from each of its characters takes minutes on a long reply made of little but spaces.
+ */
+
 /** A seat from its name as an agent writes it: "Codex", "Claude Code 2", "chatgpt 1". */
 function seatFromName(name: string): CouncilSeatId | undefined {
-  const m = /^(.*?)(?:\s*#?([12]))?$/.exec(name.trim());
-  const agent = AGENT_NAMES.find(([re]) => re.test(m?.[1]?.trim() ?? ""))?.[1];
+  const whole = name.trim();
+  // A name is one line.
+  if (/[\n\r\u2028\u2029]/.test(whole)) return undefined;
+  // Which of two seats, when it says: a 1 or a 2 at the very end, perhaps after a "#".
+  const number = /#?([12])$/.exec(whole);
+  const base = (number ? whole.slice(0, number.index) : whole).trim();
+  const agent = AGENT_NAMES.find(([re]) => re.test(base))?.[1];
   if (!agent) return undefined;
-  return m?.[2] === "2" ? `${agent}-2` : agent;
+  return number?.[1] === "2" ? `${agent}-2` : agent;
+}
+
+/** "Ash (Claude Code)" is Ash: a note in brackets at the end of a name is taken off. */
+function withoutNote(name: string): string {
+  if (!name.endsWith(")")) return name;
+  // The note opens at the first "(" after any earlier bracket has closed.
+  const open = name.indexOf("(", name.lastIndexOf(")", name.length - 2) + 1);
+  return open < 0 ? name : name.slice(0, open).trimEnd();
 }
 
 /**
@@ -473,17 +494,17 @@ export function parsePlan(
         .join("|")
     : "";
   const bare = new RegExp(
-    `^(?:step\\s*)?\\d{1,2}[.):]\\s*\\**(${given ? `${given}|` : ""}(?:claude code|claude|codex|chatgpt)(?:\\s*[12])?|you)\\**\\s*:\\s*(.+)$`,
+    `^(?:step\\s*)?\\d{1,2}[.):]\\s*\\**(${given ? `${given}|` : ""}(?:claude code|claude|codex|chatgpt)(?:\\s*[12])?|you)\\**\\s*:\\s*(\\S.*)$`,
     "i",
   );
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim().replace(/^[-*]\s+/, "");
     const m =
-      /^(?:step\s*)?\d{1,2}[.):]\s*\**\[([^\]]{1,60})\]\**\s*[:-]?\s*(.+)$/i.exec(line) ??
+      /^(?:step\s*)?\d{1,2}[.):]\s*\**\[([^\]]{1,60})\]\**\s*(?:[:-]\s*)?(\S.*)$/i.exec(line) ??
       bare.exec(line);
     if (!m) continue;
     // "[Ash (Claude Code)]" is Ash: what a seat runs on may follow its name.
-    const name = m[1]!.trim().replace(/\s*\([^)]*\)$/, "");
+    const name = withoutNote(m[1]!.trim());
     let owner: CouncilStepOwner | undefined = /^(you|owner|the owner|me)$/i.test(name)
       ? "you"
       : (names?.get(name.toLowerCase()) ?? seatFromName(name));
@@ -510,7 +531,7 @@ export function parsePlan(
 
 /** `VERDICT: AGREE` at the end of a debate reply (anything else keeps the debate going). */
 export function agrees(reply: string): boolean {
-  const m = /verdict\s*:\s*\**\s*(agree|keep debating)/gi;
+  const m = /verdict\s*:\s*(?:\*+\s*)?(agree|keep debating)/gi;
   let last: string | undefined;
   for (let x = m.exec(reply); x; x = m.exec(reply)) last = x[1]!.toLowerCase();
   return last === "agree";
@@ -523,22 +544,93 @@ export function objects(reply: string): boolean {
   return /\bobjection\s*:/i.test(t);
 }
 
+// The two headings an outside action is written with. Marks before the words ("**", "- ") are
+// fine, and so are spaces before the colon.
+const ACTION_WORDS = /^\W*OUTSIDE ACTION\s*/i;
+const CONTENT_WORDS = /^\W*CONTENT\s*/i;
+const hasWord = (line: string) => /\w/.test(line);
+
+/**
+ * Where the heading that starts on line `at` ends: the line and the place in it just past its
+ * colon, or null when line `at` does not start with those words. The colon is nearly always on
+ * the same line; it may also be the first thing on a later one, after nothing but empty lines.
+ */
+function headingEnd(
+  lines: readonly string[],
+  at: number,
+  words: RegExp,
+): { line: number; col: number } | null {
+  const start = words.exec(lines[at]!);
+  if (!start) return null;
+  let col = start[0].length;
+  for (let line = at; line < lines.length; line++, col = 0) {
+    const rest = lines[line]!.slice(col);
+    const colon = /^\s*:/.exec(rest);
+    if (colon) return { line, col: col + colon[0].length };
+    if (rest.trim()) return null;
+  }
+  return null;
+}
+
 /**
  * Outside actions an agent asked for in its report: blocks of
  * `OUTSIDE ACTION: what` then `CONTENT: the exact text or file` (content may run over lines).
+ *
+ * Read a line at a time. What the action is stands after `OUTSIDE ACTION:`, on that line or on
+ * the next one with anything on it. `CONTENT:` has to follow, with at most lines that hold no
+ * words in between (a rule, an empty line). The content then runs to the next `OUTSIDE ACTION:`,
+ * less any such lines just before it, or to the end of the reply.
  */
 export function parseOutsideActions(reply: string): { what: string; content: string }[] {
   const out: { what: string; content: string }[] = [];
-  const re =
-    /^\W*OUTSIDE ACTION\s*:\s*(.+)\n\W*CONTENT\s*:\s*([\s\S]*?)(?=^\W*OUTSIDE ACTION\s*:|(?![\s\S]))/gim;
-  for (let m = re.exec(reply); m; m = re.exec(reply)) {
-    const what = m[1]!.trim().slice(0, 300);
-    const content = m[2]!.trim().slice(0, 4000);
-    if (what) out.push({ what, content });
-    if (out.length >= 5) break;
+  const lines = reply.split(/\r?\n/);
+  let at = 0;
+  while (at < lines.length && out.length < 5) {
+    const action = headingEnd(lines, at, ACTION_WORDS);
+    if (!action) {
+      at++;
+      continue;
+    }
+    let from = action.line;
+    let what = lines[from]!.slice(action.col).trim();
+    while (!what && ++from < lines.length) what = lines[from]!.trim();
+    let body = from + 1;
+    while (body < lines.length && !hasWord(lines[body]!)) body++;
+    const content = body < lines.length ? headingEnd(lines, body, CONTENT_WORDS) : null;
+    if (!what || !content) {
+      // Not a whole block: this line is passed over, and the next one is looked at afresh.
+      at++;
+      continue;
+    }
+    let next = content.line + 1;
+    while (next < lines.length && !headingEnd(lines, next, ACTION_WORDS)) next++;
+    let end = next;
+    if (next < lines.length) while (end > content.line + 1 && !hasWord(lines[end - 1]!)) end--;
+    const text = [
+      lines[content.line]!.slice(content.col),
+      ...lines.slice(content.line + 1, end),
+    ].join("\n");
+    out.push({ what: what.slice(0, 300), content: text.trim().slice(0, 4000) });
+    at = next;
   }
   return out;
 }
+
+// White space that is not a line break. After a full stop or a line break, this much may stand
+// before a name that is being called. (Line breaks are left out so that a run of them is not
+// read again from each one: the last one before the name is where the sentence starts.)
+const GAP =
+  "[ \\t\\v\\f\\r\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*";
+// Where a name that is being called may start: after "@", at the very start, or at the start of
+// a sentence or a line.
+const CALLED_FROM = `(@|^|[.!?\\n]${GAP})`;
+const AGENT_CALLED = new RegExp(
+  `${CALLED_FROM}(claude[\\s-]*code|claude|codex|chat\\s*gpt)(?:\\s*([12])\\b)?\\b(\\s*[,:])?`,
+  "gi",
+);
+
+/** Where the first words of a message start: 0, or past the full stop or line breaks it opens with. */
+const openingOf = (text: string): number => /^[.!?\n]\s*/.exec(text)?.[0].length ?? 0;
 
 /**
  * Which seats the owner's message is addressed to: "@Codex", "Codex," or "ChatGPT:" at the start
@@ -561,24 +653,28 @@ export function addressedSeats(
       .sort((a, b) => b.length - a.length)
       .map(escapeRe)
       .join("|");
-    const own = new RegExp(`(@|^|[.!?\\n]\\s*)(${given})(?![\\p{L}\\p{N}])(\\s*[,:])?`, "giu");
+    const own = new RegExp(`${CALLED_FROM}(${given})(?![\\p{L}\\p{N}])(\\s*[,:])?`, "giu");
+    const opening = openingOf(text);
     rest = text.replace(own, (all, lead: string, name: string, mark: string | undefined, at) => {
       // A given name is also an ordinary word in a sentence, so it needs an "@", a comma or a
       // colon, or to open the message.
-      if (lead !== "@" && !mark && at !== 0) return all;
+      const start = Number(at) + lead.length;
+      if (lead !== "@" && !mark && start !== 0 && start !== opening) return all;
       const id = names.get(name.toLowerCase());
       if (id) found.add(id);
       return `${lead === "@" ? " " : lead} `;
     });
   }
-  const re =
-    /(@|^|[.!?\n]\s*)(claude[\s-]*code|claude|codex|chat\s*gpt)(?:\s*([12])\b)?\b(\s*[,:])?/gi;
+  const re = new RegExp(AGENT_CALLED);
+  const opening = openingOf(rest);
   for (let m = re.exec(rest); m; m = re.exec(rest)) {
     const agent = AGENT_NAMES.find(([name]) => name.test(m![2]!))![1];
     // "Claude Code" opening a sentence is a name being called. The shorter names are also
     // ordinary words in a sentence ("Codex wrote that"), so they need an "@", a comma or a
     // colon, or to open the message.
-    const called = m[1] === "@" || Boolean(m[4]) || m.index === 0 || agent === "claude-code";
+    const start = m.index + m[1]!.length;
+    const opens = start === 0 || start === opening;
+    const called = m[1] === "@" || Boolean(m[4]) || opens || agent === "claude-code";
     if (!called) continue;
     const second: CouncilSeatId = `${agent}-2`;
     found.add(m[3] === "2" && lineup.includes(second) ? second : agent);

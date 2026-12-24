@@ -100,7 +100,9 @@ export class RoomAgents {
         },
       ]),
     );
-    next[engine] = { ...(name !== me.label ? { name } : {}), image };
+    // Written under the id from Hearth's own list of agents, not the one the request sent: they
+    // are the same letters here, and only the first can never be a name the browser made up.
+    next[me.engine] = { ...(name !== me.label ? { name } : {}), image };
     this.store.setSetting(KEY, next);
     return this.list();
   }

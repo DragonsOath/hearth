@@ -26,6 +26,7 @@ import {
   type RoomDocument,
   type RoomRef,
 } from "@dragon-control/core";
+import { OutsideFolderError, insidePath, insideRealPath } from "../security/inside-path";
 import { extractText } from "./extract";
 
 /**
@@ -41,7 +42,9 @@ import { extractText } from "./extract";
  * document deletes Hearth's copy only; the owner's original was never touched.
  *
  * Every path is built from a checked room id and a cleaned document path (cleanDocumentPath), and
- * is checked again to sit inside the room's folder before anything is read, written or deleted.
+ * is then made by insidePath, which refuses anything that would not sit inside the room's folder.
+ * What is handed to `fs` is always the path that check gave back. Before a write or a delete the
+ * place is also refused when a link on the way leads out of Hearth's documents folder.
  */
 
 /** Something the owner can fix: the message is theirs to read. */
@@ -77,25 +80,49 @@ export class RoomDocuments {
 
   /* ---------- where things are ---------- */
 
+  /** A path below `base`, or a DocumentError saying `problem` when it would not be inside it. */
+  private below(problem: string, base: string, ...parts: string[]): string {
+    try {
+      return insidePath(base, ...parts);
+    } catch (e) {
+      if (e instanceof OutsideFolderError) throw new DocumentError(problem);
+      throw e;
+    }
+  }
+
   /** The room's own folder. Refuses a kind or an id that could name anything else. */
   private roomDir(room: RoomRef): string {
     if (!room || !isRoomKind(room.kind) || !isRoomId(room.id))
       throw new DocumentError(DOCUMENT_PROBLEMS.room);
-    const dir = path.resolve(this.root, room.kind, room.id);
-    if (!inside(this.root, dir) || dir === this.root)
-      throw new DocumentError(DOCUMENT_PROBLEMS.room);
-    return dir;
+    return this.below(DOCUMENT_PROBLEMS.room, this.root, room.kind, room.id);
   }
 
-  /** A cleaned document path under one of the room's folders, checked to stay inside it. */
+  /**
+   * A cleaned document path under one of the room's folders, checked to stay inside it. A
+   * `suffix` (".txt") is part of the name that is checked, not added afterwards.
+   */
   private under(base: string, clean: string, suffix = ""): string {
-    const target = path.resolve(base, ...clean.split("/")) + suffix;
-    if (!inside(base, target) || target === base) throw new DocumentError(DOCUMENT_PROBLEMS.name);
-    return target;
+    return this.below(DOCUMENT_PROBLEMS.name, base, ...`${clean}${suffix}`.split("/"));
   }
 
-  private filesDir = (room: RoomRef) => path.join(this.roomDir(room), "files");
-  private textDir = (room: RoomRef) => path.join(this.roomDir(room), "text");
+  /**
+   * `under`, for a path about to be written or deleted: a link on the way that leads out of
+   * Hearth's documents folder is refused as well. Nothing Hearth does puts a link there.
+   */
+  private place(base: string, clean: string, suffix = ""): string {
+    const target = this.under(base, clean, suffix);
+    try {
+      return insideRealPath(this.root, target);
+    } catch (e) {
+      if (e instanceof OutsideFolderError) throw new DocumentError(DOCUMENT_PROBLEMS.name);
+      throw e;
+    }
+  }
+
+  private filesDir = (room: RoomRef) =>
+    this.below(DOCUMENT_PROBLEMS.room, this.roomDir(room), "files");
+  private textDir = (room: RoomRef) =>
+    this.below(DOCUMENT_PROBLEMS.room, this.roomDir(room), "text");
 
   /** Every file under a folder, as cleaned paths. Links and hidden names are never followed. */
   private walk(base: string): string[] {
@@ -109,9 +136,10 @@ export class RoomDocuments {
       }
       for (const name of names.sort()) {
         if (name.startsWith(".")) continue;
-        const full = path.join(dir, name);
+        let full: string;
         let info;
         try {
+          full = insidePath(dir, name);
           info = lstatSync(full);
         } catch {
           continue;
@@ -207,8 +235,8 @@ export class RoomDocuments {
 
   /** Writes a document's words (or why it has none) beside it. */
   private cacheText(room: RoomRef, rel: string, data: Buffer) {
-    const text = this.under(this.textDir(room), rel, ".txt");
-    const none = this.under(this.textDir(room), rel, ".none");
+    const text = this.place(this.textDir(room), rel, ".txt");
+    const none = this.place(this.textDir(room), rel, ".none");
     for (const f of [text, none])
       try {
         unlinkSync(f);
@@ -256,10 +284,12 @@ export class RoomDocuments {
         `"${documentName(rel)}" cannot be added: "${clash.path}" is already in this room under that name. Remove it first, or rename one of them.`,
       );
     if (old && old.path !== rel) this.remove(room, old.path);
-    const target = this.under(files, rel);
+    const target = this.place(files, rel);
+    // Where its words will be kept is checked now too, so nothing is half done if it is refused.
+    this.place(this.textDir(room), rel, ".txt");
     mkdirSync(path.dirname(target), { recursive: true });
     // Written whole under another name first, so a half-sent file is never listed.
-    const part = path.join(path.dirname(target), `.${randomBytes(6).toString("hex")}.part`);
+    const part = insidePath(path.dirname(target), `.${randomBytes(6).toString("hex")}.part`);
     try {
       writeFileSync(part, data);
       renameSync(part, target);
@@ -283,7 +313,7 @@ export class RoomDocuments {
     const files = this.filesDir(room);
     const rel = cleanDocumentPath(rawPath);
     if (!rel) throw new DocumentError(DOCUMENT_PROBLEMS.missing);
-    const target = this.under(files, rel);
+    const target = this.place(files, rel);
     let info;
     try {
       info = lstatSync(target);
@@ -295,7 +325,7 @@ export class RoomDocuments {
     this.prune(files, target);
     const texts = this.textDir(room);
     for (const suffix of [".txt", ".none"]) {
-      const kept = this.under(texts, rel, suffix);
+      const kept = this.place(texts, rel, suffix);
       try {
         unlinkSync(kept);
       } catch {
@@ -323,10 +353,10 @@ export class RoomDocuments {
         return;
       }
       for (const name of names) {
-        const full = path.join(at, name);
-        if (!inside(dir, full)) continue;
+        let full: string;
         let info;
         try {
+          full = insidePath(at, name);
           info = lstatSync(full);
         } catch {
           continue;
@@ -350,7 +380,8 @@ export class RoomDocuments {
 
   /* ---------- the copies in a project folder ---------- */
 
-  private manifestFile = (room: RoomRef) => path.join(this.roomDir(room), "mirror.json");
+  private manifestFile = (room: RoomRef) =>
+    this.below(DOCUMENT_PROBLEMS.room, this.roomDir(room), "mirror.json");
 
   /** Which documents Hearth copied into which project folder. */
   private manifest(room: RoomRef): Record<string, string[]> {
@@ -392,7 +423,7 @@ export class RoomDocuments {
     const target = this.under(base, rel);
     let dir = base;
     for (const part of ["", ...rel.split("/").slice(0, -1)]) {
-      if (part) dir = path.join(dir, part);
+      if (part) dir = this.under(dir, part);
       let info;
       try {
         info = lstatSync(dir);

@@ -102,32 +102,139 @@ export const decodeEntities = (text: string): string =>
     return ENTITIES[name] ?? ENTITIES[name.toLowerCase()] ?? whole;
   });
 
+/**
+ * The text with these characters taken off the end of every line but the last. Done by hand, one
+ * pass: a pattern like /[ \t]+\n/ starts again at every space of a long run that no line break
+ * follows, which takes minutes on a file made to be slow.
+ */
+function trimLineEnds(text: string, drop: string): string {
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf("\n", from); at >= 0; at = text.indexOf("\n", from)) {
+    let end = at;
+    while (end > from && drop.includes(text[end - 1]!)) end--;
+    out += `${text.slice(from, end)}\n`;
+    from = at + 1;
+  }
+  return out + text.slice(from);
+}
+
 /** Lines without trailing spaces, and never more than one empty line in a row. */
 const tidy = (text: string): string =>
-  text
-    .replace(/\r\n?/g, "\n")
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
-    .replace(/[ \t]+\n/g, "\n")
+  trimLineEnds(
+    text
+      .replace(/\r\n?/g, "\n")
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ""),
+    " \t",
+  )
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
+/* ---------- Markup (web pages, and the XML inside Word and OpenDocument files) ---------- */
+
+const isNameStart = (code: number) =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 47; /* / */
+const isNameEnd = (code: number) => code === 47 /* / */ || code === 32 || (code >= 9 && code <= 13);
+
+/**
+ * Reads markup once, from left to right, and hands over each run of text and each tag in turn.
+ * Every character is read once and belongs to exactly one of them. Taking tags out with a chain
+ * of replace() calls does not have that: each call reads what the one before left, so the pieces
+ * around a tag that was taken out can be read as a tag of their own, and what is hidden depends on
+ * the order of the calls. Here what is left out is what a browser would not show as words either.
+ * It also means the time taken grows with the length of the file and no faster, whatever the file
+ * holds.
+ *
+ * What comes out is text, never markup to put in a page: a page may well show the words "<b>",
+ * and then so does its text.
+ *
+ * A comment is skipped whole; one that is never closed hides the rest, as it does in a browser.
+ * A tag runs from "<" to the next ">". A "<" that does not start a tag ("a < b") is text.
+ * `tag` gets the name as written, whether it is a closing tag, everything between "<" and ">",
+ * and where the tag ends; it may return a later place to go on from (to skip what an element
+ * holds).
+ */
+function scanMarkup(
+  source: string,
+  text: (chunk: string) => void,
+  tag: (name: string, closing: boolean, inner: string, after: number) => number | void,
+): void {
+  let at = 0;
+  while (at < source.length) {
+    const open = source.indexOf("<", at);
+    if (open < 0) break;
+    if (open > at) text(source.slice(at, open));
+    at = open;
+    if (source.startsWith("<!--", open)) {
+      // "<!-->" and "<!--->" are whole (empty) comments.
+      if (source.startsWith(">", open + 4)) at = open + 5;
+      else if (source.startsWith("->", open + 4)) at = open + 6;
+      else {
+        const close = source.indexOf("-->", open + 4);
+        at = close < 0 ? source.length : close + 3;
+      }
+      continue;
+    }
+    const next = source.charCodeAt(open + 1);
+    if (!isNameStart(next) && next !== 33 /* ! */ && next !== 63 /* ? */) {
+      text("<");
+      at = open + 1;
+      continue;
+    }
+    const close = source.indexOf(">", open + 1);
+    // No tag ends after this point, so the rest is text.
+    if (close < 0) break;
+    const inner = source.slice(open + 1, close);
+    const closing = next === 47;
+    let end = closing ? 1 : 0;
+    while (end < inner.length && !isNameEnd(inner.charCodeAt(end))) end++;
+    const jump = tag(inner.slice(closing ? 1 : 0, end), closing, inner, close + 1);
+    at = typeof jump === "number" && jump > close ? jump : close + 1;
+  }
+  if (at < source.length) text(source.slice(at));
+}
+
+// Parts of a web page that are not its words. Each is left out up to its closing tag.
+const HTML_LEFT_OUT = ["script", "style", "head", "noscript", "template"];
+const HTML_LINE_END = new Set(
+  "p div li tr h1 h2 h3 h4 h5 h6 section article blockquote pre table ul ol dd dt".split(" "),
+);
+
 /** A web page's words: its scripts and styles left out, its blocks as lines. */
 export function htmlToText(html: string): string {
-  return decodeEntities(
-    html
-      .replace(/<!--[\s\S]*?-->/g, "")
-      .replace(/<(script|style|head|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, "")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(
-        /<\/(p|div|li|tr|h[1-6]|section|article|blockquote|pre|table|ul|ol|dd|dt)\s*>/gi,
-        "\n",
-      )
-      .replace(/<\/(td|th)\s*>/gi, "\t")
-      .replace(/<[^>]*>/g, "")
-      .replace(/[ \t\f\v]+/g, " ")
-      .replace(/ ?\n ?/g, "\n"),
+  let out = "";
+  // Where each one's closing tag starts: "</script" in any letters, then the end of the name.
+  // Whatever follows up to ">" is still that tag ("</script >", "</script x>"), as in a browser.
+  // Made here, not shared: each keeps its own place in this page.
+  const closers = new Map(HTML_LEFT_OUT.map((n) => [n, new RegExp(`</${n}(?=[\\s/>])`, "gi")]));
+  scanMarkup(
+    html,
+    (chunk) => {
+      out += chunk;
+    },
+    (written, closing, _inner, after) => {
+      const name = written.toLowerCase();
+      if (closing) {
+        if (HTML_LINE_END.has(name)) out += "\n";
+        else if (name === "td" || name === "th") out += "\t";
+        return;
+      }
+      if (name === "br") out += "\n";
+      const closer = closers.get(name);
+      if (!closer) return;
+      closer.lastIndex = after;
+      const end = closer.exec(html);
+      const close = end ? html.indexOf(">", end.index) : -1;
+      if (close >= 0) return close + 1;
+      // Never closed. It is not looked for again (there is none further on either). A script or
+      // a style then runs to the end of the page, as in a browser; the others often have no
+      // closing tag at all (<head>), so the page's words go on after them.
+      closers.delete(name);
+      if (name === "script" || name === "style") return html.length;
+    },
   );
+  return decodeEntities(out.replace(/[ \t\f\v]+/g, " ").replace(/ ?\n ?/g, "\n"));
 }
 
 // Parts of an RTF file that are settings, not writing.
@@ -275,35 +382,59 @@ export function zipEntry(zip: Buffer, name: string): Buffer | null {
 /** The text of a Word file's word/document.xml: each paragraph a line. */
 export function docxToText(xml: string): string {
   let out = "";
-  const token =
-    /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:(tab|br|cr)\b[^>]*\/>|<\/w:(p|tc|tr)>|<w:(noBreakHyphen)\b[^>]*\/>/g;
-  for (let m = token.exec(xml); m; m = token.exec(xml)) {
-    if (m[1] !== undefined) out += decodeEntities(m[1]);
-    else if (m[2] === "tab") out += "\t";
-    else if (m[2]) out += "\n";
-    else if (m[3] === "p" || m[3] === "tr") out += "\n";
-    else if (m[3] === "tc") out += "\t";
-    else if (m[4]) out += "-";
-  }
+  // The text since a <w:t> opened. It is the document's words only if </w:t> comes next.
+  let run: string | null = null;
+  scanMarkup(
+    xml,
+    (chunk) => {
+      if (run !== null) run += chunk;
+    },
+    (name, closing, inner) => {
+      const words = run;
+      run = null;
+      if (closing) {
+        if (name === "w:t" && words !== null) out += decodeEntities(words);
+        else if (name === "w:p" || name === "w:tr") out += "\n";
+        else if (name === "w:tc") out += "\t";
+        return;
+      }
+      const empty = inner.endsWith("/");
+      if (name === "w:t" && !empty) run = "";
+      else if (!empty) return;
+      else if (name === "w:tab") out += "\t";
+      else if (name === "w:br" || name === "w:cr") out += "\n";
+      else if (name === "w:noBreakHyphen") out += "-";
+    },
+  );
   // A table cell ends its last paragraph and then itself: the line break stays, the tab goes.
-  return out.replace(/\n\t/g, "\t").replace(/\t+\n/g, "\n");
+  return trimLineEnds(out.replace(/\n\t/g, "\t"), "\t");
 }
 
 /** The text of an OpenDocument file's content.xml: each paragraph and heading a line. */
 export function odtToText(xml: string): string {
   const body = xml.slice(Math.max(0, xml.indexOf("<office:body")));
-  return decodeEntities(
-    body
-      .replace(/<text:s\b[^>]*text:c="(\d+)"[^>]*\/>/g, (_m, n: string) =>
-        " ".repeat(Math.min(Number(n), 80)),
-      )
-      .replace(/<text:s\b[^>]*\/>/g, " ")
-      .replace(/<text:tab\b[^>]*\/>/g, "\t")
-      .replace(/<text:line-break\b[^>]*\/>/g, "\n")
-      .replace(/<\/text:(p|h)>/g, "\n")
-      .replace(/<\/table:table-cell>/g, "\t")
-      .replace(/<[^>]*>/g, ""),
-  ).replace(/\n\t/g, "\t");
+  let out = "";
+  scanMarkup(
+    body,
+    (chunk) => {
+      out += chunk;
+    },
+    (name, closing, inner) => {
+      if (closing) {
+        if (name === "text:p" || name === "text:h") out += "\n";
+        else if (name === "table:table-cell") out += "\t";
+        return;
+      }
+      if (!inner.endsWith("/")) return;
+      if (name === "text:s") {
+        // A run of spaces, written as a count.
+        const count = /\stext:c="(\d{1,9})"/.exec(inner);
+        out += " ".repeat(count ? Math.min(Number(count[1]), 80) : 1);
+      } else if (name === "text:tab") out += "\t";
+      else if (name === "text:line-break") out += "\n";
+    },
+  );
+  return decodeEntities(out).replace(/\n\t/g, "\t");
 }
 
 /* ---------- Any document ---------- */

@@ -154,3 +154,23 @@ describe("a Council's seats as everyone sees them", () => {
     expect(who("@everyone go")).toEqual(lineup);
   });
 });
+
+describe("pictures for agents whose ids are any words at all", () => {
+  it("gives every id a picture of its own, also ids an object would trip over", () => {
+    const ids = ["__proto__", "constructor", "toString", "hasOwnProperty", "codex"];
+    const filled = fillEmberPictures(ids, {});
+    expect(Object.keys(filled)).toEqual(ids);
+    expect(Object.values(filled).every(isEmberPicture)).toBe(true);
+    expect(new Set(Object.values(filled)).size).toBe(ids.length);
+    // Nothing leaked onto every other object.
+    expect(({} as Record<string, unknown>).todo).toBeUndefined();
+    expect(Object.getPrototypeOf(filled)).toBe(Object.prototype);
+    // A pick is kept for such an id too.
+    const picked = fillEmberPictures(
+      ["constructor", "codex"],
+      JSON.parse('{"constructor":"todo","__proto__":"studio"}') as Record<string, unknown>,
+    );
+    expect(picked).toEqual({ constructor: "todo", codex: "forge" });
+    expect(fillEmberPictures(["toString"], {})).toEqual({ toString: "forge" });
+  });
+});

@@ -145,6 +145,52 @@ describe("the Documents routes", () => {
     expect(readdirSync(home).sort()).toEqual(["secret.txt"]);
   });
 
+  it("decodes a name once: dots and slashes encoded twice are letters, kept inside the room", async () => {
+    const { home, docs, send } = await setup();
+    // Encoded once, every one of these is a way out, and is refused.
+    for (const bad of [
+      "%2e%2e%2fsecret.txt",
+      "%2E%2E%2F%2E%2E%2Fsecret.txt",
+      "%2e%2e%5csecret.txt",
+    ]) {
+      const res = await send(bad, "x");
+      expect(res.statusCode, bad).toBe(400);
+      expect(res.json(), bad).toEqual({ error: "documents", message: DOCUMENT_PROBLEMS.name });
+    }
+    // Encoded twice, what arrives is a name with percent signs in it. It is not decoded again.
+    const twice = await send("%252e%252e%252fsecret.txt", "x");
+    expect(twice.statusCode).toBe(200);
+    expect(twice.json().document.path).toBe("%2e%2e%2fsecret.txt");
+    const room = path.join(home, "room-documents", "council", COUNCIL, "files");
+    expect(readdirSync(room)).toEqual(["%2e%2e%2fsecret.txt"]);
+    expect(docs.list({ kind: "council", id: COUNCIL }).map((d) => d.path)).toEqual([
+      "%2e%2e%2fsecret.txt",
+    ]);
+    expect(readFileSync(path.join(home, "secret.txt"), "utf8")).toBe("keep out");
+    expect(readdirSync(home).sort()).toEqual(["room-documents", "secret.txt"]);
+  });
+
+  it("refuses a room id that is a way out, before anything is looked at", async () => {
+    const { home, app } = await setup();
+    for (const id of ["..", "%2e%2e", "..%2f..%2fsecret", "a%2fb", "%2e%2e%5c%2e%2e"]) {
+      for (const method of ["GET", "DELETE", "POST"] as const) {
+        const res = await app.inject({
+          method,
+          url: `/api/documents/council/${id}${method === "DELETE" ? "?path=secret.txt" : ""}`,
+          ...(method === "POST"
+            ? {
+                headers: { "content-type": "application/octet-stream", "x-filename": "a.txt" },
+                payload: Buffer.from("x"),
+              }
+            : {}),
+        });
+        expect(res.statusCode, `${method} ${id}`).toBe(404);
+      }
+    }
+    expect(readFileSync(path.join(home, "secret.txt"), "utf8")).toBe("keep out");
+    expect(readdirSync(home).sort()).toEqual(["secret.txt"]);
+  });
+
   it("refuses a document with no name header, and an empty one", async () => {
     const { app, url, send } = await setup();
     const unnamed = await app.inject({

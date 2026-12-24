@@ -297,3 +297,162 @@ describe("a Council's team: how many of each agent", () => {
     expect(addressedSeats("@Codex 20 files is a lot", seats)).toEqual(["codex"]);
   });
 });
+
+describe("reading what agents and the owner wrote, however it is laid out", () => {
+  it("reads a plan's owner with a number, a note in brackets, or marks around it", () => {
+    const owners = (text: string) => parsePlan(text).map((s) => [s.owner, s.text, s.outside]);
+    expect(owners("1. [Codex 2] Check it")).toEqual([["codex-2", "Check it", false]]);
+    expect(owners("1. [Codex #2] Check it")).toEqual([["codex-2", "Check it", false]]);
+    expect(owners("1. [codex1]: Check it")).toEqual([["codex", "Check it", false]]);
+    expect(owners("1) [Claude Code (the one that works)] - Write it")).toEqual([
+      ["claude-code", "Write it", false],
+    ]);
+    // Only a note at the very end is taken off, back to where the bracket before it closed.
+    expect(owners("1. [Codex (a) (b)] x")).toEqual([]);
+    expect(owners("1. [Codex(fast)] x")).toEqual([["codex", "x", false]]);
+    expect(owners("Step 3: **[ChatGPT]**   :   OUTSIDE:  post it")).toEqual([
+      ["chatgpt", "post it", true],
+    ]);
+    expect(owners("- 2. **Claude Code 2** : read it")).toEqual([
+      ["claude-code-2", "read it", false],
+    ]);
+    // The text starts at its first letter, wherever the colon or dash is.
+    expect(owners("1. [You]-book the hall")).toEqual([["you", "book the hall", false]]);
+    expect(owners("1. [You] - - book the hall")).toEqual([["you", "- book the hall", false]]);
+    expect(owners("1. [You] -")).toEqual([["you", "-", false]]);
+    // No text, no step.
+    expect(owners("1. [You]")).toEqual([]);
+    expect(owners("1. [You] :")).toEqual([["you", ":", false]]);
+    expect(owners("1. Codex:")).toEqual([]);
+    // A name is one line, and a number alone is nobody.
+    expect(owners("1. [2] x")).toEqual([]);
+    expect(owners("1. [Codex 3] x")).toEqual([]);
+  });
+
+  it("reads a verdict with spaces and marks around it", () => {
+    expect(agrees("VERDICT : AGREE")).toBe(true);
+    expect(agrees("**Verdict:** agree")).toBe(true);
+    expect(agrees("verdict:\n** AGREE **")).toBe(true);
+    expect(agrees("VERDICT: * * AGREE")).toBe(false);
+    expect(agrees("VERDICT: AGREE\nverdict:**keep debating")).toBe(false);
+    expect(agrees("VERDICT AGREE")).toBe(false);
+  });
+
+  it("reads outside actions written loosely: marks, empty lines, the words on the next line", () => {
+    expect(
+      parseOutsideActions(
+        [
+          "Done. Two things need you.",
+          "---",
+          "**OUTSIDE ACTION** is what follows.",
+          "- OUTSIDE ACTION :   Email the school",
+          "",
+          "***",
+          "  CONTENT:",
+          "",
+          "Dear office,",
+          "The sale is on Saturday.",
+          "",
+          "---",
+          "",
+          "outside action:",
+          "",
+          "Post the flyer",
+          "content : flyer.txt",
+          "---",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      { what: "Email the school", content: "Dear office,\nThe sale is on Saturday." },
+      { what: "Post the flyer", content: "flyer.txt\n---" },
+    ]);
+    // Windows line endings read the same.
+    expect(parseOutsideActions("OUTSIDE ACTION: Post it\r\nCONTENT: a\r\nb\r\n")).toEqual([
+      { what: "Post it", content: "a\nb" },
+    ]);
+    // The colon may come on a later line, after nothing but empty ones.
+    expect(parseOutsideActions("OUTSIDE ACTION\n\n : Post it\nCONTENT\n: a")).toEqual([
+      { what: "Post it", content: "a" },
+    ]);
+  });
+
+  it("does not take half an outside action for a whole one", () => {
+    // No CONTENT, words before the heading, or CONTENT only after other words: not an action.
+    expect(parseOutsideActions("OUTSIDE ACTION: Post it")).toEqual([]);
+    expect(parseOutsideActions("OUTSIDE ACTION: Post it\n")).toEqual([]);
+    expect(parseOutsideActions("OUTSIDE ACTION:\nCONTENT: a")).toEqual([]);
+    expect(parseOutsideActions("I did the OUTSIDE ACTION: none\nCONTENT: a")).toEqual([]);
+    expect(parseOutsideActions("OUTSIDE ACTION: Post it\nHere it is.\nCONTENT: a")).toEqual([]);
+    expect(parseOutsideActions("OUTSIDE ACTIONS: Post it\nCONTENT: a")).toEqual([]);
+    // A broken block does not hide the whole one after it.
+    expect(
+      parseOutsideActions("OUTSIDE ACTION: one\nno content\nOUTSIDE ACTION: two\nCONTENT: b"),
+    ).toEqual([{ what: "two", content: "b" }]);
+    // Five at most, and each is cut to a length a person can read.
+    const many = Array.from({ length: 8 }, (_, i) => `OUTSIDE ACTION: n${i}\nCONTENT: c${i}`);
+    expect(parseOutsideActions(many.join("\n")).map((a) => a.what)).toEqual([
+      "n0",
+      "n1",
+      "n2",
+      "n3",
+      "n4",
+    ]);
+    const long = parseOutsideActions(
+      `OUTSIDE ACTION: ${"w".repeat(900)}\nCONTENT: ${"c".repeat(9000)}`,
+    );
+    expect([long[0]!.what.length, long[0]!.content.length]).toEqual([300, 4000]);
+  });
+
+  it("knows a name is being called at the start of a line, however many lines came before", () => {
+    expect(addressedSeats("\n\n\nCodex wrote that")).toEqual(["codex"]);
+    expect(addressedSeats(".  \n \n\tCodex wrote that")).toEqual(["codex"]);
+    expect(addressedSeats("Thanks.\n\n\nCodex, check the sums")).toEqual(["codex"]);
+    // A short name in the middle of a sentence is a word, not a call, also after line breaks.
+    expect(addressedSeats("I read it.\n\n\nCodex wrote that")).toEqual([]);
+    expect(addressedSeats("I read it.\n\n\nClaude Code wrote that")).toEqual(["claude-code"]);
+    expect(addressedSeats("so claude code wrote that")).toEqual([]);
+    const names = new Map<string, CouncilSeatId>([["ash", "codex"]]);
+    expect(addressedSeats("\n\n  Ash wrote that", undefined, names)).toEqual(["codex"]);
+    expect(addressedSeats("I read it.\n\n\nAsh wrote that", undefined, names)).toEqual([]);
+    expect(addressedSeats("I read it.\n\n\nAsh: check it", undefined, names)).toEqual(["codex"]);
+    expect(addressedSeats("Ashes, Ashley and @Ash", undefined, names)).toEqual(["codex"]);
+  });
+
+  it("reads a long reply made of little but spaces in the time its length takes", () => {
+    // Each of these once took minutes (the time grew with the square of the length).
+    const n = 300_000;
+    const names = new Map<string, CouncilSeatId>([["ash", "codex"]]);
+    const slow: [string, () => unknown][] = [
+      ["a verdict and tabs", () => agrees(`verdict:${"\t".repeat(n)}`)],
+      ["a verdict and stars", () => agrees(`verdict:${"* ".repeat(n)}`)],
+      ["an action and tabs", () => parseOutsideActions(`outside action:${"\t".repeat(n)}`)],
+      [
+        "an action and empty lines",
+        () => parseOutsideActions(`outside action:a\n${"\t\n".repeat(n)}`),
+      ],
+      [
+        "content and tabs",
+        () => parseOutsideActions(`outside action:a\ncontent:${"\t".repeat(n)}`),
+      ],
+      ["rules and nothing else", () => parseOutsideActions("---\n".repeat(n))],
+      ["headings and nothing else", () => parseOutsideActions("OUTSIDE ACTION\n".repeat(n))],
+      ["actions with no content", () => parseOutsideActions("OUTSIDE ACTION: a\n---\n".repeat(n))],
+      ["line breaks", () => addressedSeats("\n".repeat(n))],
+      ["line breaks, with names", () => addressedSeats("\n".repeat(n), undefined, names)],
+      ["full stops and spaces", () => addressedSeats(`.${" ".repeat(n)}`.repeat(3))],
+      ["a name and spaces", () => addressedSeats(`claude${" ".repeat(n)}x`)],
+      ["a step and tabs", () => parsePlan(`1. [Codex]${"\t".repeat(n)}\rx`)],
+      ["a step and tabs, no brackets", () => parsePlan(`1. Codex:${"\t".repeat(n)}\rx`)],
+      ["a name and brackets", () => parsePlan(`1. [${"(".repeat(59)}] x\n`.repeat(n / 100))],
+      [
+        "a name and spaces in brackets",
+        () => parsePlan(`1. [${" ".repeat(59)}x] y\n`.repeat(n / 100)),
+      ],
+    ];
+    for (const [what, run] of slow) {
+      const from = Date.now();
+      run();
+      expect(Date.now() - from, what).toBeLessThan(3000);
+    }
+  });
+});

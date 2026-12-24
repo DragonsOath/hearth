@@ -127,6 +127,104 @@ describe("adding and listing", () => {
     expect(readdirSync(home).sort()).toEqual(["secret.txt"]);
   });
 
+  it("keeps a name that only looks like a way out as a plain name, inside the room", () => {
+    const { home, root, docs } = setup();
+    // Nothing here is decoded a second time: percent signs are letters in a name.
+    for (const name of ["%2e%2e%2fsecret.txt", "%2e%2e/secret.txt", "a..b/c..d.txt", "..%2f/x"]) {
+      if (name === "..%2f/x") {
+        expect(() => docs.add(council, name, Buffer.from("x"))).toThrow(DOCUMENT_PROBLEMS.name);
+        continue;
+      }
+      expect(docs.add(council, name, Buffer.from("x")).path).toBe(name);
+    }
+    const files = path.join(root, "council", council.id, "files");
+    expect(tree(files).sort()).toEqual(
+      ["%2e%2e%2fsecret.txt", "%2e%2e/secret.txt", "a..b/c..d.txt"].sort(),
+    );
+    expect(readFileSync(path.join(home, "secret.txt"), "utf8")).toBe("keep out");
+    expect(readdirSync(home).sort()).toEqual(["room-documents", "secret.txt"]);
+  });
+
+  it("refuses more ways of writing somewhere else, and writes nothing", () => {
+    const { home, root, docs } = setup();
+    for (const bad of [
+      "..",
+      "../",
+      "./../secret.txt",
+      "a/./../../secret.txt",
+      "a/b/../../../secret.txt",
+      "....//secret.txt",
+      ". ./secret.txt",
+      "..\u0000/secret.txt",
+      "a.txt\u0000.png",
+      "D:secret.txt",
+      "c:/Windows/win.ini",
+      "//server/share/x.txt",
+      "\\\\?\\C:\\Windows\\win.ini",
+      "a/../../../../../../../../etc/passwd",
+      path.resolve(home, "secret.txt"),
+      path.join(root, "council", council.id, "files", "..", "..", "..", "..", "secret.txt"),
+      "a.txt:stream",
+      "con",
+      "a/nul.txt",
+      "a/b/",
+      "trailing./x.txt",
+    ]) {
+      if (bad === "a/b/") {
+        // A folder path with nothing in it names the folder: it is cleaned, not refused.
+        expect(docs.add(council, bad, Buffer.from("x")).path).toBe("a/b");
+        docs.remove(council, "a/b");
+        continue;
+      }
+      expect(() => docs.add(council, bad, Buffer.from("x")), JSON.stringify(bad)).toThrow(
+        DOCUMENT_PROBLEMS.name,
+      );
+    }
+    expect(tree(root)).toEqual([]);
+    expect(readFileSync(path.join(home, "secret.txt"), "utf8")).toBe("keep out");
+  });
+
+  it("never writes or deletes through a link put in the room's own folder", () => {
+    const { root, docs } = setup();
+    const elsewhere = temp("elsewhere");
+    writeFileSync(path.join(elsewhere, "a.txt"), "not Hearth's");
+    docs.add(council, "keep.txt", Buffer.from("the owner's"));
+    const room = path.join(root, "council", council.id);
+    // Somebody with their hands in Hearth's data folder puts a link where a folder would be.
+    try {
+      symlinkSync(elsewhere, path.join(room, "files", "sub"), "junction");
+    } catch {
+      return; // This computer does not let the test make links.
+    }
+    expect(() => docs.add(council, "sub/a.txt", Buffer.from("changed"))).toThrow(
+      DOCUMENT_PROBLEMS.name,
+    );
+    expect(() => docs.add(council, "sub/new.txt", Buffer.from("new"))).toThrow(
+      DOCUMENT_PROBLEMS.name,
+    );
+    expect(() => docs.add(council, "sub/deeper/new.txt", Buffer.from("new"))).toThrow(
+      DOCUMENT_PROBLEMS.name,
+    );
+    expect(() => docs.remove(council, "sub/a.txt")).toThrow(DocumentError);
+    expect(readFileSync(path.join(elsewhere, "a.txt"), "utf8")).toBe("not Hearth's");
+    expect(readdirSync(elsewhere)).toEqual(["a.txt"]);
+    // What is behind the link is not a document, and the room's own are as they were.
+    expect(docs.list(council).map((d) => d.path)).toEqual(["keep.txt"]);
+
+    // The same for the folder its words are kept in: the document is refused whole, not half kept.
+    symlinkSync(elsewhere, path.join(room, "text", "notes"), "junction");
+    expect(() => docs.add(council, "notes/b.txt", Buffer.from("words"))).toThrow(
+      DOCUMENT_PROBLEMS.name,
+    );
+    expect(docs.list(council).map((d) => d.path)).toEqual(["keep.txt"]);
+    expect(readdirSync(elsewhere)).toEqual(["a.txt"]);
+
+    // Removing the room takes the links away and leaves what they pointed at.
+    docs.removeRoom(council);
+    expect(existsSync(room)).toBe(false);
+    expect(readFileSync(path.join(elsewhere, "a.txt"), "utf8")).toBe("not Hearth's");
+  });
+
   it("refuses a room that is not one", () => {
     const { root, docs } = setup();
     for (const bad of [

@@ -31,7 +31,7 @@ import {
 } from "../../data/cave";
 import { useClaimShow, useResumeShow, useShowSettings, useShowState } from "../../data/show";
 import { isClearStop, SentenceStream } from "@dragon-control/core";
-import { deviceVoiceSetting } from "../../lib/device-voice";
+import { canSpeakOnDevice } from "../../lib/device-voice";
 import { Message, Notice, remoteQuestion } from "./Thread";
 import { ConversationPlans, PlanCards, plansIn, Progress } from "./Progress";
 import { BuildNext } from "../plan/BuildNext";
@@ -185,8 +185,9 @@ export function CaveChat({
   useOpenPanels(convo.data?.id ?? conversationId, convo.data?.messages);
   const working = ask.isPending || convo.data?.status === "working";
   // The answer as it is written (12-19): shown at once, and spoken a sentence at a time when
-  // answers are read aloud here. Device voice needs nothing on Hearth, so it is always ready.
-  const canSpeak = voiceReady || deviceVoiceSetting().source === "device";
+  // answers are read aloud here, in Hearth's voice (12-23). When Hearth can't speak, this device's
+  // own voice stands in (the speaker says so), so a device with voices can always speak.
+  const canSpeak = voiceReady || canSpeakOnDevice();
   const liveSpeech = useRef<{ cut: SentenceStream; s: ReturnType<typeof speaker.stream> } | null>(
     null,
   );
@@ -765,6 +766,11 @@ export function CaveChat({
             >
               <Square strokeWidth={1.75} className="h-3 w-3" /> Stop
             </button>
+          </p>
+        )}
+        {speaking.note && speaking.status === "idle" && (
+          <p role="status" className="mb-2 text-[0.8rem] text-muted" data-testid="cave-speak-note">
+            {speaking.note}
           </p>
         )}
         {speaking.error && speaking.status === "idle" && (

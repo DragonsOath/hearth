@@ -743,20 +743,19 @@ Everything it changes is in the audit log as Ember's.
   written (the first sentence plays while the rest is still coming). It hears that you finished
   after about 0.7 seconds of quiet. The **ear** button mutes listening (it still speaks).
   Listening pauses after a long silence; tap the ear.
-- **Who speaks on this device** (each device keeps its own choice): **This device's voice** (the
-  default in a browser and the phone app) speaks with the browser's or phone's own voices: no
-  work for your Hearth computer, free. Choose a voice and **Hear a sample**. Voices marked online
-  ("Online" or "Natural") are made by your browser maker's servers, so the words of the replies
-  leave this device; the others are made on it. **Hearth's voice** is Ember's own one voice,
-  made by your Hearth computer (Standard or Advanced, below); speakers and Home Assistant always
-  use it.
+- **Ember's voice on every device**: replies are spoken in Ember's own voice, made by your Hearth
+  computer (Standard or Advanced, below), on every browser, phone, speaker, and Home Assistant.
+  The browser's built-in voices (like Microsoft David or Google UK English) are not offered. A
+  device that chose its own voice before keeps it, with **Use Ember's own voice** in Settings to
+  switch. If your Hearth computer can't speak (its voice is not ready or not answering), the
+  device's built-in voice stands in so Ember is never silent, and a one-line note says why.
 - **Answer spoken questions with the fastest model** (on by default): what you ask out loud goes
   to your AI's quickest model (Haiku for Claude Code, less thinking for Codex, a small model for
   Ollama) with read-only lookups. Anything that needs a plan or a change goes to your main model
   at once, and changes still wait for your OK. **Small Ollama model for voice**: the suggested one
   fits your graphics card (or runs on the processor alone); your big model stays for real work.
-- On a basic laptop: choose This device's voice and a cloud AI (Claude Code or Codex). A large
-  local Ollama model is too slow there for talking.
+- On a basic laptop: use a cloud AI (Claude Code or Codex). A large local Ollama model is too
+  slow there for talking.
 - **Standard voice** (default): one built-in voice, downloaded once (about 500 MB), runs on the
   processor, works on any computer.
 - **Advanced**: the five character voices (the Guardian, the Operator, the Enchantress, the

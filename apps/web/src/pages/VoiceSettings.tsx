@@ -22,7 +22,7 @@ import { FormError } from "./auth/AuthFrame";
 import { useAiName, useWorkspace } from "../data/api";
 import { VoiceSetupNote } from "../components/settings/VoiceSetupNote";
 import { VoiceShareSetting } from "../components/settings/VoiceShareSetting";
-import { DeviceVoiceSetting } from "../components/settings/DeviceVoice";
+import { DeviceVoiceNotice } from "../components/settings/DeviceVoice";
 import { QuickVoiceSetting } from "../components/settings/QuickVoice";
 import { PictureForVoice } from "../components/settings/PictureForVoice";
 import { AiPictureUpload, LookPicker, avatarSrc, lookFit } from "../components/settings/LookPicker";
@@ -151,7 +151,10 @@ export function VoiceSettings() {
         permissions typing has: the same conversation, tools, and approvals.
       </p>
 
-      <DeviceVoiceSetting aiName={aiName} />
+      <DeviceVoiceNotice
+        aiName={aiName}
+        hearthReady={standard ? s.builtin.state === "ready" : s.configured && s.tts.ok}
+      />
       <QuickVoiceSetting aiName={aiName} />
 
       <EngineChoice
@@ -451,7 +454,7 @@ export function VoiceSettings() {
                       }
                       onClick={() => {
                         setTesting(p.id);
-                        void speaker.say(SAMPLE, p.id);
+                        void speaker.say(SAMPLE, p.id, undefined, { hearthOnly: true });
                       }}
                     >
                       Hear {p.name.trim() || "it"}
@@ -555,7 +558,7 @@ export function StandardVoice({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           disabled={!ready || speaking.status !== "idle"}
-          onClick={() => void speaker.say(SAMPLE)}
+          onClick={() => void speaker.say(SAMPLE, undefined, undefined, { hearthOnly: true })}
           data-testid="voice-standard-hear"
         >
           {speaking.status === "loading"

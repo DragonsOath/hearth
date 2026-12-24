@@ -1,15 +1,20 @@
 /**
- * Device voice (12-19, the owner: "Hearth must stay usable on a weak laptop"): the browser or
- * phone the owner is listening on speaks Ember's replies with its own built-in voices, so the
- * Hearth machine makes no audio at all and nothing is paid for. The default for voice chat in the
- * browser and the phone app. Hearth's own voice (Kokoro) stays for speakers, Home Assistant,
- * devices without voices, and anyone who wants Ember's one consistent voice.
+ * Who speaks Ember's replies on this device. Hearth's voice, Ember's own voice made by the Hearth
+ * computer (Standard or Advanced), is the default for everyone (12-23, the owner heard Microsoft
+ * David instead of Ember: the browsers' built-in voices "sound horrible and robotic", "don't even
+ * offer those other voices").
  *
- * The choice is per device (each has its own voices), kept in this browser's storage.
+ * Device voice (12-19): the browser or phone speaks with its own built-in voices. It is no longer
+ * offered as a choice. It stays for two cases only: someone who picked it before 12-23 keeps it
+ * (until they switch to Hearth's voice in Settings), and it is the last resort when Hearth's voice
+ * cannot speak at all, so Ember is never mute (the chat says why when that happens).
+ *
+ * The choice is per device, kept in this browser's storage. A saved "device" is an explicit pick:
+ * nothing ever saved one by default, so a device with no saved choice uses Hearth's voice.
  *
  * Privacy: a voice the browser marks as not local (localService false; usually named "Online" or
  * "Natural") is made on the browser maker's servers, so the words leave this device. Hearth
- * prefers on-device voices and labels the others.
+ * prefers on-device voices.
  */
 
 export type VoiceSource = "device" | "hearth";
@@ -35,14 +40,10 @@ export function deviceVoiceSetting(): DeviceVoiceSetting {
   } catch {
     /* private window or blocked storage: the default */
   }
-  const source: VoiceSource =
-    saved.source === "hearth" || saved.source === "device"
-      ? saved.source
-      : canSpeakOnDevice()
-        ? "device"
-        : "hearth";
+  // Only an explicit, saved pick of the device's voice keeps it; everyone else hears Hearth's.
+  const source: VoiceSource = saved.source === "device" && canSpeakOnDevice() ? "device" : "hearth";
   return {
-    source: source === "device" && !canSpeakOnDevice() ? "hearth" : source,
+    source,
     ...(saved.voice ? { voice: saved.voice } : {}),
     ...(saved.rate ? { rate: saved.rate } : {}),
   };

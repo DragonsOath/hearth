@@ -1,6 +1,11 @@
 import { ASK_LEVEL_TEXT, type AskLevel } from "../../data/fullAccess";
 import { SentenceStream, type ProjectColor } from "@dragon-control/core";
-import { deviceVoiceSetting, speakOnDevice, stopDeviceVoice } from "../../lib/device-voice";
+import {
+  canSpeakOnDevice,
+  deviceVoiceSetting,
+  speakOnDevice,
+  stopDeviceVoice,
+} from "../../lib/device-voice";
 import { EditProjectDialog, type EditTarget } from "../command/EditProject";
 import { ProjectColorPicker } from "../command/ProjectColorPicker";
 import {
@@ -925,12 +930,18 @@ export function EmberRoom({
 
   /* ---------- voice out ---------- */
 
+  /** `standIn`: Hearth's voice couldn't make it, so this device's own voice reads it (12-23). */
   const voiceProblem = useCallback(
-    (why: string) => {
+    (why: string, standIn = false) => {
       // Once a minute at most, so a dead voice doesn't flood the chat.
       if (Date.now() - voiceWarned.current < 60000) return;
       voiceWarned.current = Date.now();
-      say("sys", `Couldn't speak that reply: ${why}.`);
+      say(
+        "sys",
+        standIn && canSpeakOnDevice()
+          ? `Hearth's voice couldn't speak (${why}), so this device's own voice read the reply.`
+          : `Couldn't speak that reply: ${why}.`,
+      );
     },
     [say],
   );
@@ -941,7 +952,10 @@ export function EmberRoom({
     stopDeviceVoice();
   }, [voice]);
 
-  /** This browser's or phone's own voice (Device voice, or when Hearth's voice is unavailable). */
+  /**
+   * This browser's or phone's own voice: for a device that picked it before 12-23, or as the last
+   * resort when Hearth's voice can't make a sentence, so Ember is never mute.
+   */
   const speakBrowser = (t: string) => speakOnDevice(t);
 
   /**
@@ -974,16 +988,19 @@ export function EmberRoom({
             voiceProblem(
               ((await res.json().catch(() => ({}))) as { error?: string; message?: string })
                 .error ?? `the voice server answered ${res.status}`,
+              true,
             );
+          // 204: the Hearth computer has no voice at all.
+          if (res.status === 204) voiceProblem("your Hearth computer has no voice set up", true);
           return res.ok && res.status !== 204 ? res.blob() : null;
         })
         .catch((e: Error) => {
-          voiceProblem(e.message);
+          voiceProblem(e.message, true);
           return null;
         });
     const AHEAD = 3;
     const made: (Promise<Blob | null> | undefined)[] = [];
-    // Device voice: this browser or phone speaks, nothing is made on Hearth (12-19).
+    // Device voice, picked before 12-23: this browser or phone speaks, nothing is made on Hearth.
     const device = () => deviceVoiceSetting().source === "device";
     const fill = (from: number) => {
       if (device()) return;

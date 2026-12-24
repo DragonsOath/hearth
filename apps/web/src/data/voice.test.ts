@@ -69,3 +69,54 @@ describe("Show & Tell's voice never cuts itself off (11-13)", () => {
     expect(log).toEqual(["start a", "cut a"]);
   });
 });
+
+describe("when Hearth's voice can't speak, this device's voice stands in (12-23)", () => {
+  const spoken: string[] = [];
+  beforeAll(() => {
+    // A browser with voices of its own; Hearth's voice answers with an error.
+    class Utterance {
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      rate = 1;
+      constructor(readonly text: string) {}
+    }
+    vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
+    vi.stubGlobal("speechSynthesis", {
+      getVoices: () => [{ voiceURI: "x", name: "x", lang: "en-US", localService: true }],
+      speak: (u: Utterance) => {
+        spoken.push(u.text);
+        setTimeout(() => u.onend?.(), 10);
+      },
+      cancel: () => undefined,
+    });
+  });
+  afterEach(() => {
+    spoken.length = 0;
+  });
+  const down = () =>
+    vi.mocked(fetch).mockImplementation(
+      async () =>
+        ({
+          ok: false,
+          status: 503,
+          json: async () => ({ message: "The speech machine is not answering." }),
+        }) as unknown as Response,
+    );
+
+  it("reads the reply on this device and says why", async () => {
+    down();
+    const { speaker } = await import("./voice");
+    await speaker.say("First line. Second line.");
+    expect(spoken).toEqual(["First line.", "Second line."]);
+    expect(speaker.state.error).toBeUndefined();
+    expect(speaker.state.note).toMatch(/Hearth's voice couldn't speak/);
+  });
+
+  it("never stands in for a test of Hearth's own voice", async () => {
+    down();
+    const { speaker } = await import("./voice");
+    await speaker.say("Hi.", undefined, undefined, { hearthOnly: true });
+    expect(spoken).toEqual([]);
+    expect(speaker.state.error).toBe("The speech machine is not answering.");
+  });
+});

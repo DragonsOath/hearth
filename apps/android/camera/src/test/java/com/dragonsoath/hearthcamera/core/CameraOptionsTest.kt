@@ -101,4 +101,41 @@ class CameraOptionsTest {
         assertEquals(gone, Sync.status(failed = false, said = gone, waiting = 0, sent = 0))
         assertEquals(SyncFlag.PROBLEM, Sync.flag(Sync.status(failed = false, said = gone, waiting = 0, sent = 3)))
     }
+
+    @Test fun `a video without the microphone is known to have no sound, before and while it records`() {
+        // Not allowed: nothing the recording says can make it have sound.
+        assertEquals(Sound.NOT_ALLOWED, VideoSound.of(allowed = false))
+        assertEquals(Sound.NOT_ALLOWED, VideoSound.of(allowed = false, mic = Mic.ACTIVE))
+        // Allowed, and the recording hasn't said otherwise.
+        assertEquals(Sound.ON, VideoSound.of(allowed = true))
+        assertEquals(Sound.ON, VideoSound.of(allowed = true, mic = Mic.ACTIVE))
+        // Allowed, but the phone gives it silence (its microphone switch is off, or a call has it).
+        assertEquals(Sound.SILENCED, VideoSound.of(allowed = true, mic = Mic.SILENCED))
+        // Allowed, but it never started.
+        assertEquals(Sound.FAILED, VideoSound.of(allowed = true, mic = Mic.ERROR))
+        assertEquals(Sound.FAILED, VideoSound.of(allowed = true, mic = Mic.OFF))
+    }
+
+    @Test fun `the microphone is asked for when Video is chosen without it, once each time the camera opens`() {
+        // A phone that joined by scanning the invite was only ever asked for the camera.
+        assertEquals(true, VideoSound.shouldAsk(video = true, allowed = false, askedThisTime = false))
+        // Not again in the same visit, never in Photo, never when it is already allowed.
+        assertEquals(false, VideoSound.shouldAsk(video = true, allowed = false, askedThisTime = true))
+        assertEquals(false, VideoSound.shouldAsk(video = false, allowed = false, askedThisTime = false))
+        assertEquals(false, VideoSound.shouldAsk(video = true, allowed = true, askedThisTime = false))
+    }
+
+    @Test fun `no sound is always said in one short line, and never when there is sound`() {
+        assertNull(VideoSound.note(Sound.ON, recording = false))
+        assertNull(VideoSound.note(Sound.ON, recording = true))
+        // Before recording, the line is also the way to fix it.
+        assertEquals("No sound: tap to allow the microphone", VideoSound.note(Sound.NOT_ALLOWED, recording = false))
+        // While recording it can't be fixed for this video, so it only says why.
+        assertEquals("No sound: the microphone isn't allowed", VideoSound.note(Sound.NOT_ALLOWED, recording = true))
+        for (sound in Sound.entries.filter { it != Sound.ON }) for (rec in listOf(false, true)) {
+            val line = VideoSound.note(sound, rec)!!
+            assert(line.startsWith("No sound")) { line }
+            assert(line.length <= 42) { "one line on a phone: $line" }
+        }
+    }
 }

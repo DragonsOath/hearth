@@ -30,6 +30,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.AudioStats
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
@@ -47,6 +48,7 @@ import com.dragonsoath.hearthcamera.core.Flash
 import com.dragonsoath.hearthcamera.core.Frame
 import com.dragonsoath.hearthcamera.core.Ratio
 import com.dragonsoath.hearthcamera.core.Shoot
+import com.dragonsoath.hearthcamera.core.Mic
 import com.dragonsoath.hearthcamera.core.VideoQuality
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -276,9 +278,13 @@ class CameraEngine(private val context: Context) {
         return uri
     }
 
-    /** Starts a video into the folder (with sound when the microphone is allowed). */
+    /**
+     * Starts a video into the folder, with sound when the microphone is allowed ([sound]). Without
+     * it CameraX records a file with no sound track at all, so the caller must say so on screen.
+     * [mic] hears what the microphone is doing as the recording goes (silenced by the phone, failed).
+     */
     @SuppressLint("MissingPermission")
-    fun record(relativePath: String, sound: Boolean, location: Location?, done: (Uri?) -> Unit): Recording? {
+    fun record(relativePath: String, sound: Boolean, location: Location?, mic: (Mic) -> Unit = {}, done: (Uri?) -> Unit): Recording? {
         val v = videoCapture ?: return null
         val out = MediaStoreOutputOptions.Builder(context.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             .setContentValues(values(relativePath, true))
@@ -286,7 +292,17 @@ class CameraEngine(private val context: Context) {
             .build()
         val pending = v.output.prepareRecording(context, out)
         if (sound) pending.withAudioEnabled()
+        var last: Mic? = null
         return pending.start(main) { e ->
+            if (sound && e !is VideoRecordEvent.Finalize) {
+                val now = when (e.recordingStats.audioStats.audioState) {
+                    AudioStats.AUDIO_STATE_ACTIVE -> Mic.ACTIVE
+                    AudioStats.AUDIO_STATE_DISABLED -> Mic.OFF
+                    AudioStats.AUDIO_STATE_SOURCE_SILENCED, AudioStats.AUDIO_STATE_MUTED -> Mic.SILENCED
+                    else -> Mic.ERROR
+                }
+                if (now != last) { last = now; mic(now) }
+            }
             if (e is VideoRecordEvent.Finalize) done(if (e.hasError()) null else e.outputResults.outputUri)
         }
     }

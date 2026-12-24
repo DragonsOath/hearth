@@ -79,14 +79,26 @@ export type AgentStep =
   { id: string; label: string } | { id: string; done: true; failed?: boolean };
 
 /** A step in plain words: the agent's own description of a command first. */
-/** A piece of the reply being written, from one line of Claude Code's stream (stream_event). */
-export function streamText(ev: Record<string, unknown>, onText: (piece: string) => void) {
-  if (ev.type !== "stream_event") return;
-  const e = ev.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
-  if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text)
-    onText(e.delta.text);
-  // Text after a tool call is a new paragraph for the reader and the listener.
-  else if (e?.type === "content_block_stop") onText("\n\n");
+/**
+ * The pieces of the reply being written, from Claude Code's stream (stream_event), one run at a
+ * time. A text block that ends is followed by one paragraph break, so text after a tool call
+ * starts a new paragraph for the reader and the listener. Tool and thinking blocks write nothing
+ * (12-23, the owner: every tool call added a blank paragraph, so a working answer showed gaps half
+ * the chat tall between its lines).
+ */
+export function textStreamer(onText: (piece: string) => void) {
+  let open = false;
+  return (ev: Record<string, unknown>) => {
+    if (ev.type !== "stream_event") return;
+    const e = ev.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
+    if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) {
+      open = true;
+      onText(e.delta.text);
+    } else if (e?.type === "content_block_stop" && open) {
+      open = false;
+      onText("\n\n");
+    }
+  };
 }
 
 /** Claude Code's result: the stream's last "result" event, or one JSON object. */
@@ -1492,6 +1504,7 @@ export function claudeCodeProvider(
           let stderr = "";
           // One event per line: steps are reported as they happen, the last is the result.
           let pending = "";
+          const streamText = task.onText ? textStreamer(task.onText) : undefined;
           child.stdout.on("data", (c: Buffer) => {
             const text = c.toString("utf8");
             stdout += text;
@@ -1504,7 +1517,7 @@ export function claudeCodeProvider(
               try {
                 const ev = JSON.parse(line) as Record<string, unknown>;
                 if (task.onStep) streamSteps(ev, task.onStep);
-                if (task.onText) streamText(ev, task.onText);
+                streamText?.(ev);
               } catch {
                 // Not an event line: the result is read at the end.
               }

@@ -75,6 +75,20 @@ export function useCaveConversation(id: string | undefined) {
 }
 
 /**
+ * The answer being written, as it is shown: no citation marks, and at most one blank line between
+ * paragraphs (12-23, the owner: a working answer showed gaps half the chat tall between Ember's
+ * lines, one blank paragraph for each tool step). Its box keeps line breaks (pre-wrap), so blank
+ * lines would otherwise show as they came.
+ */
+export function liveAnswerShown(text: string): string {
+  return text
+    .replace(/\s*\[(?:E|C)\d+\]/g, "")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
  * The answer being written (12-19, the owner: "stream text to the screen and to voice as it
  * arrives"): its words while Ember works, "" otherwise. `onPiece` gets each new piece (to speak
  * it), `onReset` when a second run replaces the first one's words. When the answer is done the

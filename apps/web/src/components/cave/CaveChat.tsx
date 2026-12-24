@@ -26,6 +26,7 @@ import {
   useAiUsage,
   useAsk,
   useCaveConversation,
+  liveAnswerShown,
   useLiveAnswer,
   useSetBudget,
 } from "../../data/cave";
@@ -623,7 +624,7 @@ export function CaveChat({
           {working && liveAnswer.trim() && (
             <li className="max-w-[88%]" aria-live="polite" data-testid="live-answer">
               <div className="lair-ember rounded-2xl rounded-tl-md border px-4 py-3 text-[0.92rem] leading-relaxed whitespace-pre-wrap">
-                {liveAnswer.replace(/\s*\[(?:E|C)\d+\]/g, "").trim()}
+                {liveAnswerShown(liveAnswer)}
               </div>
             </li>
           )}

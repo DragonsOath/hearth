@@ -1623,7 +1623,11 @@ maker offers them to other apps, video in 720p, 1080p or 4K with 60 frames a sec
 video where offered (and pause), looks (Natural, Warm, Cool, Vivid, Mono, Film), a timer, a grid,
 4:3, 16:9, 1:1 or full, the volume buttons as a shutter, a burst when the shutter is held, and a
 location tag (off unless chosen). The last photo sits by the shutter and opens the folder. Its
-settings are remembered.
+settings are remembered. Video asks for the microphone the moment it is chosen. Without it a video
+has no sound at all, so the camera says so in one line (tap it to allow the microphone, or to open
+the phone's settings once Android has stopped asking) and beside the clock while recording; the
+same line says when the phone's own microphone switch is off or another app has it. A video
+recorded without sound says **Recorded without sound** when it is played.
 
 The camera keeps its view clear: one chip above the shutter names the folder it saves to, in
 colour for an event. Tap the chip for a small panel with **Saving to** and **Change** (in the

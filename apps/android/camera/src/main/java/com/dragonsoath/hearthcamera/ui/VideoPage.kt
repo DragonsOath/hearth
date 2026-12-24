@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
@@ -71,6 +72,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -97,6 +99,8 @@ data class VideoUi(
     val ratio: Float? = null,
     val problem: PlayProblem? = null,
     val controls: Boolean = true,
+    /** The file has no sound track (recorded without the microphone): said beside the controls. */
+    val silent: Boolean = false,
 )
 
 /**
@@ -135,6 +139,9 @@ private fun VideoPlayer(src: VideoSource, poster: ImageBitmap?, onRetry: () -> U
                 if (size.width > 0 && size.height > 0) ui = ui.copy(ratio = size.width * size.pixelWidthHeightRatio / size.height)
             }
             override fun onRenderedFirstFrame() { ui = ui.copy(showing = true) }
+            override fun onTracksChanged(tracks: Tracks) {
+                ui = ui.copy(silent = Playback.silent(tracks.groups.map { it.type == C.TRACK_TYPE_AUDIO }))
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 ui = ui.copy(
                     loading = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE && ui.problem == null,
@@ -269,6 +276,15 @@ fun VideoStage(
             Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 12.dp, end = 100.dp, bottom = ViewerBar + 12.dp),
             enter = fadeIn(tween(fade)), exit = fadeOut(tween(fade * 3 / 4)),
         ) {
+            Column {
+            if (ui.silent) Row(
+                Modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 7.dp)
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.VolumeOff, null, tint = Hearth.Brass, modifier = Modifier.size(16.dp))
+                Text("Recorded without sound", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp))
+            }
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0x99000000)).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -286,6 +302,7 @@ fun VideoStage(
                     colors = SliderDefaults.colors(thumbColor = Hearth.Brass, activeTrackColor = Hearth.Ember, inactiveTrackColor = Color(0x55FFFFFF)),
                 )
                 Text(Playback.clock(ui.duration), color = Color.White, fontSize = 13.sp)
+            }
             }
         }
     }

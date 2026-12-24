@@ -116,6 +116,50 @@ data class CameraPrefs(
     }
 }
 
+/** What the microphone is doing during a recording, as the camera reports it. */
+enum class Mic { ACTIVE, OFF, SILENCED, ERROR }
+
+/** Whether a video gets its sound. */
+enum class Sound {
+    ON,
+    /** Android's microphone permission isn't given to this app: the video is recorded with no sound at all. */
+    NOT_ALLOWED,
+    /** Allowed, but the phone gives it silence (the phone's microphone switch is off, or another app has it). */
+    SILENCED,
+    /** Allowed, but the microphone or its encoder didn't start. */
+    FAILED,
+}
+
+/**
+ * A video's sound is never missing by surprise (12-23: every video from a phone was silent, with
+ * nothing on screen to say so). The microphone is asked for when Video is chosen, and a line on
+ * the camera says when a video has, or will have, no sound.
+ */
+object VideoSound {
+    /** [allowed] is the microphone permission; [mic] is what the recording itself reports, once it does. */
+    fun of(allowed: Boolean, mic: Mic? = null): Sound = when {
+        !allowed -> Sound.NOT_ALLOWED
+        mic == null || mic == Mic.ACTIVE -> Sound.ON
+        mic == Mic.SILENCED -> Sound.SILENCED
+        else -> Sound.FAILED
+    }
+
+    /**
+     * Ask for the microphone as soon as Video is chosen without it, once each time the camera is
+     * opened. (Android itself stops showing the question after it is refused twice; the line on
+     * the camera then leads to the phone's settings.)
+     */
+    fun shouldAsk(video: Boolean, allowed: Boolean, askedThisTime: Boolean): Boolean = video && !allowed && !askedThisTime
+
+    /** The one line the camera shows, or null when sound is fine. Short enough for one line on a phone. */
+    fun note(sound: Sound, recording: Boolean): String? = when (sound) {
+        Sound.ON -> null
+        Sound.NOT_ALLOWED -> if (recording) "No sound: the microphone isn't allowed" else "No sound: tap to allow the microphone"
+        Sound.SILENCED -> "No sound: the microphone is off or in use"
+        Sound.FAILED -> "No sound: the microphone didn't start"
+    }
+}
+
 object Lenses {
     /**
      * The quick zoom buttons for a camera's zoom range: its widest (0.5x on a phone that switches to

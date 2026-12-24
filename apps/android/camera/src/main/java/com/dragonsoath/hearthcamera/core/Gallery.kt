@@ -86,6 +86,13 @@ object Playback {
         PlayFault.Other -> PlayProblem("This video didn't play just now.", retry = true)
     }
 
+    /**
+     * The video itself has no sound: it has tracks, and none of them is sound ([audio] is one
+     * entry per track, true for a sound track). The viewer says so, because a video recorded
+     * without the microphone plays silently everywhere and otherwise looks like a broken player.
+     */
+    fun silent(audio: List<Boolean>): Boolean = audio.isNotEmpty() && audio.none { it }
+
     /** "0:07", "1:05", "1:02:03". */
     fun clock(ms: Long): String {
         val s = (ms.coerceAtLeast(0) + 500) / 1000

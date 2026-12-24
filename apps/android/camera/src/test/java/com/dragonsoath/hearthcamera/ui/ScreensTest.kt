@@ -179,6 +179,9 @@ class ScreensTest {
     /** Immich hasn't finished its copy for playing, and this phone can't play the original. */
     @Test fun videoStillPreparing() = video(VideoUi(loading = false, problem = Playback.problem(PlayFault.Format)))
 
+    /** A video recorded while the microphone wasn't allowed: it plays, and says it has no sound. */
+    @Test fun videoRecordedWithoutSound() = video(VideoUi(loading = false, playing = false, showing = false, position = 2_000, duration = 5_000, ratio = 9f / 16f, silent = true))
+
     @Test fun videoCannotReachTheVault() = video(VideoUi(loading = false, problem = Playback.problem(PlayFault.Network)))
 
     /** A phone with three lenses and the maker's Night and Portrait: lens buttons, modes, looks. */
@@ -195,6 +198,21 @@ class ScreensTest {
             locked = true,
             savedCount = 1,
             last = gradient(3, 120, 120),
+        ),
+    )
+
+    /** Video chosen without the microphone: one line says so, and a tap on it asks. */
+    @Test fun cameraVideoWithoutTheMicrophone() = camera(
+        folder("Lake trip", false),
+        ui = CameraUi(prefs = com.dragonsoath.hearthcamera.core.CameraPrefs(shoot = com.dragonsoath.hearthcamera.core.Shoot.VIDEO), sound = com.dragonsoath.hearthcamera.core.Sound.NOT_ALLOWED),
+    )
+
+    /** Recording anyway: the clock says "No sound", and the line says why. */
+    @Test fun cameraRecordingWithoutSound() = camera(
+        folder("Lake trip", false),
+        ui = CameraUi(
+            prefs = com.dragonsoath.hearthcamera.core.CameraPrefs(shoot = com.dragonsoath.hearthcamera.core.Shoot.VIDEO),
+            recording = true, seconds = 12, sound = com.dragonsoath.hearthcamera.core.Sound.NOT_ALLOWED,
         ),
     )
 

@@ -212,4 +212,13 @@ class GalleryTest {
         assertEquals(listOf("u-sam", "u-kim"), Gallery.sharers(withKim, people))
         assertEquals("1 photo from 1 person", Gallery.summary(listOf(asset("b", "u-kim", "2026-12-21T09:01:00Z")), people, "u-mindy"))
     }
+
+    @Test fun `the viewer knows a video that was recorded without sound`() {
+        // Hearth Camera with the microphone allowed: a picture track and a sound track.
+        assertFalse(Playback.silent(listOf(false, true)))
+        // Recorded while the microphone wasn't allowed: only the picture.
+        assertTrue(Playback.silent(listOf(false)))
+        // Before the player has read the file there is nothing to say.
+        assertFalse(Playback.silent(emptyList()))
+    }
 }

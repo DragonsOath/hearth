@@ -1,10 +1,15 @@
 package com.dragonsoath.hearthcamera.ui
 
 import android.app.Activity
+import android.Manifest
+import android.content.Intent
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
+import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Size
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,6 +84,7 @@ import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Grid3x3
 import androidx.compose.material.icons.filled.GridOff
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
@@ -130,6 +136,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.dragonsoath.hearthcamera.CameraEngine
 import com.dragonsoath.hearthcamera.CameraSupport
 import com.dragonsoath.hearthcamera.Folder
@@ -143,7 +151,9 @@ import com.dragonsoath.hearthcamera.core.Lenses
 import com.dragonsoath.hearthcamera.core.PhoneFolders
 import com.dragonsoath.hearthcamera.core.Ratio
 import com.dragonsoath.hearthcamera.core.Shoot
+import com.dragonsoath.hearthcamera.core.Sound
 import com.dragonsoath.hearthcamera.core.Timer
+import com.dragonsoath.hearthcamera.core.VideoSound
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -199,6 +209,8 @@ data class CameraUi(
     val savedCount: Int = 0,
     val whiteScreen: Boolean = false,
     val burst: Int = 0,
+    /** In Video: whether what is recorded gets its sound (the camera says so when it doesn't). */
+    val sound: Sound = Sound.ON,
 )
 
 /** What the controls do. */
@@ -213,6 +225,8 @@ class CameraControls(
     val pinchEnd: () -> Unit = {},
     val tap: (Offset, Boolean) -> Unit = { _, _ -> },
     val exposure: (Int) -> Unit = {},
+    /** The "no sound" line was tapped: ask for the microphone, or open the phone's settings when Android no longer asks. */
+    val allowMic: () -> Unit = {},
 )
 
 /** The camera, on the phone: CameraX underneath, the controls on top. */
@@ -229,6 +243,20 @@ fun CameraScreen(state: CameraState, act: CameraActions, initial: CameraPrefs = 
     var burstJob by remember { mutableStateOf<Job?>(null) }
     val askPlace = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         if (got.values.none { it }) ui = ui.copy(prefs = ui.prefs.copy(location = false)).also { act.savePrefs(it.prefs) }
+    }
+    // The microphone, for videos' sound. It is asked for the moment Video is chosen without it
+    // (a phone that joined by scanning the invite was only ever asked for the camera), and the
+    // "no sound" line asks again. Once Android stops asking, the line opens the app's settings.
+    var micAsked by remember { mutableStateOf(false) }
+    var micTapped by remember { mutableStateOf(0L) }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!ui.recording) ui = ui.copy(sound = VideoSound.of(granted))
+        // Refused again at once, with no question shown: Android has stopped asking.
+        val unasked = micTapped > 0 && SystemClock.elapsedRealtime() - micTapped < 500
+        micTapped = 0
+        if (!granted && unasked) runCatching {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        }
     }
     val view = remember { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
     val prefs = ui.prefs
@@ -267,6 +295,20 @@ fun CameraScreen(state: CameraState, act: CameraActions, initial: CameraPrefs = 
         ui = ui.copy(support = support, prefs = p, zoom = 1f, focus = null, locked = false, exposure = 0)
     }
     LaunchedEffect(prefs.flash) { engine.setFlash(prefs, true) }
+    LaunchedEffect(ready, prefs.shoot) {
+        if (!ready || ui.recording) return@LaunchedEffect
+        val video = prefs.shoot == Shoot.VIDEO
+        val allowed = Permissions.microphone(context)
+        ui = ui.copy(sound = if (video) VideoSound.of(allowed) else Sound.ON)
+        if (VideoSound.shouldAsk(video, allowed, micAsked)) {
+            micAsked = true
+            askMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    // Back from the phone's settings: the microphone may be allowed now.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (!ui.recording && ui.prefs.shoot == Shoot.VIDEO) ui = ui.copy(sound = VideoSound.of(Permissions.microphone(context)))
+    }
     // A live look on the preview (Android 12+); the saved photo gets it either way.
     LaunchedEffect(prefs.filter) {
         if (Build.VERSION.SDK_INT >= 31) view.setRenderEffect(
@@ -305,11 +347,20 @@ fun CameraScreen(state: CameraState, act: CameraActions, initial: CameraPrefs = 
         val folder = state.current
         if (ui.prefs.shoot == Shoot.VIDEO) {
             val r = recording
-            if (r != null) { r.stop(); recording = null; ui = ui.copy(recording = false, paused = false, seconds = 0); return }
-            recording = engine.record(PhoneFolders.relativePath(folder.phoneName), Permissions.microphone(context), place()) { uri ->
+            if (r != null) {
+                r.stop()
+                recording = null
+                ui = ui.copy(recording = false, paused = false, seconds = 0, sound = VideoSound.of(Permissions.microphone(context)))
+                return
+            }
+            val allowed = Permissions.microphone(context)
+            recording = engine.record(
+                PhoneFolders.relativePath(folder.phoneName), allowed, place(),
+                mic = { m -> if (ui.recording) ui = ui.copy(sound = VideoSound.of(allowed, m)) },
+            ) { uri ->
                 if (uri != null) { act.saved(folder); thumb(uri) }
             }
-            ui = ui.copy(recording = recording != null, seconds = 0)
+            ui = ui.copy(recording = recording != null, seconds = 0, sound = VideoSound.of(allowed))
             return
         }
         if (timerJob?.isActive == true) { timerJob?.cancel(); ui = ui.copy(countdown = null); return }
@@ -351,6 +402,10 @@ fun CameraScreen(state: CameraState, act: CameraActions, initial: CameraPrefs = 
             ui = ui.copy(focus = at, locked = lock, exposure = 0)
         },
         exposure = { i -> engine.exposure(i); ui = ui.copy(exposure = i) },
+        allowMic = {
+            micTapped = SystemClock.elapsedRealtime()
+            askMic.launch(Manifest.permission.RECORD_AUDIO)
+        },
     )
 
     CameraLayout(state, act, ui, ctl) {
@@ -481,6 +536,12 @@ fun CameraLayout(
                 Box(Modifier.size(10.dp).clip(CircleShape).background(if (ui.paused) Hearth.Muted else Color(0xFFE53935)))
                 Spacer(Modifier.width(8.dp))
                 Text("%d:%02d".format(ui.seconds / 60, ui.seconds % 60) + if (ui.paused) "  Paused" else "", color = Color.White, fontSize = 15.sp)
+                if (ui.sound != Sound.ON) {
+                    Spacer(Modifier.width(10.dp))
+                    Icon(Icons.Filled.MicOff, null, tint = Hearth.Brass, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("No sound", color = Hearth.Brass, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
@@ -499,6 +560,22 @@ fun CameraLayout(
                         modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (p.filter == f) Hearth.Brass else Scrim)
                             .clickable { ctl.prefs(p.copy(filter = f)) }.padding(horizontal = 14.dp, vertical = 11.dp),
                     )
+                }
+            }
+            // A video with no sound is never a surprise: one line says so, and (before recording) a tap fixes it.
+            if (video) VideoSound.note(ui.sound, ui.recording)?.let { line ->
+                val canAllow = ui.sound == Sound.NOT_ALLOWED && !ui.recording
+                Row(
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Scrim)
+                        .border(1.dp, Hearth.Brass, RoundedCornerShape(24.dp))
+                        .then(if (canAllow) Modifier.clickable(onClickLabel = "Allow the microphone", onClick = ctl.allowMic) else Modifier)
+                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.MicOff, null, tint = Hearth.Brass, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(line, color = Color.White, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             FolderPanel(

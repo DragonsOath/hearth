@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 // The Council: the owner and a team of AI agents on one task (docs/design/COUNCIL.md). In tests the
 // `claude` and `codex` programs are a stand-in that answers the way the real ones do
@@ -8,7 +11,45 @@ import { expect, test } from "@playwright/test";
 // Every Council keeps a War Room project of its own, which is a card on Home. Home has only a few
 // spots, and other specs look for their own cards there: each test here takes its Councils and
 // their projects away again.
+/** Made-up sample files for a room's Documents: a note, a picture, and a folder of two more. */
+function sampleDocuments() {
+  const dir = mkdtempSync(path.join(tmpdir(), "hearth-e2e-docs-"));
+  const folder = path.join(dir, "Market stall");
+  mkdirSync(path.join(folder, "Prices"), { recursive: true });
+  writeFileSync(path.join(folder, "opening-hours.md"), "# Opening hours\n\nSaturday, 8 to 2.\n");
+  writeFileSync(path.join(folder, "Prices", "price-list.csv"), "item,price\nloaf,4\nbun,1\n");
+  return {
+    folder,
+    note: {
+      name: "stall-notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Riverbend Bakery stall: two tables, one awning.\n"),
+    },
+    picture: {
+      name: "stall-photo.png",
+      mimeType: "image/png",
+      buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+    },
+  };
+}
+
 test.afterEach(async ({ page }) => {
+  // The War Room's agents go back to their programs' names, and its sandbox to no Documents and
+  // nobody who knows the owner: other specs look for them as they always were.
+  const war = { headers: { "X-Ember-Client": "hearth" } };
+  for (const [engine, name] of [
+    ["claude-code", "Claude Code"],
+    ["codex", "Codex"],
+    ["ollama", "Ollama"],
+  ])
+    await page.request.put(`/api/engine/agents/${engine}`, { ...war, data: { name } });
+  await page.request.delete("/api/engine/projects/sandbox/knows", war);
+  const kept = await page.request.get("/api/documents/war-room/sandbox");
+  if (kept.ok())
+    for (const d of ((await kept.json()) as { documents: { path: string }[] }).documents)
+      await page.request.delete(
+        `/api/documents/war-room/sandbox?path=${encodeURIComponent(d.path)}`,
+      );
   const res = await page.request.get("/api/council?brief=1");
   if (!res.ok()) return;
   const { councils } = (await res.json()) as { councils: { id: string; project: string }[] };
@@ -24,6 +65,8 @@ test("Council: make one with a seat resumed from a past chat, see the rounds, ap
   const phone = info.project.name === "mobile";
   const title = `Plan a garden ${info.project.name} ${Date.now() % 100000}`;
   const shots = `test-results/screens/${info.project.name}`;
+  // Kept outside the repo for the owner to look at (setup and a chat, phone and desktop).
+  const kept = `${process.env.DC_E2E_SCREENS ?? "test-results/screens"}/${info.project.name}`;
   await page.goto("/council");
   await expect(page.getByTestId("council-page")).toContainText(
     "You and a team of two to four AI agents on one task",
@@ -47,9 +90,40 @@ test("Council: make one with a seat resumed from a past chat, see the rounds, ap
     await expect(form.getByTestId(`team-count-${kind}`)).toHaveText("1");
   await expect(form.getByTestId("team-status")).toContainText("4 of 4 seats.");
 
-  // Codex joins from a chat the owner already had: the picker lists that PC's chats.
-  await expect(form.getByTestId("seat-resume-codex")).toBeHidden();
-  await form.getByTestId("team-chats-toggle").click();
+  // Every seat has a friendly name already, and one of Ember's pictures, no two the same.
+  const seatNames = ["Ash", "Cinder", "Spark", "Kindle"];
+  const kinds = ["claude-code", "claude", "codex", "chatgpt"];
+  for (const [i, kind] of kinds.entries())
+    await expect(form.getByTestId(`seat-name-${kind}`)).toHaveValue(seatNames[i]!);
+  const worn = async () =>
+    Promise.all(
+      kinds.map((kind) =>
+        form.getByTestId(`seat-picture-${kind}`).locator("img").getAttribute("src"),
+      ),
+    );
+  expect(new Set(await worn()).size).toBe(4);
+  // A picture another seat wears cannot be taken; a free one can.
+  await form.getByTestId("seat-picture-claude").click();
+  const pictures = form.getByTestId("seat-picture-claude-grid");
+  await expect(pictures.locator("[data-picture=forge]")).toBeDisabled();
+  await expect(pictures.locator("[data-picture=forge]")).toHaveAttribute("title", "Worn by Ash");
+  await pictures.locator("[data-picture=messenger]").click();
+  await expect(form.getByTestId("seat-picture-claude").locator("img")).toHaveAttribute(
+    "src",
+    "/brand/ember-messenger.png",
+  );
+  expect(new Set(await worn()).size).toBe(4);
+  // Two seats cannot share a name: the row says so, and the form does not go.
+  await form.getByTestId("seat-name-codex").fill("ash");
+  await expect(form.getByTestId("seat-row-codex").getByRole("alert")).toHaveText(
+    "Two agents cannot both be called ash.",
+  );
+  await form.getByTestId("seat-name-codex").fill("Rowan");
+  await expect(form.getByTestId("seat-row-codex").getByRole("alert")).toHaveCount(0);
+
+  // Rowan (Codex) joins from a chat the owner already had: the picker lists that PC's chats.
+  // "Knows me" is only offered once a seat has a chat to know the owner from.
+  await expect(form.getByTestId("seat-knows-codex")).toHaveCount(0);
   await form.getByTestId("seat-resume-codex").click();
   const picker = page.getByTestId("past-chats");
   await expect(picker).toContainText("Joins as a copy; your original chat stays as it is.");
@@ -68,25 +142,61 @@ test("Council: make one with a seat resumed from a past chat, see the rounds, ap
   await expect(form.getByTestId("seat-row-codex").getByTestId("seat-chat")).toContainText(
     "Resumes “Sort my seed packets by planting month.”. Joins as a copy; your original chat stays as it is.",
   );
+  // It is the seat that knows the owner.
+  await form.getByTestId("seat-knows-codex").check();
+  await expect(form.getByTestId("seat-knows-codex")).toBeChecked();
   await form.getByTestId("council-rounds").selectOption("3");
   if (phone) await page.screenshot({ path: `${shots}/council-new.png`, fullPage: true });
+  await form.getByTestId("team-seats").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${kept}/council-setup.png`, fullPage: true });
   await form.getByTestId("council-start").click();
 
   // The room: round 1 is each agent's own plan, then the debate with one devil's advocate.
   const room = page.getByTestId("council-room");
   await expect(page).toHaveURL(/\/council\/[0-9a-f-]{36}$/);
   await expect(room).toContainText(title);
+  // The seat that knows the owner speaks first, before anyone plans, from the chat it came from.
   await expect(room.getByTestId("council-divider").first()).toHaveText(
+    "Before the plans: what the team should know about you",
+  );
+  const briefing = room.locator("[data-testid=council-message][data-kind=briefing]");
+  await expect(briefing).toHaveCount(1);
+  await expect(briefing).toHaveAttribute("data-author", "codex");
+  await expect(briefing).toContainText("Rowan, on the owner:");
+  await expect(briefing).toContainText(
+    'I remember our earlier chat: "Sort my seed packets by planting month."',
+  );
+  await expect(briefing.getByTestId("agent-knows-you")).toHaveText("Knows you");
+  await expect(room.getByTestId("council-divider").nth(1)).toHaveText(
     "Round 1: each agent's own plan",
   );
-  for (const seat of ["claude-code", "claude", "codex", "chatgpt"])
-    await expect(
-      room.locator(`[data-testid=council-message][data-author=${seat}][data-kind=proposal]`),
-    ).toHaveCount(1);
-  // Codex speaks from the chat it was resumed from.
-  await expect(
-    room.locator("[data-testid=council-message][data-author=codex][data-kind=proposal]"),
-  ).toContainText('I remember our earlier chat: "Sort my seed packets by planting month."');
+  // Who is talking is on every message: the seat's picture, its name, and what it runs on.
+  const talking = [
+    ["claude-code", "Ash", "Claude Code"],
+    ["claude", "Cinder", "Claude"],
+    ["codex", "Rowan", "Codex"],
+    ["chatgpt", "Kindle", "ChatGPT"],
+  ] as const;
+  const faces = new Set<string>();
+  for (const [seat, name, runsOn] of talking) {
+    const said = room.locator(
+      `[data-testid=council-message][data-author=${seat}][data-kind=proposal]`,
+    );
+    await expect(said).toHaveCount(1);
+    await expect(said.getByTestId("council-message-name")).toHaveText(name);
+    await expect(said.getByTestId("agent-badge")).toHaveText(`Runs on ${runsOn}`);
+    await expect(said).toContainText(`${name}'s own plan:`);
+    await expect(said.getByTestId("agent-knows-you")).toHaveCount(seat === "codex" ? 1 : 0);
+    faces.add((await said.locator("img").first().getAttribute("src")) ?? "");
+  }
+  expect(faces.size).toBe(4);
+  expect([...faces]).toContain("/brand/ember-messenger.png");
+  await expect(room.getByTestId("council-seats")).toContainText("Rowan");
+  await room
+    .locator("[data-testid=council-message][data-kind=proposal]")
+    .first()
+    .scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${kept}/council-chat.png` });
   await expect(room.getByText("Round 2: debate")).toBeVisible();
   await expect(room.getByText("Devil's advocate").first()).toBeVisible();
 
@@ -95,8 +205,10 @@ test("Council: make one with a seat resumed from a past chat, see the rounds, ap
   await expect(room).toContainText("That was round 3 of 3, the last one.");
   await expect(room).not.toContainText("Round 4");
   const plan = room.getByTestId("council-plan");
-  await expect(plan).toContainText("Drafted by Claude Code. Nothing is done until you approve it.");
+  await expect(plan).toContainText("Drafted by Ash. Nothing is done until you approve it.");
   await expect(plan.getByTestId("council-step")).toHaveCount(2);
+  await expect(plan.getByTestId("council-step").first()).toContainText("Ash");
+  await expect(plan.getByTestId("council-step").nth(1)).toContainText("Rowan");
   await expect(plan.getByTestId("council-step").first()).toContainText("Write the plan to plan.md");
   await expect(room.getByTestId("council-stop")).toHaveCount(0);
 
@@ -109,16 +221,59 @@ test("Council: make one with a seat resumed from a past chat, see the rounds, ap
     await page.screenshot({ path: `${shots}/council-plan.png` });
   }
 
+  // Documents: the owner's files, for every seat. Picked here (a phone has no drag and drop).
+  const sample = sampleDocuments();
+  const docs = room.getByTestId("documents-section");
+  await expect(docs).toContainText("Every agent in this room can read these at any time.");
+  await expect(docs).toContainText("Removing a document deletes Hearth's copy only.");
+  await expect(docs.getByTestId("documents-empty")).toBeVisible();
+  await docs.getByTestId("documents-file-input").setInputFiles([sample.note, sample.picture]);
+  await expect(docs.getByTestId("documents-row")).toHaveCount(2);
+  await expect(docs.getByTestId("documents-row").first()).toContainText("stall-notes.txt");
+  // This Council has seats that only talk: a file they cannot read says so, in words.
+  const unread = docs.locator("[data-testid=documents-row][data-chat-readable=false]");
+  await expect(unread).toHaveCount(1);
+  await expect(unread).toContainText("stall-photo.png");
+  await expect(unread.getByTestId("documents-chat-note")).toContainText("cannot");
+  if (!phone) {
+    // A whole folder, with the folders inside it kept.
+    await docs.getByTestId("documents-folder-input").setInputFiles(sample.folder);
+    await expect(docs.getByTestId("documents-row")).toHaveCount(4);
+    await expect(
+      docs.locator("[data-testid=documents-row][data-path='Market stall/Prices/price-list.csv']"),
+    ).toHaveCount(1);
+  }
+  await docs.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${kept}/council-documents.png` });
+  // Removing one takes Hearth's copy away, and the list says so at once.
+  await unread.getByTestId("documents-remove").click();
+  await expect(docs.locator("[data-testid=documents-row][data-chat-readable=false]")).toHaveCount(
+    0,
+  );
+  await expect(docs.getByTestId("documents-row")).toHaveCount(phone ? 1 : 3);
+  // Nothing spills sideways on a phone with the section filled.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+
   // The owner can speak at any time; the agent addressed answers.
-  await room.getByTestId("council-input").fill("@Codex is two steps enough?");
+  // The owner is on their own side, under "You", with no badge.
+  await room.getByTestId("council-call").filter({ hasText: "@Rowan" }).click();
+  await expect(room.getByTestId("council-input")).toHaveValue("@Rowan ");
+  await room.getByTestId("council-input").fill("@Rowan is two steps enough?");
   await room.getByTestId("council-send").click();
   await expect(
     room.locator("[data-testid=council-message][data-author=owner]").last(),
   ).toContainText("is two steps enough?");
   await expect(
     room.locator("[data-testid=council-message][data-author=codex][data-kind=answer]"),
-  ).toContainText("Codex here: yes, that works.");
+  ).toContainText("Rowan here: yes, that works.");
   await expect(room.getByTestId("council-input")).toHaveValue("");
+  const mine = room.locator("[data-testid=council-message][data-author=owner]").last();
+  await expect(mine.getByTestId("council-message-name")).toHaveText("You");
+  await expect(mine.getByTestId("agent-badge")).toHaveCount(0);
+  await mine.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${kept}/council-chat-owner.png` });
 
   // Approve: the two doers carry out their steps, and the chat seats review each one.
   await plan.getByTestId("council-approve").click();
@@ -198,6 +353,125 @@ test("War Room: Resume a past chat joins the project as a copy", async ({ page }
   await expect(convo.getByText("(continuing from a copy of your past chat)")).toHaveCount(1);
 });
 
+test("War Room: every agent has a name, a picture and a badge, one can know you, and the project has Documents", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === "mobile", "The War Room is not on phones.");
+  const kept = `${process.env.DC_E2E_SCREENS ?? "test-results/screens"}/${info.project.name}`;
+  await page.goto("/war-room");
+  await expect(page.getByTestId("ember-room")).toBeVisible();
+  await page.getByTestId("ember-tab-sandbox").click();
+
+  // The agents: each is called what its program is called until it is named, and no two wear
+  // the same picture.
+  await page.getByTestId("room-agents-open").click();
+  const sheet = page.getByTestId("room-agents");
+  const engines = ["claude-code", "codex", "ollama"];
+  await expect(sheet.getByTestId("room-agent-name-claude-code")).toHaveValue("Claude Code");
+  const worn = async () =>
+    Promise.all(
+      engines.map((e) =>
+        sheet.getByTestId(`room-agent-picture-${e}`).locator("img").getAttribute("src"),
+      ),
+    );
+  expect(new Set(await worn()).size).toBe(3);
+  await sheet.getByTestId("room-agent-name-claude-code").fill("Ash");
+  await sheet.getByTestId("room-agent-name-claude-code").press("Enter");
+  // A name another agent has is refused, in words, beside the field.
+  await sheet.getByTestId("room-agent-name-codex").fill("ash");
+  await sheet.getByTestId("room-agent-name-codex").press("Enter");
+  await expect(sheet.getByTestId("room-agent-codex").getByRole("alert")).toHaveText(
+    "Two agents cannot both be called ash.",
+  );
+  await sheet.getByTestId("room-agent-name-codex").fill("Cinder");
+  await sheet.getByTestId("room-agent-name-codex").press("Enter");
+  await expect(sheet.getByTestId("room-agent-codex").getByRole("alert")).toHaveCount(0);
+  // A picture another agent wears cannot be taken.
+  const mine = await sheet
+    .getByTestId("room-agent-picture-claude-code")
+    .locator("img")
+    .getAttribute("src");
+  await sheet.getByTestId("room-agent-picture-codex").click();
+  const grid = sheet.getByTestId("room-agent-picture-codex-grid");
+  const ashWears = /ember-([a-z-]+)\./.exec(mine ?? "")![1]!;
+  await expect(grid.locator(`[data-picture=${ashWears}]`)).toBeDisabled();
+  await expect(grid.locator(`[data-picture=${ashWears}]`)).toHaveAttribute("title", "Worn by Ash");
+  await grid.locator("[data-picture=messenger]").click();
+  await expect(sheet.getByTestId("room-agent-picture-codex").locator("img")).toHaveAttribute(
+    "src",
+    "/brand/ember-messenger.png",
+  );
+  expect(new Set(await worn()).size).toBe(3);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${kept}/war-room-agents.png` });
+  await sheet.getByTestId("room-agents-done").click();
+
+  // Ash carries on from a past chat, and that chat is the one that knows the owner.
+  await page.getByTestId("resume-past-chat").click();
+  const picker = page.getByTestId("past-chats");
+  await picker.getByTestId("past-chats-knows").check();
+  await picker.getByTestId("past-chat").filter({ hasText: "Plan a vegetable garden" }).click();
+  const convo = page.getByTestId("ember-convo");
+  await expect(convo).toContainText(
+    'Your next message to Ash continues from a copy of "Plan a vegetable garden". The original chat stays as it is.',
+  );
+  await expect(convo).toContainText(
+    "Ash is the one that knows you in this project. The other agents are told to ask it about you.",
+  );
+  await page.getByTestId("ember-input").fill("What should I plant first?");
+  await page.getByTestId("ember-send").click();
+  await expect(convo).toContainText("Heard you: What should I plant first?");
+  // Who wrote it is on the message: the agent's picture, its name, what it runs on, and the mark.
+  const head = convo.getByTestId("room-message-head").last();
+  await expect(head.getByTestId("room-message-name")).toHaveText("Ash");
+  await expect(head.getByTestId("agent-badge")).toHaveText("Runs on Claude Code");
+  await expect(head.getByTestId("agent-knows-you")).toHaveText("Knows you");
+  await expect(convo.getByTestId("message-picture-ai").last().locator("img")).toHaveAttribute(
+    "src",
+    mine!,
+  );
+
+  // The project's Documents: picked or dropped in, listed, and removable.
+  // They sit folded in the right column, beside the project's files, until they are wanted.
+  const sample = sampleDocuments();
+  const fold = page.getByTestId("documents-fold");
+  await expect(fold.getByTestId("documents-fold-count")).toContainText("none yet");
+  await fold.locator("summary").click();
+  const docs = page.getByTestId("documents-section");
+  await expect(docs).toBeVisible();
+  await expect(docs).toContainText("Every agent in this room can read these at any time.");
+  await docs.getByTestId("documents-file-input").setInputFiles([sample.note]);
+  await expect(docs.getByTestId("documents-row")).toHaveCount(1);
+  await docs.getByTestId("documents-folder-input").setInputFiles(sample.folder);
+  await expect(docs.getByTestId("documents-row")).toHaveCount(3);
+  await expect(
+    docs.locator("[data-testid=documents-row][data-path='Market stall/opening-hours.md']"),
+  ).toHaveCount(1);
+  await expect(fold.getByTestId("documents-fold-count")).toHaveText("3 for every agent here");
+  // Every agent here can open files, so nothing is marked as unreadable.
+  await expect(docs.getByTestId("documents-chat-note")).toHaveCount(0);
+  // Hearth's copies are in the project folder for the agents, and the next turn says so.
+  const files = await page.request.get("/api/engine/projects/sandbox/files", {
+    headers: { "X-Ember-Client": "hearth" },
+  });
+  expect(JSON.stringify(await files.json())).toContain("Documents/stall-notes.txt");
+  await docs.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${kept}/war-room-chat-and-documents.png` });
+  await docs
+    .locator("[data-testid=documents-row][data-path='stall-notes.txt']")
+    .getByTestId("documents-remove")
+    .click();
+  await expect(docs.getByTestId("documents-row")).toHaveCount(2);
+
+  // The mark can be taken away again, from the agents' own sheet.
+  await page.getByTestId("room-agents-open").click();
+  await page.getByTestId("room-agent-knows-claude-code").click();
+  await expect(page.getByTestId("room-agent-knows-claude-code")).toHaveCount(0);
+  await page.getByTestId("room-agents-done").click();
+  await expect(convo.getByTestId("agent-knows-you")).toHaveCount(0);
+});
+
 // Starting a team where a project is started (12-23): Home's "Start a project" asks, for a War
 // Room project, one agent or a team, then how many of each kind. The Council's room opens with
 // exactly those seats, and nothing runs until Start is pressed there.
@@ -270,11 +544,16 @@ test("Start a project: War Room, a team of chosen seats, and the Council's room 
   await expect(seats.getByTestId("team-more-chatgpt")).toBeEnabled();
   await expect(seats.getByTestId("team-status")).toContainText("3 of 4 seats.");
 
-  // The second Claude Code joins from a past chat, as a copy. Each seat has its own line.
-  await seats.getByTestId("team-chats-toggle").click();
-  await expect(seats.getByTestId("seat-row-claude-code")).toContainText("Claude Code");
-  await expect(seats.getByTestId("seat-row-claude-code-2")).toContainText("Claude Code 2");
+  // Each seat has its own line, with a name and a picture. The seat that joined took the first
+  // name and picture the seats that left gave back.
+  await expect(seats.getByTestId("seat-name-claude-code")).toHaveValue("Ash");
+  await expect(seats.getByTestId("seat-name-claude-code-2")).toHaveValue("Cinder");
+  await expect(seats.getByTestId("seat-name-chatgpt")).toHaveValue("Kindle");
+  await expect(seats.getByTestId("seat-row-claude-code-2").getByTestId("agent-badge")).toHaveText(
+    "Runs on Claude Code",
+  );
   await expect(seats.getByTestId("seat-row-claude")).toHaveCount(0);
+  // The second Claude Code joins from a past chat, as a copy.
   await seats.getByTestId("seat-resume-claude-code-2").click();
   const picker = page.getByTestId("past-chats");
   await expect(picker).toContainText("These are Claude Code's chats");
@@ -304,7 +583,7 @@ test("Start a project: War Room, a team of chosen seats, and the Council's room 
     "claude-code-2",
     "chatgpt",
   ]);
-  await expect(room.getByTestId("council-seats")).toContainText("Claude Code 2");
+  await expect(room.getByTestId("council-seats")).toContainText("Cinder");
   // The project's description is the task.
   await expect(room.getByTestId("council-task-text")).toHaveText(
     "Price list, a flyer, and who brings what.",
@@ -329,7 +608,9 @@ test("Start a project: War Room, a team of chosen seats, and the Council's room 
   const second = room.locator(
     "[data-testid=council-message][data-author=claude-code-2][data-kind=proposal]",
   );
-  await expect(second).toContainText("Claude Code 2's own plan");
+  await expect(second).toContainText("Cinder's own plan");
+  await expect(second.getByTestId("council-message-name")).toHaveText("Cinder");
+  await expect(second.getByTestId("agent-badge")).toHaveText("Runs on Claude Code");
   await expect(second).toContainText(
     'I remember our earlier chat: "Help me plan a small vegetable garden',
   );
@@ -341,18 +622,19 @@ test("Start a project: War Room, a team of chosen seats, and the Council's room 
   await expect(room.getByTestId("council-phase")).toHaveText("Your decision", { timeout: 30_000 });
   await expect(room.getByText("Devil's advocate").first()).toBeVisible();
   const plan = room.getByTestId("council-plan");
-  await expect(plan).toContainText("Drafted by Claude Code.");
+  await expect(plan).toContainText("Drafted by Ash.");
   await expect(plan.getByTestId("council-step")).toHaveCount(2);
-  await expect(plan.getByTestId("council-step").nth(1)).toContainText("Claude Code 2");
+  await expect(plan.getByTestId("council-step").nth(1)).toContainText("Cinder");
   await plan.scrollIntoViewIfNeeded();
   await shot("start-team-5-plan");
 
-  // The second seat is called by its number, and only it answers.
+  // The second seat still answers to its kind and number (as well as to its name), and only it
+  // answers.
   await room.getByTestId("council-input").fill("@Claude Code 2 is that list short enough?");
   await room.getByTestId("council-send").click();
   await expect(
     room.locator("[data-testid=council-message][data-author=claude-code-2][data-kind=answer]"),
-  ).toContainText("Claude Code 2 here: yes, that works.");
+  ).toContainText("Cinder here: yes, that works.");
   await expect(room.locator("[data-testid=council-message][data-kind=answer]")).toHaveCount(1);
 });
 
@@ -471,7 +753,7 @@ test("Start a project: the team's pickers fit a tablet, with full-size buttons, 
       expect(box.height).toBeGreaterThanOrEqual(44);
     }
   expect(
-    (await seats.getByTestId("team-chats-toggle").boundingBox())!.height,
+    (await seats.getByTestId("seat-resume-claude-code").boundingBox())!.height,
   ).toBeGreaterThanOrEqual(44);
   // Two columns of tiles on a tablet, and nothing spills sideways.
   const first = (await seats.getByTestId("seat-claude-code").boundingBox())!;

@@ -398,6 +398,18 @@ export class Projects {
     this.store.deleteProject(slug);
   }
 
+  /**
+   * Removes a project from Hearth and keeps its folder (Home's Delete project, 12-24): what Hearth
+   * keeps about it goes (its record, conversation, tasks and saved sessions), and nothing on disk
+   * is touched, wherever the folder is. The Sandbox stays.
+   */
+  forget(slug: string) {
+    if (this.fixed[slug]) throw new ProjectError("the Sandbox can't be deleted");
+    this.get(slug);
+    if (this.isHearthsHomelab(slug)) this.store.setSetting("homelab_project_removed", true);
+    this.store.deleteProject(slug);
+  }
+
   /** Whether this project is the Homelab Hearth made (not the owner's own "homelab" folder). */
   private isHearthsHomelab(slug: string) {
     return slug === this.hearthsHomelab();

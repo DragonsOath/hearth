@@ -61,6 +61,9 @@ function firstWords(file) {
 function reply(who, prompt, remembered, canWrite) {
   const turn = (/YOUR TURN: ([^\n]+)/.exec(prompt) || [])[1] || "";
   const memory = remembered ? ` I remember our earlier chat: "${remembered}".` : "";
+  // The seat that knows the owner (a made-up sample person, like everything here).
+  if (/^TELL THE COUNCIL ABOUT THE OWNER/.test(turn))
+    return `${who}, on the owner:${memory} they ran a small bakery for six years, hold a food safety certificate, and like short written plans.`;
   if (/^ROUND 1/.test(turn))
     return `${who}'s own plan:${memory}\n1. Decide what matters most.\n2. Make a short list.\n3. Check it with someone.\nBiggest risk: starting too late.`;
   if (/^ROUND/.test(turn))
@@ -89,8 +92,10 @@ function reply(who, prompt, remembered, canWrite) {
   return `Heard you: ${asked}.${memory}`;
 }
 
+// The name a seat was given comes right after "You are" ("You are Ash, a Codex agent and ...").
+// ("You are taking part" and "You are joining a Council" open other lines and are not names.)
 const whoIn = (prompt, fallback) =>
-  (/You are ((?:Claude Code|Claude|Codex|ChatGPT)(?: 2)?)\b/.exec(prompt) || [])[1] || fallback;
+  (/You are (?!taking |joining )([^,.\n]{1,40}?)[,.]/.exec(prompt) || [])[1] || fallback;
 
 function readStdin(then) {
   let text = "";

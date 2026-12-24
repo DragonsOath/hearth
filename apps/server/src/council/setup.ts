@@ -1,6 +1,7 @@
 import path from "node:path";
 import { SERVER_ROOT } from "../config";
 import type { Engine } from "../engine/service";
+import type { RoomDocuments } from "../documents/store";
 import { realSeats, seatHealth, type SeatPrograms } from "./runners";
 import { Council, type CouncilJobs } from "./service";
 
@@ -15,6 +16,8 @@ export function setUpCouncil(o: {
   jobs?: CouncilJobs;
   fullAccess?: () => Promise<boolean>;
   fake?: boolean;
+  /** Each Council's Documents (the owner's files, for every seat). */
+  documents?: RoomDocuments;
 }): Council {
   const standIn = (cli: string) => [path.join(SERVER_ROOT, "src", "council", "fake-cli.cjs"), cli];
   const programs = (): SeatPrograms =>
@@ -38,5 +41,6 @@ export function setUpCouncil(o: {
     ...(o.engine.opts.sessionStores ? { stores: o.engine.opts.sessionStores } : {}),
     ...(o.jobs ? { jobs: o.jobs } : {}),
     ...(o.fullAccess ? { fullAccess: o.fullAccess } : {}),
+    ...(o.documents ? { documents: o.documents } : {}),
   });
 }

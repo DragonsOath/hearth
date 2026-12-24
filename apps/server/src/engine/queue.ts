@@ -76,6 +76,14 @@ export interface QueueConfig {
   persona?: () => Promise<string | undefined>;
   /** Quick answers for voice (Settings, Ember, Voice; 12-19). Missing: off. */
   voiceQuick?: () => Promise<{ on: boolean; ollamaModel?: string }>;
+  /**
+   * What an agent is told at the start of a turn in a project's conversation, before the
+   * owner's words: who is who in the War Room (engine/agents.ts) and where the project's
+   * Documents are. Empty when there is nothing to tell.
+   */
+  roomNote?: (project: string, engine: string) => string;
+  /** The name the owner gave the agent whose program is called this ("Claude Code"). */
+  agentName?: (label: string) => string;
   /** Folder where held uploads wait until they are given to a task. */
   uploads: string;
   timeoutMinutes: number;
@@ -613,7 +621,9 @@ export class EngineQueue {
         prompt: spokenTurn(
           task.source,
           (quick ? `${QUICK_RULE}\n\n` : "") +
-            (task.conversation ? this.withHandoff(task, Boolean(from), onLine) : task.prompt),
+            (task.conversation
+              ? this.withRoomNote(task, this.withHandoff(task, Boolean(from), onLine))
+              : task.prompt),
         ),
         cwd: settings.path,
         model: quick && task.engine === "claude-code" ? QUICK_CLAUDE_MODEL : task.model,
@@ -811,6 +821,23 @@ export class EngineQueue {
    * given what was said in the project's conversation since it last answered: the owner's
    * messages and the other AIs' answers. A fresh session gets the conversation so far.
    */
+  /** The name an AI's earlier messages go under: the one the owner gave it, with its program. */
+  private agentName(label: string): string {
+    const name = this.cfg.agentName?.(label) ?? label;
+    return name === label ? label : `${name} (${label})`;
+  }
+
+  /** The room's note (who is who, the Documents) in front of a turn, when there is one. */
+  private withRoomNote(task: Task, prompt: string): string {
+    let note = "";
+    try {
+      note = this.cfg.roomNote?.(task.project, task.engine) ?? "";
+    } catch {
+      /* a note that cannot be made never stops the run */
+    }
+    return note ? `<war-room>\n${note}\n</war-room>\n\n${prompt}` : prompt;
+  }
+
   private withHandoff(task: Task, resuming: boolean, onLine: (k: string, t: string) => void) {
     const list = this.store.messages(task.project, 80);
     // The owner's newest message is this turn's prompt: it goes on its own, after the rest.
@@ -840,7 +867,9 @@ export class EngineQueue {
         ? "Owner"
         : m.role === "sys"
           ? "Hearth"
-          : (m.meta?.split(" · ")[0]?.trim() || "Assistant").replace(/^quick$/, "Quick answer");
+          : this.agentName(
+              (m.meta?.split(" · ")[0]?.trim() || "Assistant").replace(/^quick$/, "Quick answer"),
+            );
     const lines: string[] = [];
     let size = 0;
     for (let i = missed.length - 1; i >= 0 && size < 24_000; i--) {

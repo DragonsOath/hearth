@@ -1,14 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { COUNCIL_DEFAULT_TEAM, teamSeats, type PastChat } from "@dragon-control/core";
+import {
+  COUNCIL_DEFAULT_TEAM,
+  councilProfiles,
+  teamSeats,
+  type PastChat,
+} from "@dragon-control/core";
 import {
   councilFromProject,
   councilHomeRank,
+  draftProblem,
+  draftSeats,
   newTeamDraft,
   seatChoices,
+  seatNameProblem,
+  setKnows,
   setSeatChat,
+  setSeatName,
+  setSeatPicture,
   startProblem,
   stepDraft,
   stepHint,
+  takenPictures,
   teamNames,
   teamStatus,
   type TeamDraft,
@@ -35,11 +47,12 @@ describe("the team's steppers", () => {
     const d = newTeamDraft();
     expect(d.team).toEqual(COUNCIL_DEFAULT_TEAM);
     expect(d.chats).toEqual({});
+    // Each with a friendly name and a picture of its own, ready to be changed.
     expect(seatChoices(d)).toEqual({
-      "claude-code": { mode: "new" },
-      claude: { mode: "new" },
-      codex: { mode: "new" },
-      chatgpt: { mode: "new" },
+      "claude-code": { mode: "new", name: "Ash", image: "forge" },
+      claude: { mode: "new", name: "Cinder", image: "todo" },
+      codex: { mode: "new", name: "Spark", image: "studio" },
+      chatgpt: { mode: "new", name: "Kindle", image: "curator" },
     });
     // A fresh draft each time: one form's choices never leak into the next.
     d.team.codex = 0;
@@ -97,18 +110,20 @@ describe("a seat that joins from a past chat", () => {
       "claude-code": { mode: "new" },
     });
     // Back to a new chat.
-    expect(seatChoices(setSeatChat(d, "codex")).codex).toEqual({ mode: "new" });
+    expect(seatChoices(setSeatChat(d, "codex")).codex).toMatchObject({ mode: "new" });
+    expect(seatChoices(setSeatChat(d, "codex")).codex).not.toHaveProperty("session");
   });
 
   it("two seats of a kind each keep their own choice", () => {
     let d = press(newTeamDraft(), ["chatgpt", -1], ["claude", 1]);
     d = setSeatChat(d, "claude-2", chat("c-2", "Bake sale flyer"));
-    expect(seatChoices(d)).toEqual({
+    expect(seatChoices(d)).toMatchObject({
       "claude-code": { mode: "new" },
       claude: { mode: "new" },
       "claude-2": { mode: "resume", session: "c-2" },
       codex: { mode: "new" },
     });
+    expect(Object.keys(seatChoices(d))).toHaveLength(4);
   });
 
   it("a seat that leaves the team takes its past chat with it", () => {
@@ -119,7 +134,7 @@ describe("a seat that joins from a past chat", () => {
     const one = stepDraft(d, "claude", -1);
     expect(Object.keys(one.chats)).toEqual(["claude"]);
     // And it does not come back when a second Claude is added again.
-    expect(seatChoices(stepDraft(one, "claude", 1))["claude-2"]).toEqual({ mode: "new" });
+    expect(seatChoices(stepDraft(one, "claude", 1))["claude-2"]).toMatchObject({ mode: "new" });
     // A step that is refused (the team is full) loses nothing.
     const full = stepDraft(d, "codex", 1);
     expect(full.chats).toEqual(d.chats);
@@ -146,11 +161,12 @@ describe("what the form sends", () => {
       task: "A small vegetable garden for the back yard.",
       background: "",
       team: { "claude-code": 2, claude: 0, codex: 1, chatgpt: 1 },
+      // The seat that left gave its name and picture back; the one that joined took them.
       seats: {
-        "claude-code": { mode: "new" },
-        "claude-code-2": { mode: "new" },
-        codex: { mode: "new" },
-        chatgpt: { mode: "new" },
+        "claude-code": { mode: "new", name: "Ash", image: "forge" },
+        "claude-code-2": { mode: "new", name: "Cinder", image: "todo" },
+        codex: { mode: "new", name: "Spark", image: "studio" },
+        chatgpt: { mode: "new", name: "Kindle", image: "curator" },
       },
       color: "green",
       // The room opens first: nothing runs until the owner presses Start there.
@@ -175,12 +191,101 @@ describe("what the form sends", () => {
     const one: TeamDraft = {
       team: { "claude-code": 1, claude: 0, codex: 0, chatgpt: 0 },
       chats: {},
+      looks: { "claude-code": { name: "Ash", image: "forge" } },
     };
     expect(startProblem({ name: "Garden", agents: "team", draft: one })).toBe(
       "A team needs at least 2 agents.",
     );
     // One agent is a plain War Room project: the team's rules do not apply to it.
     expect(startProblem({ name: "Garden", agents: "one", draft: one })).toBeNull();
+  });
+});
+
+describe("every seat's name and picture", () => {
+  it("a new seat gets the first name and picture nobody has, and keeps them while others change", () => {
+    const d = newTeamDraft();
+    expect(Object.values(d.looks).map((l) => l.name)).toEqual(["Ash", "Cinder", "Spark", "Kindle"]);
+    expect(new Set(Object.values(d.looks).map((l) => l.image)).size).toBe(4);
+    // ChatGPT leaves and a second Claude Code joins: it takes what was given back, and the
+    // seats that stayed keep theirs.
+    const next = press(d, ["chatgpt", -1], ["claude-code", 1]);
+    expect(next.looks).toEqual({
+      "claude-code": { name: "Ash", image: "forge" },
+      "claude-code-2": { name: "Kindle", image: "curator" },
+      claude: { name: "Cinder", image: "todo" },
+      codex: { name: "Spark", image: "studio" },
+    });
+    expect(next.looks).not.toHaveProperty("chatgpt");
+  });
+
+  it("no two seats wear the same picture", () => {
+    const d = newTeamDraft();
+    expect(takenPictures(d, "codex")).toEqual({ forge: "Ash", todo: "Cinder", curator: "Kindle" });
+    // One another seat wears is not taken; a free one is.
+    expect(setSeatPicture(d, "codex", "forge")).toBe(d);
+    const next = setSeatPicture(d, "codex", "messenger");
+    expect(next.looks.codex).toEqual({ name: "Spark", image: "messenger" });
+    // Its old picture is free for the others now.
+    expect(takenPictures(next, "claude")).not.toHaveProperty("studio");
+    expect(setSeatPicture(next, "claude", "studio").looks.claude!.image).toBe("studio");
+    const worn = Object.values(setSeatPicture(next, "claude", "studio").looks).map((l) => l.image);
+    expect(new Set(worn).size).toBe(worn.length);
+  });
+
+  it("a name is the owner's to change, and one that cannot be told apart stops the form", () => {
+    let d = setSeatName(newTeamDraft(), "claude-code", "Rowan");
+    expect(seatChoices(d)["claude-code"]).toMatchObject({ name: "Rowan" });
+    expect(draftProblem(d)).toBeNull();
+    d = setSeatName(d, "codex", "rowan");
+    expect(seatNameProblem(d, "codex")).toBe("Two agents cannot both be called rowan.");
+    expect(startProblem({ name: "Garden", agents: "team", draft: d })).toBe(
+      "Two agents cannot both be called Rowan.",
+    );
+    expect(seatNameProblem(setSeatName(d, "codex", "  "), "codex")).toBe(
+      "Every agent needs a name.",
+    );
+    expect(seatNameProblem(setSeatName(d, "codex", "You"), "codex")).toBe(
+      '"You" already means someone in the room.',
+    );
+    // What is typed is tidied when it is sent.
+    expect(seatChoices(setSeatName(d, "codex", " [Wick]: "))["codex"]).toMatchObject({
+      name: "Wick",
+    });
+  });
+});
+
+describe("the seat that knows the owner", () => {
+  it("is one seat at most, and only one that joins from a past chat", () => {
+    const d = newTeamDraft();
+    // A seat that starts new cannot be it.
+    expect(setKnows(d, "codex")).not.toHaveProperty("knows");
+    let r = setSeatChat(d, "claude", chat("c-1", "My background"));
+    r = setSeatChat(r, "codex", chat("c-2", "Sort my seed packets"));
+    r = setKnows(r, "claude");
+    expect(r.knows).toBe("claude");
+    expect(seatChoices(r).claude).toMatchObject({ mode: "resume", session: "c-1", knowsMe: true });
+    expect(seatChoices(r).codex).not.toHaveProperty("knowsMe");
+    // Marking another moves the mark.
+    const moved = setKnows(r, "codex");
+    expect(moved.knows).toBe("codex");
+    expect(seatChoices(moved).claude).not.toHaveProperty("knowsMe");
+    expect(councilProfiles(draftSeats(moved)).map((p) => p.knowsMe)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ]);
+    // Unmarked, switched back to a new chat, or gone from the team: nobody knows the owner.
+    expect(setKnows(moved)).not.toHaveProperty("knows");
+    expect(setSeatChat(moved, "codex")).not.toHaveProperty("knows");
+    expect(stepDraft(moved, "codex", -1)).not.toHaveProperty("knows");
+    // The team as its room will show it, while it is being chosen.
+    expect(councilProfiles(draftSeats(r)).map((p) => [p.name, p.runsOn, p.knowsMe])).toEqual([
+      ["Ash", "Claude Code", false],
+      ["Cinder", "Claude", true],
+      ["Spark", "Codex", false],
+      ["Kindle", "ChatGPT", false],
+    ]);
   });
 });
 

@@ -345,6 +345,19 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
   use the pencil on its card (it shows when you point at the card, always on touch screens) or
   right-click the card: **Edit project**. In the War Room, right-click a project's tab, Lair
   projects too.
+
+<!-- feature: delete-project -->
+
+- **Delete project**, at the bottom of **Edit project**, removes the project from Hearth. The
+  first press only asks: the window names the project and lists what is **Removed from Hearth**
+  (the project card, its chats, a Council's room and team, Hearth's copies of its Documents) and what is
+  **Not touched** (files on your drives, including a War Room project's folder; your Claude and
+  Codex chat histories; anything outside Hearth; a Lair project's memory notes and plan history).
+  **Cancel** is picked to start with; **Delete project** in that window is a second press. Work
+  still running for the project is stopped first (a plan waiting for approval is turned down, a
+  running plan stops after its current step, Ember's answer and a Council's team stop). If that
+  work will not stop in time, or anything else goes wrong, the window says why and the project
+  stays. A Council's project takes its Council with it. Deleting a Council is yours alone.
 - **Start a project** (in an empty spot): first, who works on it. **The Lair**: homelab work
   (apps, drives, media, settings), done by Ember with Hearth's live tools, asking before anything
   risky. **War Room**: building something (an app, a website, a script) with Claude Code, Codex
@@ -538,7 +551,8 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
 
 **Council** (in the sidebar; under **More** on a phone) is a room where you and a team of two to
 four AI agents work on one task. It is made for a phone: one column, each agent's messages under
-its own name, color and icon, and the message box always at the bottom.
+its own picture, its name and a badge for what it runs on, and the message box always at the
+bottom.
 
 - **Starting one.** Three ways, with the same seat pickers:
   - Home, **Start a project**, **War Room**, then **A team (Council)** instead of **One agent**.
@@ -551,10 +565,36 @@ its own name, color and icon, and the message box always at the bottom.
   Council page itself works on a phone.
 - **Who is on the team?** Each kind of agent has a minus, a count and a plus: none, one or two of
   each, two to four seats in all (the line underneath says how full the team is). It starts as one
-  of each. A second seat of a kind is named with a 2 (**Claude Code 2**) and is a separate agent
-  with its own conversation. **Resume a past chat as a copy** opens a line for each seat with
-  **Pick a chat** (see "Resume a past chat" below); **Start it new instead** undoes it. The same
-  choice is in the room before it starts (**Resume a past chat** beside each seat).
+  of each. A second seat of a kind is a separate agent with its own conversation.
+- **Their names and pictures.** Under the counts, every seat has its own line: a picture, a
+  name and a badge. The name is a friendly suggestion (Ash, Cinder, Spark, Kindle) that you can
+  type over; two seats cannot share one. Press the picture to choose another of Ember's
+  pictures: one that another seat wears is greyed out and says whose it is, so no two seats
+  ever look the same. Each line also has **Resume a past chat** (see "Resume a past chat"
+  below); **Start it new instead** undoes it. The same line, with the same choices, is in the
+  room before it starts.
+- **Knows me.** A seat that joins from a past chat gets a **Knows me** switch. Turn it on for the
+  chat that already holds your background (your history, what you are qualified to do, what has
+  got in your way). One seat at most. That seat speaks first, before anyone plans, and tells
+  the others what they should know about you for this task (**About you**). It answers their
+  questions about you and offers what matters without being asked, and every other seat is
+  told, by that seat's name, to ask it instead of asking you or guessing. Its messages carry a
+  small **Knows you** marker.
+- **Who is talking.** Every message shows the seat's picture, its name, and a badge in words
+  for what it runs on: **Claude Code**, **Codex**, **Claude** or **ChatGPT**. Your own messages
+  are on the other side, under **You**. A Council made before names existed shows each seat
+  under its program's name, with a picture of its own.
+- **Documents.** The room has a **Documents** section under **Task and background**. Drop
+  files or whole folders on it, or use **Add files** and **Add a folder** (a folder keeps its
+  folders inside). Every agent in the room can read them at any time: Claude Code and Codex
+  get Hearth's copies as files in a `Documents` folder inside the Council's folder (git is
+  told to ignore them, so they are never committed), and Claude and ChatGPT are given the
+  text with each turn (plain text, Word and OpenDocument files, and PDFs that hold text). A
+  file a seat that only talks cannot read (a picture, a scan, a spreadsheet) says so on its
+  line. Each line shows the name, the size and when it was added, with **Remove**: that
+  deletes Hearth's copy only, never your original. Up to 25 MB a file, and 200 MB or 300 files
+  in a room; a file that is refused is named with the reason. Every agent is told the section
+  exists and to look there before asking you.
 - **The four kinds of seat.** **Claude Code** and **Codex** can work in the Council's own project
   folder and look things up on the web.
   **Claude** and **ChatGPT** only talk: they have no tools at all. Claude Code and Claude run on
@@ -587,9 +627,9 @@ its own name, color and icon, and the message box always at the bottom.
   off in Settings, Security, Hearth does not run it at all: do it yourself and press
   **I did it myself**.
 - **Talking.** Type at any time. Agents see your message on their next turn. When nothing is
-  running, the agents you name (the **@Claude Code**, **@Claude**, **@Codex**, **@ChatGPT**
-  buttons, one for each seat of the team, so **@Codex 2** for a second Codex) answer right away;
-  a question with no name is answered by all of them.
+  running, the agents you name answer right away (there is an **@** button for each seat, with
+  the name you gave it; **@Codex** and **@Codex 2** still work too); a question with no name is
+  answered by all of them.
 - **Stop** ends every agent at once. **Continue** picks up where it was. "Who is thinking" shows
   by each seat and under the conversation.
 - The Council's folder is a War Room project with the Council's title, so you can open the same
@@ -597,6 +637,31 @@ its own name, color and icon, and the message box always at the bottom.
   **Councils** first, with **All Councils** under them. **Remove this Council** (under **Task and background**) takes it out of Hearth and
   leaves the folder.
 - Only you, signed in, can open a Council. Ember cannot read one or approve anything in it.
+
+<!-- feature: room-agents -->
+
+### The War Room's agents
+
+The War Room's AIs (Claude Code, Codex, Ollama) each have a name and one of Ember's pictures,
+like a Council's seats. The **Agents** panel (top of the left column) shows them; **Names and
+pictures** opens **Your agents**, where you type a name and press a picture to change it. They
+are the same agents in every project. Until you name one it is called what its program is
+called. No two can share a name or a picture. Every message an agent writes shows its picture,
+its name and a badge for what it runs on, and once any agent has a name of its own, each is told
+who the others are.
+
+<!-- feature: room-documents -->
+
+### Documents in the War Room
+
+A War Room project has **Documents** in the right column, under **Project files**. It is one
+line until you open it, and dragging files over the line opens it. It works as in a Council
+(above): drop files or whole folders, or use **Add files** and **Add a folder**; each line has
+**Remove**, which deletes Hearth's copy only. Every agent that works in the project can open
+them: Hearth keeps its copies in a `Documents` folder inside the project folder (ignored by
+git) and tells each agent at the start of a turn that they are there. A project that lives on
+another PC says its Documents are kept on the PC Hearth runs on. Deleting a project or a
+Council from Hearth removes Hearth's copies with it.
 
 <!-- feature: resume-past-chat -->
 
@@ -608,6 +673,11 @@ else on that PC, and want that chat, with everything it knows, to carry on in He
 - **In the War Room**: open a project's tab, choose **Claude Code** or **Codex** at the top, and
   press **Resume a past chat** (top right). Pick the chat. Your next message to that AI in this
   project continues from a copy of it, and the project's conversation is that copy from then on.
+  The picker has a **Knows me** switch: turn it on when the chat you pick holds your
+  background. That agent is then marked **Knows you** in this project, is told to use what it
+  knows so you never explain yourself twice, and the project's other agents are told, by its
+  name, to look to it for anything about you. Turn it off again under **Agents**, **Names and
+  pictures**.
 - **In a Council**: on **New Council**, each seat has **Resume a past chat**. That agent joins
   with its history, and gets the Council's task, background and conversation as its next message.
   A resumed **Claude** or **ChatGPT** seat still has no tools, whatever the original chat had.

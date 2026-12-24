@@ -100,7 +100,7 @@ test("a new project opens as its own tab, with its own conversation", async ({ p
   await expect(page.getByTestId("ember-room")).toBeVisible();
   const name = `Garden planner ${Date.now() % 100000}`;
   await page.getByRole("button", { name: "New project" }).click();
-  await page.getByLabel("Name").fill(name);
+  await page.getByRole("textbox", { name: "Project Name" }).fill(name);
   await page.getByLabel(/Project Description/).fill("Plan the vegetable beds.");
   // The color for its card on Home is picked in the same box.
   await page
@@ -122,9 +122,9 @@ test("a new project opens as its own tab, with its own conversation", async ({ p
     .getByRole("menuitem", { name: "Edit name, description and color" })
     .click();
   const form = page.getByTestId("edit-project");
-  await expect(form.getByLabel("Name")).toHaveValue(name);
+  await expect(form.getByRole("textbox", { name: "Project Name" })).toHaveValue(name);
   await expect(form.getByRole("radio", { name: "Blue" })).toHaveAttribute("aria-checked", "true");
-  await form.getByLabel("Name").fill(`${name} 2026`);
+  await form.getByRole("textbox", { name: "Project Name" }).fill(`${name} 2026`);
   await form.getByLabel(/Project Description/).fill("Plan the beds and the fence.");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toHaveCount(0);
@@ -208,7 +208,7 @@ test("right-click a project, Delete project, confirm: it is gone with its folder
   await expect(page.getByTestId("ember-room")).toBeVisible();
   const name = `Old idea ${Date.now() % 100000}`;
   await page.getByRole("button", { name: "New project" }).click();
-  await page.getByLabel("Name").fill(name);
+  await page.getByRole("textbox", { name: "Project Name" }).fill(name);
   await page.getByLabel(/Project Description/).fill("Something to throw away.");
   await page.getByRole("button", { name: "Create project" }).click();
   const tab = page.locator(".ptab", { hasText: name });

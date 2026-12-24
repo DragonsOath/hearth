@@ -16958,9 +16958,32 @@ describe("the Council and past chats belong to the owner", () => {
     const bad = await app.call("POST", "/api/council", { title: "", task: "x" });
     expect(bad.statusCode).toBe(400);
     expect(bad.json<{ message: string }>().message).toBe("Give the Council a title.");
-    // Without a session: nothing, for every Council and past-chat address.
+    // The owner's Documents for a room: listed for a Council and for a War Room project, with
+    // the limits, and a room that is not there is not found.
+    const docs = await app.call("GET", `/api/documents/council/${council.id}`);
+    expect(docs.statusCode).toBe(200);
+    expect(docs.json<{ documents: unknown[]; limits: { files: number } }>()).toMatchObject({
+      documents: [],
+      limits: { files: 300 },
+    });
+    expect((await app.call("GET", "/api/documents/war-room/sandbox")).statusCode).toBe(200);
+    expect((await app.call("GET", "/api/documents/war-room/no-such-project")).statusCode).toBe(404);
+    // An agent's name and picture in the War Room, and a name that could not be told apart.
+    const named = await app.call("PUT", "/api/engine/agents/codex", { name: "Cinder" });
+    expect(named.json<{ engines: Record<string, { name: string }> }>().engines.codex).toMatchObject(
+      { name: "Cinder", program: "codex" },
+    );
+    const clash = await app.call("PUT", "/api/engine/agents/ollama", { name: "cinder" });
+    expect(clash.statusCode).toBe(400);
+    expect(clash.json<{ message: string }>().message).toBe(
+      "Two agents cannot both be called cinder.",
+    );
+    // Without a session: nothing, for every Council, Documents and past-chat address.
     for (const [method, url] of [
       ["GET", "/api/council"],
+      ["GET", `/api/documents/council/${council.id}`],
+      ["GET", "/api/documents/war-room/sandbox"],
+      ["DELETE", "/api/documents/war-room/sandbox?path=notes.txt"],
       ["GET", `/api/council/${council.id}`],
       ["POST", `/api/council/${council.id}/start`],
       ["POST", `/api/council/${council.id}/plan/approve`],
@@ -16980,6 +17003,12 @@ describe("the Council and past chats belong to the owner", () => {
       headers: { authorization: `Bearer ${key}` },
     });
     expect(keyed.statusCode).toBe(403);
+    const keyedDocs = await app.app.inject({
+      method: "GET",
+      url: "/api/documents/war-room/sandbox",
+      headers: { authorization: `Bearer ${key}` },
+    });
+    expect(keyedDocs.statusCode).toBe(403);
   });
 
   it("Ember cannot read a Council or the owner's past chats, and no plan can approve for them", () => {
@@ -16988,6 +17017,9 @@ describe("the Council and past chats belong to the owner", () => {
       "/api/council/abc",
       "/api/engine/sessions",
       "/api/engine/sessions?engine=codex",
+      // A room's Documents are the owner's own files.
+      "/api/documents/council/abc",
+      "/api/documents/war-room/sandbox",
     ])
       expect(emberRefusal("GET", url), url).toMatch(/owner's alone/);
     expect(emberRefusal("POST", "/api/council/abc/plan/approve")).toMatch(/owner's alone/);
@@ -17013,5 +17045,82 @@ describe("the Council and past chats belong to the owner", () => {
     });
     expect(gone.statusCode).toBe(400);
     expect(gone.json<{ message: string }>().message).toMatch(/not on this PC any more/);
+  });
+});
+
+describe("Delete project from Home's edit window", () => {
+  const withEngine = () =>
+    makeApp({
+      scenario: "calm",
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+          pcName: () => "Test PC",
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+
+  it("has the same guard as editing: signed in for a Lair or War Room project, the owner for a Council", async () => {
+    const app = await withEngine();
+    const lair = (await app.call("POST", "/api/projects", { name: "Plan a garden" })).json<{
+      id: string;
+    }>();
+    const war = (await app.call("POST", "/api/engine/projects", { name: "Bake sale" })).json<{
+      slug: string;
+      path: string;
+    }>();
+    const council = (
+      await app.call("POST", "/api/council", { title: "Plan a party", task: "Food and music." })
+    ).json<{ id: string; project: string }>();
+    const addresses = [
+      `/api/projects/${lair.id}`,
+      `/api/engine/projects/${war.slug}/keep-files`,
+      `/api/council/${council.id}/project`,
+    ];
+    // Without a session: nothing.
+    for (const url of addresses) {
+      const res = await app.app.inject({ method: "DELETE", url });
+      expect(res.statusCode, url).toBe(401);
+    }
+    // An access key opens none of them.
+    const key = (await app.call("POST", "/api/keys", { name: "t", scopes: ["read"] })).json<{
+      key: string;
+    }>().key;
+    for (const url of addresses) {
+      const res = await app.app.inject({
+        method: "DELETE",
+        url,
+        headers: { authorization: `Bearer ${key}` },
+      });
+      expect(res.statusCode, url).toBe(403);
+    }
+    // Ember: a Lair project as it may edit one, never a War Room project or a Council directly.
+    expect(emberRefusal("DELETE", addresses[0]!)).toBe(
+      emberRefusal("PATCH", `/api/projects/${lair.id}`),
+    );
+    expect(emberRefusal("DELETE", addresses[1]!)).toBeTruthy();
+    expect(emberRefusal("DELETE", addresses[2]!)).toBeTruthy();
+
+    // The owner deletes each; the War Room project's folder stays.
+    for (const url of addresses) {
+      const res = await app.call("DELETE", url);
+      expect(res.statusCode, `${url} ${res.body}`).toBe(200);
+    }
+    expect((await app.call("GET", `/api/projects/${lair.id}`)).statusCode).toBe(404);
+    const left = (await app.call("GET", "/api/engine/projects")).json<{ slug: string }[]>();
+    expect(left.map((p) => p.slug)).not.toContain(war.slug);
+    expect(left.map((p) => p.slug)).not.toContain(council.project);
+    expect(fs.existsSync(war.path)).toBe(true);
+    expect(
+      (await app.call("GET", "/api/council")).json<{ councils: unknown[] }>().councils,
+    ).toEqual([]);
   });
 });

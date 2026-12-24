@@ -1,9 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { ChevronDown, Minus, Plus, User, UsersRound } from "lucide-react";
+import { Minus, Plus, User, UsersRound } from "lucide-react";
 import {
   COUNCIL_AGENTS,
   canAddSeat,
   canRemoveSeat,
+  cleanAgentName,
   councilSeat,
   teamSeats,
   type CouncilSeatHealth,
@@ -12,8 +13,21 @@ import {
 import { loadPastChats } from "../../data/council";
 import { cx } from "../ui";
 import { PastChatPicker } from "./PastChatPicker";
-import { PopNumber, SeatAvatar, speakerColor } from "./parts";
-import { setSeatChat, stepDraft, stepHint, teamStatus, type Agents, type TeamDraft } from "./team";
+import { AgentBadge, AgentNameField, KnowsMeSwitch, PicturePicker } from "../agents/AgentLook";
+import { PopNumber, speakerColor } from "./parts";
+import {
+  seatNameProblem,
+  setKnows,
+  setSeatChat,
+  setSeatName,
+  setSeatPicture,
+  stepDraft,
+  stepHint,
+  takenPictures,
+  teamStatus,
+  type Agents,
+  type TeamDraft,
+} from "./team";
 
 /**
  * Choosing a team where a project is started (docs/design/COUNCIL.md, "Starting one"): one agent
@@ -120,8 +134,9 @@ const link =
 
 /**
  * Who is on the team: a small stepper for each kind of agent (none, one or two; two to four seats
- * in all). One step further, for anyone who wants it: any seat can join from a past chat, as a
- * copy. That part stays folded until asked for, and stays open once a seat has a chat.
+ * in all), then every seat by itself. Each seat has a name (a friendly one is suggested) and one
+ * of Ember's pictures, no two the same. Any seat can join from a past chat, as a copy, and one of
+ * those can be marked as the one that knows the owner.
  */
 export function TeamSeats({
   draft,
@@ -137,14 +152,12 @@ export function TeamSeats({
   pc?: string | undefined;
 }) {
   const [picking, setPicking] = useState<CouncilSeatId | null>(null);
-  const [asked, setAsked] = useState(false);
   const loaders = useMemo(
     () => ({ claude: loadPastChats("claude"), codex: loadPastChats("codex") }),
     [],
   );
   const seats = teamSeats(draft.team);
-  const resuming = seats.some((id) => draft.chats[id]);
-  const chatsOpen = asked || resuming;
+  const pickingLook = picking ? draft.looks[picking] : undefined;
 
   return (
     // (The War Room has a "grid" class of its own, so the tiles' grid has its own name.)
@@ -172,15 +185,13 @@ export function TeamSeats({
               data-count={n}
             >
               <div className="flex items-center gap-2">
-                <SeatAvatar who={a.id} size="sm" off={n === 0 || h?.ready === false} />
                 <p
                   className={cx(
-                    "min-w-0 flex-1 truncate text-[0.95rem] leading-tight transition-opacity duration-150",
-                    n === 0 && "opacity-60",
+                    "min-w-0 flex-1 transition-opacity duration-150",
+                    (n === 0 || h?.ready === false) && "opacity-60",
                   )}
-                  style={{ color }}
                 >
-                  {a.name}
+                  <AgentBadge program={a.agent} className="team-kind" />
                 </p>
                 <div role="group" aria-label={`How many ${a.name}`} className="flex items-center">
                   <button
@@ -234,79 +245,88 @@ export function TeamSeats({
         {pc ? ` They run on ${pc}, on your own Claude and ChatGPT sign-ins there.` : ""}
       </p>
 
-      {resuming ? (
-        // Once a seat has a chat, the list stays in view: folding it away would hide a choice.
-        <p className="flex min-h-11 items-center text-[0.82rem] text-muted">
-          Joining from a past chat, as a copy
-        </p>
-      ) : (
-        <button
-          type="button"
-          className={link}
-          aria-expanded={chatsOpen}
-          onClick={() => setAsked((v) => !v)}
-          data-testid="team-chats-toggle"
-        >
-          Resume a past chat as a copy
-          <ChevronDown
-            aria-hidden
-            strokeWidth={1.75}
-            className={cx(
-              "ml-1 h-4 w-4 transition-transform duration-150 motion-reduce:transition-none",
-              chatsOpen && "rotate-180",
-            )}
-          />
-        </button>
-      )}
-      <Reveal open={chatsOpen} testId="team-chats">
-        <ul className="space-y-1">
-          {seats.map((id) => {
-            const seat = councilSeat(id);
-            const chat = draft.chats[id];
-            return (
-              <li key={id} data-testid={`seat-row-${id}`}>
-                <div className="flex items-center gap-2.5">
-                  <SeatAvatar who={id} size="sm" />
-                  <span className="min-w-0 flex-1 truncate text-[0.85rem] text-ink">
-                    {seat.name}
-                  </span>
-                  {chat ? (
-                    <button
-                      type="button"
-                      className={link}
-                      onClick={() => onChange(setSeatChat(draft, id))}
-                      data-testid={`seat-new-${id}`}
-                    >
-                      Start it new instead
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={link}
-                      onClick={() => setPicking(id)}
-                      data-testid={`seat-resume-${id}`}
-                    >
-                      Pick a chat
-                    </button>
-                  )}
-                </div>
-                {chat && (
+      <p className="mt-4 mb-2 text-[0.85rem] text-muted" id="team-names-label">
+        Their names and pictures
+      </p>
+      <ul className="space-y-2" aria-labelledby="team-names-label" data-testid="team-chats">
+        {seats.map((id) => {
+          const seat = councilSeat(id);
+          const look = draft.looks[id];
+          if (!look) return null;
+          const chat = draft.chats[id];
+          const shown = cleanAgentName(look.name) || seat.name;
+          const problem = seatNameProblem(draft, id);
+          return (
+            <li
+              key={id}
+              className="council-reveal rounded-lg border border-line bg-raised/40 p-2.5"
+              data-testid={`seat-row-${id}`}
+            >
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                <PicturePicker
+                  value={look.image}
+                  onChange={(image) => onChange(setSeatPicture(draft, id, image))}
+                  taken={takenPictures(draft, id)}
+                  program={seat.agent}
+                  who={shown}
+                  testId={`seat-picture-${id}`}
+                />
+                <AgentNameField
+                  value={look.name}
+                  onChange={(name) => onChange(setSeatName(draft, id, name))}
+                  label={`Name of the ${seat.name} seat`}
+                  invalid={Boolean(problem)}
+                  testId={`seat-name-${id}`}
+                />
+                <AgentBadge program={seat.agent} />
+              </div>
+              {problem && (
+                <p className="mt-1.5 text-[0.8rem] leading-snug text-bad" role="alert">
+                  {problem}
+                </p>
+              )}
+              {chat ? (
+                <div className="council-reveal mt-1.5">
                   <p
-                    className="council-reveal -mt-1.5 pb-1.5 pl-[2.375rem] text-[0.8rem] leading-snug break-words text-muted"
+                    className="text-[0.8rem] leading-snug break-words text-muted"
                     data-testid="seat-chat"
                   >
                     Resumes &ldquo;{chat.title}&rdquo;. Joins as a copy; your original chat stays as
                     it is.
                   </p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </Reveal>
+                  <KnowsMeSwitch
+                    checked={draft.knows === id}
+                    onChange={(on) => onChange(setKnows(draft, on ? id : undefined))}
+                    who={shown}
+                    testId={`seat-knows-${id}`}
+                  />
+                  <button
+                    type="button"
+                    className={link}
+                    onClick={() => onChange(setSeatChat(draft, id))}
+                    data-testid={`seat-new-${id}`}
+                  >
+                    Start it new instead
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={link}
+                  onClick={() => setPicking(id)}
+                  data-testid={`seat-resume-${id}`}
+                >
+                  Resume a past chat
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
       {picking && (
         <PastChatPicker
-          who={councilSeat(picking).name}
+          who={cleanAgentName(pickingLook?.name) || councilSeat(picking).name}
+          program={councilSeat(picking).cli === "codex" ? "Codex" : "Claude Code"}
           load={loaders[councilSeat(picking).cli]}
           onClose={() => setPicking(null)}
           onPick={(chat) => {

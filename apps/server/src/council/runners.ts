@@ -46,6 +46,8 @@ export type SeatMode = "talk" | "work" | "outside";
 
 export interface SeatTurn {
   seat: CouncilSeatId;
+  /** The name the seat goes by in its Council (left out, its kind's own name). */
+  name?: string;
   mode: SeatMode;
   prompt: string;
   /** Where it runs: the project folder for a doer, an empty folder for a chat seat. */
@@ -328,10 +330,10 @@ export function realSeats(programs: () => SeatPrograms): SeatRunners {
           agent === "claude-code"
             ? new CouncilClaudeCode(binary, turn, p.claudePre)
             : agent === "claude"
-              ? new CouncilClaude(binary, turn, p.claudePre, name)
+              ? new CouncilClaude(binary, turn, p.claudePre, turn.name ?? name)
               : agent === "codex"
                 ? new CouncilCodex(binary, turn, p.codexPre)
-                : new CouncilChatGpt(binary, turn, p.codexPre, name);
+                : new CouncilChatGpt(binary, turn, p.codexPre, turn.name ?? name);
         let res: Promise<ExecResult>;
         try {
           res = runner.run({

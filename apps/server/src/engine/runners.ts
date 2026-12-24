@@ -819,8 +819,12 @@ export class FakeRunner implements Runner {
     o.onSession?.(sid);
     o.onLine("system", `session ${sid} · model fake · ${o.project.permissionMode}`);
     o.onLine("tool", "Read: CLAUDE.md");
-    // A handover comes first; it answers the owner's new message after it.
-    const asked = o.prompt.split("The owner's new message:\n\n").pop()!;
+    // The room's note (who is who, the Documents) and a handover come first; it answers the
+    // owner's new message after them.
+    const asked = o.prompt
+      .replace(/^<war-room>[\s\S]*?<\/war-room>\n\n/, "")
+      .split("The owner's new message:\n\n")
+      .pop()!;
     const reply =
       `Heard you: ${asked.split("\n")[0]}` +
       (o.fork ? " (continuing from a copy of your past chat)" : "");

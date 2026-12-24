@@ -300,6 +300,7 @@ export function WarRoomProjectCard({
         name: project.name,
         description: project.description,
         color: project.color,
+        ...(council ? { council: { id: council.id } } : {}),
       }}
     >
       <Link

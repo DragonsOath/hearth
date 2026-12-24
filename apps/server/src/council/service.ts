@@ -10,12 +10,18 @@ import {
   COUNCIL_TEXT_MAX,
   THIS_HOST,
   addressedSeats,
+  agentNameProblem,
   agrees,
+  cleanAgentName,
   councilLineup,
+  councilNames,
+  councilProfiles,
   councilSeat,
   devilsAdvocate,
   isCouncilSeatId,
+  isEmberPicture,
   isProjectColor,
+  listNames,
   objects,
   parseOutsideActions,
   parsePlan,
@@ -47,16 +53,19 @@ import {
 import type { PlannedStep, StepOutcome, StepRun } from "../jobs/operations";
 import {
   answerPrompt,
+  briefingPrompt,
   objectionPrompt,
   outsidePrompt,
   reviewPrompt,
   roundPrompt,
+  seatName,
   synthesisPrompt,
   visibleFor,
   workPrompt,
   writePrompt,
   type TurnContext,
 } from "./prompts";
+import type { RoomDocuments } from "../documents/store";
 import type { SeatMode, SeatRunners } from "./runners";
 import { CouncilStore, type CouncilRow } from "./store";
 
@@ -96,6 +105,12 @@ export interface CouncilDeps {
   health: () => Promise<CouncilSeatHealth[]>;
   /** An empty folder the chat seats run in (they have no tools, so nothing is read from it). */
   chatDir: string;
+  /**
+   * Each Council's Documents (documents/store.ts): the owner's files, which every seat can
+   * read. The working seats get them as files in the Council's folder; the chat seats get
+   * their text with each turn.
+   */
+  documents?: RoomDocuments;
   /** Where past chats are read from (tests point this at stand-in stores). */
   stores?: SessionStores;
   jobs?: CouncilJobs;
@@ -121,11 +136,10 @@ const clean = (v: unknown, max: number) =>
     .trim()
     .slice(0, max);
 
-const nameOf = (id: CouncilSeatId) => councilSeat(id).name;
-const list = (ids: readonly CouncilSeatId[]) => {
-  const n = ids.map(nameOf);
-  return n.length > 1 ? `${n.slice(0, -1).join(", ")} and ${n.at(-1)}` : (n[0] ?? "");
-};
+/** The name a seat goes by in its Council (the owner's choice, or its kind's own name). */
+const nameOf = (c: Pick<CouncilRow, "seats">, id: CouncilSeatId) => seatName(c.seats, id);
+const list = (c: Pick<CouncilRow, "seats">, ids: readonly CouncilSeatId[]) =>
+  listNames(ids.map((id) => nameOf(c, id)));
 
 export interface NewCouncil {
   title?: unknown;
@@ -140,6 +154,8 @@ export interface NewCouncil {
   /**
    * Per seat of that team: a new chat, or a copy of a past one ({mode:"resume",
    * session:"<id>"}). A second seat of a kind is "<kind>-2". Seats left out start new.
+   * Each may also carry its name, its picture (one of Ember's, no two seats the same) and, for a
+   * resumed seat, knowsMe: true (one seat at most).
    */
   seats?: unknown;
   /** The color of its project on Home. */
@@ -196,14 +212,75 @@ export class Council {
 
   /** A seat's choice from the owner: a new chat, or a copy of a past chat on this PC. */
   private seatState(seat: CouncilSeatId, v: unknown): CouncilSeatState {
-    const o = (v && typeof v === "object" ? v : {}) as { mode?: unknown; session?: unknown };
-    if (o.mode !== "resume") return { mode: "new" };
+    const o = (v && typeof v === "object" ? v : {}) as {
+      mode?: unknown;
+      session?: unknown;
+      name?: unknown;
+      image?: unknown;
+      knowsMe?: unknown;
+    };
+    if (o.image !== undefined && o.image !== null && !isEmberPicture(o.image))
+      throw new CouncilError("That picture is not one of Ember's.");
+    const name = cleanAgentName(o.name);
+    const look = {
+      ...(name ? { name } : {}),
+      ...(isEmberPicture(o.image) ? { image: o.image } : {}),
+    };
+    if (o.mode !== "resume") {
+      if (o.knowsMe === true)
+        throw new CouncilError(
+          "Only a seat resumed from a past chat can be the one that knows you: that chat is where it knows you from.",
+        );
+      return { mode: "new", ...look };
+    }
     const chat = requirePastChat(councilSeat(seat).cli, String(o.session ?? ""), this.deps.stores);
     return {
       mode: "resume",
       source: { id: chat.id, title: chat.title, folder: chat.folder },
       session: null,
+      ...look,
+      ...(o.knowsMe === true ? { knowsMe: true } : {}),
     };
+  }
+
+  /**
+   * A Council's seats as they are kept: every one with a name and a picture of its own (a seat the
+   * owner gave neither gets its kind's name and the first picture still free), and one seat at
+   * most that knows the owner. Refuses, in plain words, what cannot be told apart.
+   */
+  private settleSeats(seats: CouncilSeats): CouncilSeats {
+    const lineup = councilLineup(seats);
+    const names: string[] = [];
+    const pictures = new Set<string>();
+    for (const id of lineup) {
+      const state = seats[id]!;
+      if (state.name) {
+        const problem = agentNameProblem(state.name, names);
+        if (problem) throw new CouncilError(problem);
+      }
+      if (state.image) {
+        if (pictures.has(state.image))
+          throw new CouncilError("Two seats cannot wear the same picture. Pick another for one.");
+        pictures.add(state.image);
+      }
+      names.push(state.name ?? councilSeat(id).name);
+    }
+    // A name the owner chose must not be another seat's own kind name either ("Codex" for Claude).
+    const taken = new Set<string>();
+    for (const n of names) {
+      if (taken.has(n.toLowerCase()))
+        throw new CouncilError(`Two agents cannot both be called ${n}.`);
+      taken.add(n.toLowerCase());
+    }
+    if (lineup.filter((id) => seats[id]!.knowsMe).length > 1)
+      throw new CouncilError("Only one seat can be the one that knows you.");
+    const profiles = councilProfiles(seats);
+    return Object.fromEntries(
+      lineup.map((id) => {
+        const p = profiles.find((x) => x.id === id)!;
+        return [id, { ...seats[id]!, name: p.name, image: p.image }];
+      }),
+    ) as CouncilSeats;
   }
 
   /** The seats taking part now: installed, signed in, and not stopped by a problem of their own. */
@@ -236,7 +313,7 @@ export class Council {
     for (const [reason, ids] of why)
       this.note(
         c,
-        `${list(ids)} ${ids.length > 1 ? "are" : "is"} sitting out: ${reason} The Council goes on with ${present.length ? list(present) : "nobody"}.`,
+        `${list(c, ids)} ${ids.length > 1 ? "are" : "is"} sitting out: ${reason} The Council goes on with ${present.length ? list(c, present) : "nobody"}.`,
       );
   }
   private readonly absentSaid = new Map<string, string>();
@@ -321,9 +398,9 @@ export class Council {
         );
     let seats: CouncilSeats;
     try {
-      seats = Object.fromEntries(
-        lineup.map((id) => [id, this.seatState(id, asked[id])]),
-      ) as CouncilSeats;
+      seats = this.settleSeats(
+        Object.fromEntries(lineup.map((id) => [id, this.seatState(id, asked[id])])) as CouncilSeats,
+      );
     } catch (e) {
       if (e instanceof SessionError) throw new CouncilError(e.message);
       throw e;
@@ -381,7 +458,7 @@ export class Council {
     const m = this.store.say(id, { author: "owner", kind: "owner", body, round: 0 });
     this.changed(id);
     if (!this.live.has(id) && c.phase !== "draft") {
-      const named = addressedSeats(body, councilLineup(c.seats));
+      const named = addressedSeats(body, councilLineup(c.seats), councilNames(c.seats));
       if (named.length || body.includes("?")) this.answer(id, named);
     }
     return m;
@@ -394,7 +471,36 @@ export class Council {
       throw new CouncilError("That seat is not in this Council.");
     if (this.live.has(id)) throw new CouncilError("Stop the Council before changing a seat.");
     try {
-      this.store.update(id, { seats: { ...c.seats, [seat]: this.seatState(seat, v) } });
+      const now = c.seats[seat];
+      const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+      // What the owner did not send stays as it was: its name and picture, the chat it came from
+      // (so "Knows me" can be switched without picking the chat again), and whether it knows them.
+      // Another chat is another memory: the mark does not follow the seat to it.
+      const same = o.mode === undefined || (o.mode === "resume" && o.session === undefined);
+      const asked = {
+        name: now.name,
+        image: now.image,
+        ...(same ? { mode: now.mode, session: now.source?.id } : {}),
+        ...(now.knowsMe && same ? { knowsMe: true } : {}),
+        ...o,
+      };
+      // The seat that knows the owner is one seat: marking another moves the mark.
+      const others = Object.fromEntries(
+        Object.entries(c.seats).map(([k, st]) => {
+          if (k === seat || asked.knowsMe !== true || !st.knowsMe) return [k, st];
+          const { knowsMe: _moved, ...rest } = st;
+          return [k, rest];
+        }),
+      ) as CouncilSeats;
+      const next = this.seatState(seat, asked);
+      // Its own copy of the same chat, already made, is kept: only a new choice starts over.
+      const kept =
+        same && now.mode === "resume" && next.mode === "resume"
+          ? { session: now.session ?? null, ...(now.seen !== undefined ? { seen: now.seen } : {}) }
+          : {};
+      this.store.update(id, {
+        seats: this.settleSeats({ ...others, [seat]: { ...next, ...kept } }),
+      });
     } catch (e) {
       if (e instanceof SessionError) throw new CouncilError(e.message);
       throw e;
@@ -494,10 +600,43 @@ export class Council {
     this.drive(id);
   }
 
-  /** Removes the Council from Hearth. Its project folder and files stay. */
+  /** Whether there is such a Council. */
+  has(id: string): boolean {
+    return Boolean(this.store.get(id));
+  }
+
+  /**
+   * The Council's Documents changed: Hearth's copies in its project folder are brought up to
+   * date, so a working seat finds them there on its next turn.
+   */
+  documentsChanged(id: string): void {
+    const c = this.store.get(id);
+    if (!c) return;
+    this.mirrorDocuments(c);
+    this.changed(id);
+  }
+
+  private mirrorDocuments(c: CouncilRow): void {
+    if (!this.deps.documents || !this.deps.projects.has(c.project)) return;
+    try {
+      this.deps.documents.mirror(
+        { kind: "council", id: c.id },
+        this.deps.projects.get(c.project).path,
+      );
+    } catch {
+      /* a copy that cannot be made never stops the Council: the seat says what it could not find */
+    }
+  }
+
+  /** Removes the Council from Hearth, with Hearth's copies of its Documents. Its project folder and files stay. */
   remove(id: string): void {
     this.need(id);
     this.live.get(id)?.ctl.abort();
+    try {
+      this.deps.documents?.removeRoom({ kind: "council", id });
+    } catch {
+      /* the Council still goes; what is left is only Hearth's own copies */
+    }
     this.store.remove(id);
     this.absentSaid.delete(id);
     this.changed(id);
@@ -527,7 +666,8 @@ export class Council {
     opts: { independentRound?: number } = {},
   ): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
     const runner = this.deps.seats(seat);
-    if (!runner) return { ok: false, error: `${nameOf(seat)}'s program is not installed here.` };
+    const called = () => seatName(this.store.get(id)?.seats ?? {}, seat);
+    if (!runner) return { ok: false, error: `${called()}'s program is not installed here.` };
     live.thinking.set(seat, { what, since: new Date().toISOString() });
     this.changed(id);
     try {
@@ -536,6 +676,21 @@ export class Council {
         const state: CouncilSeatState = c.seats[seat] ?? { mode: "new" };
         const resumed = state.mode === "resume" && Boolean(state.source);
         const own = resumed && !fresh ? (state.session ?? null) : null;
+        // The Council's Documents: files in the folder for a seat that can open them, their
+        // text in the turn for one that cannot. A seat that continues its own chat already
+        // holds what it was given, so it gets them again only when they changed.
+        const room = { kind: "council" as const, id };
+        const doer = councilSeat(seat).kind === "doer";
+        const docs = this.deps.documents;
+        if (docs && doer) this.mirrorDocuments(c);
+        const docsNow = docs?.version(room) ?? "";
+        const documents =
+          docs && !(own && state.docs === docsNow)
+            ? {
+                note: docs.instructions(room, { canOpenFiles: doer }),
+                text: doer ? "" : docs.chatText(room),
+              }
+            : undefined;
         const all = this.store.messages(id);
         const messages = visibleFor(seat, all, {
           ...opts,
@@ -545,11 +700,13 @@ export class Council {
           {
             messages,
             ...(resumed ? { resumed: own ? ("later" as const) : ("first" as const) } : {}),
+            ...(documents ? { documents } : {}),
           },
           c,
         );
         const res = await runner.run({
           seat,
+          name: nameOf(c, seat),
           mode,
           prompt,
           cwd: this.cwdFor(c, seat),
@@ -562,7 +719,7 @@ export class Council {
               ? (this.deps.timeouts?.talkMs ?? 10 * 60_000)
               : (this.deps.timeouts?.workMs ?? 30 * 60_000),
         });
-        return { res, resumed, own, seen: all.at(-1)?.id ?? 0, state };
+        return { res, resumed, own, seen: all.at(-1)?.id ?? 0, state, docsNow };
       };
       let r = await run(false);
       // Its own copy could not be continued (removed, or too old): start again from the original.
@@ -572,7 +729,7 @@ export class Council {
         r.res.errorKind !== "cancelled" &&
         missingSession(`${r.res.error} ${r.res.stderr}`)
       ) {
-        this.store.patchSeat(id, seat, { session: null, seen: undefined });
+        this.store.patchSeat(id, seat, { session: null, seen: undefined, docs: undefined });
         r = await run(true);
       }
       const { res } = r;
@@ -581,7 +738,7 @@ export class Council {
         if (res.errorKind === "cancelled") return { ok: false, error: "stopped" };
         const detail = `${res.error} ${res.stderr}`;
         if (r.resumed && missingSession(detail)) {
-          const problem = `The past chat "${r.state.source!.title}" is not on this PC any more, so ${nameOf(seat)} could not join from it. Pick another chat for this seat, or switch it to a new one.`;
+          const problem = `The past chat "${r.state.source!.title}" is not on this PC any more, so ${called()} could not join from it. Pick another chat for this seat, or switch it to a new one.`;
           this.store.patchSeat(id, seat, { problem });
           return { ok: false, error: problem };
         }
@@ -593,12 +750,13 @@ export class Council {
               : res.errorKind === "timeout"
                 ? "it took too long"
                 : (res.error || "it gave no answer").split("\n")[0]!.slice(0, 200);
-        return { ok: false, error: `${nameOf(seat)} could not answer: ${why}.` };
+        return { ok: false, error: `${called()} could not answer: ${why}.` };
       }
       if (r.resumed)
         this.store.patchSeat(id, seat, {
           ...(res.sessionId ? { session: res.sessionId } : {}),
           seen: r.seen,
+          docs: r.docsNow,
         });
       return { ok: true, text };
     } finally {
@@ -669,6 +827,10 @@ export class Council {
     if (!present.length)
       return pause("No agent can take part right now. Fix a seat, then press Continue.");
     const round = Math.max(c.round, 1);
+    if (round === 1) {
+      const told = await this.brief(c, live, present);
+      if (!told) return pause();
+    }
     const devil = devilsAdvocate(round, present);
     // Everyone answers what stood at the start of the round, at the same time. In round 1 the
     // others' plans are also filtered out (visibleFor), so each plan is its author's own.
@@ -729,6 +891,30 @@ export class Council {
     return GO;
   }
 
+  /**
+   * Before round 1, the seat that knows the owner tells the others what matters about them for
+   * this task, once, so the first plans are already written for this owner. A Council without such
+   * a seat, or one whose seat is sitting out, goes straight to the plans. False when it was stopped.
+   */
+  private async brief(c: CouncilRow, live: Live, present: CouncilSeatId[]): Promise<boolean> {
+    const knower = councilProfiles(c.seats).find((p) => p.knowsMe);
+    if (!knower || !present.includes(knower.id)) return true;
+    if (this.store.messages(c.id).some((m) => m.kind === "briefing")) return true;
+    const r = await this.turn(
+      c.id,
+      live,
+      knower.id,
+      "talk",
+      "telling the others about you",
+      (t, now) => briefingPrompt({ ...t, council: now, seat: knower.id, present }),
+    );
+    if (live.ctl.signal.aborted) return false;
+    if (r.ok) this.store.say(c.id, { author: knower.id, kind: "briefing", body: r.text });
+    else this.note(c, r.error);
+    this.changed(c.id);
+    return true;
+  }
+
   private async runSynthesis(c: CouncilRow, live: Live): Promise<Next> {
     const present = await this.present(c);
     await this.announceAbsent(c, present);
@@ -749,9 +935,9 @@ export class Council {
         continue;
       }
       this.store.say(c.id, { author: who, kind: "synthesis", body: r.text, round: c.round });
-      steps = parsePlan(r.text, councilLineup(c.seats));
+      steps = parsePlan(r.text, councilLineup(c.seats), councilNames(c.seats));
       if (!steps.length)
-        this.note(c, `${nameOf(who)}'s draft had no numbered steps Hearth could read.`);
+        this.note(c, `${nameOf(c, who)}'s draft had no numbered steps Hearth could read.`);
     }
     if (!steps.length || !drafter)
       return pause("No agent produced a plan with numbered steps. Press Continue to try again.");
@@ -823,7 +1009,7 @@ export class Council {
     await this.announceAbsent(c, present);
     if (!present.includes(seat))
       return pause(
-        `Step ${step.n} belongs to ${nameOf(seat)}, which is sitting out. Fix that seat, then press Continue.`,
+        `Step ${step.n} belongs to ${nameOf(c, seat)}, which is sitting out. Fix that seat, then press Continue.`,
       );
     this.store.patchStep(c.id, step.n, { status: "working" });
     this.changed(c.id);
@@ -894,7 +1080,7 @@ export class Council {
         const present = await this.present(c);
         const seats = named.length ? named.filter((s) => present.includes(s)) : present;
         const missing = named.filter((s) => !present.includes(s));
-        if (missing.length) this.note(c, `${list(missing)} cannot answer: sitting out.`);
+        if (missing.length) this.note(c, `${list(c, missing)} cannot answer: sitting out.`);
         const replies = await Promise.all(
           seats.map(async (seat) => ({
             seat,
@@ -964,7 +1150,7 @@ export class Council {
     }
     const job = await this.deps.jobs.create({
       title: `Council "${c.title}": ${action.what}`.slice(0, 200),
-      reason: `Step ${step.n} of the Council's plan, asked for by ${nameOf(by)}.`,
+      reason: `Step ${step.n} of the Council's plan, asked for by ${nameOf(c, by)}.`,
       impact: "Something leaves this computer in your name. It cannot be taken back.",
       requestedBy: "agent",
       steps: [
@@ -996,7 +1182,7 @@ export class Council {
     this.store.patchAction(c.id, action.id, { jobId: job.id });
     this.note(
       c,
-      `${nameOf(by)} wants to do something outside this computer: ${action.what}. It waits for your approval as a plan.`,
+      `${nameOf(c, by)} wants to do something outside this computer: ${action.what}. It waits for your approval as a plan.`,
     );
   }
 
@@ -1060,7 +1246,7 @@ export class Council {
         settings: [
           { name: "What happens", before: "Nothing has been sent.", after: a.what },
           { name: "Exact content", before: "", after: a.content },
-          { name: "Carried out by", before: "", after: nameOf(a.by) },
+          { name: "Carried out by", before: "", after: nameOf(c, a.by) },
         ],
       },
     };
@@ -1083,12 +1269,14 @@ export class Council {
     if (this.deps.fullAccess && !(await this.deps.fullAccess()))
       return { ok: false, result: "Full access is switched off in Settings, Security." };
     const runner = this.deps.seats(a.by);
-    if (!runner) return { ok: false, result: `${nameOf(a.by)} is not installed on this computer.` };
+    if (!runner)
+      return { ok: false, result: `${nameOf(c, a.by)} is not installed on this computer.` };
     this.store.patchAction(id, a.id, { status: "running" });
     this.changed(id);
     const ctl = new AbortController();
     const res = await runner.run({
       seat: a.by,
+      name: nameOf(c, a.by),
       mode: "outside",
       prompt: outsidePrompt(c, a),
       cwd: this.deps.projects.get(c.project).path,

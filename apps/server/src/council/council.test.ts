@@ -1,16 +1,18 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   COUNCIL_AGENT_IDS,
   COUNCIL_DEFAULT_SEATS,
+  councilProfiles,
   councilSeat,
   type CouncilAgent,
   type CouncilSeatHealth,
   type CouncilSeatId,
 } from "@dragon-control/core";
 import { SERVER_ROOT } from "../config";
+import { RoomDocuments } from "../documents/store";
 import { openDatabase, runMigrations, type DbHandle } from "../db/client";
 import { Projects } from "../engine/projects";
 import { emptyResult, type ExecResult } from "../engine/runners";
@@ -72,6 +74,8 @@ interface World {
   /** Replace how agents answer (default: scripted, never agreeing). */
   answer: (f: (t: SeatTurn) => string | ExecResult | Promise<string | ExecResult>) => void;
   stores: ReturnType<typeof seedFakeStores>;
+  documents: RoomDocuments;
+  projects: Projects;
 }
 
 async function world(
@@ -88,6 +92,7 @@ async function world(
   cleanup.push(() => handle.close());
   const projects = new Projects(new EngineStore(handle.sqlite), path.join(dir, "projects"));
   const stores = seedFakeStores(path.join(dir, "home"));
+  const documents = new RoomDocuments({ root: path.join(dir, "room-documents") });
   const calls: SeatTurn[] = [];
   let reply: (t: SeatTurn) => string | ExecResult | Promise<string | ExecResult> = (t) =>
     scripted(t);
@@ -119,13 +124,23 @@ async function world(
     seats,
     health,
     chatDir: path.join(dir, "chat"),
+    documents,
     stores,
     jobs,
     fullAccess: async () => o.fullAccess !== false,
   });
   steps.current = councilOutside(council);
   cleanup.push(() => council.stopAll());
-  return { council, jobs, handle, calls, answer: (f) => (reply = f), stores };
+  return {
+    council,
+    jobs,
+    handle,
+    calls,
+    answer: (f) => (reply = f),
+    stores,
+    documents,
+    projects,
+  };
 }
 
 const garden = { title: "Plan a garden", task: "Plan a small vegetable garden.", background: "" };
@@ -635,6 +650,9 @@ describe("a seat resumed from a past chat", () => {
       mode: "resume",
       source: { id: past.id, title: past.title, folder: past.folder },
       session: null,
+      // A seat nobody named is called what its kind is called, and wears the first picture.
+      name: "Claude Code",
+      image: "forge",
     });
     w.council.start(c.id);
     await w.council.idle();
@@ -699,7 +717,11 @@ describe("a seat resumed from a past chat", () => {
     expect(view.phase).toBe("review");
     // Switching the seat to a new chat brings it back.
     w.council.setSeat(c.id, "chatgpt", { mode: "new" });
-    expect((await w.council.view(c.id)).seats.chatgpt).toEqual({ mode: "new" });
+    expect((await w.council.view(c.id)).seats.chatgpt).toEqual({
+      mode: "new",
+      name: "ChatGPT",
+      image: "curator",
+    });
   });
 });
 
@@ -1009,5 +1031,369 @@ describe("a team with more than one seat of a kind", () => {
       "chatgpt",
       "chatgpt-2",
     ]);
+  });
+});
+
+describe("every seat has a name and a picture of its own", () => {
+  /** A team of four, named by the owner. */
+  const named = {
+    "claude-code": { mode: "new", name: "Ash", image: "todo" },
+    claude: { mode: "new", name: "Spark", image: "studio" },
+    codex: { mode: "new", name: "Cinder", image: "forge" },
+    chatgpt: { mode: "new", name: "Kindle", image: "curator" },
+  };
+  const header = (w: World, seat: CouncilSeatId, turn = "ROUND 1") =>
+    rounds(w.calls, turn).find((t) => t.seat === seat)!.prompt;
+
+  it("keeps each seat's name and picture, and tells every agent who is who", async () => {
+    const w = await world();
+    w.answer((t) => `${t.name} speaking.\nVERDICT: AGREE`);
+    const c = w.council.create({ ...garden, maxRounds: 2, seats: named });
+    const seats = (await w.council.view(c.id)).seats;
+    expect(seats["claude-code"]).toMatchObject({ name: "Ash", image: "todo" });
+    expect(seats.chatgpt).toMatchObject({ name: "Kindle", image: "curator" });
+    expect(councilProfiles(seats).map((p) => [p.name, p.runsOn, p.image])).toEqual([
+      ["Ash", "Claude Code", "todo"],
+      ["Spark", "Claude", "studio"],
+      ["Cinder", "Codex", "forge"],
+      ["Kindle", "ChatGPT", "curator"],
+    ]);
+    w.council.start(c.id);
+    await w.council.idle();
+    // Each run is told its own name (the chat seats speak under it), and the prompt names all four
+    // with what each runs on, so they call each other by name.
+    expect(rounds(w.calls, "ROUND 1").map((t) => t.name)).toEqual(
+      expect.arrayContaining(["Ash", "Spark", "Cinder", "Kindle"]),
+    );
+    const mine = header(w, "codex");
+    expect(mine).toContain("You are Cinder, a Codex agent and one of four AI agents");
+    expect(mine).toContain(
+      "Ash (Claude Code) and Cinder (Codex) can work in the Council's project folder.",
+    );
+    expect(mine).toContain("Spark (Claude) and Kindle (ChatGPT) only talk.");
+    expect(mine).toContain("Call each other by these names.");
+    expect(mine).toContain("Speak only as yourself, Cinder.");
+    // The transcript an agent reads carries the same names.
+    expect(header(w, "claude", "ROUND 2")).toContain("[Ash (round 1, own plan)]");
+    const said = (await w.council.view(c.id)).messages.filter((m) => m.kind === "proposal");
+    expect(said.map((m) => m.body)).toContain("Ash speaking.\nVERDICT: AGREE");
+  });
+
+  it("the plan and the owner name seats by the names they were given", async () => {
+    const w = await world();
+    w.answer((t) =>
+      scripted(t, {
+        agree: true,
+        plan: "1. [Cinder] Write the list to list.md\n2. [Spark] Check the wording\n3. [Ash (Claude Code)] Tidy list.md",
+      }),
+    );
+    const c = w.council.create({ ...garden, maxRounds: 2, seats: named });
+    w.council.start(c.id);
+    await w.council.idle();
+    const view = await w.council.view(c.id);
+    expect(view.steps.map((s) => s.owner)).toEqual(["codex", "claude", "claude-code"]);
+    // The drafter was told the owners by their given names.
+    expect(rounds(w.calls, "DRAFT")[0]!.prompt).toContain(
+      "Owner is one of: Ash, Cinder, Spark, Kindle, You.",
+    );
+    // "@Kindle" is the ChatGPT seat, and only it answers.
+    w.calls.length = 0;
+    w.council.post(c.id, "@Kindle is three steps enough?");
+    await w.council.idle();
+    expect(w.calls.map((t) => t.seat)).toEqual(["chatgpt"]);
+  });
+
+  it("no two seats wear the same picture, in a new Council or a changed seat", async () => {
+    const w = await world();
+    expect(() =>
+      w.council.create({
+        ...garden,
+        seats: { ...named, codex: { mode: "new", name: "Cinder", image: "todo" } },
+      }),
+    ).toThrow("Two seats cannot wear the same picture");
+    expect(() =>
+      w.council.create({ ...garden, seats: { claude: { mode: "new", image: "not-a-picture" } } }),
+    ).toThrow("That picture is not one of Ember's.");
+    // Seats given no picture each get one nobody else wears, around the ones that were chosen.
+    const c = w.council.create({
+      ...garden,
+      seats: { claude: { mode: "new", image: "forge" }, chatgpt: { mode: "new", image: "todo" } },
+    });
+    const worn = () => councilProfiles(w.council.store.get(c.id)!.seats).map((p) => p.image);
+    expect(worn()).toEqual(["studio", "forge", "curator", "todo"]);
+    expect(new Set(worn()).size).toBe(4);
+    // Changing one seat's picture to another seat's is refused; a free one is taken.
+    expect(() => w.council.setSeat(c.id, "codex", { image: "forge" })).toThrow(
+      "Two seats cannot wear the same picture",
+    );
+    w.council.setSeat(c.id, "codex", { image: "messenger", name: "Wick" });
+    expect(w.council.store.get(c.id)!.seats.codex).toMatchObject({
+      mode: "new",
+      name: "Wick",
+      image: "messenger",
+    });
+    expect(worn()).toEqual(["studio", "forge", "messenger", "todo"]);
+  });
+
+  it("refuses names that could not be told apart", async () => {
+    const w = await world();
+    const make = (seats: Record<string, unknown>) => () => w.council.create({ ...garden, seats });
+    expect(make({ claude: { name: "Ash" }, codex: { name: "ash" } })).toThrow(
+      "Two agents cannot both be called ash.",
+    );
+    // A seat cannot take the name another seat goes by for lack of one of its own.
+    expect(make({ claude: { name: "Codex" } })).toThrow("Two agents cannot both be called Codex.");
+    expect(make({ claude: { name: "You" } })).toThrow('"You" already means someone in the room.');
+    // What would break "[Name]" in a plan or "@Name" in a message is dropped from the name.
+    const c = w.council.create({ ...garden, seats: { claude: { name: "  [Rowan]: @x,  " } } });
+    expect(w.council.store.get(c.id)!.seats.claude!.name).toBe("Rowan x");
+  });
+
+  it("a Council kept before names existed reads as it always did", async () => {
+    const w = await world();
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    // What an older row holds: how each seat joined, and nothing else.
+    w.handle.sqlite
+      .prepare("UPDATE councils SET seats=? WHERE id=?")
+      .run(
+        '{"claude-code":{"mode":"new"},"claude":{"mode":"new"},"codex":{"mode":"new"},"chatgpt":{"mode":"new"}}',
+        c.id,
+      );
+    const profiles = councilProfiles((await w.council.view(c.id)).seats);
+    expect(profiles.map((p) => p.name)).toEqual(["Claude Code", "Claude", "Codex", "ChatGPT"]);
+    expect(new Set(profiles.map((p) => p.image)).size).toBe(4);
+    expect(profiles.some((p) => p.knowsMe)).toBe(false);
+    w.council.start(c.id);
+    await w.council.idle();
+    const mine = header(w, "codex");
+    expect(mine).toContain("You are Codex, one of four AI agents");
+    expect(mine).toContain("Claude Code and Codex can work in the Council's project folder.");
+    expect(mine).not.toContain("knows the owner");
+    expect(rounds(w.calls, "TELL THE COUNCIL")).toHaveLength(0);
+  });
+});
+
+describe("the seat that knows the owner", () => {
+  const past = FAKE_CHATS.claude[0];
+  /** Rowan (Claude) joins from a past chat and is marked as the one that knows the owner. */
+  const withRowan = {
+    "claude-code": { mode: "new", name: "Ash" },
+    claude: { mode: "resume", session: past.id, name: "Rowan", knowsMe: true },
+    codex: { mode: "new", name: "Cinder" },
+    chatgpt: { mode: "new", name: "Kindle" },
+  };
+
+  it("tells the others about the owner before round 1, once, and every seat is told to ask it", async () => {
+    const w = await world();
+    w.answer((t) => {
+      const turn = turnOf(t.prompt);
+      if (turn.startsWith("TELL THE COUNCIL"))
+        return ok("ABOUT-THE-OWNER: six years running a bakery.", "rowan-copy");
+      return ok(scripted(t, { agree: true }), t.seat === "claude" ? "rowan-copy" : null);
+    });
+    const c = w.council.create({ ...garden, maxRounds: 2, seats: withRowan });
+    expect(councilProfiles(w.council.store.get(c.id)!.seats).map((p) => p.knowsMe)).toEqual([
+      false,
+      true,
+      false,
+      false,
+    ]);
+    w.council.start(c.id);
+    await w.council.idle();
+    // Its first turn is the briefing, made from a copy of the chat it knows the owner from.
+    const briefing = rounds(w.calls, "TELL THE COUNCIL");
+    expect(briefing.map((t) => [t.seat, t.fork])).toEqual([["claude", past.id]]);
+    expect(w.calls[0]).toBe(briefing[0]);
+    expect(briefing[0]!.prompt).toContain("You know the owner.");
+    expect(briefing[0]!.prompt).toContain("offer it without being asked");
+    expect(briefing[0]!.prompt).toContain("never guess about the owner");
+    // What it said is in front of everyone before they plan, the independent round included.
+    const first = rounds(w.calls, "ROUND 1");
+    expect(first).toHaveLength(4);
+    for (const t of first.filter((x) => x.seat !== "claude")) {
+      expect(t.prompt).toContain("ABOUT-THE-OWNER: six years running a bakery.");
+      expect(t.prompt).toContain("[Rowan (what it knows about the owner)]");
+      // And each is told the seat exists, by its name, and to ask it rather than the owner.
+      expect(t.prompt).toContain("Rowan knows the owner");
+      expect(t.prompt).toContain("ask Rowan by name in your reply");
+      expect(t.prompt).toContain("Do not ask the owner to explain themselves again");
+      expect(t.prompt).not.toContain("You know the owner.");
+    }
+    const view = await w.council.view(c.id);
+    expect(view.messages.filter((m) => m.kind === "briefing")).toHaveLength(1);
+    expect(view.messages.find((m) => m.kind === "briefing")!.author).toBe("claude");
+    // Sent back for another round, it is not asked to brief again.
+    w.council.sendBack(c.id, "Shorter.");
+    await w.council.idle();
+    expect(rounds(w.calls, "TELL THE COUNCIL")).toHaveLength(1);
+  });
+
+  it("is one seat at most, and only a seat resumed from a past chat", async () => {
+    const w = await world();
+    expect(() =>
+      w.council.create({ ...garden, seats: { codex: { mode: "new", knowsMe: true } } }),
+    ).toThrow("Only a seat resumed from a past chat can be the one that knows you");
+    expect(() =>
+      w.council.create({
+        ...garden,
+        seats: {
+          ...withRowan,
+          "claude-code": { mode: "resume", session: FAKE_CHATS.claude[1].id, knowsMe: true },
+        },
+      }),
+    ).toThrow("Only one seat can be the one that knows you.");
+    const c = w.council.create({
+      ...garden,
+      seats: {
+        ...withRowan,
+        "claude-code": { mode: "resume", session: FAKE_CHATS.claude[1].id, name: "Ash" },
+      },
+    });
+    const knower = () =>
+      councilProfiles(w.council.store.get(c.id)!.seats)
+        .filter((p) => p.knowsMe)
+        .map((p) => p.name);
+    expect(knower()).toEqual(["Rowan"]);
+    // Marking another resumed seat moves the mark; the chat it came from is kept.
+    w.council.setSeat(c.id, "claude-code", { knowsMe: true });
+    expect(knower()).toEqual(["Ash"]);
+    expect(w.council.store.get(c.id)!.seats["claude-code"]).toMatchObject({
+      mode: "resume",
+      source: { id: FAKE_CHATS.claude[1].id },
+      name: "Ash",
+    });
+    // A seat that starts new cannot be it, and switching the marked seat to new clears the mark.
+    expect(() => w.council.setSeat(c.id, "codex", { knowsMe: true })).toThrow(
+      "Only a seat resumed from a past chat",
+    );
+    w.council.setSeat(c.id, "claude-code", { mode: "new" });
+    expect(knower()).toEqual([]);
+    expect(w.council.store.get(c.id)!.seats["claude-code"]).toMatchObject({
+      mode: "new",
+      name: "Ash",
+    });
+    w.council.setSeat(c.id, "claude", { knowsMe: false });
+    expect(knower()).toEqual([]);
+  });
+
+  it("a Council goes on without the briefing when that seat is sitting out", async () => {
+    const w = await world({ missing: ["claude"] });
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2, seats: withRowan });
+    w.council.start(c.id);
+    await w.council.idle();
+    expect(rounds(w.calls, "TELL THE COUNCIL")).toHaveLength(0);
+    expect(rounds(w.calls, "ROUND 1")).toHaveLength(3);
+    expect((await w.council.view(c.id)).phase).toBe("review");
+  });
+});
+
+describe("the Council's Documents", () => {
+  const notes = Buffer.from("Riverbend Bakery opens at seven. The stall needs two tables.\n");
+  // Not a picture anyone could open: a chat seat is told it cannot read pictures, by name.
+  const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+  it("every seat is told about them: the working seats get files, the chat seats get the text", async () => {
+    const w = await world();
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    const room = { kind: "council" as const, id: c.id };
+    w.documents.add(room, "Stall/notes.txt", notes);
+    w.documents.add(room, "Stall/photo.png", picture);
+    w.council.documentsChanged(c.id);
+    const folder = w.projects.get(w.council.store.get(c.id)!.project).path;
+    // Hearth's copies are in the Council's folder before anyone runs.
+    expect(readFileSync(path.join(folder, "Documents", "Stall", "notes.txt"), "utf8")).toBe(
+      notes.toString(),
+    );
+    w.council.start(c.id);
+    await w.council.idle();
+    const first = rounds(w.calls, "ROUND 1");
+    for (const t of first) {
+      expect(t.prompt).toContain("This room has a Documents section");
+      expect(t.prompt).toContain("2 documents right now (Stall/notes.txt, Stall/photo.png)");
+      expect(t.prompt).toContain("Check them before you ask the owner");
+    }
+    const doer = first.find((t) => t.seat === "codex")!.prompt;
+    expect(doer).toContain("They are in the `Documents/` folder of the project folder.");
+    // A seat that can open files is not also sent their words.
+    expect(doer).not.toContain("Riverbend Bakery");
+    expect(doer).not.toContain("<documents>");
+    const chat = first.find((t) => t.seat === "chatgpt")!.prompt;
+    expect(chat).toContain("<documents>");
+    expect(chat).toContain("Riverbend Bakery opens at seven. The stall needs two tables.");
+    // What a chat seat cannot read is named, with why, never passed over in silence.
+    expect(chat).toMatch(/Stall\/photo\.png[^\n]*cannot/);
+    // The owner's own words still come before the transcript, after the task.
+    expect(chat.indexOf("<documents>")).toBeGreaterThan(chat.indexOf("<task>"));
+    expect(chat.indexOf("<documents>")).toBeLessThan(chat.indexOf("<transcript>"));
+  });
+
+  it("an empty section is still mentioned, and a document added later reaches the next turn", async () => {
+    const w = await world();
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    w.council.start(c.id);
+    await w.council.idle();
+    const before = rounds(w.calls, "ROUND 1").find((t) => t.seat === "claude")!.prompt;
+    expect(before).toContain("This room has a Documents section");
+    expect(before).toContain("It is empty right now.");
+    expect(before).not.toContain("<documents>");
+    // Added while the plan waits: the seat the owner asks next has it.
+    w.documents.add({ kind: "council", id: c.id }, "notes.txt", notes);
+    w.council.documentsChanged(c.id);
+    w.calls.length = 0;
+    w.council.post(c.id, "@Claude what time does the bakery open?");
+    await w.council.idle();
+    expect(w.calls.map((t) => t.seat)).toEqual(["claude"]);
+    expect(w.calls[0]!.prompt).toContain("Riverbend Bakery opens at seven.");
+  });
+
+  it("a seat that continues its own chat is given them once, and again only when they change", async () => {
+    const w = await world();
+    const past = FAKE_CHATS.claude[0];
+    w.answer((t) => ok(scripted(t, { agree: true }), t.fork ? "copy-1" : (t.resume ?? null)));
+    const c = w.council.create({
+      ...garden,
+      maxRounds: 2,
+      seats: { claude: { mode: "resume", session: past.id } },
+    });
+    const room = { kind: "council" as const, id: c.id };
+    w.documents.add(room, "notes.txt", notes);
+    w.council.start(c.id);
+    await w.council.idle();
+    const mine = w.calls.filter((t) => t.seat === "claude");
+    expect(mine.length).toBeGreaterThan(2);
+    // Its first turn carries the text; the turns after it do not repeat what it already holds.
+    expect(mine[0]!.prompt).toContain("Riverbend Bakery opens at seven.");
+    for (const t of mine.slice(1)) {
+      expect(t.resume).toBe("copy-1");
+      expect(t.prompt).not.toContain("Riverbend Bakery");
+      expect(t.prompt).not.toContain("Documents section");
+    }
+    // A new document: its next turn has the section again, with the new text.
+    w.documents.add(room, "prices.md", Buffer.from("# Prices\n\nLoaf: 4. Bun: 1.\n"));
+    w.calls.length = 0;
+    w.council.post(c.id, "@Claude what does a loaf cost?");
+    await w.council.idle();
+    expect(w.calls[0]!.prompt).toContain("Loaf: 4. Bun: 1.");
+    expect(w.calls[0]!.prompt).toContain("2 documents right now");
+  });
+
+  it("removing the Council removes Hearth's copies, and nothing of the owner's own", async () => {
+    const w = await world();
+    const c = w.council.create(garden);
+    const room = { kind: "council" as const, id: c.id };
+    const folder = w.projects.get(w.council.store.get(c.id)!.project).path;
+    // A file the owner (or an agent) put in the project folder themselves.
+    writeFileSync(path.join(folder, "my-own-notes.txt"), "mine");
+    w.documents.add(room, "notes.txt", notes);
+    w.council.documentsChanged(c.id);
+    expect(existsSync(path.join(folder, "Documents", "notes.txt"))).toBe(true);
+    w.council.remove(c.id);
+    expect(w.documents.list(room)).toEqual([]);
+    expect(existsSync(path.join(folder, "Documents", "notes.txt"))).toBe(false);
+    expect(readFileSync(path.join(folder, "my-own-notes.txt"), "utf8")).toBe("mine");
+    expect(w.council.has(c.id)).toBe(false);
   });
 });

@@ -363,6 +363,7 @@ export class EngineStore {
       this.run("DELETE FROM engine_messages WHERE project=?", slug);
       this.run("DELETE FROM engine_settings WHERE key LIKE ?", `session:${slug}:%`);
       this.run("DELETE FROM engine_settings WHERE key LIKE ?", `fork:${slug}:%`);
+      this.run("DELETE FROM engine_settings WHERE key=?", `knows:${slug}`);
       this.run("DELETE FROM engine_projects WHERE slug=?", slug);
       this.db.exec("RELEASE engine_delete_project");
     } catch (e) {

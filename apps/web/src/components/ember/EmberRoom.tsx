@@ -92,6 +92,19 @@ import { useDragScroll } from "../../lib/dragScroll";
 import { GitHubMark, GitHubPanel, useGitHub, type GhItem } from "./GitHubPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { PastChatPicker } from "../council/PastChatPicker";
+import { takenByDocuments } from "../documents/DocumentsSection";
+import { RoomDocumentsFold } from "./RoomDocuments";
+import { AgentPicture } from "../agents/AgentLook";
+import {
+  AgentWho,
+  RoomAgentPicture,
+  RoomAgentsProvider,
+  RoomAgentsSheet,
+  agentOfMeta,
+  roomAgents,
+  useRoomAgents,
+  type RoomAgentLook,
+} from "./RoomAgents";
 import { Reveal, TeamSeats } from "../council/TeamPicker";
 import { shake } from "../council/parts";
 import { councilFromProject, newTeamDraft, startProblem, type Agents } from "../council/team";
@@ -177,12 +190,26 @@ const summary = (desc: string | undefined) => {
 
 /** A message with its writer's picture beside it (yours on the right, the AI's on the left),
  *  unless pictures are turned off in Settings. */
-function WithPicture({ who, children }: { who: "you" | "ai"; children: ReactNode }) {
+function WithPicture({
+  who,
+  agent,
+  children,
+}: {
+  who: "you" | "ai";
+  /** The War Room agent that wrote it: its own picture stands beside the message. */
+  agent?: RoomAgentLook | undefined;
+  children: ReactNode;
+}) {
   const pictures = useChatPictures();
   if (!pictures) return <>{children}</>;
   return (
     <div className={`msg-row ${who === "you" ? "you" : "ember"}`}>
-      {who === "ai" && <MessagePicture who="ai" className="msg-pic" />}
+      {who === "ai" &&
+        (agent ? (
+          <RoomAgentPicture agent={agent} />
+        ) : (
+          <MessagePicture who="ai" className="msg-pic" />
+        ))}
       {children}
       {who === "you" && <MessagePicture who="you" className="msg-pic" />}
     </div>
@@ -206,6 +233,8 @@ function Msg({
 }) {
   const featureLink = useFeatureLink();
   const hearth = (id: string) => featureLink(id)?.href;
+  // The War Room's agents (none in the Lair, where every message is Ember's).
+  const agents = useRoomAgents();
   switch (item.k) {
     case "approve": {
       const t = taskOf(item.taskId);
@@ -282,11 +311,15 @@ function Msg({
           </div>
         </WithPicture>
       );
-    case "ember":
+    case "ember": {
+      // Who wrote it: the agent's picture, its name, and a badge for what it runs on.
+      const by = agentOfMeta(agents, item.meta);
       return (
-        <WithPicture who="ai">
+        <WithPicture who="ai" agent={by?.agent}>
           <div className="msg ember">
-            <div className="who">{cleanMeta(item.meta) || "EMBER"}</div>
+            <div className="who">
+              {by ? <AgentWho agent={by.agent} rest={by.rest} /> : cleanMeta(item.meta) || "EMBER"}
+            </div>
             {/* md() escapes the text first; only its own few tags become HTML. */}
             <div className="txt md" dangerouslySetInnerHTML={{ __html: md(item.text, hearth) }} />
             <PlayMessage text={item.text} messageKey={`room:${item.id}`} look="room" />
@@ -294,6 +327,7 @@ function Msg({
           </div>
         </WithPicture>
       );
+    }
     case "sys": {
       const first = item.text.split("\n")[0] ?? "";
       return (
@@ -302,11 +336,14 @@ function Msg({
         </div>
       );
     }
-    case "live":
+    case "live": {
+      const agent = agents.find((a) => a.engine === item.engine);
       return (
-        <WithPicture who="ai">
+        <WithPicture who="ai" agent={agent}>
           <div className="msg ember live" data-testid="ember-live">
-            <div className="who">{engineLabel(item.engine)}</div>
+            <div className="who">
+              {agent ? <AgentWho agent={agent} /> : engineLabel(item.engine)}
+            </div>
             <div className="steps">
               {item.steps.map((s, i) => (
                 <div key={i} className={s.err ? "err" : undefined}>
@@ -331,6 +368,7 @@ function Msg({
           </div>
         </WithPicture>
       );
+    }
     case "ask": {
       const meta = parseMeta(item.m);
       const answered = item.answered ?? meta.answered;
@@ -595,6 +633,9 @@ export function EmberRoom({
   const [engineNote, setEngineNote] = useState<string | null>(null);
   // "Resume a past chat" for this project's AI (12-23): its picker, open or not.
   const [pickChat, setPickChat] = useState(false);
+  // The chat about to be picked holds the owner's background: that agent knows them here.
+  const [pickKnows, setPickKnows] = useState(false);
+  const [agentsOpen, setAgentsOpen] = useState(false);
   // The chats on the PC the War Room is on (a chat is resumed where it was made).
   const loadPastChats = useCallback(
     async (query: string): Promise<PastChatList> => {
@@ -753,6 +794,11 @@ export function EmberRoom({
   const [glider, setGlider] = useState<{ width: number; x: number }>({ width: 0, x: 0 });
 
   const engineLabel = useCallback((n: string) => cfg?.engines[n]?.label ?? n, [cfg]);
+  // Who the War Room's agents are: their names, pictures, and who knows the owner here.
+  const roomLooks = useMemo(
+    () => (lair === null ? roomAgents(cfg, project) : []),
+    [cfg, project, lair],
+  );
   const projects = cfg?.projects ?? {};
   // Right-click a tab: edit that project's name and description (on whichever PC it lives).
   const [editProj, setEditProj] = useState<{
@@ -1653,6 +1699,7 @@ export function EmberRoom({
     project?: string;
     projects?: (EmberConfig["projects"][string] & { slug: string })[];
     message?: EmberMessage;
+    config?: EmberConfig;
     remote?: EmberRemote[];
     item?: GhItem;
     id?: number;
@@ -1669,6 +1716,10 @@ export function EmberRoom({
     onEvent.current = (ev: Ev) => {
       const cur = r.current;
       switch (ev.type) {
+        // Who the agents are changed (a name, a picture, who knows the owner in a project).
+        case "config":
+          if (ev.config) setCfg(ev.config);
+          break;
         case "hello":
           if (ev.queue) setQueue(ev.queue);
           if (ev.usage) setUsage(ev.usage);
@@ -2081,6 +2132,12 @@ export function EmberRoom({
       if (isFiles(e)) e.preventDefault();
     };
     const drop = (e: DragEvent) => {
+      // Dropped on the project's Documents: that section took it, and it is not a message's file.
+      if (takenByDocuments(e)) {
+        depth = 0;
+        setDropHint(false);
+        return;
+      }
       const fl = [...(e.dataTransfer?.files ?? [])];
       if (!fl.length) return;
       e.preventDefault();
@@ -2389,6 +2446,31 @@ export function EmberRoom({
           </nav>
 
           <section className="col left">
+            {/* Who works here: each agent's picture and name, and the way to change them. */}
+            {lair === null && roomLooks.length > 0 && (
+              <div className="panel agents-panel" data-m="usage" data-testid="room-agents-panel">
+                <h2>
+                  Agents{" "}
+                  <button
+                    type="button"
+                    className="btn small"
+                    title="Give each agent a name and a picture"
+                    onClick={() => setAgentsOpen(true)}
+                    data-testid="room-agents-open"
+                  >
+                    Names and pictures
+                  </button>
+                </h2>
+                <ul className="room-agents-strip">
+                  {roomLooks.map((a) => (
+                    <li key={a.engine} title={`${a.name} runs on ${a.label}`}>
+                      <AgentPicture image={a.image} program={a.program} size="sm" />
+                      <span>{a.name}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="panel usage-panel" data-m="usage">
               <h2 title="Numbers come only from what the engine reports">
                 <span>{engineLabel(engine)} usage</span>
@@ -2438,37 +2520,39 @@ export function EmberRoom({
               aria-live="polite"
               data-testid="ember-convo"
             >
-              {(lair ? lairItems : items).map((i) => (
-                <Msg
-                  key={i.id}
-                  item={i}
-                  engineLabel={(x) => (x === "lair" ? "EMBER · THE LAIR" : engineLabel(x))}
-                  onStop={(taskId) => taskId > 0 && void act(taskId, "cancel")}
-                  onAnswer={(it, key, label) => void answerAsk(it, key, label)}
-                  taskOf={(taskId) => tasks[taskId]}
-                  onAct={(taskId, a) => void act(taskId, a)}
-                />
-              ))}
-              {/* Held tasks the conversation has no card for yet (after a reload, say). */}
-              {!lair &&
-                Object.values(tasks)
-                  .filter(
-                    (t) =>
-                      t.state === "awaiting_approval" &&
-                      t.project === project &&
-                      !items.some((i) => i.k === "approve" && i.taskId === t.id),
-                  )
-                  .map((t) => (
-                    <Msg
-                      key={`held-${t.id}`}
-                      item={{ id: -t.id, k: "approve", taskId: t.id }}
-                      engineLabel={engineLabel}
-                      onStop={(taskId) => void act(taskId, "cancel")}
-                      onAnswer={(it, key, label) => void answerAsk(it, key, label)}
-                      taskOf={(taskId) => tasks[taskId]}
-                      onAct={(taskId, a) => void act(taskId, a)}
-                    />
-                  ))}
+              <RoomAgentsProvider value={roomLooks}>
+                {(lair ? lairItems : items).map((i) => (
+                  <Msg
+                    key={i.id}
+                    item={i}
+                    engineLabel={(x) => (x === "lair" ? "EMBER · THE LAIR" : engineLabel(x))}
+                    onStop={(taskId) => taskId > 0 && void act(taskId, "cancel")}
+                    onAnswer={(it, key, label) => void answerAsk(it, key, label)}
+                    taskOf={(taskId) => tasks[taskId]}
+                    onAct={(taskId, a) => void act(taskId, a)}
+                  />
+                ))}
+                {/* Held tasks the conversation has no card for yet (after a reload, say). */}
+                {!lair &&
+                  Object.values(tasks)
+                    .filter(
+                      (t) =>
+                        t.state === "awaiting_approval" &&
+                        t.project === project &&
+                        !items.some((i) => i.k === "approve" && i.taskId === t.id),
+                    )
+                    .map((t) => (
+                      <Msg
+                        key={`held-${t.id}`}
+                        item={{ id: -t.id, k: "approve", taskId: t.id }}
+                        engineLabel={engineLabel}
+                        onStop={(taskId) => void act(taskId, "cancel")}
+                        onAnswer={(it, key, label) => void answerAsk(it, key, label)}
+                        taskOf={(taskId) => tasks[taskId]}
+                        onAct={(taskId, a) => void act(taskId, a)}
+                      />
+                    ))}
+              </RoomAgentsProvider>
               <JumpToLatest target={convo} />
             </div>
             {cfg?.capabilities?.terminal === false ? (
@@ -2541,6 +2625,20 @@ export function EmberRoom({
                 }}
               />
             </div>
+            {/* The project's Documents: the owner's files, for every agent that works here. */}
+            {lair === null &&
+              project &&
+              (pc === null ? (
+                <RoomDocumentsFold key={project} project={project} />
+              ) : (
+                <div className="panel docs-panel" data-m="queue" data-testid="documents-elsewhere">
+                  <h2>Documents</h2>
+                  <p className="hint">
+                    Documents are kept on the PC Hearth runs on, so they can be added to projects
+                    that live there. This project lives on another PC.
+                  </p>
+                </div>
+              ))}
             <div className="panel grow queue-panel" data-m="queue">
               <h2>
                 Task queue <span className="hint">{queueSummary(queue)}</span>
@@ -2923,7 +3021,10 @@ export function EmberRoom({
                 type="button"
                 className="btn small"
                 title="Carry on here from a chat you already had. It joins as a copy; the original stays as it is."
-                onClick={() => setPickChat(true)}
+                onClick={() => {
+                  setPickKnows(false);
+                  setPickChat(true);
+                }}
                 data-testid="resume-past-chat"
               >
                 Resume a past chat
@@ -3872,17 +3973,42 @@ export function EmberRoom({
         )}
 
         {editLair && <EditProjectDialog target={editLair} onClose={() => setEditLair(null)} />}
+        {agentsOpen && (
+          <RoomAgentsSheet
+            agents={roomLooks}
+            onClose={() => setAgentsOpen(false)}
+            onForget={() => {
+              void ember<EmberConfig>(`projects/${encodeURIComponent(project)}/knows`, {
+                method: "DELETE",
+              }).then(setCfg, () => undefined);
+            }}
+            onSave={async (name, change) => {
+              try {
+                const next = await ember<EmberConfig>(`agents/${encodeURIComponent(name)}`, {
+                  method: "PUT",
+                  body: change,
+                });
+                setCfg((c) => (c ? { ...c, engines: next.engines } : next));
+                return null;
+              } catch (err) {
+                return (err as Error).message || "That could not be saved.";
+              }
+            }}
+          />
+        )}
         {pickChat && (
           <PastChatPicker
-            who={engineLabel(engine)}
+            who={roomLooks.find((a) => a.engine === engine)?.name ?? engineLabel(engine)}
+            program={engine === "codex" ? "Codex" : "Claude Code"}
             load={loadPastChats}
+            knows={{ checked: pickKnows, onChange: setPickKnows }}
             onClose={() => setPickChat(false)}
             onPick={(chat) => {
               setPickChat(false);
               // The project's next message to this AI starts from a copy of the chosen chat; the
               // War Room says so in the conversation (the server's note arrives like any message).
               void emberFetch(`projects/${encodeURIComponent(project)}/resume-from`, {
-                body: { engine, session: chat.id },
+                body: { engine, session: chat.id, ...(pickKnows ? { knowsMe: true } : {}) },
               }).then(async (r) => {
                 if (r.ok) return;
                 const why = ((await r.json().catch(() => null)) as { message?: string } | null)

@@ -42,6 +42,10 @@ button they click. Write no other links to Hearth pages, and never say you opene
 - **Council** (More on a phone): the owner and 2 to 4 agents (Claude Code, Claude, Codex,
   ChatGPT, up to two of each) on one task: plans, debate, one plan to approve, then the work.
   Also started from **Start a project** or **New project**: **War Room**, **A team (Council)**.
+  Every seat has a name, an Ember picture and a badge for what it runs on; one seat resumed
+  from a past chat can be **Knows me**. The War Room's **Agents** panel names its agents the
+  same way. **Documents** (a Council's room; the War Room's right column): files and folders
+  every agent in that room can read.
   Owner only: you cannot open one.
 - **Storage**: tabs Overview, **Drive Health**, Files, Recently Added, File Journeys, RAID /
   Arrays, Health & History, Collection PDF. The PC menu switches every tab to another joined PC

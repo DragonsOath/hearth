@@ -528,3 +528,94 @@
   height: 14px;
   color: var(--a2);
 }
+
+/* Who wrote a message in the War Room (RoomAgents.tsx): the agent's name, a badge for what it
+   runs on, then the model in small letters. The name is the agent's own, so it keeps its capitals. */
+.er .convo .msg .who .room-who {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.er .convo .msg .who .room-who-name {
+  font: 600 13px var(--head);
+  color: var(--text);
+}
+.er .convo .msg .who .room-who-rest {
+  font: 500 11px var(--mono);
+  color: var(--muted);
+}
+/* The agent's picture is a touch larger than the plain one, so the art reads. */
+.er .msg-row .msg-pic .agent-picture {
+  width: 32px;
+  height: 32px;
+}
+
+/* The War Room's agents, in the left column: who works here, at a glance. */
+.er .room-agents-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.er .room-agents-strip li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 12px var(--head);
+  color: var(--text);
+}
+
+/* A project's Documents, folded into one line of the right column until they are wanted. Open,
+   it takes at most half the column and scrolls inside itself, so the queue below keeps its place. */
+.er .docs-fold {
+  display: block;
+  flex: none;
+}
+.er .docs-fold[open] {
+  max-height: 50%;
+  overflow-y: auto;
+}
+.er .docs-fold > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 24px;
+  cursor: pointer;
+  list-style: none;
+  font: 600 13px/1 var(--head);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--a2);
+}
+.er .docs-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.er .docs-fold > summary .hint {
+  letter-spacing: 0;
+  text-transform: none;
+}
+.er .docs-fold > summary:focus-visible {
+  outline: 1px solid var(--a2);
+  outline-offset: 4px;
+}
+/* Inside the fold the section is the panel's own body: no second frame, no second title. */
+.er .docs-fold .docs-panel {
+  margin-top: 10px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+}
+.er .docs-fold .docs-panel h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

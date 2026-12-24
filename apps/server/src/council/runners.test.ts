@@ -410,6 +410,84 @@ describe("a whole Council through the programs", () => {
     );
     db.close();
   }, 60_000);
+
+  it("named seats speak under their names, and the seat that knows the owner briefs the rest", async () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(SCHEMA);
+    const projects = new Projects(new EngineStore(db), path.join(dir, "projects"));
+    const council = new Council({
+      db,
+      projects,
+      seats: realSeats(() => programs),
+      health: seatHealth(() => programs),
+      chatDir: path.join(dir, "chat"),
+      stores,
+    });
+    stop.push(() => council.stopAll());
+    const past = FAKE_CHATS.claude[0];
+    const c = council.create({
+      title: "Open a market stall",
+      task: "Plan a weekend market stall.",
+      background: "",
+      maxRounds: 2,
+      seats: {
+        "claude-code": { mode: "new", name: "Ash", image: "forge" },
+        claude: { mode: "resume", session: past.id, name: "Rowan", image: "todo", knowsMe: true },
+        codex: { mode: "new", name: "Cinder", image: "studio" },
+        chatgpt: { mode: "new", name: "Kindle", image: "curator" },
+      },
+    });
+    council.start(c.id);
+    await council.idle();
+    let view = await council.view(c.id);
+    expect(view.stopped).toBeUndefined();
+    expect(view.phase).toBe("review");
+    const all = runs();
+    // The first run of all is Rowan's briefing: regular Claude, a copy of the chat it knows the
+    // owner from, under its own name, told what it is there for.
+    const first = all[0]!;
+    expect(first.cli).toBe("claude");
+    expect(first.args).toContain("--fork-session");
+    expect(after(first.args, "--resume")).toBe(past.id);
+    expect(after(first.args, "--system-prompt")).toBe(chatPersona("Rowan"));
+    expect(first.prompt).toContain("YOUR TURN: TELL THE COUNCIL ABOUT THE OWNER");
+    expect(first.prompt).toContain("You are Rowan, a Claude agent and one of four AI agents");
+    expect(first.prompt).toContain("You know the owner.");
+    const briefing = view.messages.find((m) => m.kind === "briefing")!;
+    expect(briefing.author).toBe("claude");
+    expect(briefing.body).toContain("Rowan, on the owner:");
+    // What it knows comes from the chat it was resumed from.
+    expect(briefing.body).toContain(past.first);
+    // Every other seat plans with the briefing in front of it, and is told to ask Rowan.
+    const plans = all.filter((r) => r.prompt.includes("YOUR TURN: ROUND 1"));
+    expect(plans).toHaveLength(4);
+    const others = plans.filter((x) => !x.prompt.includes("You are Rowan"));
+    expect(others).toHaveLength(3);
+    for (const r of others) {
+      expect(r.prompt).toContain("Rowan knows the owner");
+      expect(r.prompt).toContain("ask Rowan by name in your reply");
+      expect(r.prompt).toContain("Rowan, on the owner:");
+    }
+    // Rowan itself was told once, on the turn its copy was made; after that it is sent what is new.
+    expect(all.filter((x) => x.prompt.includes("You know the owner."))).toHaveLength(1);
+    // ChatGPT has no system prompt switch: its name is in front of its turn.
+    expect(all.some((r) => r.cli === "codex" && r.prompt.startsWith(chatPersona("Kindle")))).toBe(
+      true,
+    );
+    // The agents answer under the names they were given, and the plan names them the same way.
+    expect(view.messages.filter((m) => m.kind === "proposal").map((m) => m.body)).toEqual(
+      expect.arrayContaining([expect.stringContaining("Ash's own plan:")]),
+    );
+    expect(view.steps.map((s) => s.owner)).toEqual(["claude-code", "codex"]);
+    council.approve(c.id);
+    await council.idle();
+    view = await council.view(c.id);
+    expect(view.phase).toBe("done");
+    expect(readFileSync(path.join(view.folder, "plan.md"), "utf8")).toBe(
+      "Step 1 by Ash.\nStep 2 by Cinder.\n",
+    );
+    db.close();
+  }, 60_000);
 });
 
 /* ---------- The War Room: "Resume a past chat" for a project ---------- */
@@ -544,5 +622,96 @@ describe("the War Room resumes a past chat as a copy", () => {
     );
     expect(e.store.setting("fork:sandbox:claude-code", null)).toBeNull();
     expect(e.store.setting("session:sandbox:claude-code", null)).toBeNull();
+  }, 30_000);
+
+  it("every agent has a name and a picture of its own, kept for every project", () => {
+    const { e } = engine();
+    // Until the owner names them, they are called what their programs are called.
+    expect(e.agents.list().map((a) => [a.engine, a.name, a.program, a.image])).toEqual([
+      ["claude-code", "Claude Code", "claude-code", "forge"],
+      ["codex", "Codex", "codex", "todo"],
+      ["ollama", "Ollama", "ollama", "studio"],
+    ]);
+    e.agents.set("codex", { name: " Cinder ", image: "messenger" });
+    e.agents.set("claude-code", { name: "Ash" });
+    const look = e.config().engines;
+    expect(look["claude-code"]).toMatchObject({
+      label: "Claude Code",
+      name: "Ash",
+      image: "forge",
+      program: "claude-code",
+    });
+    expect(look.codex).toMatchObject({ name: "Cinder", image: "messenger", program: "codex" });
+    expect(look.ollama).toMatchObject({ name: "Ollama", image: "studio", program: "ollama" });
+    // No two wear the same picture, and no two could be mistaken for each other by name.
+    expect(() => e.agents.set("ollama", { image: "messenger" })).toThrow(
+      "Cinder already wears that picture.",
+    );
+    expect(() => e.agents.set("ollama", { image: "nope" })).toThrow(
+      "That picture is not one of Ember's.",
+    );
+    expect(() => e.agents.set("ollama", { name: "ash" })).toThrow(
+      "Two agents cannot both be called ash.",
+    );
+    expect(() => e.agents.set("ollama", { name: "Codex" })).toThrow(
+      "Two agents cannot both be called Codex.",
+    );
+    expect(() => e.agents.set("ollama", { name: "  " })).toThrow("Every agent needs a name.");
+    expect(() => e.agents.set("nobody", { name: "Wick" })).toThrow("no such agent");
+    expect(new Set(e.agents.list().map((a) => a.image)).size).toBe(3);
+  });
+
+  it("an agent nobody named is told nothing new, and a named one is told who is who", async () => {
+    const { e, say } = engine();
+    await say("Hello there", "claude-code");
+    expect(runs().at(-1)!.prompt).not.toContain("<war-room>");
+    e.agents.set("claude-code", { name: "Ash" });
+    e.agents.set("codex", { name: "Cinder" });
+    await say("And again", "claude-code");
+    const told = runs().at(-1)!.prompt;
+    expect(told).toContain("<war-room>");
+    expect(told).toContain("In this War Room you are Ash, the Claude Code agent.");
+    expect(told).toContain("The owner also works here with Cinder (Codex) and Ollama");
+    expect(told).not.toContain("knows the owner");
+    // The other AI reads the conversation so far under the names the owner gave.
+    await say("What did the other one say?", "codex");
+    const handed = runs().at(-1)!.prompt;
+    expect(handed).toContain("In this War Room you are Cinder, the Codex agent.");
+    expect(handed).toContain("Ash (Claude Code): Heard you: And again.");
+  }, 30_000);
+
+  it("the agent resumed from the chat that knows the owner says so, and the others are told to ask it", async () => {
+    const { e, say } = engine();
+    const past = FAKE_CHATS.claude[0];
+    e.agents.set("claude-code", { name: "Rowan" });
+    e.resumeFrom("sandbox", "claude-code", past.id, true);
+    expect(
+      e.store
+        .messages("sandbox")
+        .slice(-2)
+        .map((m) => m.text),
+    ).toEqual([
+      'Your next message to Rowan continues from a copy of "Plan a vegetable garden". The original chat stays as it is.',
+      "Rowan is the one that knows you in this project. The other agents are told to ask it about you.",
+    ]);
+    expect(e.config().projects.sandbox).toMatchObject({ knows: "claude-code" });
+    const first = await say("What should I plant?", "claude-code");
+    expect(first.text).toContain(`I remember our earlier chat: "${past.first}"`);
+    const mine = runs().at(-1)!.prompt;
+    expect(mine).toContain("You know the owner.");
+    expect(mine).toContain("never guess about the owner");
+    // Codex, in the same project, is told that seat exists, by its name, and to ask it.
+    await say("Draft a planting calendar", "codex");
+    const other = runs().at(-1)!.prompt;
+    expect(other).toContain(
+      "Rowan knows the owner: it holds their background from an earlier chat.",
+    );
+    expect(other).toContain("ask the owner to put the question to Rowan");
+    expect(other).not.toContain("You know the owner.");
+    // Another project has no such agent, and resuming another chat without the mark clears it.
+    expect(e.agents.knower("sandbox")).toBe("claude-code");
+    e.resumeFrom("sandbox", "claude-code", FAKE_CHATS.claude[1].id);
+    expect(e.agents.knower("sandbox")).toBeNull();
+    expect(e.config().projects.sandbox).not.toHaveProperty("knows");
   }, 30_000);
 });

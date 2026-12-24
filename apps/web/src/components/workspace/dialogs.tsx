@@ -17,8 +17,14 @@ export function Modal({
   role = "dialog",
   describedBy,
   wide,
+  solid,
 }: {
   title: string;
+  /**
+   * A solid surface in every theme, over whatever page opened it: for a window whose words must
+   * be read with nothing showing through (a confirm that cannot be undone).
+   */
+  solid?: boolean;
   /** Room for a grid of choices (the conversation pictures). */
   wide?: boolean;
   onCancel: () => void;
@@ -54,6 +60,7 @@ export function Modal({
       className={cx(
         "relative m-auto overflow-clip rounded-2xl border border-gold/40 bg-panel p-0 text-ink backdrop:bg-black/70",
         wide ? "w-[min(40rem,calc(100vw-2rem))]" : "w-[min(28rem,calc(100vw-2rem))]",
+        solid && "council-solid",
       )}
     >
       {/* The X stays in the corner while a long window scrolls (the owner, 11-24): only

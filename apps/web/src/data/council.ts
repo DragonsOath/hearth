@@ -7,6 +7,7 @@ import type {
   CouncilSummary,
   CouncilTeam,
   CouncilView,
+  EmberPictureId,
   PastChatList,
   ProjectColor,
 } from "@dragon-control/core";
@@ -62,6 +63,11 @@ export function useCouncil(id: string | undefined) {
 export interface SeatChoice {
   mode: "new" | "resume";
   session?: string;
+  /** The name the seat goes by, and which of Ember's pictures it wears. */
+  name?: string;
+  image?: EmberPictureId;
+  /** The one seat that knows the owner (only a seat that joins from a past chat). */
+  knowsMe?: boolean;
 }
 
 export interface NewCouncilInput {
@@ -105,7 +111,16 @@ export type CouncilMove =
   | { do: "send-back"; note: string }
   | { do: "step"; n: number; how: "done" | "skipped" }
   | { do: "action"; action: string; how: "done" | "declined" }
-  | { do: "seat"; seat: CouncilSeatId; mode: "new" | "resume"; session?: string };
+  | {
+      do: "seat";
+      seat: CouncilSeatId;
+      /** Left out, the seat joins as it did: only what is sent changes. */
+      mode?: "new" | "resume";
+      session?: string;
+      name?: string;
+      image?: EmberPictureId;
+      knowsMe?: boolean;
+    };
 
 /** One of the owner's moves in a Council; the room is refreshed with the answer. */
 export function useCouncilMove(id: string) {
@@ -133,8 +148,11 @@ export function useCouncilMove(id: string) {
         case "seat":
           return api<CouncilView>("PUT", `${at}/seat`, {
             seat: m.seat,
-            mode: m.mode,
+            ...(m.mode ? { mode: m.mode } : {}),
             ...(m.session ? { session: m.session } : {}),
+            ...(m.name !== undefined ? { name: m.name } : {}),
+            ...(m.image ? { image: m.image } : {}),
+            ...(m.knowsMe !== undefined ? { knowsMe: m.knowsMe } : {}),
           });
       }
     },

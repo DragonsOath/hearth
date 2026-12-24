@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FolderOpen, Search } from "lucide-react";
 import type { PastChat, PastChatList } from "@dragon-control/core";
 import { ago } from "../../lib/format";
+import { KnowsMeSwitch } from "../agents/AgentLook";
 import { Sheet } from "../ui";
 
 /**
@@ -12,16 +13,25 @@ import { Sheet } from "../ui";
  */
 export function PastChatPicker({
   who,
+  program: runsOn,
   load,
   onPick,
   onClose,
+  knows,
 }: {
-  /** Whose chats these are, as shown: "Claude Code", "Claude", "Codex", "ChatGPT", "Codex 2". */
+  /** Who joins from the chat, as shown: the name the owner gave it, or "Claude Code", "Codex 2". */
   who: string;
+  /** Whose chats are listed. Left out, it is read from `who` (a seat called by its kind's name). */
+  program?: "Claude Code" | "Codex" | undefined;
   /** Reads the list (the caller knows which PC and which program). */
   load: (query: string) => Promise<PastChatList>;
   onPick: (chat: PastChat) => void;
   onClose: () => void;
+  /**
+   * Where the chat is chosen and marked in one step (the War Room): whether the chat about to
+   * be picked is the one that knows the owner.
+   */
+  knows?: { checked: boolean; onChange: (next: boolean) => void } | undefined;
 }) {
   const [typed, setTyped] = useState("");
   const [list, setList] = useState<PastChatList | null>(null);
@@ -52,7 +62,7 @@ export function PastChatPicker({
   }, [typed, load]);
 
   // A second seat of a kind ("Codex 2") reads the same program's chats as the first.
-  const program = /^(Codex|ChatGPT)\b/.test(who) ? "Codex" : "Claude Code";
+  const program = runsOn ?? (/^(Codex|ChatGPT)(\s|$)/.test(who) ? "Codex" : "Claude Code");
   return (
     <Sheet
       label={`Resume a past chat as ${who}`}
@@ -69,6 +79,16 @@ export function PastChatPicker({
           Joins as a copy; your original chat stays as it is. These are {program}&apos;s chats on{" "}
           {list?.pc ?? "this PC"}: a chat can only be resumed on the PC it was made on.
         </p>
+        {knows && (
+          <div className="mt-3 rounded-lg border border-line bg-raised/40 px-3 py-1">
+            <KnowsMeSwitch
+              checked={knows.checked}
+              onChange={knows.onChange}
+              who={who}
+              testId="past-chats-knows"
+            />
+          </div>
+        )}
         <label className="relative mt-4 block">
           <span className="sr-only">Search past chats</span>
           <Search

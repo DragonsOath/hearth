@@ -2,17 +2,23 @@ import {
   COUNCIL_DEFAULT_TEAM,
   COUNCIL_TEAM,
   COUNCIL_TEXT_MAX,
+  agentNameProblem,
   canAddSeat,
   canRemoveSeat,
+  cleanAgentName,
   councilSeat,
   stepTeam,
+  suggestAgentName,
+  suggestEmberPicture,
   teamProblem,
   teamSeats,
   teamSize,
   type CouncilAgent,
   type CouncilSeatId,
+  type CouncilSeats,
   type CouncilSummary,
   type CouncilTeam,
+  type EmberPictureId,
   type PastChat,
   type ProjectColor,
 } from "@dragon-control/core";
@@ -20,51 +26,175 @@ import type { NewCouncilInput, SeatChoice } from "../../data/council";
 
 /**
  * Choosing a Council's team where a project is started (Home's "Start a project", the War Room's
- * "New project", and the Council's own page): how many of each kind of agent, and which seats
- * join from a past chat. Nothing here touches the screen, so the rules can be tested on their own.
+ * "New project", and the Council's own page): how many of each kind of agent, what each seat is
+ * called and which of Ember's pictures it wears, which seats join from a past chat, and which one
+ * of those knows the owner. Nothing here touches the screen, so the rules can be tested on their
+ * own.
  */
 
 /** One AI in a project folder (today's War Room project), or a team of them in a Council. */
 export type Agents = "one" | "team";
+
+/** What a seat is called and which picture it wears. */
+export interface SeatLook {
+  /** As typed: it is tidied (cleanAgentName) when the form is sent. */
+  name: string;
+  image: EmberPictureId;
+}
 
 export interface TeamDraft {
   /** How many of each kind. */
   team: CouncilTeam;
   /** The past chat a seat joins from (as a copy), for the seats that have one. */
   chats: Partial<Record<CouncilSeatId, PastChat>>;
+  /** Every seat's name and picture: a friendly suggestion until the owner changes it. */
+  looks: Partial<Record<CouncilSeatId, SeatLook>>;
+  /** The seat that knows the owner: one at most, and only one that joins from a past chat. */
+  knows?: CouncilSeatId | undefined;
 }
 
-/** One of each, every seat starting new. */
-export const newTeamDraft = (): TeamDraft => ({ team: { ...COUNCIL_DEFAULT_TEAM }, chats: {} });
+/**
+ * A name and a picture for every seat of a team: what a seat already has is kept, and a new seat
+ * gets the first friendly name and the first picture nobody in the team has.
+ */
+function withLooks(team: CouncilTeam, had: TeamDraft["looks"]): TeamDraft["looks"] {
+  const seats = teamSeats(team);
+  const looks: TeamDraft["looks"] = {};
+  for (const id of seats) if (had[id]) looks[id] = had[id];
+  for (const id of seats) {
+    if (looks[id]) continue;
+    const taken = Object.values(looks);
+    looks[id] = {
+      name: suggestAgentName(taken.map((l) => l.name)),
+      image: suggestEmberPicture(taken.map((l) => l.image)),
+    };
+  }
+  return looks;
+}
+
+/** One of each, every seat starting new, each with a suggested name and its own picture. */
+export const newTeamDraft = (): TeamDraft => {
+  const team = { ...COUNCIL_DEFAULT_TEAM };
+  return { team, chats: {}, looks: withLooks(team, {}) };
+};
 
 /**
  * One more or one fewer of a kind. A step the rules do not allow changes nothing, and a seat that
  * leaves takes its past chat with it (it would otherwise come back on a seat the owner did not
- * choose it for).
+ * choose it for). Its name and picture go back to the pool.
  */
 export function stepDraft(draft: TeamDraft, agent: CouncilAgent, by: 1 | -1): TeamDraft {
   const team = stepTeam(draft.team, agent, by);
   const seats = teamSeats(team);
   const chats: TeamDraft["chats"] = {};
   for (const id of seats) if (draft.chats[id]) chats[id] = draft.chats[id];
-  return { team, chats };
+  const knows = draft.knows && chats[draft.knows] ? draft.knows : undefined;
+  return { team, chats, looks: withLooks(team, draft.looks), ...(knows ? { knows } : {}) };
 }
 
-/** A seat joins from a past chat, or goes back to starting new (`chat` left out). */
+/**
+ * A seat joins from a past chat, or goes back to starting new (`chat` left out). A seat that
+ * starts new cannot be the one that knows the owner: the mark goes with its chat.
+ */
 export function setSeatChat(draft: TeamDraft, seat: CouncilSeatId, chat?: PastChat): TeamDraft {
   if (!teamSeats(draft.team).includes(seat)) return draft;
   const chats = { ...draft.chats };
   if (chat) chats[seat] = chat;
   else delete chats[seat];
-  return { ...draft, chats };
+  const knows = draft.knows && chats[draft.knows] ? draft.knows : undefined;
+  return { team: draft.team, chats, looks: draft.looks, ...(knows ? { knows } : {}) };
 }
 
-/** Each seat's choice as the server takes it: a new chat, or a copy of a past one. */
+/** A seat's name as the owner types it. */
+export function setSeatName(draft: TeamDraft, seat: CouncilSeatId, name: string): TeamDraft {
+  const look = draft.looks[seat];
+  if (!look) return draft;
+  return { ...draft, looks: { ...draft.looks, [seat]: { ...look, name } } };
+}
+
+/** A seat's picture. One another seat wears is not taken: every seat keeps its own. */
+export function setSeatPicture(
+  draft: TeamDraft,
+  seat: CouncilSeatId,
+  image: EmberPictureId,
+): TeamDraft {
+  const look = draft.looks[seat];
+  if (!look || takenPictures(draft, seat)[image]) return draft;
+  return { ...draft, looks: { ...draft.looks, [seat]: { ...look, image } } };
+}
+
+/** The pictures the other seats wear, with each wearer's name (for the picture chooser). */
+export function takenPictures(
+  draft: TeamDraft,
+  seat: CouncilSeatId,
+): Partial<Record<EmberPictureId, string>> {
+  const out: Partial<Record<EmberPictureId, string>> = {};
+  for (const id of teamSeats(draft.team)) {
+    const look = draft.looks[id];
+    if (id !== seat && look) out[look.image] = cleanAgentName(look.name) || councilSeat(id).name;
+  }
+  return out;
+}
+
+/**
+ * Marks the seat that knows the owner, or nobody (`seat` left out). Only a seat that joins from a
+ * past chat can be it, and marking one unmarks the other.
+ */
+export function setKnows(draft: TeamDraft, seat?: CouncilSeatId): TeamDraft {
+  const { knows: _was, ...rest } = draft;
+  return seat && draft.chats[seat] ? { ...rest, knows: seat } : rest;
+}
+
+/** The team as its room will show it (names, pictures, who knows the owner), while it is chosen. */
+export function draftSeats(draft: TeamDraft): CouncilSeats {
+  const out: CouncilSeats = {};
+  for (const id of teamSeats(draft.team)) {
+    const look = draft.looks[id];
+    const chat = draft.chats[id];
+    out[id] = {
+      mode: chat ? "resume" : "new",
+      ...(look ? { name: look.name, image: look.image } : {}),
+      ...(draft.knows === id && chat ? { knowsMe: true } : {}),
+    };
+  }
+  return out;
+}
+
+/** Why a seat's name cannot be used, in plain words, or null when it can. */
+export function seatNameProblem(draft: TeamDraft, seat: CouncilSeatId): string | null {
+  const others = teamSeats(draft.team)
+    .filter((id) => id !== seat)
+    .map((id) => cleanAgentName(draft.looks[id]?.name) || councilSeat(id).name);
+  return agentNameProblem(draft.looks[seat]?.name ?? "", others);
+}
+
+/** What stops this team, in plain words, or null: its size, then the first name that will not do. */
+export function draftProblem(draft: TeamDraft): string | null {
+  const unfit = teamProblem(draft.team);
+  if (unfit) return unfit;
+  for (const id of teamSeats(draft.team)) {
+    const problem = seatNameProblem(draft, id);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+/**
+ * Each seat's choice as the server takes it: a new chat or a copy of a past one, its name and
+ * picture, and whether it is the seat that knows the owner.
+ */
 export function seatChoices(draft: TeamDraft): Partial<Record<CouncilSeatId, SeatChoice>> {
   const out: Partial<Record<CouncilSeatId, SeatChoice>> = {};
   for (const id of teamSeats(draft.team)) {
     const chat = draft.chats[id];
-    out[id] = chat ? { mode: "resume", session: chat.id } : { mode: "new" };
+    const look = draft.looks[id];
+    const name = cleanAgentName(look?.name);
+    out[id] = {
+      ...(chat ? { mode: "resume", session: chat.id } : { mode: "new" }),
+      ...(name ? { name } : {}),
+      ...(look ? { image: look.image } : {}),
+      ...(chat && draft.knows === id ? { knowsMe: true } : {}),
+    };
   }
   return out;
 }
@@ -126,7 +256,7 @@ export function councilFromProject(o: {
 /** What stops the form, in plain words, or null when it can be sent. */
 export function startProblem(o: { name: string; agents: Agents; draft: TeamDraft }): string | null {
   if (!o.name.trim()) return "Give it a name.";
-  return o.agents === "team" ? teamProblem(o.draft.team) : null;
+  return o.agents === "team" ? draftProblem(o.draft) : null;
 }
 
 /**

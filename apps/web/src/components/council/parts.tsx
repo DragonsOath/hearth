@@ -1,37 +1,69 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Braces, Flame, MessageCircle, MessagesSquare, SquareTerminal, User } from "lucide-react";
 import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Flame, User } from "lucide-react";
+import {
+  councilProfiles,
   councilSeat,
-  seatAgent,
-  seatNumber,
-  type CouncilAgent,
   type CouncilSeatId,
+  type CouncilSeatProfile,
+  type CouncilSeats,
   type CouncilStepOwner,
 } from "@dragon-control/core";
+import { AgentPicture } from "../agents/AgentLook";
 import { cx } from "../ui";
 
 /**
- * The Council's small parts: who is who (a name, a color and an icon each, so the voices never
- * blur together), and the room's few moments of motion (docs/design/COUNCIL.md, "Motion").
+ * The Council's small parts: who is who (Ember's picture, the name the owner gave, and a color for
+ * what each runs on, so the voices never blur together), and the room's few moments of motion
+ * (docs/design/COUNCIL.md, "Motion").
  */
-
-const ICONS: Record<CouncilAgent | "owner" | "you" | "system", typeof User> = {
-  "claude-code": SquareTerminal,
-  claude: MessageCircle,
-  codex: Braces,
-  chatgpt: MessagesSquare,
-  owner: User,
-  you: User,
-  system: Flame,
-};
 
 const isSeat = (who: Speaker): who is CouncilSeatId =>
   who !== "owner" && who !== "you" && who !== "system";
 
 export type Speaker = CouncilSeatId | "owner" | "system" | "you";
 
-export const speakerName = (who: Speaker): string =>
-  who === "owner" || who === "you" ? "You" : who === "system" ? "Hearth" : councilSeat(who).name;
+/** A Council's seats as everyone sees them, for every part of its room. */
+const SeatsContext = createContext<readonly CouncilSeatProfile[]>([]);
+
+/** Gives a room (or a team being put together) its seats' names and pictures. */
+export function SeatsProvider({ seats, children }: { seats: CouncilSeats; children: ReactNode }) {
+  const profiles = useMemo(() => councilProfiles(seats), [seats]);
+  return <SeatsContext.Provider value={profiles}>{children}</SeatsContext.Provider>;
+}
+
+/** The seats of the room this is shown in, in speaking order. */
+export const useSeatProfiles = (): readonly CouncilSeatProfile[] => useContext(SeatsContext);
+
+/** One seat as it is shown here. Outside a room, a seat reads as its kind with the first picture. */
+export function useSeatProfile(who: Speaker): CouncilSeatProfile | undefined {
+  const profiles = useContext(SeatsContext);
+  return useMemo(
+    () =>
+      isSeat(who)
+        ? (profiles.find((p) => p.id === who) ?? councilProfiles({ [who]: { mode: "new" } })[0])
+        : undefined,
+    [profiles, who],
+  );
+}
+
+/** The name on a speaker's messages: the seat's own name, "You", or "Hearth". */
+export function useSpeakerName(): (who: Speaker) => string {
+  const profiles = useContext(SeatsContext);
+  return (who) =>
+    who === "owner" || who === "you"
+      ? "You"
+      : who === "system"
+        ? "Hearth"
+        : (profiles.find((p) => p.id === who)?.name ?? councilSeat(who).name);
+}
 
 /** A speaker's color: a seat's own tint, the accent for the owner, muted for Hearth's notes. */
 export const speakerColor = (who: Speaker): string =>
@@ -54,17 +86,25 @@ export function SeatAvatar({
   /** Sitting out: dimmed. */
   off?: boolean;
 }) {
-  const Icon = ICONS[isSeat(who) ? seatAgent(who) : who];
+  const seat = useSeatProfile(who);
+  if (seat)
+    return (
+      <AgentPicture
+        image={seat.image}
+        program={seat.agent}
+        size={size}
+        thinking={thinking}
+        off={off}
+      />
+    );
+  const Icon = who === "system" ? Flame : User;
   const color = speakerColor(who);
-  // A second seat of a kind shares its kind's icon and color: the 2 tells the two apart.
-  const second = isSeat(who) && seatNumber(who) === 2;
   return (
     <span
       aria-hidden
-      data-thinking={thinking ? "true" : undefined}
       className={cx(
         "council-avatar relative flex shrink-0 items-center justify-center rounded-full border",
-        size === "sm" ? "h-7 w-7" : "h-9 w-9",
+        size === "sm" ? "h-7 w-7" : "h-10 w-10",
         off && "opacity-40",
       )}
       style={{
@@ -74,17 +114,6 @@ export function SeatAvatar({
       }}
     >
       <Icon strokeWidth={1.5} className={size === "sm" ? "h-3.5 w-3.5" : "h-[18px] w-[18px]"} />
-      {second && (
-        <span
-          className={cx(
-            "absolute -right-1 -bottom-1 flex items-center justify-center rounded-full border bg-bg font-medium tabular-nums",
-            size === "sm" ? "h-3.5 w-3.5 text-[0.55rem]" : "h-4 w-4 text-[0.62rem]",
-          )}
-          style={{ borderColor: `color-mix(in srgb, ${color} 45%, transparent)` }}
-        >
-          2
-        </span>
-      )}
     </span>
   );
 }
@@ -92,6 +121,7 @@ export function SeatAvatar({
 /** A small chip naming a step's owner, in that owner's color. */
 export function OwnerChip({ owner }: { owner: CouncilStepOwner }) {
   const color = speakerColor(owner);
+  const name = useSpeakerName();
   return (
     <span
       className="inline-flex items-center rounded-full border px-2 py-0.5 text-[0.72rem] leading-none font-medium whitespace-nowrap"
@@ -101,16 +131,19 @@ export function OwnerChip({ owner }: { owner: CouncilStepOwner }) {
         background: `color-mix(in srgb, ${color} 10%, transparent)`,
       }}
     >
-      {speakerName(owner)}
+      {name(owner)}
     </span>
   );
 }
 
 /** Who a plan step can belong to in this Council: its own seats, or the owner. */
 export const ownerChoices = (
-  lineup: readonly CouncilSeatId[],
+  seats: readonly CouncilSeatProfile[],
 ): { value: CouncilStepOwner; label: string }[] => [
-  ...lineup.map((id) => ({ value: id as CouncilStepOwner, label: councilSeat(id).name })),
+  ...seats.map((p) => ({
+    value: p.id as CouncilStepOwner,
+    label: p.name === p.runsOn ? p.name : `${p.name} (${p.runsOn})`,
+  })),
   { value: "you", label: "You" },
 ];
 
@@ -229,11 +262,12 @@ export function SuccessCheck({ label }: { label: string }) {
 
 /** "Claude is debating": words that shimmer only while the work is going on. */
 export function Thinking({ who, what }: { who: CouncilSeatId; what: string }) {
+  const name = useSpeakerName();
   return (
     <div className="council-reveal flex items-center gap-3" role="status" data-testid="thinking">
       <SeatAvatar who={who} size="sm" thinking />
       <span className="council-shimmer text-[0.9rem]">
-        {speakerName(who)} is {what}
+        {name(who)} is {what}
       </span>
     </div>
   );

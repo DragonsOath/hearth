@@ -61,6 +61,70 @@ without a team gets.
 - A stored Council's seats are its team. Rows made before teams hold the four seats and read the
   same as ever.
 
+## Names, pictures and badges
+
+Asked for on 12-24: "every seat has a name and an Ember picture" and "who's talking is
+obvious". Shared by the Council and the War Room (`packages/core/src/agents.ts`,
+`apps/web/src/components/agents/AgentLook.tsx`).
+
+- A seat's state holds `name`, `image` and `knowsMe` (in the `seats` JSON of the `councils`
+  row, so no new columns). The pool is Ember's fourteen pictures in
+  `apps/web/public/brand/ember-*`; they are handed out in a fixed order so defaults differ.
+- The pickers suggest friendly names (Ash, Cinder, Spark, Kindle). A Council made without
+  names (the API, or a row kept before names) calls each seat what its kind is called and
+  gives each the first picture nobody wears (`councilProfiles`), so old Councils read as
+  before.
+- No two seats share a picture or a name (the server refuses; the picker greys out a worn
+  picture and says whose it is). A name keeps letters, digits, spaces, hyphens and
+  apostrophes: anything that would break `[Name]` in a plan or `@Name` in a message is dropped.
+- Every agent is told its own name and the others', with what each runs on, and to call each
+  other by name. Plans name seats by those names, and the owner calls them the same way. The
+  kind names (`@Codex 2`) still work.
+- Every message shows the picture, the name and a badge in words (an icon and the program's
+  name, never a color alone). The owner's messages sit on the other side under "You".
+- The War Room's agents (its engines) have the same: `engine/agents.ts`, kept in the engine's
+  settings, the same in every project. There an agent is called what its program is called
+  until the owner names it, and no agent's prompt changes until there is something to tell.
+
+## The seat that knows the owner
+
+The owner has a chat that already holds their background. A seat resumed from a past chat can
+be marked **Knows me** (one seat at most; the mark does not follow a seat to another chat).
+
+- Before round 1 it gets one turn of its own (`briefingPrompt`): what the others should know
+  about the owner for this task. That message is in front of every seat when they plan.
+- Its instructions: it holds the owner's background, answers the others' questions about
+  them, offers what the discussion needs without being asked, shares only what the task
+  needs, and never guesses.
+- Every other seat is told that seat exists, by its name, and to ask it rather than ask the
+  owner or guess.
+- In the War Room the mark is set where a past chat is resumed (one agent per project). The
+  agents there do not talk to each other, so the others are told to look for the answer in
+  what that agent said, or to ask the owner to put the question to it.
+- Nothing about the owner is ever written into code, tests or the project folder: what the
+  seat knows lives in its own chat.
+
+## Documents
+
+Each room (a Council, a War Room project) has a Documents section: the owner's files and
+folders, for every agent there (`apps/server/src/documents/`, `packages/core/src/documents.ts`,
+`apps/web/src/components/documents/`).
+
+- Hearth's copies live in its data folder, `room-documents/<kind>/<id>/files/`, with the
+  folder itself as the index. Names are folder-relative and cleaned by one function used on
+  both sides (`cleanDocumentPath`): no `..`, no drive or root, no dot-folders, no reserved
+  names, and every path is checked to stay inside the room's folder.
+- Working agents read copies in `Documents/` inside the room's project folder, brought up to
+  date before each run and listed in `.git/info/exclude` so they are never committed or
+  pushed. Only Hearth's own copies are ever replaced or removed there.
+- Chat seats are given the text with their turn (plain text, .docx, .odt, and PDFs through a
+  small built-in reader). What they cannot read is listed by name with the reason, and the
+  page says so on that file's line. A seat that continues its own chat gets the documents
+  again only when they changed.
+- 25 MB a file, 200 MB and 300 files a room. Only the owner can open a room's documents
+  (not an access key, a tablet, a TV or Ember).
+- Removing a document, a Council or a project removes Hearth's copies only.
+
 ## The four kinds of seat
 
 | Seat | Program | What it can do |
@@ -186,8 +250,8 @@ The chosen chat joins as a copy made by the program itself, so the original is u
 
 ## On a phone
 
-One column. Each agent has its own name, color and icon. The message box is sticky above the tab
-bar. The room refreshes itself every second or so while agents are working.
+One column. Each agent has its own picture, name and badge. The message box is sticky above the
+tab bar. The room refreshes itself every second or so while agents are working.
 
 Motion (the owner's standing palette, used sparingly): words that shimmer only while an agent is
 working, a ring around the seat that is thinking, a short rise for each arriving message, button
@@ -218,7 +282,9 @@ reduced motion the pickers are simply there.
 - Changing the team, the task or the background after the Council is made (a seat's chat can
   be changed; adding or removing a seat cannot).
 - Three or more of one kind, or more than four seats.
-- Attachments in the room, voice, and a bell notice when the plan is ready.
+- Voice, and a bell notice when the plan is ready.
+- Documents for a War Room project that lives on another PC.
+- Changing a seat's name or picture after the Council has started.
 - Models and thinking levels per seat (each program's default is used).
 - Running approved outside actions against real services is untested: it depends on which
   add-ons the owner's Claude Code and Codex have.

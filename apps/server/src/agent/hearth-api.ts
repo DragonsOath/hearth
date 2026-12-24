@@ -44,6 +44,8 @@ const NEVER = [
   /^\/api\/council(\/|$)/,
   /^\/api\/engine\/sessions(\/|$)/,
   /^\/api\/engine\/projects\/[^/]+\/resume-from$/,
+  // A room's Documents (12-24): the owner's own files, given to that room's agents only.
+  /^\/api\/documents(\/|$)/,
 ];
 
 /** The owner's own Hearth content: Ember may add to, change and remove it when asked. */

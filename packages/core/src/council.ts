@@ -8,6 +8,13 @@
  * it). Nothing in this file grants a permission: what an agent may do is decided on the server.
  */
 
+import {
+  AGENT_PROGRAM_NAMES,
+  cleanAgentName,
+  fillEmberPictures,
+  type EmberPictureId,
+} from "./agents";
+
 /** Which program a seat runs on: the owner's Claude subscription or their ChatGPT sign-in. */
 export type CouncilCli = "claude" | "codex";
 
@@ -266,8 +273,19 @@ export interface CouncilSeatState {
   session?: string | null;
   /** The last message this seat was shown (a resumed seat is only sent what is new). */
   seen?: number;
+  /** The Documents as this seat was last given them (a resumed seat gets them again when they change). */
+  docs?: string;
   /** Why it is sitting out, when it is (missing program, signed out, a past chat that is gone). */
   problem?: string;
+  /** The name the owner gave it. Left out (a Council made before names), its kind's own name. */
+  name?: string;
+  /** Its picture. Left out, it gets the first one nobody else in the Council wears. */
+  image?: EmberPictureId;
+  /**
+   * This seat knows the owner: it was resumed from a chat that holds their background, and the
+   * other seats are told to ask it about them. At most one seat of a Council.
+   */
+  knowsMe?: boolean;
 }
 
 /** A Council's seats and how each joined. Only the seats of its team are present. */
@@ -277,6 +295,55 @@ export type CouncilSeats = Partial<Record<CouncilSeatId, CouncilSeatState>>;
 export const councilLineup = (seats: CouncilSeats): CouncilSeatId[] =>
   seatOrder(Object.keys(seats).filter(isCouncilSeatId));
 
+/** One seat as everyone sees it: its name, its picture, what it runs on, and what it can do. */
+export interface CouncilSeatProfile {
+  id: CouncilSeatId;
+  agent: CouncilAgent;
+  /** The name on its messages (the owner's choice, or its kind's own name). */
+  name: string;
+  /** What it runs on, for its badge: "Claude Code", "Codex", "Claude", "ChatGPT". */
+  runsOn: string;
+  image: EmberPictureId;
+  knowsMe: boolean;
+  kind: "doer" | "chat";
+  cli: CouncilCli;
+  color: CouncilSeat["color"];
+}
+
+/**
+ * A Council's seats with their names and pictures, in speaking order. A seat with no name of its
+ * own (a Council made before names) is called what its kind is called, and one with no picture
+ * gets the first nobody else wears, so every Council reads the same way.
+ */
+export function councilProfiles(seats: CouncilSeats): CouncilSeatProfile[] {
+  const lineup = councilLineup(seats);
+  const images = fillEmberPictures(
+    lineup,
+    Object.fromEntries(lineup.map((id) => [id, seats[id]?.image])),
+  );
+  // Only the first seat marked counts: a Council has one seat that knows the owner at most.
+  const knower = lineup.find((id) => seats[id]?.knowsMe && seats[id]?.mode === "resume");
+  return lineup.map((id) => {
+    const seat = councilSeat(id);
+    return {
+      id,
+      agent: seat.agent,
+      name: cleanAgentName(seats[id]?.name) || seat.name,
+      runsOn: AGENT_PROGRAM_NAMES[seat.agent],
+      image: images[id],
+      knowsMe: id === knower,
+      kind: seat.kind,
+      cli: seat.cli,
+      color: seat.color,
+    };
+  });
+}
+
+/** Seat ids by the name each goes by in this Council, lower case. */
+export function councilNames(seats: CouncilSeats): Map<string, CouncilSeatId> {
+  return new Map(councilProfiles(seats).map((p) => [p.name.toLowerCase(), p.id]));
+}
+
 export type CouncilMessageKind =
   | "proposal"
   | "critique"
@@ -285,6 +352,8 @@ export type CouncilMessageKind =
   | "work"
   | "review"
   | "answer"
+  /** The seat that knows the owner tells the others what matters about them, before round 1. */
+  | "briefing"
   | "owner"
   | "note";
 
@@ -372,6 +441,8 @@ const AGENT_NAMES: [RegExp, CouncilAgent][] = [
   [/^chat\s*gpt$/i, "chatgpt"],
 ];
 
+const escapeRe = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** A seat from its name as an agent writes it: "Codex", "Claude Code 2", "chatgpt 1". */
 function seatFromName(name: string): CouncilSeatId | undefined {
   const m = /^(.*?)(?:\s*#?([12]))?$/.exec(name.trim());
@@ -387,21 +458,35 @@ function seatFromName(name: string): CouncilSeatId | undefined {
  *
  * With `lineup` (the Council's seats), a step for a second seat that is not there goes to the
  * first seat of that kind, and a step for a kind of agent that is not in the team is ignored.
+ * With `names` (councilNames), a step can name a seat by the name the owner gave it: "[Ash]".
  */
-export function parsePlan(text: string, lineup?: readonly CouncilSeatId[]): CouncilStep[] {
+export function parsePlan(
+  text: string,
+  lineup?: readonly CouncilSeatId[],
+  names?: ReadonlyMap<string, CouncilSeatId>,
+): CouncilStep[] {
   const steps: CouncilStep[] = [];
+  const given = names?.size
+    ? [...names.keys()]
+        .sort((a, b) => b.length - a.length)
+        .map(escapeRe)
+        .join("|")
+    : "";
+  const bare = new RegExp(
+    `^(?:step\\s*)?\\d{1,2}[.):]\\s*\\**(${given ? `${given}|` : ""}(?:claude code|claude|codex|chatgpt)(?:\\s*[12])?|you)\\**\\s*:\\s*(.+)$`,
+    "i",
+  );
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim().replace(/^[-*]\s+/, "");
     const m =
-      /^(?:step\s*)?\d{1,2}[.):]\s*\**\[([^\]]{1,20})\]\**\s*[:-]?\s*(.+)$/i.exec(line) ??
-      /^(?:step\s*)?\d{1,2}[.):]\s*\**((?:claude code|claude|codex|chatgpt)(?:\s*[12])?|you)\**\s*:\s*(.+)$/i.exec(
-        line,
-      );
+      /^(?:step\s*)?\d{1,2}[.):]\s*\**\[([^\]]{1,60})\]\**\s*[:-]?\s*(.+)$/i.exec(line) ??
+      bare.exec(line);
     if (!m) continue;
-    const name = m[1]!.trim();
+    // "[Ash (Claude Code)]" is Ash: what a seat runs on may follow its name.
+    const name = m[1]!.trim().replace(/\s*\([^)]*\)$/, "");
     let owner: CouncilStepOwner | undefined = /^(you|owner|the owner|me)$/i.test(name)
       ? "you"
-      : seatFromName(name);
+      : (names?.get(name.toLowerCase()) ?? seatFromName(name));
     if (owner && owner !== "you" && lineup && !lineup.includes(owner)) {
       const first = seatAgent(owner);
       owner = lineup.includes(first) ? first : undefined;
@@ -459,17 +544,36 @@ export function parseOutsideActions(reply: string): { what: string; content: str
  * Which seats the owner's message is addressed to: "@Codex", "Codex," or "ChatGPT:" at the start
  * of a sentence. "Claude" alone means the chat seat; "Claude Code" the one that does work. A
  * second seat is called by its number ("@Codex 2"); the bare name means the first of its kind.
- * Only seats in `lineup` (the Council's own) are ever named.
+ * Only seats in `lineup` (the Council's own) are ever named. With `names` (councilNames), a seat
+ * also answers to the name the owner gave it ("@Ash", "Ash, what do you think?").
  */
 export function addressedSeats(
   text: string,
   lineup: readonly CouncilSeatId[] = COUNCIL_DEFAULT_SEATS,
+  names?: ReadonlyMap<string, CouncilSeatId>,
 ): CouncilSeatId[] {
   if (/@(everyone|all)\b/i.test(text)) return [...lineup];
   const found = new Set<CouncilSeatId>();
+  // The names the owner gave come first: a seat called "Claude" is that seat, whatever it runs on.
+  let rest = text;
+  if (names?.size) {
+    const given = [...names.keys()]
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRe)
+      .join("|");
+    const own = new RegExp(`(@|^|[.!?\\n]\\s*)(${given})(?![\\p{L}\\p{N}])(\\s*[,:])?`, "giu");
+    rest = text.replace(own, (all, lead: string, name: string, mark: string | undefined, at) => {
+      // A given name is also an ordinary word in a sentence, so it needs an "@", a comma or a
+      // colon, or to open the message.
+      if (lead !== "@" && !mark && at !== 0) return all;
+      const id = names.get(name.toLowerCase());
+      if (id) found.add(id);
+      return `${lead === "@" ? " " : lead} `;
+    });
+  }
   const re =
     /(@|^|[.!?\n]\s*)(claude[\s-]*code|claude|codex|chat\s*gpt)(?:\s*([12])\b)?\b(\s*[,:])?/gi;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
+  for (let m = re.exec(rest); m; m = re.exec(rest)) {
     const agent = AGENT_NAMES.find(([name]) => name.test(m![2]!))![1];
     // "Claude Code" opening a sentence is a name being called. The shorter names are also
     // ordinary words in a sentence ("Codex wrote that"), so they need an "@", a comma or a

@@ -713,3 +713,50 @@ html[data-theme="hearth"] .fill-bg {
 html[data-theme="hearth"] .stroke-bg {
   stroke: #070403;
 }
+
+/* Shared Vault folder cards (12-23): the trash button shows on hover or keyboard focus where there
+   is a mouse, and always on touch screens and phones; a deleted card fades and settles out. */
+.vault-card {
+  transition:
+    opacity 200ms cubic-bezier(0.4, 0, 1, 1),
+    transform 200ms cubic-bezier(0.4, 0, 1, 1),
+    filter 200ms cubic-bezier(0.4, 0, 1, 1);
+}
+.vault-card-leaving {
+  opacity: 0;
+  transform: scale(0.96);
+  filter: blur(2px);
+  pointer-events: none;
+}
+.vault-card-delete {
+  transition:
+    opacity 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+@media (hover: hover) and (pointer: fine) and (min-width: 640px) {
+  .vault-card .vault-card-delete {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  .vault-card:hover .vault-card-delete,
+  .vault-card:focus-within .vault-card-delete {
+    opacity: 1;
+    transform: none;
+  }
+}
+.vault-card .vault-card-delete:active {
+  transform: scale(0.92);
+}
+@media (prefers-reduced-motion: reduce) {
+  .vault-card-leaving {
+    transform: none;
+    filter: none;
+  }
+  .vault-card .vault-card-delete,
+  .vault-card .vault-card-delete:active {
+    transform: none;
+  }
+}

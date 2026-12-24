@@ -398,7 +398,8 @@ export async function planVault(
         {
           name: `Folder "${name}"`,
           before: `${n} photo${n === 1 ? "" : "s"} and videos, shared with ${memberIds(album).size} people`,
-          after: "gone (each person keeps the photos they took in their own Immich library)",
+          after:
+            "gone: the people it was shared with can't see it any more. No photo or video is deleted: each person keeps the ones they added in their own Immich library",
         },
       ]);
     }

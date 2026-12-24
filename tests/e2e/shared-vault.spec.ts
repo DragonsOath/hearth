@@ -90,7 +90,7 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   expect(seeded.ok()).toBe(true);
   await page.reload();
   const card = page.getByTestId("vault-folder").filter({ hasText: name });
-  await expect(card).toContainText("15 photos · 2 videos", { timeout: 20_000 });
+  await expect(card).toContainText("15 photos Â· 2 videos", { timeout: 20_000 });
   await expect(card.getByTestId("vault-activity")).toContainText(
     "Sam added 12 photos and 2 videos, 2 h ago",
   );
@@ -111,7 +111,7 @@ test("Shared Vault: a folder made and approved, people's photos in it, done, and
   await expect(viewer.getByTestId("vault-viewer-who")).toContainText("Shared by Jordan");
   await expect(viewer.getByTestId("vault-download")).toHaveAttribute("href", /\/original\//);
   // A readable name, and the owner's own one sticks.
-  await expect(viewer.getByTestId("vault-viewer-title")).toContainText(/ · Jordan · /);
+  await expect(viewer.getByTestId("vault-viewer-title")).toContainText(/ Â· Jordan Â· /);
   await shot(page, "shared-vault-viewer");
   await viewer.getByTestId("vault-rename-item").click();
   const naming = page.getByTestId("vault-name-dialog");
@@ -493,4 +493,72 @@ test("Ember sets up Shared Vault with the owner, one step at a time", async ({ p
   await request.post("/api/test/fake-apps", {
     data: { vaultTunnel: null, vaultBases: { invite: null, photos: null } },
   });
+});
+
+test("Shared Vault: a folder deleted from its card, and from inside it", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const run = String(Date.now()).slice(-6);
+  await request.post("/api/test/fake-apps", {
+    data: { vaultBases: { invite: null, photos: null } },
+  });
+  await addImmich(request, run);
+  const panel = await openPanel(page);
+  const pop = page.getByTestId("approve-here");
+  const make = async (name: string) => {
+    await panel.getByTestId("vault-new-folder").click();
+    const dialog = page.getByTestId("vault-new-folder-dialog");
+    await dialog.getByTestId("vault-folder-name").fill(name);
+    const everyday = dialog.getByLabel(/The everyday folder/);
+    if (await everyday.isChecked()) await everyday.uncheck();
+    await dialog.getByTestId("vault-folder-make").click();
+    await pop.getByTestId("approve-here-approve").click();
+    await expect(pop).toContainText(/Immich confirms it/, { timeout: 30_000 });
+    await pop.getByTestId("approve-here-close").click();
+    await expect(dialog).toBeHidden();
+  };
+  const cardOne = `Garden party ${run}`;
+  const cardTwo = `School play ${run}`;
+  await make(cardOne);
+  await make(cardTwo);
+  const card = (name: string) => panel.getByTestId("vault-folder").filter({ hasText: name });
+  const trash = page.getByRole("button", { name: `Delete ${cardOne}` });
+
+  // The trash sits on the card (shown on hover with a mouse, always on a phone).
+  await card(cardOne).hover();
+  await expect(trash).toBeVisible();
+  await shot(page, "shared-vault-delete-card");
+
+  // Its approval says plainly what happens; cancelling changes nothing and never opens it.
+  await trash.click();
+  await expect(pop).toContainText(`Delete the folder "${cardOne}"`, { timeout: 15_000 });
+  await expect(pop).toContainText("can't see it any more");
+  await expect(pop).toContainText("No photo or video is deleted");
+  await shot(page, "shared-vault-delete-approve");
+  await pop.getByTestId("approve-here-cancel").click();
+  await expect(page.getByTestId("vault-folder-view")).toHaveCount(0);
+  await expect(card(cardOne)).toBeVisible();
+
+  // Approved: the card leaves the grid.
+  await card(cardOne).hover();
+  await trash.click();
+  await pop.getByTestId("approve-here-approve").click();
+  await expect(pop).toContainText(/is deleted\. Immich confirms it/, { timeout: 30_000 });
+  await pop.getByTestId("approve-here-close").click();
+  await expect(card(cardOne)).toHaveCount(0, { timeout: 10_000 });
+
+  // Inside a folder: a plain Delete beside Send Invite and Members.
+  await card(cardTwo).click();
+  const view = page.getByTestId("vault-folder-view");
+  await expect(view.getByTestId("vault-folder-delete-open")).toBeVisible();
+  await shot(page, "shared-vault-delete-open");
+  await view.getByTestId("vault-folder-delete-open").click();
+  await expect(pop).toContainText(`Delete the folder "${cardTwo}"`, { timeout: 15_000 });
+  await pop.getByTestId("approve-here-approve").click();
+  // Gone: the panel is back on the grid of folders, without it.
+  await expect(view).toBeHidden({ timeout: 30_000 });
+  await expect(panel.getByTestId("vault-new-folder")).toBeVisible();
+  await expect(card(cardTwo)).toHaveCount(0, { timeout: 10_000 });
 });

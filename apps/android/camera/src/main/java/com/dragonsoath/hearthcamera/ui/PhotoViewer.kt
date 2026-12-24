@@ -83,6 +83,9 @@ data class ViewerActions(
     val video: (RemoteAsset) -> Pair<String, Map<String, String>>,
 )
 
+/** The height of the viewer's bar of actions (like, comments, save, share, delete). */
+private val ViewerBar = 64.dp
+
 /** Full screen: swipe between them, pinch or double-tap to zoom, videos play; who shared it, and when. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,6 +99,9 @@ fun PhotoViewer(
     act: ViewerActions,
     onBack: () -> Unit,
     today: LocalDate = LocalDate.now(),
+    /** The camera button: where it saves, and what it does. */
+    cameraSaving: String = "",
+    onCamera: () -> Unit = {},
 ) {
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
     val scope = rememberCoroutineScope()
@@ -183,7 +189,9 @@ fun PhotoViewer(
             color = Hearth.Muted, fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 68.dp),
         )
-        ToastHost(toasts)
+        // Over the bar of actions, in the same corner as on every other screen.
+        CameraButton(cameraSaving, onCamera, lift = ViewerBar)
+        ToastHost(toasts, bottom = ViewerBar + 100.dp)
     }
 
     if (comments && current != null) ModalBottomSheet({ comments = false }, containerColor = Hearth.CardStrong) {

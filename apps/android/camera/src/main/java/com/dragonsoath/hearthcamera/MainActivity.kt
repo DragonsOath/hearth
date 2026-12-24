@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.activity.compose.BackHandler
 import com.dragonsoath.hearthcamera.core.Days
+import com.dragonsoath.hearthcamera.core.FolderLists
 import com.dragonsoath.hearthcamera.core.FolderSync
 import com.dragonsoath.hearthcamera.core.Invite
 import com.dragonsoath.hearthcamera.core.Invites
@@ -141,6 +142,18 @@ class MainActivity : ComponentActivity() {
         val deletePhone = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
             if (r.resultCode == RESULT_OK) { SyncWorker.now(this); reload() }
         }
+        // The camera button on a folder's screens: the camera opens saving to that folder.
+        val cameraFrom: (Folder) -> Folder = { f ->
+            val now = store.current() ?: f
+            val target = FolderLists.cameraTarget(f.known(), now.known())
+            if (target.albumId == f.albumId) f else now
+        }
+        val openCamera: (Folder) -> Unit = { f ->
+            store.setCurrent(cameraFrom(f).albumId)
+            shown = null
+            viewing = null
+            cameraOpen = true
+        }
         BackHandler(shown != null || viewing != null || cameraOpen) {
             when {
                 shown != null -> shown = null
@@ -241,6 +254,8 @@ class MainActivity : ComponentActivity() {
                             video = { a -> viewer.videoUrl(a.id) to viewer.headers() },
                         ),
                         onBack = { shown = null },
+                        cameraSaving = cameraFrom(f).name,
+                        onCamera = { openCamera(f) },
                     )
                 }
             }
@@ -281,7 +296,9 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             whoCanSee = if (f.mine && store.hearth(f) != null) ({ whoSees = f }) else null,
+                            camera = { openCamera(f) },
                         ),
+                        cameraSaving = cameraFrom(f).name,
                     )
                 }
             }

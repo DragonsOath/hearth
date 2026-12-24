@@ -72,6 +72,8 @@ data class FolderActions(
     val leave: () -> Unit,
     /** Only for folders the person made from the camera. */
     val whoCanSee: (() -> Unit)? = null,
+    /** Straight to the camera, saving to this folder. */
+    val camera: () -> Unit = {},
 )
 
 /** A folder: everyone's photos and videos, newest first, by day, each with who shared it. */
@@ -86,6 +88,8 @@ fun FolderView(
     refreshing: Boolean,
     act: FolderActions,
     today: LocalDate = LocalDate.now(),
+    /** Where the camera button saves: this folder, or the last-used one when this one is finished. */
+    cameraSaving: String = folder.name,
 ) {
     var show by remember(folder.albumId) { mutableStateOf<Show>(Show.Everyone) }
     var menu by remember { mutableStateOf(false) }
@@ -145,7 +149,7 @@ fun FolderView(
                     val flat = days.flatMap { it.items }
                     LazyVerticalGrid(
                         GridCells.Adaptive(108.dp), Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                        contentPadding = PaddingValues(bottom = CameraButtonRoom),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -160,6 +164,8 @@ fun FolderView(
                     }
                 }
             }
+            // Back to the camera, saving to this folder: the same button as on every other screen.
+            CameraButton(cameraSaving, act.camera)
         }
     }
     if (leaving) AlertDialog(

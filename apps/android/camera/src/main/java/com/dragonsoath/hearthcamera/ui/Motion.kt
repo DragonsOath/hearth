@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
@@ -115,13 +116,13 @@ class Toasts {
 }
 
 @Composable
-fun BoxScope.ToastHost(toasts: Toasts) {
+fun BoxScope.ToastHost(toasts: Toasts, bottom: Dp = 96.dp) {
     val still = reducedMotion()
     var last by remember { mutableStateOf("") }
     toasts.text?.let { last = it }
     AnimatedVisibility(
         toasts.text != null,
-        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp, start = 24.dp, end = 24.dp),
+        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = bottom, start = 24.dp, end = 24.dp),
         enter = if (still) fadeIn(tween(0)) else slideInVertically(tween(Motion.ENTER, easing = Motion.In)) { it } + fadeIn(tween(Motion.ENTER)),
         exit = if (still) fadeOut(tween(0)) else slideOutVertically(tween(Motion.EXIT, easing = Motion.Out)) { it } + fadeOut(tween(Motion.EXIT)),
     ) {

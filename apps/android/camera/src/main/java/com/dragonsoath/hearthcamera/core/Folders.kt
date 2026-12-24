@@ -96,6 +96,14 @@ data class KnownFolder(
 )
 
 object FolderLists {
+    /**
+     * Where the camera saves when it is opened from a folder's photos: that folder, when the
+     * camera can save there (the everyday folder, or an event that isn't finished); a finished
+     * event leaves the camera where it last saved ([current]).
+     */
+    fun cameraTarget(viewing: KnownFolder, current: KnownFolder): KnownFolder =
+        if (viewing.isDefault || !viewing.done) viewing else current
+
     data class Merged(val folders: List<KnownFolder>, val added: List<KnownFolder>, val gone: List<KnownFolder>)
 
     /**

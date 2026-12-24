@@ -139,7 +139,7 @@ class ScreensTest {
             PhotoViewer(
                 items, 1, people, "u", true, stand,
                 ViewerActions({ likes }, { likes[0] }, {}, { _, _ -> likes[1] }, {}, {}, {}, { "" to emptyMap() }),
-                onBack = {}, today = today,
+                onBack = {}, today = today, cameraSaving = "Lake trip",
             )
         }
     }

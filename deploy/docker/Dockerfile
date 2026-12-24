@@ -12,7 +12,7 @@ ARG VERSION
 # and libraries). The CLI agrees an API version with the host's Docker, so older engines still work.
 FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 AS docker-cli
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 ARG VERSION
 # curl: the health check and Claude Code's installer. smartmontools: drive health, when the
 # container is given the drives. git: Ember's project work. tini: a proper PID 1, so stops are clean.

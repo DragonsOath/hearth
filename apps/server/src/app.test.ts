@@ -2264,6 +2264,57 @@ describe("add-ons (the Premium split)", () => {
     expect(answer).toContain("Hello from the add-on tool.");
   });
 
+  it("an add-on's queued routes are never taken for the web app's files: they keep their sign-in", async () => {
+    // The Premium package registers its forwarding routes in a scope of their own, queued and
+    // not awaited, and it has screens (a web folder). Fastify loads a queued scope during the
+    // next awaited register, which was the one for those screens: its GET routes were then
+    // tagged as files, answered with no session, and every GET through /api/on/<pc>/ said
+    // "Sign in to do this." to the signed-in owner (12-23).
+    const dir = tempDir();
+    const root = path.join(dir, "queued");
+    mkdirSync(path.join(root, "web"), { recursive: true });
+    writeFileSync(path.join(root, "web", "index.js"), "export {};");
+    writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({ name: "queued", hearth: { addon: "index.mjs", web: "web" } }),
+    );
+    writeFileSync(
+      path.join(root, "index.mjs"),
+      `export const addon = {
+  name: "queued",
+  version: "1.0.0",
+  api: 1,
+  features: [],
+  register(host) {
+    void host.app.register(async (sub) => {
+      sub.route({
+        method: ["GET", "POST"],
+        url: "/api/addons/queued/*",
+        handler: async (request) => {
+          host.signedIn(request);
+          return { signedIn: true };
+        },
+      });
+    });
+  },
+};`,
+    );
+    const app = await makeApp({ scenario: "calm", addonsDir: dir });
+    // Its screens are files, public like the web app's own; nothing under /api ever is.
+    expect(app.app.webRoutes.has("GET /addons/queued/*")).toBe(true);
+    expect([...app.app.webRoutes].filter((r) => r.includes(" /api/"))).toEqual([]);
+    expect((await app.send("GET", "/addons/queued/index.js")).statusCode).toBe(200);
+    for (const method of ["GET", "POST"] as const) {
+      // Not signed in: stopped at the door, like every other route.
+      const stranger = await app.send(method, "/api/addons/queued/x", {});
+      expect(stranger.statusCode, method).toBe(401);
+      // Signed in: the add-on sees the session.
+      const owner = await app.call(method, "/api/addons/queued/x", {});
+      expect(owner.statusCode, `${method} ${owner.body}`).toBe(200);
+      expect(owner.json()).toEqual({ signedIn: true });
+    }
+  });
+
   it("runs complete with no add-ons installed", async () => {
     const app = await makeApp({ scenario: "calm", addonsDir: path.join(tempDir(), "none") });
     expect((await app.call("GET", "/api/addons")).json()).toEqual({ loaded: [], skipped: [] });
@@ -8282,16 +8333,32 @@ describe("sign-in, sessions, and the vault", () => {
     const all = app.apiRoutes;
     // Every route is either on an explicit list or needs a session: a new route that should be
     // public fails here until it is added, with its reason, to PUBLIC_ROUTES or KEYED_ROUTES.
-    const open = all.filter((r) => {
+    const access = (r: string) => {
       const [method, url] = r.split(" ") as [string, string];
-      return routeAccess(method, url, app.webRoutes) !== "signed-in";
-    });
+      return routeAccess(method, url, app.webRoutes);
+    };
+    const open = all.filter((r) => access(r) !== "signed-in");
     const listed = [...PUBLIC_ROUTES, ...KEYED_ROUTES];
-    expect(open.filter((r) => !listed.includes(r))).toEqual([]);
-    // Both lists name only routes that exist; these three are registered by the Premium add-on
-    // (joining PCs) or the War Room engine (previews), which this test app doesn't load.
-    const elsewhere = ["POST /api/pcs/join", "POST /api/pcs/link", "GET /engine-preview/:key/*"];
-    expect(listed.filter((r) => !all.includes(r))).toEqual(elsewhere);
+    // Files are public by being files: here only an add-on's screens (when the Premium repo runs
+    // this with its package), and never an API address.
+    const files = open.filter((r) => access(r) === "web");
+    expect(files.filter((r) => !/^GET \/addons\/[^/]+\//.test(r))).toEqual([]);
+    expect(open.filter((r) => !files.includes(r) && !listed.includes(r))).toEqual([]);
+    // Both lists name only routes that exist; these four are registered by the Premium add-on
+    // (joining PCs, a joined PC's previews) or the War Room engine (previews), which this test
+    // app doesn't load.
+    const elsewhere = [
+      "POST /api/pcs/join",
+      "POST /api/pcs/link",
+      "GET /engine-preview/:key/*",
+      "GET /on/:pc/engine-preview/*",
+    ];
+    const missing = listed.filter((r) => !all.includes(r));
+    if (PREMIUM_PACKAGE) expect(elsewhere).toEqual(expect.arrayContaining(missing));
+    else expect(missing.sort()).toEqual([...elsewhere].sort());
+    // Nothing under /api is public by being a file, even if it were ever tagged as one.
+    expect(routeAccess("GET", "/api/on/:pc/*", new Set(["GET /api/on/:pc/*"]))).toBe("signed-in");
+    expect(routeAccess("GET", "/assets/app.js", new Set(["GET /assets/app.js"]))).toBe("web");
     // Every other route, wherever it lives (not only under /api), refuses without a session,
     // and refuses another site even with one.
     const locked = all.filter((r) => !open.includes(r));
@@ -15103,6 +15170,182 @@ describe("one account: a PC joins your Hearth and is used through it", () => {
     },
     30_000,
   );
+});
+
+/**
+ * A stand-in for Hearth Connected (the Premium package's part that links a PC and forwards
+ * /api/on/<pc>/... down its link), so the core's own tests cover a joined PC without that
+ * package. It registers the way the real one does: the forwarding routes in a scope of their
+ * own (raw bodies), queued and not awaited, and a web folder for its screens.
+ */
+function connectedStandIn(dir: string) {
+  const root = path.join(dir, "connected-stand-in");
+  mkdirSync(path.join(root, "web"), { recursive: true });
+  writeFileSync(path.join(root, "web", "index.js"), "export {};");
+  writeFileSync(
+    path.join(root, "package.json"),
+    JSON.stringify({ name: "connected-stand-in", hearth: { addon: "index.mjs", web: "web" } }),
+  );
+  writeFileSync(
+    path.join(root, "index.mjs"),
+    `export const addon = {
+  name: "connected-stand-in",
+  version: "1.0.0",
+  api: 1,
+  features: ["hearth_interconnectivity"],
+  register(host) {
+    const { app, connected: kit } = host;
+    const owner = (request) => {
+      host.signedIn(request);
+      return request.session;
+    };
+    app.post("/api/pcs/codes", async (request) => {
+      owner(request);
+      return kit.newPairCode("pc");
+    });
+    app.post("/api/pcs/join", async (request) => {
+      const joined = await kit.pcs.join(request.body.code, request.body, {});
+      return { ...joined, hubName: kit.hubLook().name };
+    });
+    const forward = async (request, reply, target) => {
+      const pc = await kit.pcs.get(request.params.pc);
+      const link = kit.pcs.link(pc.id);
+      if (!link) throw kit.offline(pc.name + " is offline.");
+      const headers = {};
+      for (const h of ["content-type", "accept"])
+        if (typeof request.headers[h] === "string") headers[h] = request.headers[h];
+      if (request.session) headers[kit.linkVerifiedHeader] = request.session.verifiedAt;
+      const query = request.url.includes("?") ? request.url.slice(request.url.indexOf("?")) : "";
+      const body = Buffer.isBuffer(request.body) && request.body.length ? request.body : undefined;
+      const res = await link.request({
+        method: request.method,
+        url: target + query,
+        headers,
+        ...(body ? { body } : {}),
+      });
+      reply.code(res.status);
+      for (const [k, v] of Object.entries(res.headers)) reply.header(k, v);
+      return reply.send(res.body);
+    };
+    void app.register(async (sub) => {
+      sub.removeAllContentTypeParsers();
+      sub.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: kit.maxBody }, (_r, body, done) =>
+        done(null, body),
+      );
+      sub.route({
+        method: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+        url: "/api/on/:pc/*",
+        handler: async (request, reply) => {
+          owner(request);
+          return forward(request, reply, "/api/" + request.params["*"]);
+        },
+      });
+      // A War Room preview on the PC: its key is the permission, checked there (no session).
+      sub.get("/on/:pc/engine-preview/*", async (request, reply) =>
+        forward(request, reply, "/engine-preview/" + request.params["*"]),
+      );
+    });
+  },
+};`,
+  );
+  return dir;
+}
+
+describe("a joined PC's numbers reach your Hearth (12-23)", () => {
+  const until = async (ok: () => Promise<boolean> | boolean, ms = 10_000) => {
+    const end = Date.now() + ms;
+    while (!(await ok())) {
+      if (Date.now() > end) throw new Error("timed out");
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+
+  it("two Hearths: your Hearth reads the PC's machine and systems through its link, after Discover there", async () => {
+    // Your Hearth, set up and listening, with Hearth Connected: the stand-in, or the real
+    // Premium package when its repo runs these tests with it.
+    const hub = await makeApp({
+      signedIn: false,
+      listen: true,
+      premium: true,
+      addonsDir: PREMIUM_PACKAGE ?? connectedStandIn(tempDir()),
+    });
+    const setup = await hub.send("POST", "/api/auth/setup", {
+      code: (await hub.auth.setupCode())!,
+      password: TEST_PASSWORD,
+    });
+    const owner = hub.cookieOf(setup)!;
+    const hubUrl = `http://127.0.0.1:${(hub.app.server.address() as AddressInfo).port}`;
+
+    // Another PC with its own Hearth (and the War Room's engine), joined to yours.
+    const pc = await makeApp({
+      signedIn: false,
+      listen: true,
+      addonsDir: path.join(tempDir(), "none"),
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+    const made = (await hub.send("POST", "/api/pcs/codes", {}, owner)).json<{ code: string }>();
+    const joined = await pc.send("POST", "/api/pcs/join-hub", {
+      link: `${hubUrl}/join?code=${made.code}`,
+      setupCode: (await pc.auth.setupCode())!,
+    });
+    expect(joined.statusCode, joined.body).toBe(200);
+    type List = { pcs: { id: string; online: boolean }[] };
+    const list = async () => (await hub.send("GET", "/api/pcs", undefined, owner)).json<List>();
+    await until(async () => (await list()).pcs[0]?.online === true);
+    const id = (await list()).pcs[0]!.id;
+    const on = (method: Method, url: string, body?: unknown, cookie: string | undefined = owner) =>
+      hub.send(method, `/api/on/${id}/${url}`, body, cookie);
+
+    // Nobody reads a PC through your Hearth without signing in to it.
+    expect((await on("GET", "workspace", undefined, "")).statusCode).toBe(401);
+    expect((await on("POST", "discovery/scan", undefined, "")).statusCode).toBe(401);
+
+    // Before Discover: no systems of its own yet, and its machine still answers (Home's numbers).
+    const before = await on("GET", "workspace");
+    expect(before.statusCode, before.body).toBe(200);
+    expect(before.json<Workspace>().environment).not.toBe("real");
+    const machine = await on("GET", "machine");
+    expect(machine.statusCode, machine.body).toBe(200);
+    expect(machine.json<{ id: string }>().id).toBeTruthy();
+
+    // Discover that PC from your Hearth, and add it (nothing ticked: the machine itself).
+    const scan = await on("POST", "discovery/scan");
+    expect(scan.statusCode, scan.body).toBe(200);
+    const report = scan.json<DiscoveryReport>();
+    expect(
+      (await on("POST", "discovery/adopt", { reportId: report.id, selections: [] })).statusCode,
+    ).toBe(200);
+
+    // Its machine is now in what your Hearth reads from it: Home's "Stats for" that PC.
+    const after = await on("GET", "workspace");
+    expect(after.statusCode, after.body).toBe(200);
+    const ws = after.json<Workspace>();
+    expect(ws.environment).toBe("real");
+    expect(ws.hosts.map((h) => h.id)).toContain(report.host.id);
+    expect(ws.hosts.find((h) => h.id === report.host.id)!.connection).toBe("this-machine");
+
+    // The War Room on that PC, from your Hearth: its engine answers the same way.
+    const health = await on("GET", "engine/health");
+    expect(health.statusCode, health.body).toBe(200);
+    expect((await on("GET", "engine/state")).statusCode).toBe(200);
+    // A preview there is opened by a sandboxed frame, which carries no sign-in: the key in its
+    // address is the permission, checked on that PC (here a wrong one: the PC's own "not found").
+    const preview = await hub.send("GET", `/on/${id}/engine-preview/wrong-key/index.html`);
+    expect(preview.statusCode, preview.body).toBe(404);
+    expect(preview.body).toBe("Not found");
+  }, 30_000);
 });
 
 describe("Premium: one purchase covers every linked Hearth (the owner, 11-20)", () => {

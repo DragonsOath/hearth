@@ -1601,44 +1601,51 @@ Immich 4.0 or later, and on an older Immich they wait on the phone, with a note,
 updated. On an iPhone, the Immich app can't send a video over 100 MB through the tunnel.
 
 It opens on the folders they're in, each with its cover, what's in it and **12 new** since they
-last looked, and a **Camera** button that's always there. A folder shows everyone's photos and
-videos by day, each with a small picture of who shared it, and **Everyone**, **Only mine**, one
-person, or **Videos**; pull down to refresh. Full screen, they swipe between them, pinch or
-double-tap to zoom, play videos, see who shared it and when, **Like** it, read and add
-**Comments** (Immich's likes and comments, seen by everyone in the folder), **Save to my phone**
-(into Pictures, Hearth Camera, never sent again), **Share**, and **Delete** their own (like taking
-it out of the folder: Android asks before the phone's copy goes). The settings button turns on
-"new photos" notifications (off unless they choose it, at most once an hour per folder). **Open in
-Immich** in a folder's menu is there for people who have that app too. Likes and comments need an
-invite from this release on; earlier phones are told a new invite turns them on.
+last looked. A round **Camera** button sits in the bottom right corner of every screen (the
+folders, a folder, a photo) and opens the camera saving to the folder they're looking at. A folder
+shows everyone's photos and videos by day, each with a small picture of who shared it, how many
+people they came from, and **Everyone**, **Only mine**, anyone else who has shared something, or
+**Videos**; pull down to refresh. Full screen, they swipe between them, pinch or double-tap to
+zoom, play videos (one that can't play says why, with **Try again**), see who shared it and when,
+**Like** it, read and add **Comments** (Immich's likes and comments, seen by everyone in the
+folder), **Save to my phone** (into Pictures, Hearth Camera, never sent again), **Share**, and
+**Delete** their own (like taking it out of the folder: Android asks before the phone's copy
+goes). The settings button turns on "new photos" notifications (off unless they choose it, at most
+once an hour per folder). **Open in Immich** in a folder's menu is there for people who have that
+app too. Likes and comments need an invite from this release on; earlier phones are told a new
+invite turns them on.
 
 The camera has what a phone's own camera has, each shown only where the phone supports it: pinch
-to zoom with quick lens buttons (0.5x, 1x, 2x and so on, from the phone's ultra-wide to its
-telephoto), front and back (or double-tap), flash off, auto or on, a torch for video and the
-screen as a flash for selfies, tap to focus and set the brightness (hold to lock), Photo, Video,
-and Night, Portrait, HDR and Retouch where the phone's maker offers them to other apps, video in
-720p, 1080p or 4K with 60 frames a second and steady video where offered (and pause), looks
-(Natural, Warm, Cool, Vivid, Mono, Film), a timer, a grid, 4:3, 16:9, 1:1 or full, the volume
-buttons as a shutter, a burst when the shutter is held, and a location tag (off unless chosen).
-The last photo sits by the shutter and opens the folder. Its settings are remembered.
+to zoom, and one zoom button that steps through the phone's lenses (0.5x, 1x, 2x and so on, from
+its ultra-wide to its telephoto; hold it to see them all), front and back (or double-tap), flash
+off, auto or on, a torch for video and the screen as a flash for selfies, tap to focus and set the
+brightness (hold to lock), Photo, Video, and Night, Portrait, HDR and Retouch where the phone's
+maker offers them to other apps, video in 720p, 1080p or 4K with 60 frames a second and steady
+video where offered (and pause), looks (Natural, Warm, Cool, Vivid, Mono, Film), a timer, a grid,
+4:3, 16:9, 1:1 or full, the volume buttons as a shutter, a burst when the shutter is held, and a
+location tag (off unless chosen). The last photo sits by the shutter and opens the folder. Its
+settings are remembered.
 
-The camera shows **Saving to: <folder>** above the shutter, in colour for an event, with a
-one-tap way back to the default folder that offers **Done with <folder>?**. Tap the label to
-switch folders; press and hold an event to mark it done. On the first open of a new day while
-still in an event, the label pulses once. A second invite adds another folder to the same app.
-In the phone's gallery, **Share** then **Move to a shared folder** moves photos into a folder
-(Android asks before the originals go). The folder screen shows the group's photos and videos
-from everyone, **Send now**, and **Leave**, which removes everything that person shared there.
-The app checks for a newer version on its own and offers **Get it**.
+The camera keeps its view clear: one chip above the shutter names the folder it saves to, in
+colour for an event. Tap the chip for a small panel with **Saving to** and **Change** (in the
+list, press and hold an event to mark it done), **Back to** the default folder, which offers
+**Done with <folder>?**, **Who can see this** for a folder they made, and whether everything is
+sent. Tap the chip again, tap outside, or pull the panel down to close it; it stays as they left
+it. Closed, the chip carries a dot while anything is still to send or needs looking at. On the
+first open of a new day while still in an event, the chip pulses once. A second invite adds
+another folder to the same app. In the phone's gallery, **Share** then **Move to a shared folder**
+moves photos into a folder (Android asks before the originals go). The folder screen shows the
+group's photos and videos from everyone, **Send now**, and **Leave**, which removes everything
+that person shared there. The app checks for a newer version on its own and offers **Get it**.
 
 In the folder picker, **New folder** makes a folder by name and the camera saves there straight
-away. It is shared with the same people as the folder they were in, and **Who can see this** under
-the label lets them tick who else sees it (only people they already share a folder with). Someone
-you added to the folder in Immich itself is shown there but stays in; only you can take them out.
-Hearth
-writes each one to its log, shows **Made by <name>** on the folder's card, and allows ten a day per
-person. Folders others make and share with someone, and your renames and finished events, reach
-their app by themselves; a renamed folder keeps its old name on the phone, so nothing moves.
+away. It is shared with the same people as the folder they were in, and **Who can see this** in
+the camera's folder panel lets them tick who else sees it (only people they already share a folder
+with). Someone you added to the folder in Immich itself is shown there but stays in; only you can
+take them out. Hearth writes each one to its log, shows **Made by <name>** on the folder's card,
+and allows ten a day per person. Folders others make and share with someone, and your renames and
+finished events, reach their app by themselves; a renamed folder keeps its old name on the phone,
+so nothing moves.
 
 **On an iPhone**, the Immich app shows everyone's photos and a **Hearth Shared** album shares
 theirs. The invite page asks for that album in Photos (the Hearth Camera shortcut makes it, once

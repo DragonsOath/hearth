@@ -54,4 +54,51 @@ class CameraOptionsTest {
         assertEquals(listOf("3", "2", "1"), Frame.countdown(Timer.THREE))
         assertEquals(emptyList<String>(), Frame.countdown(Timer.OFF))
     }
+
+    @Test fun `the one zoom button steps through the lenses and comes back round`() {
+        val lenses = listOf(0.6f, 1f, 2f, 3f, 5f)
+        assertEquals(2f, Lenses.next(lenses, 1f))
+        assertEquals(1f, Lenses.next(lenses, 0.6f))
+        assertEquals(0.6f, Lenses.next(lenses, 5f))
+        // Pinched to somewhere between two lenses: on to the next one up.
+        assertEquals(3f, Lenses.next(lenses, 2.4f))
+        assertEquals(0.6f, Lenses.next(lenses, 7.5f))
+        assertEquals(1f, Lenses.next(listOf(1f), 1f))
+    }
+
+    @Test fun `the folder panel stays closed until opened, and is remembered either way`() {
+        // Closed by default, so nothing covers the view; an older app's saved settings mean closed too.
+        assertEquals(false, CameraPrefs().panel)
+        assertEquals(false, CameraPrefs.fromJson("""{"grid":true}""").panel)
+        val open = CameraPrefs(panel = true)
+        assertEquals(true, CameraPrefs.fromJson(open.toJson()).panel)
+        assertEquals(false, CameraPrefs.fromJson(open.copy(panel = false).toJson()).panel)
+        // Nothing else is disturbed by it.
+        assertEquals(open.copy(panel = false), CameraPrefs())
+    }
+
+    @Test fun `the folder chip flags anything that isn't sent, so closing the panel hides no problem`() {
+        assertEquals(SyncFlag.FINE, Sync.flag("All sent"))
+        assertEquals(SyncFlag.FINE, Sync.flag("Up to date"))
+        assertEquals(SyncFlag.FINE, Sync.flag(""))
+        assertEquals(SyncFlag.WAITING, Sync.flag("3 waiting to send"))
+        assertEquals(SyncFlag.WAITING, Sync.flag("120 waiting to send"))
+        assertEquals(SyncFlag.PROBLEM, Sync.flag("The vault doesn't recognise this phone any more. Ask for a new invite."))
+        // One missed try isn't an alarm: it tries again by itself, and the quiet dot says something waits.
+        assertEquals(SyncFlag.WAITING, Sync.flag(Sync.UNREACHABLE))
+        assertEquals(SyncFlag.PROBLEM, Sync.flag("Hearth Camera needs to see your photos to share the folder. Open the app to allow it."))
+    }
+
+    @Test fun `the status line never says all sent over a problem`() {
+        assertEquals("All sent", Sync.status(failed = false, said = null, waiting = 0, sent = 2))
+        assertEquals("Up to date", Sync.status(failed = false, said = null, waiting = 0, sent = 0))
+        assertEquals("3 waiting to send", Sync.status(failed = false, said = null, waiting = 3, sent = 1))
+        // No signal: it says so, and the chip flags it.
+        assertEquals(Sync.UNREACHABLE, Sync.status(failed = true, said = null, waiting = 2, sent = 0))
+        assertEquals(SyncFlag.WAITING, Sync.flag(Sync.status(failed = true, said = null, waiting = 0, sent = 5)))
+        // The vault said why (a key that stopped working is not retried, and is still a problem).
+        val gone = "The vault doesn't recognise this phone any more. Ask for a new invite."
+        assertEquals(gone, Sync.status(failed = false, said = gone, waiting = 0, sent = 0))
+        assertEquals(SyncFlag.PROBLEM, Sync.flag(Sync.status(failed = false, said = gone, waiting = 0, sent = 3)))
+    }
 }

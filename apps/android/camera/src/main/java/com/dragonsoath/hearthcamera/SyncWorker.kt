@@ -44,6 +44,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // Folders others made and shared with this person arrive here too; a failure waits for next time.
         runCatching { store.refresh() }
         var failed = false
+        var said: String? = null
         var sent = 0
         var waiting = 0
         val allow = store.allowRemove
@@ -72,19 +73,19 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     store.notified(folder.albumId)
                     notify(applicationContext, folder.albumId.hashCode() + 2, folder.name, note)
                 }
-                if (r.error != null) failed = true
+                if (r.error != null) {
+                    failed = true
+                    said = said ?: r.error
+                }
             } catch (e: HearthCameraError) {
-                store.status = e.message ?: ""
+                said = said ?: e.message
                 if (e.retry) failed = true
             } catch (e: java.io.IOException) {
                 failed = true
             }
         }
-        if (!failed) store.status = when {
-            waiting > 0 -> "$waiting waiting to send"
-            sent > 0 -> "All sent"
-            else -> "Up to date"
-        }
+        // What went wrong stays on the status line (the camera's folder chip flags it) until a sync works.
+        store.status = Sync.status(failed, said, waiting, sent)
         watchForChanges(applicationContext)
         if (failed) Result.retry() else Result.success()
     }

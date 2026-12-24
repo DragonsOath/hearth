@@ -130,4 +130,86 @@ class GalleryTest {
         assertEquals("original of beach.jpg", out.toString())
         assertFalse(runCatching { viewer.original("nope", ByteArrayOutputStream()) }.isSuccess)
     }
+
+    @Test fun `a video plays from Immich's video stream, with the same key header as the pictures`() {
+        val clip = vault.put("u-mindy", "v1", name = "VID_1.mp4", video = true)
+        val src = viewer.video(clip.id)
+        assertEquals("https://photos.example.com/api/assets/${clip.id}/video/playback", src.url)
+        assertEquals(mapOf("x-api-key" to "key-mindy"), src.headers)
+        // The key is in a header, never in the address (addresses end up in logs).
+        assertFalse(src.url.contains("key-mindy"))
+        // Those headers open the vault exactly as a picture's do; without them it refuses.
+        assertTrue(vault.bytes(viewer.thumbnailUrl(clip.id), src.headers) != null)
+        assertEquals(null, vault.bytes(src.url, emptyMap()))
+        assertEquals(null, vault.bytes(src.url, mapOf("x-api-key" to "someone-else")))
+    }
+
+    @Test fun `each person's video carries their own key`() {
+        val clip = vault.put("u-mindy", "v1", video = true)
+        val sam = Viewer(Immich("https://photos.example.com", "key-sam", vault)).video(clip.id)
+        assertEquals("key-sam", sam.headers["x-api-key"])
+        assertEquals(viewer.video(clip.id).url, sam.url)
+    }
+
+    @Test fun `a video that can't play says why in plain words, and whether to try again`() {
+        // The vault answered, but not with the video.
+        assertEquals(PlayFault.Answer(404), Playback.fault(404, 2004))
+        val notReady = Playback.problem(PlayFault.Answer(404))
+        assertTrue(notReady.retry)
+        assertTrue(notReady.message.contains("Try again in a minute"))
+        // The key stopped working: trying again can't help.
+        val gone = Playback.problem(Playback.fault(401, 2004))
+        assertFalse(gone.retry)
+        assertEquals("The vault doesn't recognise this phone any more. Ask for a new invite.", gone.message)
+        assertFalse(Playback.problem(PlayFault.Answer(403)).retry)
+        assertTrue(Playback.problem(PlayFault.Answer(503)).retry)
+        // No answer at all: the connection.
+        assertEquals(PlayFault.Network, Playback.fault(null, 2001))
+        assertTrue(Playback.problem(PlayFault.Network).message.contains("connection"))
+        // It arrived but this phone can't play it (Immich hasn't finished its copy for playing).
+        assertEquals(PlayFault.Format, Playback.fault(null, 4003))
+        assertEquals(PlayFault.Format, Playback.fault(null, 3001))
+        val preparing = Playback.problem(PlayFault.Format)
+        assertTrue(preparing.retry)
+        assertTrue(preparing.message.contains("still be preparing"))
+        assertEquals(PlayFault.Other, Playback.fault(null, 1000))
+        // Never a server's raw words, and never a dash standing in for a pause.
+        for (f in listOf(PlayFault.Answer(500), PlayFault.Network, PlayFault.Format, PlayFault.Other))
+            assertFalse(Playback.problem(f).message.contains("\u2014"))
+    }
+
+    @Test fun `the video's clock reads like a clock`() {
+        assertEquals("0:00", Playback.clock(0))
+        assertEquals("0:07", Playback.clock(7_200))
+        assertEquals("1:05", Playback.clock(65_000))
+        assertEquals("1:02:03", Playback.clock(3_723_000))
+        assertEquals("0:00", Playback.clock(-5))
+    }
+
+    @Test fun `the folder says how many people its photos came from, not how many are in it`() {
+        // The owner's retest (12-23): the folder's owner joined it from their own phone, so the
+        // folder has two accounts with their name, and both items came from the phone's one.
+        val people = linkedMapOf("u-owner" to "Jon", "u-phone" to "Jon")
+        val mine = listOf(asset("a", "u-phone", "2026-12-21T09:00:00Z"), asset("b", "u-phone", "2026-12-21T09:05:00Z", video = true))
+        assertEquals("1 photo · 1 video from you", Gallery.summary(mine, people, "u-phone"))
+        assertEquals(listOf("u-phone"), Gallery.sharers(mine, people))
+        // Seen from the other account, the same two items came from one person, by name.
+        assertEquals("1 photo · 1 video from Jon", Gallery.summary(mine, people, "u-owner"))
+        // Once the other account shares something too, it counts.
+        val both = mine + asset("c", "u-owner", "2026-12-21T10:00:00Z")
+        assertEquals("2 photos · 1 video from 2 people", Gallery.summary(both, people, "u-phone"))
+        assertEquals(listOf("u-owner", "u-phone"), Gallery.sharers(both, people))
+    }
+
+    @Test fun `an empty folder is from no one, and someone who left still counts for what they shared`() {
+        val people = linkedMapOf("u-alex" to "Alex", "u-mindy" to "Mindy", "u-sam" to "Sam")
+        assertEquals("Nothing yet", Gallery.summary(emptyList(), people, "u-mindy"))
+        // Three people are in the folder; only Sam has shared anything.
+        assertEquals("1 photo from Sam", Gallery.summary(listOf(asset("a", "u-sam", "2026-12-21T09:00:00Z")), people, "u-mindy"))
+        // Kim was taken out of the folder but her photo is still in it.
+        val withKim = listOf(asset("a", "u-sam", "2026-12-21T09:00:00Z"), asset("b", "u-kim", "2026-12-21T09:01:00Z"))
+        assertEquals("2 photos from 2 people", Gallery.summary(withKim, people, "u-mindy"))
+        assertEquals(listOf("u-sam", "u-kim"), Gallery.sharers(withKim, people))
+        assertEquals("1 photo from 1 person", Gallery.summary(listOf(asset("b", "u-kim", "2026-12-21T09:01:00Z")), people, "u-mindy"))
+    }
 }

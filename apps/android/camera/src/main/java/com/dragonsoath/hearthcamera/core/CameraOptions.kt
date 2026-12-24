@@ -87,12 +87,14 @@ data class CameraPrefs(
     val stabilise: Boolean = true,
     val front: Boolean = false,
     val volumeShutter: Boolean = true,
+    /** The camera's folder panel (where it saves, who sees it, what's sent) is open. Closed keeps the view clear. */
+    val panel: Boolean = false,
 ) {
     fun toJson(): String = JSONObject()
         .put("flash", flash.name).put("ratio", ratio.name).put("filter", filter.name).put("timer", timer.name)
         .put("grid", grid).put("mirror", mirror).put("location", location).put("shoot", shoot.name)
         .put("quality", quality.name).put("fps60", fps60).put("stabilise", stabilise).put("front", front)
-        .put("volumeShutter", volumeShutter)
+        .put("volumeShutter", volumeShutter).put("panel", panel)
         .toString()
 
     companion object {
@@ -108,6 +110,7 @@ data class CameraPrefs(
                 o.optBoolean("grid", d.grid), o.optBoolean("mirror", d.mirror), o.optBoolean("location", d.location),
                 o.enum("shoot", d.shoot), o.enum("quality", d.quality), o.optBoolean("fps60", d.fps60),
                 o.optBoolean("stabilise", d.stabilise), o.optBoolean("front", d.front), o.optBoolean("volumeShutter", d.volumeShutter),
+                o.optBoolean("panel", d.panel),
             )
         }
     }
@@ -125,6 +128,9 @@ object Lenses {
         for (z in listOf(2f, 3f, 5f, 10f)) if (max >= z - 0.01f) out += z
         return out.take(5)
     }
+
+    /** The lens after the current zoom, for the one zoom button that steps through them (round to the widest after the longest). */
+    fun next(buttons: List<Float>, zoom: Float): Float = buttons.firstOrNull { it > zoom + 0.05f } ?: buttons.firstOrNull() ?: 1f
 
     /** "0.5x", "1x", "2.5x". */
     fun label(z: Float): String {

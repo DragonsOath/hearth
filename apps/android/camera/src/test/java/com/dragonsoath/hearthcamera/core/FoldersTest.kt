@@ -101,4 +101,21 @@ class FoldersTest {
         assertEquals("beach day 3", FolderLists.uniquePhoneName("beach day", have))
         assertEquals("Lake trip", FolderLists.uniquePhoneName("Lake trip", have))
     }
+
+    @Test fun `the camera button opens the camera on the folder being looked at`() {
+        val family = KnownFolder("a", "Family Vault", "Family Vault", isDefault = true, done = false)
+        val birthday = KnownFolder("b", "Birthday", "Birthday", isDefault = false, done = false)
+        // From an event's photos while the camera was last saving to the everyday folder: the event.
+        assertEquals(birthday, FolderLists.cameraTarget(viewing = birthday, current = family))
+        // And back the other way.
+        assertEquals(family, FolderLists.cameraTarget(viewing = family, current = birthday))
+        // The everyday folder is always somewhere the camera can save.
+        assertEquals("a", FolderLists.cameraTarget(viewing = family.copy(done = true), current = birthday).albumId)
+    }
+
+    @Test fun `from a finished event the camera stays where it last saved`() {
+        val family = KnownFolder("a", "Family Vault", "Family Vault", isDefault = true, done = false)
+        val finished = KnownFolder("c", "Lake trip", "Lake trip", isDefault = false, done = true)
+        assertEquals(family, FolderLists.cameraTarget(viewing = finished, current = family))
+    }
 }

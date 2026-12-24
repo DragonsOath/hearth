@@ -72,6 +72,8 @@ data class FolderActions(
     val leave: () -> Unit,
     /** Only for folders the person made from the camera. */
     val whoCanSee: (() -> Unit)? = null,
+    /** Straight to the camera, saving to this folder. */
+    val camera: () -> Unit = {},
 )
 
 /** A folder: everyone's photos and videos, newest first, by day, each with who shared it. */
@@ -86,6 +88,8 @@ fun FolderView(
     refreshing: Boolean,
     act: FolderActions,
     today: LocalDate = LocalDate.now(),
+    /** Where the camera button saves: this folder, or the last-used one when this one is finished. */
+    cameraSaving: String = folder.name,
 ) {
     var show by remember(folder.albumId) { mutableStateOf<Show>(Show.Everyone) }
     var menu by remember { mutableStateOf(false) }
@@ -100,7 +104,7 @@ fun FolderView(
             IconButton(act.back, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Hearth.Text) }
             Column(Modifier.weight(1f)) {
                 Text(folder.name, color = Hearth.Cream, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                items?.let { Text(Gallery.countWords(it) + " from ${people.size.coerceAtLeast(1)} ${if (people.size == 1) "person" else "people"}", color = Hearth.Muted, fontSize = 13.sp) }
+                items?.let { Text(Gallery.summary(it, people, me), color = Hearth.Muted, fontSize = 13.sp) }
             }
             Box {
                 IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(Icons.Filled.MoreVert, "More", tint = Hearth.Text) }
@@ -112,11 +116,12 @@ fun FolderView(
                 }
             }
         }
-        // Everyone / Only mine / one person / Videos.
+        // Everyone / Only mine / each other person who has shared something here / Videos.
+        val sharers = Gallery.sharers(items.orEmpty(), people)
         val chips = buildList {
             add("Everyone" to Show.Everyone)
             add("Only mine" to Show.Mine)
-            people.filterKeys { it != me }.forEach { (id, name) -> add(name to Show.Person(id)) }
+            sharers.filter { it != me }.forEach { id -> people[id]?.takeIf { it.isNotBlank() }?.let { add(it to Show.Person(id)) } }
             add("Videos" to Show.Videos)
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -145,7 +150,7 @@ fun FolderView(
                     val flat = days.flatMap { it.items }
                     LazyVerticalGrid(
                         GridCells.Adaptive(108.dp), Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                        contentPadding = PaddingValues(bottom = CameraButtonRoom),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -160,6 +165,8 @@ fun FolderView(
                     }
                 }
             }
+            // Back to the camera, saving to this folder: the same button as on every other screen.
+            CameraButton(cameraSaving, act.camera)
         }
     }
     if (leaving) AlertDialog(

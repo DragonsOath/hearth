@@ -13,6 +13,23 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.video.Recording
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.stateDescription
+import com.dragonsoath.hearthcamera.core.Sync
+import com.dragonsoath.hearthcamera.core.SyncFlag
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -358,6 +375,7 @@ fun CameraLayout(
     var askDone by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var looks by remember { mutableStateOf(false) }
+    var allLenses by remember { mutableStateOf(false) }
     val p = ui.prefs
     val s = ui.support
     val video = p.shoot == Shoot.VIDEO
@@ -371,15 +389,18 @@ fun CameraLayout(
             pulse.animateTo(1f, tween(420, easing = Motion.Out))
         }
     }
+    // The full row of lenses steps back by itself once a lens is chosen or it is left alone.
+    LaunchedEffect(allLenses, ui.zoom) { if (allLenses) { delay(4000); allLenses = false } }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         preview()
         // Tap to focus and light; hold to lock; pinch to zoom; double-tap to flip.
         Box(
             Modifier.fillMaxSize()
-                .pointerInput(s.canFlip, ui.recording) {
+                .pointerInput(s.canFlip, ui.recording, p.panel, allLenses) {
                     detectTapGestures(
-                        onTap = { ctl.tap(it, false) },
+                        // A tap outside the open panel (or the row of lenses) closes it; otherwise it focuses.
+                        onTap = { if (p.panel || allLenses) { allLenses = false; if (p.panel) ctl.prefs(p.copy(panel = false)) } else ctl.tap(it, false) },
                         onLongPress = { ctl.tap(it, true) },
                         onDoubleTap = { if (s.canFlip && !ui.recording) ctl.flip() },
                     )
@@ -463,69 +484,68 @@ fun CameraLayout(
             }
         }
 
+        // Nothing covers the view down here: the shutter row, the modes, and one small chip for the
+        // folder. Everything else about the folder waits in a panel the chip opens.
+        val lenses = Lenses.buttons(s.zoomMin, s.zoomMax)
+        val flag = Sync.flag(state.status)
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000)).navigationBarsPadding().padding(top = 10.dp, bottom = 16.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (looks && !video) LazyRow(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(Filter.entries.filter { it == Filter.NATURAL || s.liveFilters }) { f ->
                     Text(
                         f.label, color = if (p.filter == f) Color(0xFF1A0D05) else Color.White, fontSize = 14.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (p.filter == f) Hearth.Brass else Color(0x33FFFFFF))
+                        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (p.filter == f) Hearth.Brass else Scrim)
                             .clickable { ctl.prefs(p.copy(filter = f)) }.padding(horizontal = 14.dp, vertical = 11.dp),
                     )
                 }
             }
-            // Quick zoom: the phone's lenses.
-            val buttons = Lenses.buttons(s.zoomMin, s.zoomMax)
-            if (buttons.size > 1) Row(
-                Modifier.padding(bottom = 10.dp).clip(RoundedCornerShape(26.dp)).background(Color(0x55000000)).padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                val lit = Lenses.nearest(buttons, ui.zoom)
-                for (z in buttons) Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(if (z == lit) Color(0x55FFFFFF) else Color.Transparent).clickable { ctl.zoomTo(z) }
-                        .semantics { contentDescription = "Zoom ${Lenses.label(z)}" },
-                    contentAlignment = Alignment.Center,
-                ) { Text(if (z == lit && ui.zoom != z) Lenses.label(ui.zoom) else Lenses.label(z), color = if (z == lit) Hearth.Brass else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
-            }
-            // Saving to: <folder>  ↩ <default>, always above the shutter.
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.scale(pulse.value)) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(20.dp))
-                        .background(if (inEvent) tint.copy(alpha = 0.22f) else Color(0x33FFFFFF))
-                        .border(1.dp, if (inEvent) tint else Color(0x55FFFFFF), RoundedCornerShape(20.dp))
-                        .clickable { picking = true }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Saving to: ", color = Hearth.Muted, fontSize = 14.sp)
-                    Text(state.current.name, color = if (inEvent) tint else Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-                }
-                if (inEvent) {
-                    Spacer(Modifier.width(8.dp))
-                    Row(
-                        Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0x33FFFFFF)).clickable { askDone = true }.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, "Back to ${state.default.name}", tint = Color.White, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(state.default.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp))
-                    }
-                }
-            }
-            if (state.current.mine) Text(
-                "Who can see this",
-                color = Hearth.Brass, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { act.whoCanSee(state.current) }.padding(horizontal = 8.dp, vertical = 4.dp),
+            FolderPanel(
+                p.panel, state, tint.takeIf { inEvent }, flag,
+                onPick = { picking = true },
+                onBackToDefault = { askDone = true },
+                onWho = { act.whoCanSee(state.current) },
+                onClose = { ctl.prefs(p.copy(panel = false)) },
             )
-            if (state.status.isNotBlank()) Text(state.status, color = Hearth.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            // Every lens at once, after holding the zoom button.
+            AnimatedVisibility(
+                allLenses && lenses.size > 1,
+                enter = if (still) fadeIn(tween(0)) else scaleIn(spring(0.8f, Spring.StiffnessMedium), initialScale = 0.9f) + fadeIn(tween(120)),
+                exit = if (still) fadeOut(tween(0)) else fadeOut(tween(Motion.EXIT, easing = Motion.Out)),
+            ) {
+                Row(
+                    Modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(28.dp)).background(Scrim).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val lit = Lenses.nearest(lenses, ui.zoom)
+                    for (z in lenses) Box(
+                        Modifier.size(48.dp).clip(CircleShape).background(if (z == lit) Color(0x55FFFFFF) else Color.Transparent).clickable { ctl.zoomTo(z); allLenses = false }
+                            .semantics { contentDescription = "Zoom ${Lenses.label(z)}" },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(Lenses.label(z), color = if (z == lit) Hearth.Brass else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Zoom, one button: a tap steps to the next lens, a hold shows them all. Pinching works anywhere.
+                if (lenses.size > 1) Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(Scrim).border(1.dp, Color(0x55FFFFFF), CircleShape)
+                        .combinedClickable(
+                            onClickLabel = "Next lens", onLongClickLabel = "Show every lens",
+                            onClick = { ctl.zoomTo(Lenses.next(lenses, ui.zoom)); allLenses = false },
+                            onLongClick = { allLenses = !allLenses },
+                        )
+                        .semantics { contentDescription = "Zoom ${Lenses.label(ui.zoom)}" },
+                    contentAlignment = Alignment.Center,
+                ) { Text(Lenses.label(ui.zoom), color = if (Lenses.nearest(lenses, ui.zoom) == 1f) Color.White else Hearth.Brass, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clearAndSetSemantics {}) }
+                FolderChip(state.current.name, tint.takeIf { inEvent }, p.panel, flag, state.status, Modifier.scale(pulse.value)) { ctl.prefs(p.copy(panel = !p.panel)) }
+            }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 // The last photo, opening the folder; a tick when a new one is saved.
                 Box(Modifier.size(56.dp)) {
                     Box(
-                        Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Color(0x33FFFFFF)).border(1.5.dp, Color(0x88FFFFFF), RoundedCornerShape(14.dp))
+                        Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Scrim).border(1.5.dp, Color(0x88FFFFFF), RoundedCornerShape(14.dp))
                             .clickable { act.openFolder(state.current) }.semantics { contentDescription = "See ${state.current.name}" },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -542,22 +562,22 @@ fun CameraLayout(
                     }
                 }
                 Shutter(video, ui.recording, ui.burst, ctl.shoot) { ctl.burst(it) }
-                if (ui.recording) IconButton(ctl.pause, Modifier.size(56.dp).clip(CircleShape).background(Color(0x33FFFFFF))) {
+                if (ui.recording) IconButton(ctl.pause, Modifier.size(56.dp).clip(CircleShape).background(Scrim)) {
                     Crossfade(ui.paused, label = "pause") { Icon(if (it) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (it) "Carry on recording" else "Pause", tint = Color.White) }
                 } else if (s.canFlip) {
                     val turn by animateFloatAsState(if (p.front) 180f else 0f, tween(if (still) 0 else 320, easing = Motion.In), label = "flip")
-                    IconButton(ctl.flip, Modifier.size(56.dp).clip(CircleShape).background(Color(0x33FFFFFF))) {
+                    IconButton(ctl.flip, Modifier.size(56.dp).clip(CircleShape).background(Scrim)) {
                         Icon(Icons.Filled.Cameraswitch, if (p.front) "Switch to the back camera" else "Switch to the front camera", tint = Color.White, modifier = Modifier.graphicsLayer { rotationY = turn })
                     }
                 } else Spacer(Modifier.size(56.dp))
             }
             Spacer(Modifier.height(10.dp))
-            // Photo, Video, and the maker's modes this phone offers.
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Photo, Video, and the maker's modes this phone offers: on a small backing of their own, not a band.
+            LazyRow(Modifier.clip(RoundedCornerShape(24.dp)).background(Scrim).padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(s.modes) { m ->
                     val on = p.shoot == m
                     Text(
-                        m.label.uppercase(), color = if (on) Hearth.Brass else Color(0xAAFFFFFF), fontSize = 13.sp, letterSpacing = 1.5.sp,
+                        m.label.uppercase(), color = if (on) Hearth.Brass else Color(0xDDFFFFFF), fontSize = 13.sp, letterSpacing = 1.5.sp,
                         fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !ui.recording) { ctl.prefs(p.copy(shoot = m)) }.padding(horizontal = 10.dp, vertical = 12.dp),
                     )
@@ -622,6 +642,126 @@ fun CameraLayout(
         confirmButton = { TextButton({ askDone = false; act.markDone(state.current); act.switchTo(state.default) }) { Text("Done", color = Hearth.Ember) } },
         dismissButton = { TextButton({ askDone = false; act.switchTo(state.default) }) { Text("Not yet", color = Hearth.Muted) } },
     )
+}
+
+/** What sits behind a control drawn straight on the view, so it reads on a bright scene without a band across it. */
+private val Scrim = Color(0x99000000)
+/** A sync problem that needs the person (never used for anything else). */
+private val Alert = Color(0xFFFF6B5E)
+
+private fun flagColor(flag: SyncFlag) = when (flag) {
+    SyncFlag.FINE -> Color(0xFF3DDC97)
+    SyncFlag.WAITING -> Hearth.Brass
+    SyncFlag.PROBLEM -> Alert
+}
+
+/**
+ * The one thing about the folder that stays on the view: its name. A tap opens the panel with the
+ * rest and another closes it. While closed, a dot says when something is still to send (brass) or
+ * needs looking at (red), so tucking the panel away never hides a problem.
+ */
+@Composable
+private fun FolderChip(name: String, tint: Color?, open: Boolean, flag: SyncFlag, status: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val still = reducedMotion()
+    val turn by animateFloatAsState(if (open) 180f else 0f, if (still) snap() else spring(0.7f, Spring.StiffnessMediumLow), label = "chevron")
+    Box(modifier) {
+        Row(
+            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Scrim)
+                .border(1.dp, tint ?: Color(0x55FFFFFF), RoundedCornerShape(24.dp))
+                .clickable(onClickLabel = if (open) "Close the folder panel" else "Open the folder panel", onClick = onClick)
+                .semantics {
+                    contentDescription = "Saving to $name" + if (flag == SyncFlag.FINE) "" else ". $status"
+                    stateDescription = if (open) "Panel open" else "Panel closed"
+                }
+                .padding(start = 14.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(10.dp).clip(CircleShape).background(tint ?: Hearth.Muted))
+            Spacer(Modifier.width(8.dp))
+            Text(name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp).clearAndSetSemantics {})
+            Icon(Icons.Filled.ExpandLess, null, tint = Color.White, modifier = Modifier.padding(start = 2.dp).size(24.dp).graphicsLayer { rotationZ = turn })
+        }
+        if (flag != SyncFlag.FINE && !open) Box(
+            Modifier.align(Alignment.TopEnd).offset(3.dp, (-3).dp).size(14.dp).clip(CircleShape).background(Hearth.Night).padding(2.5.dp).clip(CircleShape).background(flagColor(flag)),
+        )
+    }
+}
+
+/**
+ * The folder panel: where the camera saves (and changing it), the way back to the everyday
+ * folder, who can see a folder they made, and whether everything is sent. Small, above the chip,
+ * never a band across the view. It closes on the chip, on a tap outside, or pulled down.
+ */
+@Composable
+private fun FolderPanel(
+    open: Boolean,
+    state: CameraState,
+    tint: Color?,
+    flag: SyncFlag,
+    onPick: () -> Unit,
+    onBackToDefault: () -> Unit,
+    onWho: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val still = reducedMotion()
+    val low = TransformOrigin(0.5f, 1f)
+    AnimatedVisibility(
+        open,
+        enter = if (still) fadeIn(tween(0)) else scaleIn(spring(0.72f, Spring.StiffnessMediumLow), initialScale = 0.86f, transformOrigin = low) + fadeIn(tween(120)),
+        exit = if (still) fadeOut(tween(0)) else scaleOut(tween(Motion.EXIT, easing = Motion.Out), targetScale = 0.92f, transformOrigin = low) + fadeOut(tween(Motion.EXIT, easing = Motion.Out)),
+    ) {
+        val pull = remember { Animatable(0f) }
+        val scope = rememberCoroutineScope()
+        val shape = RoundedCornerShape(20.dp)
+        Column(
+            Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp).widthIn(max = 320.dp).fillMaxWidth()
+                .graphicsLayer { translationY = pull.value; alpha = 1f - (pull.value / size.height.coerceAtLeast(1f)).coerceIn(0f, 0.6f) }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragEnd = { if (pull.value > 40.dp.toPx()) onClose() else scope.launch { pull.animateTo(0f, spring(0.8f, Spring.StiffnessMedium)) } },
+                        onDragCancel = { scope.launch { pull.animateTo(0f) } },
+                    ) { change, dy -> change.consume(); scope.launch { pull.snapTo((pull.value + dy).coerceAtLeast(0f)) } }
+                }
+                .clip(shape).background(Hearth.CardStrong).border(1.dp, Hearth.Line, shape)
+                .semantics { paneTitle = "Folder" }
+                .padding(bottom = 6.dp),
+        ) {
+            // Pull down to close.
+            Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 2.dp).size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x55FFFFFF)))
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClickLabel = "Change the folder", onClick = onPick).padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Saving to", color = Hearth.Muted, fontSize = 12.sp)
+                    Text(state.current.name, color = tint ?: Hearth.Cream, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text("Change", color = Hearth.Brass, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (tint != null) PanelRow(Icons.AutoMirrored.Filled.Undo, "Back to ${state.default.name}", Hearth.Text, onBackToDefault)
+            if (state.current.mine) PanelRow(Icons.Filled.Group, "Who can see this", Hearth.Brass, onWho)
+            if (state.status.isNotBlank()) Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.padding(horizontal = 6.dp).size(8.dp).clip(CircleShape).background(flagColor(flag)))
+                Spacer(Modifier.width(12.dp))
+                Text(state.status, color = if (flag == SyncFlag.FINE) Hearth.Muted else Hearth.Text, fontSize = 14.sp, lineHeight = 19.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelRow(icon: ImageVector, text: String, color: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(text, color = color, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

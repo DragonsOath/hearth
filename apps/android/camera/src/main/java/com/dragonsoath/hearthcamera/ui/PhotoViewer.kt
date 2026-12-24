@@ -1,8 +1,5 @@
 package com.dragonsoath.hearthcamera.ui
 
-import android.net.Uri
-import android.widget.MediaController
-import android.widget.VideoView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Comment
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,10 +57,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.dragonsoath.hearthcamera.core.Activity
 import com.dragonsoath.hearthcamera.core.Gallery
 import com.dragonsoath.hearthcamera.core.RemoteAsset
+import com.dragonsoath.hearthcamera.core.VideoSource
 import com.dragonsoath.hearthcamera.core.Viewer
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -80,8 +76,11 @@ data class ViewerActions(
     /** Their own photos only: like taking it out of the phone folder (gone for everyone). */
     val delete: suspend (RemoteAsset) -> Unit,
     /** A video's address and the header that carries the person's key (never logged). */
-    val video: (RemoteAsset) -> Pair<String, Map<String, String>>,
+    val video: (RemoteAsset) -> VideoSource,
 )
+
+/** The height of the viewer's bar of actions (like, comments, save, share, delete). */
+internal val ViewerBar = 64.dp
 
 /** Full screen: swipe between them, pinch or double-tap to zoom, videos play; who shared it, and when. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,6 +95,9 @@ fun PhotoViewer(
     act: ViewerActions,
     onBack: () -> Unit,
     today: LocalDate = LocalDate.now(),
+    /** The camera button: where it saves, and what it does. */
+    cameraSaving: String = "",
+    onCamera: () -> Unit = {},
 ) {
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (items.size - 1).coerceAtLeast(0))) { items.size }
     val scope = rememberCoroutineScope()
@@ -183,7 +185,9 @@ fun PhotoViewer(
             color = Hearth.Muted, fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 68.dp),
         )
-        ToastHost(toasts)
+        // Over the bar of actions, in the same corner as on every other screen.
+        CameraButton(cameraSaving, onCamera, lift = ViewerBar)
+        ToastHost(toasts, bottom = ViewerBar + 100.dp)
     }
 
     if (comments && current != null) ModalBottomSheet({ comments = false }, containerColor = Hearth.CardStrong) {
@@ -270,29 +274,6 @@ private fun ZoomablePhoto(a: RemoteAsset, pictures: Pictures, onZoom: (Boolean) 
     ) {
         (big ?: small)?.let {
             Image(it, "Photo", Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }, contentScale = ContentScale.Fit)
-        }
-    }
-}
-
-@Composable
-private fun VideoPage(a: RemoteAsset, act: ViewerActions, pictures: Pictures, onScreen: Boolean) {
-    val poster = rememberPicture(pictures, a.id, preview = true)
-    var playing by remember(a.id) { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (playing && onScreen) {
-            val (url, headers) = remember(a.id) { act.video(a) }
-            AndroidView({ ctx ->
-                VideoView(ctx).apply {
-                    setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
-                    setVideoURI(Uri.parse(url), headers)
-                    setOnPreparedListener { start() }
-                }
-            }, Modifier.fillMaxSize(), onRelease = { it.stopPlayback() })
-        } else {
-            poster?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-            IconButton({ playing = true }, Modifier.size(84.dp).clip(RoundedCornerShape(42.dp)).background(Color(0x99000000))) {
-                Icon(Icons.Filled.PlayArrow, "Play video", tint = Color.White, modifier = Modifier.size(48.dp))
-            }
         }
     }
 }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -24,7 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,8 +44,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -118,7 +114,7 @@ fun HomeScreen(
             PullToRefreshBox(refreshing, onRefresh, Modifier.fillMaxSize()) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = CameraButtonRoom),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(active, key = { it.folder.albumId }) { FolderCard(it, pictures(it.folder), onOpen) }
@@ -129,21 +125,8 @@ fun HomeScreen(
                 }
             }
         }
-        // The camera, always one tap away.
-        Row(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 22.dp)
-                .clip(RoundedCornerShape(32.dp)).background(Hearth.Flame).clickable(onClick = onCamera)
-                .semantics { contentDescription = "Camera, saving to $saving" }
-                .padding(horizontal = 26.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.PhotoCamera, null, tint = Color(0xFF1A0D05), modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("Camera", color = Color(0xFF1A0D05), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Saving to $saving", color = Color(0xCC1A0D05), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        // The camera, always one tap away: the same button as on every other screen, here with where it saves.
+        CameraButton(saving, onCamera, label = true)
     }
 }
 

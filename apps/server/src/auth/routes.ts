@@ -207,6 +207,9 @@ export const PUBLIC_ROUTES = new Set([
 export const KEYED_ROUTES = new Set([
   // A War Room preview: the unguessable key in its address (engine/service.ts previewFile).
   "GET /engine-preview/:key/*",
+  // The same preview on a joined PC, through this Hearth (the Premium package's route): the key
+  // is checked on that PC. Sandboxed frames carry no sign-in, so it can't ask for one.
+  "GET /on/:pc/engine-preview/*",
   // Ember's command hook (F20): only from this machine, with a run's one-time token
   // (security/command-gate.ts); an unknown token is refused.
   "POST /api/agent/command-check",
@@ -229,7 +232,8 @@ export function routeAccess(
   const key = `${method === "HEAD" ? "GET" : method} ${pattern}`;
   if (PUBLIC_ROUTES.has(key)) return "public";
   if (KEYED_ROUTES.has(key)) return "keyed";
-  if (webRoutes.has(key)) return "web";
+  // Files only: nothing under /api is ever public by being a file, however it got tagged.
+  if (webRoutes.has(key) && !pattern.startsWith("/api/")) return "web";
   return "signed-in";
 }
 

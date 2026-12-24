@@ -48,6 +48,7 @@ import { parseCaddyConfig, type CaddySite } from "./admin/caddy-panel";
 import { realSetupDeps, VoiceAssist } from "./voice/assist";
 import path from "node:path";
 import Fastify, {
+  type FastifyInstance,
   type FastifyReply,
   type FastifyRequest,
   type FastifyServerOptions,
@@ -934,21 +935,21 @@ export async function buildApp({
   // Every address, so Ember's wrong guess at one comes back with the real ones (closestRoutes).
   const routes: { method: string; url: string }[] = [];
   // The web app's own files (and add-ons' screens) are the only routes that are public by being
-  // files: each one registered while `web` is open is tagged (auth/routes.ts routeAccess).
-  let registeringWeb = false;
-  const web = async (register: () => PromiseLike<unknown>) => {
-    registeringWeb = true;
-    try {
-      await register();
-    } finally {
-      registeringWeb = false;
-    }
-  };
+  // files (auth/routes.ts routeAccess). Each set is registered in a scope of its own, and only
+  // that scope's routes are tagged. Never "whatever registers while the files do": Fastify loads
+  // a scope queued earlier (the Premium package's `void app.register` for /api/on/<pc>/...)
+  // during the next awaited register, so its GET routes were tagged as files, answered with no
+  // session, and every read of a joined PC said "Sign in to do this." (12-23).
+  const web = (register: (scope: FastifyInstance) => unknown) =>
+    app.register(async (scope) => {
+      scope.addHook("onRoute", (r) => {
+        for (const m of [r.method].flat())
+          if (m === "GET" || m === "HEAD") app.webRoutes?.add(`GET ${r.url}`);
+      });
+      await register(scope);
+    });
   app.addHook("onRoute", (r) => {
-    for (const m of [r.method].flat()) {
-      routes.push({ method: m, url: r.url });
-      if (registeringWeb && (m === "GET" || m === "HEAD")) app.webRoutes?.add(`GET ${r.url}`);
-    }
+    for (const m of [r.method].flat()) routes.push({ method: m, url: r.url });
   });
   // Diagnostics only (DC_TX_DEBUG=<file>): requests open a long time, and the event loop
   // falling behind, are written to that file (finding what hangs in long test runs).
@@ -2018,8 +2019,8 @@ export async function buildApp({
   });
   // An add-on's screens, imported by the web app (lib/addons.ts).
   for (const [name, root] of addons.webDirs)
-    await web(() =>
-      app.register(fastifyStatic, { root, prefix: `/addons/${name}/`, decorateReply: false }),
+    await web((scope) =>
+      scope.register(fastifyStatic, { root, prefix: `/addons/${name}/`, decorateReply: false }),
     );
   app.get("/api/addons", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
@@ -8965,16 +8966,16 @@ export async function buildApp({
   if (hasWeb) {
     // preCompressed: the build writes .br/.gz copies of large files (vite.config.ts). The page
     // itself is not served from the folder: it carries a nonce of its own.
-    await web(async () => {
-      await app.register(fastifyStatic, {
+    await web(async (scope) => {
+      await scope.register(fastifyStatic, {
         root: config.webDir,
         wildcard: false,
         preCompressed: true,
         index: false,
         globIgnore: ["index.html", "index.html.br", "index.html.gz"],
       });
-      app.get("/", sendIndex);
-      app.get("/index.html", sendIndex);
+      scope.get("/", sendIndex);
+      scope.get("/index.html", sendIndex);
     });
   } else {
     app.log.warn({ webDir: config.webDir }, "web UI not built; serving API only");

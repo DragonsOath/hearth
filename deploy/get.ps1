@@ -46,6 +46,20 @@ public static class HearthLnk {
   }
   [HearthLnk]::SetId($path, $id)
 }
+# The address an existing Hearth shortcut opens (its --app=...), when it is not this PC's own
+# localhost one: an update keeps it. On a PC joined to another Hearth, localhost bounces to the
+# hub's plain http address, where browsers block the microphone, so people point the shortcut at
+# the hub's https address; rewriting it on every update undid that (12-23).
+function KeptAppAddress($path) {
+  if (-not (Test-Path -LiteralPath $path)) { return $null }
+  try { $args0 = (New-Object -ComObject WScript.Shell).CreateShortcut($path).Arguments } catch { return $null }
+  if ($args0 -notmatch '--app="?([^"\s]+)') { return $null }
+  $u = $null
+  if (-not [Uri]::TryCreate($Matches[1], [UriKind]::Absolute, [ref]$u)) { return $null }
+  if ($u.Scheme -ne "http" -and $u.Scheme -ne "https") { return $null }
+  if ($u.IsLoopback) { return $null }
+  return $u.AbsoluteUri
+}
 function Say($text) { Write-Host ""; Write-Host "== $text" -ForegroundColor Yellow }
 function Fail($text) { Write-Host ""; Write-Host $text -ForegroundColor Red; throw "Hearth was not installed." }
 
@@ -506,14 +520,29 @@ switch (`$Do) {
     $fs = [IO.File]::Create($ico); $icon.Save($fs); $fs.Close(); $png.Dispose()
   } catch { $ico = $null }
   $shell = New-Object -ComObject WScript.Shell
-  foreach ($dir in @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"))) {
+  $lnkDirs = @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"))
+  # An address the person gave a shortcut themselves (like the hub's https one) stays on update.
+  # Joining now (HEARTH_JOIN) is a new choice, so it writes the join address as before.
+  $kept = @{}
+  if (-not $env:HEARTH_JOIN) {
+    foreach ($dir in $lnkDirs) {
+      $a = KeptAppAddress (Join-Path $dir "Hearth.lnk")
+      if ($a) { $kept[$dir] = $a }
+    }
+  }
+  # hearth:// links open where the shortcuts do.
+  $openUrl = $appUrl
+  foreach ($dir in $lnkDirs) { if ($kept[$dir]) { $openUrl = ([Uri]$kept[$dir]).GetLeftPart([UriPartial]::Authority); break } }
+  foreach ($dir in $lnkDirs) {
+    $address = if ($kept[$dir]) { $kept[$dir] } else { "$appUrl/?window=app" }
+    if ($kept[$dir]) { Write-Host "Kept your Hearth shortcut's address: $address" }
     $lnk = $shell.CreateShortcut((Join-Path $dir "Hearth.lnk"))
     # Its own browser profile makes it its own app on the taskbar (Hearth's icon, pinnable).
     $profileDir = Join-Path $HearthHome "app-window"
     if ($browser) {
       $lnk.TargetPath = $browser
       # window=app: Hearth knows it is in its own window, not a browser tab.
-      $lnk.Arguments = "--user-data-dir=`"$profileDir`" --no-first-run --no-default-browser-check --autoplay-policy=no-user-gesture-required --app=$appUrl/?window=app"
+      $lnk.Arguments = "--user-data-dir=`"$profileDir`" --no-first-run --no-default-browser-check --autoplay-policy=no-user-gesture-required --app=$address"
     }
     else { $lnk.TargetPath = $appUrl }
     if ($ico) { $lnk.IconLocation = $ico }
@@ -523,7 +552,7 @@ switch (`$Do) {
     # window "Chrome.<host>_<path>.appwindow.Default"; without the same ID on the shortcut, a
     # pinned Hearth shows Chrome's icon.
     if ($browser) {
-      $u = [Uri]$appUrl
+      $u = [Uri]$address
       $prefix = if ($browser -eq $chrome) { "Chrome" } else { "MSEdge" }
       try { SetTaskbarId (Join-Path $dir "Hearth.lnk") "$prefix.$($u.Host)_$($u.AbsolutePath).appwindow.Default" } catch { }
     }
@@ -548,7 +577,7 @@ if (`$Link -like "hearth://browse*") {
 `$page = `$Link -replace '^hearth://open', ''
 if (`$page -notmatch '^/[A-Za-z0-9/_.?=&%-]*$') { `$page = "/" }
 `$sep = if (`$page.Contains("?")) { "&" } else { "?" }
-Start-Process -FilePath "$browser" -ArgumentList @("--user-data-dir=```"$profileDir```"", "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", "--app=$appUrl`$page`${sep}window=app")
+Start-Process -FilePath "$browser" -ArgumentList @("--user-data-dir=```"$profileDir```"", "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", "--app=$openUrl`$page`${sep}window=app")
 "@ | Set-Content -Encoding utf8 $opener
     $key = "HKCU:\Software\Classes\hearth"
     New-Item -Path "$key\shell\open\command" -Force | Out-Null

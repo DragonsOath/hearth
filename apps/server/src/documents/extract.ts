@@ -410,6 +410,9 @@ export function docxToText(xml: string): string {
   return trimLineEnds(out.replace(/\n\t/g, "\t"), "\t");
 }
 
+/** The most spaces one text:s run gives: a longer run is cut to this. */
+const SPACE_RUN = " ".repeat(80);
+
 /** The text of an OpenDocument file's content.xml: each paragraph and heading a line. */
 export function odtToText(xml: string): string {
   const body = xml.slice(Math.max(0, xml.indexOf("<office:body")));
@@ -429,7 +432,7 @@ export function odtToText(xml: string): string {
       if (name === "text:s") {
         // A run of spaces, written as a count.
         const count = /\stext:c="(\d{1,9})"/.exec(inner);
-        out += " ".repeat(count ? Math.min(Number(count[1]), 80) : 1);
+        out += SPACE_RUN.slice(0, count ? Number(count[1]) : 1);
       } else if (name === "text:tab") out += "\t";
       else if (name === "text:line-break") out += "\n";
     },

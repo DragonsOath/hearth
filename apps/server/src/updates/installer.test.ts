@@ -116,3 +116,58 @@ describe("the installers' text", () => {
     expect(ps1).toContain("channel = $Channel");
   });
 });
+
+/**
+ * get.ps1 rewrote the Hearth window shortcuts to localhost on every update (12-23). On a PC
+ * joined to another Hearth, localhost bounces to the hub's plain http address, where the
+ * microphone is blocked; the owner's shortcuts pointed at the hub's https address and an update
+ * undid that. KeptAppAddress, taken out of get.ps1 as written, decides what an update keeps.
+ */
+describe.skipIf(process.platform !== "win32")("get.ps1 keeps a shortcut's own address", () => {
+  function kept(args: string | null): string {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "hearth-lnk-"));
+    const lnk = path.join(dir, "Hearth.lnk");
+    const q = (s: string) => `'${s.replaceAll("'", "''")}'`;
+    const make =
+      args === null
+        ? ""
+        : `$l = (New-Object -ComObject WScript.Shell).CreateShortcut(${q(lnk)}); ` +
+          `$l.TargetPath = 'C:/Windows/notepad.exe'; $l.Arguments = ${q(args)}; $l.Save(); `;
+    const script =
+      `$ast = [Management.Automation.Language.Parser]::ParseFile(${q(GET_PS1)}, [ref]$null, [ref]$null); ` +
+      `$fn = $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'KeptAppAddress' }, $true) | Select-Object -First 1; ` +
+      `. ([ScriptBlock]::Create($fn.Extent.Text)); ${make}` +
+      `$r = KeptAppAddress ${q(lnk)}; if ($r) { $r } else { 'none' }`;
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    return (r.stdout ?? "").trim() || `error: ${r.stderr}`;
+  }
+  const base =
+    '--user-data-dir="C:/Users/alex/AppData/Local/Hearth/app-window" --no-first-run --no-default-browser-check --autoplay-policy=no-user-gesture-required';
+
+  it("keeps an https address the person set", () => {
+    expect(kept(`${base} --app=https://hearth.example.com/?window=app`)).toBe(
+      "https://hearth.example.com/?window=app",
+    );
+  });
+
+  it("rewrites the default localhost one, and a fresh install has nothing to keep", () => {
+    expect(kept(`${base} --app=http://localhost:7600/?window=app`)).toBe("none");
+    expect(kept(`${base} --app=http://127.0.0.1:7601/?window=app`)).toBe("none");
+    expect(kept(null)).toBe("none");
+  });
+
+  it("ignores anything that is not a web address", () => {
+    expect(kept(`${base} --app=file:///C:/x.html`)).toBe("none");
+    expect(kept(base)).toBe("none");
+  });
+
+  it("uses the kept address for the shortcut, its taskbar ID, and hearth:// links", () => {
+    const ps1 = readFileSync(GET_PS1, "utf8");
+    expect(ps1).toContain("--autoplay-policy=no-user-gesture-required --app=$address");
+    expect(ps1).toContain("$u = [Uri]$address");
+    expect(ps1).toContain('"--app=$openUrl`$page`${sep}window=app"');
+  });
+});

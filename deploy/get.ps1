@@ -245,7 +245,12 @@ try {
   } elseif ($asset -and $assetSum) {
     # The release's own source archive (attested by release.yml), checked against its checksum.
     Invoke-WebRequest $asset.browser_download_url -OutFile $srcZip -UseBasicParsing
-    $want = ((Invoke-WebRequest $assetSum.browser_download_url -UseBasicParsing).Content -split "\s+")[0]
+    # Download the checksum to a file and read it as text. Windows PowerShell 5.1 hands back a
+    # GitHub release asset's .Content as bytes (octet-stream), so splitting .Content gave a number,
+    # never the checksum, and every Windows install and update failed here (12-23).
+    $sumFile = Join-Path $Work "hearth-src.zip.sha256"
+    Invoke-WebRequest $assetSum.browser_download_url -OutFile $sumFile -UseBasicParsing
+    $want = ((Get-Content $sumFile -Raw).Trim() -split "\s+")[0]
     if ((Get-FileHash $srcZip -Algorithm SHA256).Hash.ToLower() -ne $want.ToLower()) {
       Fail "The download did not match its checksum; nothing was installed."
     }
@@ -388,7 +393,10 @@ try {
   # them again where Hearth now lives (offline: everything is already in pnpm's store).
   Push-Location $App
   try {
-    & cmd /c "pnpm install --frozen-lockfile --offline > `"$Work\relink.log`" 2>&1"
+    # Through corepack, like the build above: when this update also brought a newer Node.js, the
+    # node folder was swapped after `corepack enable` put the pnpm command in the old one, so a
+    # plain `pnpm` is not found here (12-23).
+    & cmd /c "corepack pnpm install --frozen-lockfile --offline > `"$Work\relink.log`" 2>&1"
     $relinked = $LASTEXITCODE -eq 0
   } finally { Pop-Location }
   if (-not $relinked) { Get-Content "$Work\relink.log" -Tail 30; UndoInstall; Fail "Linking Hearth's packages failed." }

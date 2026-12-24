@@ -55,6 +55,7 @@ import { SetupCheckSheet } from "../components/findings/SetupCheck";
 import { statusTag } from "./Incidents";
 import { attentionIncidents, greeting, pct, shortAgo, storageTotals } from "../lib/format";
 import { usePcs } from "../data/pcs";
+import { noNumbersFrom, type WorkspaceWithPcs } from "../data/api";
 import { useViewingPcId } from "../lib/viewingPc";
 
 const numberWords = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
@@ -802,7 +803,7 @@ function Vitals({
   scope,
   onScope,
 }: {
-  ws: Workspace;
+  ws: WorkspaceWithPcs;
   scope: Scope;
   onScope: (s: Scope) => void;
 }) {
@@ -810,25 +811,28 @@ function Vitals({
   const pcs = usePcs();
   const hosts = inScope(ws.hosts, scope);
   const services = inScope(ws.services, scope);
-  // A PC with nothing to show yet (offline, or still on sample data until it scans itself).
+  // A PC with nothing to show: offline, it could not be read, or it has not scanned itself yet.
+  // Each says which (12-23: all three said "has not looked at its own machine").
   if (!hosts.length && scope !== "all") {
-    const name = pcs.data?.pcs.find((p) => p.id === scope)?.name ?? "This PC";
+    const pc = pcs.data?.pcs.find((p) => p.id === scope);
+    const name = pc?.name ?? "This PC";
+    const why = noNumbersFrom(name, pc, ws.pcProblems?.[scope]);
     return (
       <section
         aria-label="At a glance"
         className="flex min-h-[74px] flex-wrap items-center gap-3 rounded-xl border border-line bg-panel/70 px-4 py-3 text-[0.85rem] text-muted"
         data-testid="vitals-empty"
       >
-        <span className="min-w-0 flex-1">
-          No numbers from {name} yet: it has not looked at its own machine.
-        </span>
-        <Link
-          to={`/discover?pc=${encodeURIComponent(scope)}`}
-          className="flex min-h-9 items-center rounded-lg bg-gold px-3 font-medium text-bg hover:bg-gold-bright"
-          data-testid="vitals-discover"
-        >
-          Discover {name}
-        </Link>
+        <span className="min-w-0 flex-1">{why.text}</span>
+        {why.discover && (
+          <Link
+            to={`/discover?pc=${encodeURIComponent(scope)}`}
+            className="flex min-h-9 items-center rounded-lg bg-gold px-3 font-medium text-bg hover:bg-gold-bright"
+            data-testid="vitals-discover"
+          >
+            Discover {name}
+          </Link>
+        )}
         <button
           type="button"
           onClick={() => onScope("all")}
@@ -1034,7 +1038,7 @@ function HubWorkspaces() {
   );
 }
 
-function HomeContent({ ws }: { ws: Workspace }) {
+function HomeContent({ ws }: { ws: WorkspaceWithPcs }) {
   const [params] = useSearchParams();
   const desk = useDesk();
   const split = params.has("project") || params.has("service") || params.has("panels");
@@ -1050,7 +1054,7 @@ function HomeContent({ ws }: { ws: Workspace }) {
  * active projects around it, and the state of things in one strip along the bottom. On a desktop
  * it fits the window exactly (no page scrolling); the longer reads open in sheets.
  */
-function Dashboard({ ws }: { ws: Workspace }) {
+function Dashboard({ ws }: { ws: WorkspaceWithPcs }) {
   const [since] = useState(lastVisit);
   const { data: briefing, isError } = useDashboardBriefing(since);
   const g = attentionGroups(ws, briefing);

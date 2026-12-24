@@ -504,11 +504,44 @@ export function useSetScenario() {
 }
 
 /**
+ * This Hearth's systems with every joined PC's. `pcProblems`: for each online PC whose systems
+ * could not be read, what came back instead, so a page can say that rather than guess (12-23:
+ * Home said such a PC "has not looked at its own machine").
+ */
+export type WorkspaceWithPcs = Workspace & { pcProblems?: Record<string, string> };
+
+/**
+ * Why Home has no numbers for one joined PC, in true words, and whether Discover is the way to
+ * get them. Reading it failed: say what came back. Offline: say so. Only a PC that did answer
+ * and has nothing of its own yet "has not looked at its own machine".
+ */
+export function noNumbersFrom(
+  name: string,
+  pc: { online?: boolean } | undefined,
+  problem: string | undefined,
+): { text: string; discover: boolean } {
+  if (pc && !pc.online)
+    return {
+      text: `No numbers from ${name}: it is offline. They come back when it is on and connected to this Hearth again.`,
+      discover: false,
+    };
+  if (problem)
+    return {
+      text: `No numbers from ${name}: it is online, but Hearth could not read them (${problem.replace(/[.\s]+$/, "")}). Hearth tries again by itself.`,
+      discover: false,
+    };
+  return {
+    text: `No numbers from ${name} yet: it has not looked at its own machine.`,
+    discover: true,
+  };
+}
+
+/**
  * Your systems on every PC (docs/design/ONE_ACCOUNT.md): each online PC's machine and systems
  * join this Hearth's, marked with their PC and with ids that send their calls to it. A PC still
  * showing sample data (not discovered yet) is left out.
  */
-export async function withOtherPcs(ws: Workspace): Promise<Workspace> {
+export async function withOtherPcs(ws: Workspace): Promise<WorkspaceWithPcs> {
   let pcs: { id: string; online?: boolean }[];
   try {
     pcs = (await api<{ pcs: { id: string; online?: boolean }[] }>("GET", "/api/pcs")).pcs;
@@ -517,15 +550,19 @@ export async function withOtherPcs(ws: Workspace): Promise<Workspace> {
   }
   const online = pcs.filter((p) => p.online);
   if (!online.length) return ws;
+  const pcProblems: Record<string, string> = {};
   const parts = await Promise.all(
     online.map((p) =>
       api<Workspace>("GET", `/api/on/${p.id}/workspace`).then(
         (w) => [p.id, w] as const,
-        () => null,
+        (e: unknown) => {
+          pcProblems[p.id] = (e instanceof Error && e.message) || "no answer";
+          return null;
+        },
       ),
     ),
   );
-  const out: Workspace = {
+  const out: WorkspaceWithPcs = {
     ...ws,
     hosts: [...ws.hosts],
     services: [...ws.services],
@@ -584,5 +621,6 @@ export async function withOtherPcs(ws: Workspace): Promise<Workspace> {
       })),
     );
   }
+  if (Object.keys(pcProblems).length) out.pcProblems = pcProblems;
   return out;
 }

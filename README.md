@@ -214,7 +214,8 @@ Want a full panel for an app you run, or a feature on one? Ask, or vote for one 
 for, on the
 [panel request board](https://github.com/DragonsOath/hearth/discussions/categories/panel-requests).
 [How requests work](docs/HOW_REQUESTS_WORK.md) says how they are chosen. Bugs and ideas: see
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). Chat with other Hearth users, ask for help and see what's coming on the
+[Hearth Discord](https://discord.gg/EdY6k9Z9t3).
 
 ## License
 

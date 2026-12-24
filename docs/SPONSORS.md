@@ -16,8 +16,8 @@ account covers up to 3 Hearth installations.
 
 ## Tiers
 
-**Supporter, $5 a month.** Hearth Premium while you sponsor, and a Supporter role in the Hearth
-Discord.
+**Supporter, $5 a month.** Hearth Premium while you sponsor, and a Supporter role in the [Hearth
+Discord](https://discord.gg/EdY6k9Z9t3).
 
 **Founder, $60 once: Launch price, $99 after [date].** Hearth Premium for life, and a Founder
 role in the Hearth Discord. (For the first 7 months after launch; then this tier closes and the

@@ -6,12 +6,14 @@ import { ember } from "../ember/engine";
 import { Field, Modal } from "../workspace/dialogs";
 import { Button } from "../ui";
 import { ProjectColorPicker } from "./ProjectColorPicker";
+import { DeleteProjectSection } from "./DeleteProject";
 
 /**
  * Editing a project from anywhere it shows (the owner, 2026-11-02: Home's cards had no way to edit
  * one, and a Lair project's War Room tab had no right-click menu): its name, description and color
  * on Home. One dialog for both kinds: a Lair project saves to Hearth's projects, a War Room project
- * to its PC's War Room, as the War Room's own Edit project does.
+ * to its PC's War Room, as the War Room's own Edit project does. Delete project sits at the bottom
+ * (DeleteProject.tsx): Hearth's record and chats go, the owner's files stay.
  */
 
 export type EditTarget =
@@ -24,17 +26,22 @@ export type EditTarget =
       name: string;
       description: string;
       color?: ProjectColor;
+      /** The Council this project is the shared folder of: deleting the project removes it too. */
+      council?: { id: string };
     };
 
 export function EditProjectDialog({
   target,
   onClose,
   onSaved,
+  onDeleted,
 }: {
   target: EditTarget;
   onClose: () => void;
   /** After a save, with the new name (the War Room updates its tab). */
   onSaved?: (name: string) => void;
+  /** After Delete project removed it (the War Room closes its tab). */
+  onDeleted?: () => void;
 }) {
   const qc = useQueryClient();
   const [name, setName] = useState(target.name);
@@ -100,6 +107,13 @@ export function EditProjectDialog({
             {busy ? "Saving…" : "Save"}
           </Button>
         </div>
+        <DeleteProjectSection
+          target={target}
+          onDeleted={() => {
+            onDeleted?.();
+            onClose();
+          }}
+        />
       </div>
     </Modal>
   );

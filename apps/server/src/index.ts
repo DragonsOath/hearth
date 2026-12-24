@@ -68,6 +68,7 @@ import { findBinary } from "./engine/runners";
 import { homelabTick, ownerHomelabRules } from "./engine/homelab";
 import { getSetting, setSetting } from "./store/settings";
 import { thisPcName } from "./pcs/member";
+import { seedFakeStores } from "./council/fake-stores";
 import { LabBlueprint } from "./blueprint/service";
 import { blueprintSource } from "./blueprint/source";
 import { fakeCloud } from "./blueprint/fake-cloud";
@@ -326,6 +327,9 @@ async function main() {
   // The engine: Claude Code and Codex working in project folders on this machine. Tests use a
   // stand-in for Claude Code and keep their projects inside the test's data folder.
   const fakeAgent = process.env.DC_FAKE_AGENT === "1";
+  // The stand-in Claude Code and Codex of the Council's tests keep their chats here.
+  const fakeCliHome = path.join(config.dataDir, "fake-cli-home");
+  if (fakeAgent) process.env.FAKE_CLI_HOME = fakeCliHome;
   const engine = new Engine({
     db: handle.sqlite,
     dataDir: config.dataDir,
@@ -338,6 +342,8 @@ async function main() {
     codexBinary: config.codexBinary,
     fakeRunner: fakeAgent,
     ...(fakeAgent ? { ollamaFetch: fakeOllamaFetch() } : {}),
+    // Tests: "Resume a past chat" reads stand-in chats, never this machine's own.
+    ...(fakeAgent ? { sessionStores: seedFakeStores(fakeCliHome) } : {}),
     pcName: () => thisPcName(config.dataDir),
   });
   engine.start();
@@ -381,6 +387,8 @@ async function main() {
   const homelabSteps: { current?: import("./build/service").HomelabBuilder } = {};
   // Drive Health's plan steps: buildApp sets up the service, the jobs below share it.
   const driveSteps: { current?: import("./storage/drive-health").DriveHealthService } = {};
+  // A Council's outside actions as plan steps: buildApp sets up the Council, the jobs share it.
+  const councilSteps: { current?: import("./council/outside").CouncilOutsideOperations } = {};
   const app = await buildApp({
     handle,
     config,
@@ -436,6 +444,7 @@ async function main() {
               browserChangeOperations(handle, stagedChanges),
               homelabSteps,
               driveSteps,
+              councilSteps,
             ),
           ),
         }
@@ -443,6 +452,7 @@ async function main() {
     stagedChanges,
     homelabSteps,
     driveSteps,
+    councilSteps,
     memoryOps,
     fileOps,
     raidOps,

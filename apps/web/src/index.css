@@ -760,3 +760,215 @@ html[data-theme="hearth"] .stroke-bg {
     transform: none;
   }
 }
+
+/* ---------- The Council (docs/design/COUNCIL.md, "Motion") ---------- */
+
+/* A message, a list row or a thinking line arriving: a short rise, staggered in a list. */
+.council-reveal {
+  animation: council-reveal 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+@keyframes council-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* Words that shimmer only while an agent is working. */
+.council-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-muted) 0%,
+    var(--color-ink) 50%,
+    var(--color-muted) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: council-sweep 1.6s linear infinite;
+}
+@keyframes council-sweep {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+/* The seat that is working: a ring that breathes out from its icon. */
+.council-avatar {
+  position: relative;
+}
+.council-avatar[data-thinking="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
+  opacity: 0;
+  animation: council-ring 1.6s ease-out infinite;
+}
+@keyframes council-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+/* Stop and Continue share one button: one icon turns out as the other turns in. */
+.council-icon-swap {
+  display: grid;
+}
+.council-icon-swap > * {
+  grid-area: 1 / 1;
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.council-icon-swap > [data-shown="false"] {
+  opacity: 0;
+  transform: rotate(-90deg) scale(0.5);
+}
+
+/* The tick that draws itself when the plan is approved, and when the work is finished. */
+.council-check circle {
+  stroke: var(--color-live);
+  stroke-width: 3;
+  stroke-dasharray: 151;
+  stroke-dashoffset: 151;
+  animation: council-draw 420ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+.council-check path {
+  stroke: var(--color-live);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 36;
+  stroke-dashoffset: 36;
+  animation: council-draw 260ms 360ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+@keyframes council-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* The message box stays within reach: above the phone's tab bar, at the foot of the page elsewhere. */
+.council-composer {
+  position: sticky;
+  bottom: calc(4rem + env(safe-area-inset-bottom) + 0.5rem);
+  z-index: 20;
+  margin-top: 1.25rem;
+  padding: 0.6rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 0.9rem;
+  /* Solid in every theme: the conversation scrolls under it and must not show through the
+     words. The Hearth theme's surfaces are smoked glass (see-through colors), so the panel color
+     is laid down several times over, which leaves almost nothing showing, and the rest is blurred. */
+  background:
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)), var(--color-bg);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 -10px 24px -12px rgba(0, 0, 0, 0.6);
+}
+@media (min-width: 37.5rem) {
+  .council-composer {
+    bottom: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .council-reveal {
+    animation: none;
+  }
+  .council-shimmer {
+    animation: none;
+    background: none;
+    color: var(--color-muted);
+  }
+  .council-avatar[data-thinking="true"]::after {
+    animation: none;
+    opacity: 0.5;
+    transform: none;
+  }
+  .council-check circle,
+  .council-check path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
+
+/* The past chats list and the Start a project dialog sit on a solid surface in every theme, over
+   whatever page opened them: both hold a lot of small text. */
+.council-solid {
+  background:
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)), var(--color-bg);
+}
+
+/* ---------- A team where a project is started (docs/design/COUNCIL.md, "Starting one") ----------
+   Picking "A team" opens the seat pickers under it: the row they sit in grows from nothing while
+   they fade in, each kind of agent arriving just after the one before. Closing is the same, a
+   little quicker. Closed, the part is hidden for real (not only see-through), so nothing in it
+   can be clicked or read. */
+.team-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 0s linear 200ms;
+}
+.team-reveal[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 240ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms,
+    visibility 0s;
+}
+/* The team's tiles: one column where there is little room, two where there is more. (Named, not
+   Tailwind's "grid": the War Room has a class of that name for its own columns.) */
+.team-tiles {
+  display: grid;
+  gap: 0.5rem;
+}
+@container (min-width: 34rem) {
+  .team-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* The row clips what is inside while it grows; the small padding keeps focus outlines whole. */
+.team-reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+  margin: 0 -3px;
+  padding: 0 3px 3px;
+}
+.team-reveal[data-stagger][data-open="true"] .team-tile {
+  animation: council-reveal 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(70ms + var(--i, 0) * 45ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-reveal,
+  .team-reveal[data-open="true"] {
+    transition: none;
+  }
+  .team-reveal[data-stagger][data-open="true"] .team-tile {
+    animation: none;
+  }
+}

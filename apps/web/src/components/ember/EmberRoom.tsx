@@ -1,5 +1,5 @@
 import { ASK_LEVEL_TEXT, type AskLevel } from "../../data/fullAccess";
-import { SentenceStream, type ProjectColor } from "@dragon-control/core";
+import { COUNCIL_PHASE_NAMES, SentenceStream, type ProjectColor } from "@dragon-control/core";
 import {
   canSpeakOnDevice,
   deviceVoiceSetting,
@@ -37,6 +37,7 @@ import {
   Play,
   Plus,
   SquareTerminal,
+  UsersRound,
   X,
 } from "lucide-react";
 import { mobilePrimaryNav, moreNav } from "../nav";
@@ -90,6 +91,25 @@ import { Dictation, canDictate, hearOnce, joinDictation } from "./dictation";
 import { useDragScroll } from "../../lib/dragScroll";
 import { GitHubMark, GitHubPanel, useGitHub, type GhItem } from "./GitHubPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
+import { PastChatPicker } from "../council/PastChatPicker";
+import { takenByDocuments } from "../documents/DocumentsSection";
+import { RoomDocumentsFold } from "./RoomDocuments";
+import { AgentPicture } from "../agents/AgentLook";
+import {
+  AgentWho,
+  RoomAgentPicture,
+  RoomAgentsProvider,
+  RoomAgentsSheet,
+  agentOfMeta,
+  roomAgents,
+  useRoomAgents,
+  type RoomAgentLook,
+} from "./RoomAgents";
+import { Reveal, TeamSeats } from "../council/TeamPicker";
+import { shake } from "../council/parts";
+import { councilFromProject, newTeamDraft, startProblem, type Agents } from "../council/team";
+import { useCouncilLinks, useCouncils, useCreateCouncil } from "../../data/council";
+import type { PastChatList } from "@dragon-control/core";
 import {
   CopyButton,
   FilesList,
@@ -170,12 +190,26 @@ const summary = (desc: string | undefined) => {
 
 /** A message with its writer's picture beside it (yours on the right, the AI's on the left),
  *  unless pictures are turned off in Settings. */
-function WithPicture({ who, children }: { who: "you" | "ai"; children: ReactNode }) {
+function WithPicture({
+  who,
+  agent,
+  children,
+}: {
+  who: "you" | "ai";
+  /** The War Room agent that wrote it: its own picture stands beside the message. */
+  agent?: RoomAgentLook | undefined;
+  children: ReactNode;
+}) {
   const pictures = useChatPictures();
   if (!pictures) return <>{children}</>;
   return (
     <div className={`msg-row ${who === "you" ? "you" : "ember"}`}>
-      {who === "ai" && <MessagePicture who="ai" className="msg-pic" />}
+      {who === "ai" &&
+        (agent ? (
+          <RoomAgentPicture agent={agent} />
+        ) : (
+          <MessagePicture who="ai" className="msg-pic" />
+        ))}
       {children}
       {who === "you" && <MessagePicture who="you" className="msg-pic" />}
     </div>
@@ -199,6 +233,8 @@ function Msg({
 }) {
   const featureLink = useFeatureLink();
   const hearth = (id: string) => featureLink(id)?.href;
+  // The War Room's agents (none in the Lair, where every message is Ember's).
+  const agents = useRoomAgents();
   switch (item.k) {
     case "approve": {
       const t = taskOf(item.taskId);
@@ -275,11 +311,15 @@ function Msg({
           </div>
         </WithPicture>
       );
-    case "ember":
+    case "ember": {
+      // Who wrote it: the agent's picture, its name, and a badge for what it runs on.
+      const by = agentOfMeta(agents, item.meta);
       return (
-        <WithPicture who="ai">
+        <WithPicture who="ai" agent={by?.agent}>
           <div className="msg ember">
-            <div className="who">{cleanMeta(item.meta) || "EMBER"}</div>
+            <div className="who">
+              {by ? <AgentWho agent={by.agent} rest={by.rest} /> : cleanMeta(item.meta) || "EMBER"}
+            </div>
             {/* md() escapes the text first; only its own few tags become HTML. */}
             <div className="txt md" dangerouslySetInnerHTML={{ __html: md(item.text, hearth) }} />
             <PlayMessage text={item.text} messageKey={`room:${item.id}`} look="room" />
@@ -287,6 +327,7 @@ function Msg({
           </div>
         </WithPicture>
       );
+    }
     case "sys": {
       const first = item.text.split("\n")[0] ?? "";
       return (
@@ -295,11 +336,14 @@ function Msg({
         </div>
       );
     }
-    case "live":
+    case "live": {
+      const agent = agents.find((a) => a.engine === item.engine);
       return (
-        <WithPicture who="ai">
+        <WithPicture who="ai" agent={agent}>
           <div className="msg ember live" data-testid="ember-live">
-            <div className="who">{engineLabel(item.engine)}</div>
+            <div className="who">
+              {agent ? <AgentWho agent={agent} /> : engineLabel(item.engine)}
+            </div>
             <div className="steps">
               {item.steps.map((s, i) => (
                 <div key={i} className={s.err ? "err" : undefined}>
@@ -324,6 +368,7 @@ function Msg({
           </div>
         </WithPicture>
       );
+    }
     case "ask": {
       const meta = parseMeta(item.m);
       const answered = item.answered ?? meta.answered;
@@ -573,9 +618,35 @@ export function EmberRoom({
   const [npErr, setNpErr] = useState("");
   // New projects live on this PC unless you choose another.
   const [npPc, setNpPc] = useState<string | null>(pc);
+  // A new project is one agent, or a team (a Council, 12-23): the same choice as on Home.
+  const [npAgents, setNpAgents] = useState<Agents>("one");
+  const [npDraft, setNpDraft] = useState(newTeamDraft);
+  const npTeam = newProj && npAgents === "team";
+  const createCouncil = useCreateCouncil();
+  // Which agents are signed in is only asked once a team is being put together.
+  const councilHome = useCouncils(npTeam);
+  // The Councils, for the Open menu (the list alone: nothing is asked of the programs).
+  const councilLinks = useCouncilLinks();
+  const npCard = useRef<HTMLFormElement>(null);
   const [modal, setModal] = useState<{ title: string; body: string } | null>(null);
   const [optsOpen, setOptsOpen] = useState(false);
   const [engineNote, setEngineNote] = useState<string | null>(null);
+  // "Resume a past chat" for this project's AI (12-23): its picker, open or not.
+  const [pickChat, setPickChat] = useState(false);
+  // The chat about to be picked holds the owner's background: that agent knows them here.
+  const [pickKnows, setPickKnows] = useState(false);
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  // The chats on the PC the War Room is on (a chat is resumed where it was made).
+  const loadPastChats = useCallback(
+    async (query: string): Promise<PastChatList> => {
+      const r = await emberFetch(
+        `sessions?engine=${engine === "codex" ? "codex" : "claude"}${query ? `&q=${encodeURIComponent(query)}` : ""}`,
+      );
+      if (!r.ok) throw new Error("Your past chats could not be read.");
+      return (await r.json()) as PastChatList;
+    },
+    [engine],
+  );
   const [art, setArt] = useState<{ open: boolean; start: ProjectFile | null }>({
     open: false,
     start: null,
@@ -723,6 +794,11 @@ export function EmberRoom({
   const [glider, setGlider] = useState<{ width: number; x: number }>({ width: 0, x: 0 });
 
   const engineLabel = useCallback((n: string) => cfg?.engines[n]?.label ?? n, [cfg]);
+  // Who the War Room's agents are: their names, pictures, and who knows the owner here.
+  const roomLooks = useMemo(
+    () => (lair === null ? roomAgents(cfg, project) : []),
+    [cfg, project, lair],
+  );
   const projects = cfg?.projects ?? {};
   // Right-click a tab: edit that project's name and description (on whichever PC it lives).
   const [editProj, setEditProj] = useState<{
@@ -1623,6 +1699,7 @@ export function EmberRoom({
     project?: string;
     projects?: (EmberConfig["projects"][string] & { slug: string })[];
     message?: EmberMessage;
+    config?: EmberConfig;
     remote?: EmberRemote[];
     item?: GhItem;
     id?: number;
@@ -1639,6 +1716,10 @@ export function EmberRoom({
     onEvent.current = (ev: Ev) => {
       const cur = r.current;
       switch (ev.type) {
+        // Who the agents are changed (a name, a picture, who knows the owner in a project).
+        case "config":
+          if (ev.config) setCfg(ev.config);
+          break;
         case "hello":
           if (ev.queue) setQueue(ev.queue);
           if (ev.usage) setUsage(ev.usage);
@@ -2051,6 +2132,12 @@ export function EmberRoom({
       if (isFiles(e)) e.preventDefault();
     };
     const drop = (e: DragEvent) => {
+      // Dropped on the project's Documents: that section took it, and it is not a message's file.
+      if (takenByDocuments(e)) {
+        depth = 0;
+        setDropHint(false);
+        return;
+      }
       const fl = [...(e.dataTransfer?.files ?? [])];
       if (!fl.length) return;
       e.preventDefault();
@@ -2359,6 +2446,31 @@ export function EmberRoom({
           </nav>
 
           <section className="col left">
+            {/* Who works here: each agent's picture and name, and the way to change them. */}
+            {lair === null && roomLooks.length > 0 && (
+              <div className="panel agents-panel" data-m="usage" data-testid="room-agents-panel">
+                <h2>
+                  Agents{" "}
+                  <button
+                    type="button"
+                    className="btn small"
+                    title="Give each agent a name and a picture"
+                    onClick={() => setAgentsOpen(true)}
+                    data-testid="room-agents-open"
+                  >
+                    Names and pictures
+                  </button>
+                </h2>
+                <ul className="room-agents-strip">
+                  {roomLooks.map((a) => (
+                    <li key={a.engine} title={`${a.name} runs on ${a.label}`}>
+                      <AgentPicture image={a.image} program={a.program} size="sm" />
+                      <span>{a.name}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="panel usage-panel" data-m="usage">
               <h2 title="Numbers come only from what the engine reports">
                 <span>{engineLabel(engine)} usage</span>
@@ -2408,37 +2520,39 @@ export function EmberRoom({
               aria-live="polite"
               data-testid="ember-convo"
             >
-              {(lair ? lairItems : items).map((i) => (
-                <Msg
-                  key={i.id}
-                  item={i}
-                  engineLabel={(x) => (x === "lair" ? "EMBER · THE LAIR" : engineLabel(x))}
-                  onStop={(taskId) => taskId > 0 && void act(taskId, "cancel")}
-                  onAnswer={(it, key, label) => void answerAsk(it, key, label)}
-                  taskOf={(taskId) => tasks[taskId]}
-                  onAct={(taskId, a) => void act(taskId, a)}
-                />
-              ))}
-              {/* Held tasks the conversation has no card for yet (after a reload, say). */}
-              {!lair &&
-                Object.values(tasks)
-                  .filter(
-                    (t) =>
-                      t.state === "awaiting_approval" &&
-                      t.project === project &&
-                      !items.some((i) => i.k === "approve" && i.taskId === t.id),
-                  )
-                  .map((t) => (
-                    <Msg
-                      key={`held-${t.id}`}
-                      item={{ id: -t.id, k: "approve", taskId: t.id }}
-                      engineLabel={engineLabel}
-                      onStop={(taskId) => void act(taskId, "cancel")}
-                      onAnswer={(it, key, label) => void answerAsk(it, key, label)}
-                      taskOf={(taskId) => tasks[taskId]}
-                      onAct={(taskId, a) => void act(taskId, a)}
-                    />
-                  ))}
+              <RoomAgentsProvider value={roomLooks}>
+                {(lair ? lairItems : items).map((i) => (
+                  <Msg
+                    key={i.id}
+                    item={i}
+                    engineLabel={(x) => (x === "lair" ? "EMBER · THE LAIR" : engineLabel(x))}
+                    onStop={(taskId) => taskId > 0 && void act(taskId, "cancel")}
+                    onAnswer={(it, key, label) => void answerAsk(it, key, label)}
+                    taskOf={(taskId) => tasks[taskId]}
+                    onAct={(taskId, a) => void act(taskId, a)}
+                  />
+                ))}
+                {/* Held tasks the conversation has no card for yet (after a reload, say). */}
+                {!lair &&
+                  Object.values(tasks)
+                    .filter(
+                      (t) =>
+                        t.state === "awaiting_approval" &&
+                        t.project === project &&
+                        !items.some((i) => i.k === "approve" && i.taskId === t.id),
+                    )
+                    .map((t) => (
+                      <Msg
+                        key={`held-${t.id}`}
+                        item={{ id: -t.id, k: "approve", taskId: t.id }}
+                        engineLabel={engineLabel}
+                        onStop={(taskId) => void act(taskId, "cancel")}
+                        onAnswer={(it, key, label) => void answerAsk(it, key, label)}
+                        taskOf={(taskId) => tasks[taskId]}
+                        onAct={(taskId, a) => void act(taskId, a)}
+                      />
+                    ))}
+              </RoomAgentsProvider>
               <JumpToLatest target={convo} />
             </div>
             {cfg?.capabilities?.terminal === false ? (
@@ -2511,6 +2625,20 @@ export function EmberRoom({
                 }}
               />
             </div>
+            {/* The project's Documents: the owner's files, for every agent that works here. */}
+            {lair === null &&
+              project &&
+              (pc === null ? (
+                <RoomDocumentsFold key={project} project={project} />
+              ) : (
+                <div className="panel docs-panel" data-m="queue" data-testid="documents-elsewhere">
+                  <h2>Documents</h2>
+                  <p className="hint">
+                    Documents are kept on the PC Hearth runs on, so they can be added to projects
+                    that live there. This project lives on another PC.
+                  </p>
+                </div>
+              ))}
             <div className="panel grow queue-panel" data-m="queue">
               <h2>
                 Task queue <span className="hint">{queueSummary(queue)}</span>
@@ -2888,6 +3016,20 @@ export function EmberRoom({
           </div>
 
           <div className="top-right">
+            {lair === null && project && (engine === "claude-code" || engine === "codex") && (
+              <button
+                type="button"
+                className="btn small"
+                title="Carry on here from a chat you already had. It joins as a copy; the original stays as it is."
+                onClick={() => {
+                  setPickKnows(false);
+                  setPickChat(true);
+                }}
+                data-testid="resume-past-chat"
+              >
+                Resume a past chat
+              </button>
+            )}
             <button
               type="button"
               className="btn small js-pause tb tb-pause"
@@ -3107,6 +3249,7 @@ export function EmberRoom({
             <button
               type="button"
               className="btn small tb tb-open"
+              data-testid="ember-open-menu"
               aria-haspopup="true"
               aria-expanded={pmenu}
               onClick={() => {
@@ -3120,6 +3263,7 @@ export function EmberRoom({
             <button
               type="button"
               className="btn small primary tb tb-new"
+              data-testid="ember-new-project"
               onClick={() => {
                 setNewProj(true);
                 setNpErr("");
@@ -3165,6 +3309,45 @@ export function EmberRoom({
           </div>
           {pmenu && (
             <div className="pmenu" role="menu">
+              {/* Councils first: a team's room is not a tab here, so this is the way in. */}
+              <div className="pmenu-pc pmenu-councils" data-testid="pmenu-councils">
+                <p className="pmenu-pc-head">
+                  <UsersRound aria-hidden className="council-icon" /> Councils
+                </p>
+                {(councilLinks.data ?? []).slice(0, 4).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="menuitem"
+                    data-testid="pmenu-council-room"
+                    onClick={() => {
+                      setPmenu(false);
+                      navigate(`/council/${encodeURIComponent(c.id)}`);
+                    }}
+                  >
+                    <b>{c.title}</b>
+                    <small>
+                      {c.running
+                        ? "The team is working"
+                        : `Team of ${c.team.length} · ${COUNCIL_PHASE_NAMES[c.phase]}`}
+                    </small>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="pmenu-council"
+                  onClick={() => {
+                    setPmenu(false);
+                    navigate("/council");
+                  }}
+                >
+                  <b>{(councilLinks.data ?? []).length ? "All Councils" : "Council"}</b>
+                  <small>
+                    A team of agents on one task: they plan it, argue it out, then do it
+                  </small>
+                </button>
+              </div>
               {(lairProjects.data ?? []).length > 0 && (
                 <div className="pmenu-pc" data-testid="pmenu-lair">
                   <p className="pmenu-pc-head">
@@ -3189,6 +3372,9 @@ export function EmberRoom({
                   ))}
                 </div>
               )}
+              {/* The War Room's own projects get a heading, so they do not read as part of
+                  the group above them. */}
+              <p className="pmenu-pc-head pmenu-rule">Projects</p>
               {Object.values(projects)
                 .sort(
                   (a, b) =>
@@ -3787,6 +3973,51 @@ export function EmberRoom({
         )}
 
         {editLair && <EditProjectDialog target={editLair} onClose={() => setEditLair(null)} />}
+        {agentsOpen && (
+          <RoomAgentsSheet
+            agents={roomLooks}
+            onClose={() => setAgentsOpen(false)}
+            onForget={() => {
+              void ember<EmberConfig>(`projects/${encodeURIComponent(project)}/knows`, {
+                method: "DELETE",
+              }).then(setCfg, () => undefined);
+            }}
+            onSave={async (name, change) => {
+              try {
+                const next = await ember<EmberConfig>(`agents/${encodeURIComponent(name)}`, {
+                  method: "PUT",
+                  body: change,
+                });
+                setCfg((c) => (c ? { ...c, engines: next.engines } : next));
+                return null;
+              } catch (err) {
+                return (err as Error).message || "That could not be saved.";
+              }
+            }}
+          />
+        )}
+        {pickChat && (
+          <PastChatPicker
+            who={roomLooks.find((a) => a.engine === engine)?.name ?? engineLabel(engine)}
+            program={engine === "codex" ? "Codex" : "Claude Code"}
+            load={loadPastChats}
+            knows={{ checked: pickKnows, onChange: setPickKnows }}
+            onClose={() => setPickChat(false)}
+            onPick={(chat) => {
+              setPickChat(false);
+              // The project's next message to this AI starts from a copy of the chosen chat; the
+              // War Room says so in the conversation (the server's note arrives like any message).
+              void emberFetch(`projects/${encodeURIComponent(project)}/resume-from`, {
+                body: { engine, session: chat.id, ...(pickKnows ? { knowsMe: true } : {}) },
+              }).then(async (r) => {
+                if (r.ok) return;
+                const why = ((await r.json().catch(() => null)) as { message?: string } | null)
+                  ?.message;
+                setEngineNote(why ?? "That chat could not be resumed.");
+              });
+            }}
+          />
+        )}
         {editProj && (
           <div className="overlay">
             <form
@@ -3871,10 +4102,42 @@ export function EmberRoom({
         {newProj && (
           <div className="overlay">
             <form
-              className="modal-card np-card"
+              ref={npCard}
+              className="modal-card np-card np-new"
               autoComplete="off"
+              data-testid="np-card"
               onSubmit={async (ev) => {
                 ev.preventDefault();
+                const refuse = (why: string) => {
+                  setNpErr(why);
+                  shake(npCard.current);
+                };
+                if (npTeam) {
+                  // A team is a Council: its room opens, not yet started. The project's name is
+                  // its title and the description its task.
+                  const problem = startProblem({ name: npName, agents: "team", draft: npDraft });
+                  if (problem) return refuse(problem);
+                  try {
+                    const c = await createCouncil.mutateAsync(
+                      councilFromProject({
+                        name: npName,
+                        about: npDesc,
+                        draft: npDraft,
+                        color: npColor,
+                      }),
+                    );
+                    setNewProj(false);
+                    setNpName("");
+                    setNpDesc("");
+                    setNpColor(undefined);
+                    setNpAgents("one");
+                    setNpDraft(newTeamDraft());
+                    navigate(`/council/${encodeURIComponent(c.id)}`);
+                  } catch (err) {
+                    refuse((err as Error).message);
+                  }
+                  return;
+                }
                 try {
                   const p = await ember<EmberConfig["projects"][string] & { slug: string }>(
                     "projects",
@@ -3911,6 +4174,54 @@ export function EmberRoom({
                   Close
                 </button>
               </div>
+              <span className="np-l" id="np-agents-l">
+                One agent, or a team?
+              </span>
+              <div
+                className="np-pcs np-agents"
+                role="radiogroup"
+                aria-labelledby="np-agents-l"
+                data-testid="np-agents"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={npAgents === "one"}
+                  className={`np-pc ${npAgents === "one" ? "on" : ""}`}
+                  onClick={() => setNpAgents("one")}
+                  data-testid="np-agents-one"
+                >
+                  <span>One agent</span>
+                  <small>Works on it alone, in its own project folder</small>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={npAgents === "team"}
+                  className={`np-pc ${npAgents === "team" ? "on" : ""}`}
+                  onClick={() => {
+                    setNpAgents("team");
+                    setNpErr("");
+                  }}
+                  data-testid="np-agents-team"
+                >
+                  <span>A team (Council)</span>
+                  <small>Two to four agents plan it together, then do it once you approve</small>
+                </button>
+              </div>
+              <Reveal open={npTeam} stagger testId="np-team-reveal">
+                <div className="np-team">
+                  <TeamSeats
+                    draft={npDraft}
+                    onChange={(next) => {
+                      setNpDraft(next);
+                      setNpErr("");
+                    }}
+                    health={councilHome.data?.seats}
+                    pc={councilHome.data?.pc}
+                  />
+                </div>
+              </Reveal>
               <label className="np-l" htmlFor="np-name">
                 Project Name
               </label>
@@ -3923,7 +4234,9 @@ export function EmberRoom({
               />
               <label className="np-l" htmlFor="np-desc">
                 Project Description{" "}
-                <span className="hint">Agents read this before every task.</span>
+                <span className="hint">
+                  {npTeam ? "This is the team's task." : "Agents read this before every task."}
+                </span>
               </label>
               <textarea
                 id="np-desc"
@@ -3933,7 +4246,7 @@ export function EmberRoom({
               />
               <span className="np-l">Color on Home</span>
               <ProjectColorPicker value={npColor} onChange={setNpColor} />
-              {machines.length > 1 && (
+              {machines.length > 1 && !npTeam && (
                 <>
                   <span className="np-l">Which PC should this live on?</span>
                   <div className="np-pcs" role="radiogroup" aria-label="Which PC">
@@ -3956,13 +4269,22 @@ export function EmberRoom({
                 </>
               )}
               <p className="hint">
-                A new folder with its own git history is created in that PC&apos;s Hearth Projects
-                folder.
+                {npTeam
+                  ? "The Council's room opens. Nothing runs until you press Start there."
+                  : "A new folder with its own git history is created in that PC's Hearth Projects folder."}
               </p>
-              <p className="err">{npErr}</p>
+              {/* Why it was refused sits beside the button, so both stay in view at the foot. */}
               <div className="np-acts">
-                <button type="submit" className="btn primary">
-                  Create project
+                <p className="err" role="alert">
+                  {npErr}
+                </p>
+                <button
+                  type="submit"
+                  className="btn primary"
+                  disabled={createCouncil.isPending}
+                  data-testid="np-submit"
+                >
+                  {npTeam ? "Start with a team" : "Create project"}
                 </button>
               </div>
             </form>

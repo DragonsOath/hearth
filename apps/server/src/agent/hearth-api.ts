@@ -39,6 +39,13 @@ const NEVER = [
   // What is inside the owner's files (12-20): Ember lists and finds files by name here, and reads
   // them only through its own file tools (masked, audited, within the host scope).
   /^\/api\/files\/(preview|open)(\/|$)/,
+  // The Council (12-23): the owner's private background and transcripts, and its approvals, are
+  // theirs alone. Their past chats with Claude Code and Codex are too.
+  /^\/api\/council(\/|$)/,
+  /^\/api\/engine\/sessions(\/|$)/,
+  /^\/api\/engine\/projects\/[^/]+\/resume-from$/,
+  // A room's Documents (12-24): the owner's own files, given to that room's agents only.
+  /^\/api\/documents(\/|$)/,
 ];
 
 /** The owner's own Hearth content: Ember may add to, change and remove it when asked. */

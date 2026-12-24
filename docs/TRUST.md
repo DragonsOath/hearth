@@ -28,6 +28,12 @@ facts.
   approval.
 - **From the internet.** Setup, pairing, access keys and the AI's tool endpoint only work at home
   or on Tailscale, whatever reverse proxy is in front of Hearth.
+- **A Council's agents** ([design note](design/COUNCIL.md)). In a Council, Claude and ChatGPT have
+  no tools at all, Claude Code has no shell and no connectors, and Codex's shell is in its own
+  sandbox with no network. Claude Code and Codex can search and read the web, which only reads.
+  Nothing they do there can send, submit, post or spend. What they ask to do
+  outside this computer becomes a plan with the exact words on it, and only your approval runs
+  it, once.
 - **A record.** Every change is logged with who asked for it, what changed and how it was checked.
   A kill switch stops all AI work at once.
 
@@ -46,6 +52,12 @@ facts.
   don't see. Keep sensitive files outside your account, or run Hearth under its own account.
 - **Codex** runs in its read-only sandbox for questions, which blocks changes but not reading
   files. Hearth's deny rules apply to Claude Code (and Ollama through it), not to Codex.
+- **An outside action you approve in a Council.** That one agent then runs once, as the War Room
+  runs it with Full access and your own add-ons, to carry it out. Hearth can't see outside this
+  computer, so the result is the agent's own report, and what was sent can't be taken back.
+- **What a Council's agents can read.** Claude Code and Codex can read files your account can
+  read, in a Council as anywhere. What they read stays on this computer unless you approve
+  sending it.
 - **Mistakes in a plan you approve.** Approving is a real decision: read the before and after.
   Backups and checks catch most mistakes, not all.
 

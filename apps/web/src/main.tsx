@@ -42,6 +42,7 @@ import { AskPage } from "./pages/Ask";
 import { ImportReviewPage } from "./pages/ImportReview";
 import { WelcomePage } from "./pages/Welcome";
 import { WarRoomPage } from "./pages/WarRoom";
+import { CouncilPage, CouncilRoomPage } from "./pages/Council";
 import { HomeScreenPage } from "./pages/HomeScreen";
 import { TvPage } from "./pages/tv/Tv";
 import { TvApprovePage } from "./pages/auth/TvApprove";
@@ -129,6 +130,8 @@ const router = createBrowserRouter([
       { path: "logs", element: <LogsPage /> },
       { path: "backups", element: <BackupsPage /> },
       { path: "todo", element: <TodoPage /> },
+      { path: "council", element: <CouncilPage /> },
+      { path: "council/:id", element: <CouncilRoomPage /> },
       { path: "releases", element: <ReleasesPage /> },
       { path: "plan", element: <PlanPage /> },
       { path: "forge", element: <SavedWorkPage /> },

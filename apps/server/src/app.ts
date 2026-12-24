@@ -194,6 +194,12 @@ import { NearMissWatch } from "./apps/crucible-near-miss";
 import { LifecycleWatch } from "./apps/crucible-lifecycle";
 import { readWatched } from "./apps/crucible-watched";
 import { registerEngine, type Engine } from "./engine/service";
+import { councilOutside, type CouncilOutsideOperations } from "./council/outside";
+import { registerCouncilRoutes } from "./council/routes";
+import { isRoomId } from "@dragon-control/core";
+import { RoomDocuments } from "./documents/store";
+import { registerDocumentRoutes } from "./documents/routes";
+import { setUpCouncil } from "./council/setup";
 import type { Notifier } from "./notify/notifier";
 import { MediaWatcher, mediaWatcherFor } from "./media/watcher";
 import { MovieNights, movieNightsFor } from "./media/nights";
@@ -312,6 +318,7 @@ import { HomeRows } from "./apps/home-rows";
 import { CredentialError } from "./credentials/broker";
 import { Jobs } from "./jobs/engine";
 import { Projects } from "./projects/service";
+import { registerCouncilProjectDelete, registerLairProjectDelete } from "./projects/delete";
 import { AppWatcher, appOf } from "./apps/service";
 import { AppOperations } from "./apps/operations";
 import { CredentialSources } from "./credentials/sources";
@@ -476,6 +483,8 @@ export interface AppDeps {
   homelabSteps?: { current?: HomelabBuilder };
   /** Where Drive Health's plan steps go (shared with a Jobs made outside buildApp). */
   driveSteps?: { current?: DriveHealthService };
+  /** A Council's outside actions as plan steps: set here once the Council exists. */
+  councilSteps?: { current?: CouncilOutsideOperations };
 }
 
 const autonomyLevel = z.enum(AUTONOMY_LEVELS as [string, ...string[]]);
@@ -874,6 +883,7 @@ export async function buildApp({
   rateLimiter,
   homelabSteps = {} as { current?: HomelabBuilder },
   driveSteps = {} as { current?: DriveHealthService },
+  councilSteps = {} as { current?: CouncilOutsideOperations },
   torrentProtection = new TorrentProtection({
     handle,
     run: realRun,
@@ -896,6 +906,7 @@ export async function buildApp({
         browserChangeOperations(handle, stagedChanges),
         homelabSteps,
         driveSteps,
+        councilSteps,
       ),
     ),
   ),
@@ -1382,6 +1393,71 @@ export async function buildApp({
         return { allowed: hours > 0, hours };
       },
     );
+  // The Council: the owner and a team of AI agents on one task (docs/design/COUNCIL.md). What its
+  // agents ask to do outside this computer becomes a plan step here, approved like any other.
+  if (engine) {
+    // Each room's Documents: the owner's files, kept in Hearth's data folder, for that room's
+    // agents (documents/store.ts). The working agents read Hearth's copies in the room's
+    // project folder; a Council's chat seats are given the text.
+    const roomDocs = new RoomDocuments({
+      root: path.join(engine.opts.dataDir, "room-documents"),
+    });
+    const council = setUpCouncil({
+      engine,
+      dataDir: engine.opts.dataDir,
+      documents: roomDocs,
+      jobs,
+      fullAccess: async () => withDefaults(await getSetting(db, "security")).fullAccessHours > 0,
+      fake: process.env.DC_FAKE_AGENT === "1",
+    });
+    councilSteps.current = councilOutside(council);
+    registerCouncilRoutes(app, council, () => engine.opts.pcName?.() ?? "This PC");
+    // A War Room project's agents are told about its Documents at the start of each turn,
+    // and Hearth's copies in the project folder are brought up to date just before.
+    const warRoomDocs = (slug: string) => {
+      if (!isRoomId(slug) || !engine.projects.has(slug)) return "";
+      const room = { kind: "war-room" as const, id: slug };
+      try {
+        roomDocs.mirror(room, engine.projects.get(slug).path);
+      } catch {
+        /* a copy that cannot be made never stops the run */
+      }
+      return roomDocs.instructions(room, { canOpenFiles: true });
+    };
+    engine.roomNote = (project) => warRoomDocs(project);
+    // A project deleted from Hearth takes Hearth's copies of its Documents with it. (A Council's
+    // go with the Council, council/service.ts.) The owner's own files are never touched.
+    engine.onProjectDeleted = (slug) => {
+      if (isRoomId(slug)) roomDocs.removeRoom({ kind: "war-room", id: slug });
+    };
+    // The owner's own files: only the owner themselves, as for a Council and their past
+    // chats. Not an access key, not a home tablet or a TV, and not Ember.
+    const ownDocuments = (r: FastifyRequest, reply: FastifyReply): boolean => {
+      if (r.session && isFullSession(r.session) && r.session.id !== "ember" && !r.key) return true;
+      void reply
+        .code(403)
+        .send({ error: "owner-only", message: "Only you can open a room's documents." });
+      return false;
+    };
+    registerDocumentRoutes(app, roomDocs, {
+      council: {
+        guard: ownDocuments,
+        exists: (id) => council.has(id),
+        changed: (id) => council.documentsChanged(id),
+      },
+      "war-room": {
+        guard: ownDocuments,
+        exists: (slug) => engine.projects.has(slug),
+        changed: (slug) => {
+          warRoomDocs(slug);
+          engine.broadcast({ type: "files", project: slug });
+        },
+      },
+    });
+    // Home's Delete project for a Council: the Council and its War Room project, files kept.
+    registerCouncilProjectDelete(app, { council, engine });
+    app.addHook("onClose", async () => council.stopAll());
+  }
   // Old notes are checked against your real systems, never against sample data.
   const imports = new Imports(handle, memory, async () => {
     const ws = await loadWorkspace(db, { demo: config.demo });
@@ -7905,6 +7981,8 @@ export async function buildApp({
   app.patch<{ Params: { id: string } }>("/api/projects/:id", async (request) =>
     projects.update(request.params.id, schemas.projectPatch.parse(request.body)),
   );
+  // Delete project (Home's edit window): Hearth's record and chats go, files on disk stay.
+  registerLairProjectDelete(app, { handle, agents, jobs });
   app.post<{ Params: { id: string } }>("/api/projects/:id/tasks", async (request) =>
     projects.addTask(
       request.params.id,

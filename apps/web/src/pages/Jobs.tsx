@@ -63,6 +63,7 @@ export const WHO: Record<Job["requestedBy"], string> = {
 };
 
 const STEP_KIND_LABEL: Record<ActionKind, string> = {
+  "council-outside-action": "An action outside this computer (a Council)",
   "build-docker": "Install Docker (your homelab plan)",
   "build-tailscale": "Install Tailscale (your homelab plan)",
   "build-app": "Set up an app (your homelab plan)",

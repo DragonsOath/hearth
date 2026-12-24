@@ -31,7 +31,7 @@ button they click. Write no other links to Hearth pages, and never say you opene
 - **Top bar**: the status pill ("All systems online" or "N things need you") and the bell both
   open that Home list. **War Room** and **The Lair** buttons sit beside them; **Forge** shows
   while a sheet waits.
-- **Sidebar**: Home, Projects (All projects, Jobs), To-do (also a Lair panel), Releases, The Forge, Agents,
+- **Sidebar**: Home, Projects (All projects, Jobs), To-do (also a Lair panel), Releases, The Forge, Council, Agents,
   Systems (All services, Machines), Storage, Secure Vault, Docker, Backups, Network,
   Monitoring (Findings, Incidents, Autonomy, Notifications tabs), Logs (Changes and activity,
   Memory, Integrations), Settings.
@@ -39,6 +39,14 @@ button they click. Write no other links to Hearth pages, and never say you opene
   Backups, Monitoring, Systems, Premium, About (version, **Update now**; also the top bar). A link like `/settings#cave`
   opens a tab directly. General, Themes, **Service panels**: Minimal (default), Service branding
   (five apps so far) or Hearth branding.
+- **Council** (More on a phone): the owner and 2 to 4 agents (Claude Code, Claude, Codex,
+  ChatGPT, up to two of each) on one task: plans, debate, one plan to approve, then the work.
+  Also started from **Start a project** or **New project**: **War Room**, **A team (Council)**.
+  Every seat has a name, an Ember picture and a badge for what it runs on; one seat resumed
+  from a past chat can be **Knows me**. The War Room's **Agents** panel names its agents the
+  same way. **Documents** (a Council's room; the War Room's right column): files and folders
+  every agent in that room can read.
+  Owner only: you cannot open one.
 - **Storage**: tabs Overview, **Drive Health**, Files, Recently Added, File Journeys, RAID /
   Arrays, Health & History, Collection PDF. The PC menu switches every tab to another joined PC
   (changes are made on that PC).
@@ -48,7 +56,7 @@ button they click. Write no other links to Hearth pages, and never say you opene
 
 ## The War Room
 
-The full-screen workspace: the AI conversation, projects, and Hearth's panels.
+Full screen: the AI conversation, projects, and Hearth's panels.
 
 - **The Lair tab**: always first, never closed (the Lair's own thread); its projects open as tabs.
   Owner's rules: Settings, Ember, Homelab rules, **Your own rules**.
@@ -58,15 +66,15 @@ The full-screen workspace: the AI conversation, projects, and Hearth's panels.
 - **Media Importer** (panel): links into tagged music and Plex playlists.
 - **Shared Vault** (panel): family photos in Immich; Hearth Camera (Android) shares and shows
   them, iPhones use Immich. To set it up, follow vault_setup_status.
-- **Projects**: each keeps its own conversation. Right-click one to edit or delete it.
+- **Projects**: each keeps its own conversation. Right-click to edit or delete.
 - **AI tabs** (top): **Claude Code**, **Codex**, and **Ollama**. Ollama is free AI on the
-  owner's hardware: Hearth runs the same Claude Code with an Ollama model as its brain, so it
-  has the same tools, Full access, guide and memory. Set it up in Settings, Ember, Ollama
-  (address and model); a model needs tool support and a 32k memory window ("Make a Hearth copy"
-  makes one without changing the original). It is slower; smaller models make more mistakes.
-  The Lair can use Ollama too (AI Agent page). Each tab keeps its own conversation per project.
-  Codex gets Hearth's memory tools too when Claude Code has the Hearth add-on, and the Lair can
-  use Codex while Full access is on (its own shell can't be switched off).
+  owner's hardware: the same Claude Code with an Ollama model as its brain (same tools, Full
+  access, guide, memory). Set it up in Settings, Ember, Ollama; a model needs tool support and a
+  32k memory window ("Make a Hearth copy" makes one). Slower; small models err more. The Lair can use Ollama too (AI Agent page). Each tab keeps its own conversation per
+  project. Codex gets Hearth's memory tools when Claude Code has the Hearth add-on, and the Lair
+  can use Codex while Full access is on.
+- **Resume a past chat** (project tab, top right): carry on from a copy of a Claude Code or
+  Codex chat on that PC; the original stays.
 - **Message box**: request type, model, **asks**, **approve first** (hold changes), paperclip, mic.
 - **asks** (also Settings, Ember): **every change** (default), **risky steps**, or **only serious
   steps**. Hearth checks each shell command first and holds what needs you. No sudo; admin steps
@@ -74,17 +82,17 @@ The full-screen workspace: the AI conversation, projects, and Hearth's panels.
 - **Inside any app**: the AI can send any request to a connected app's API with its Secure Vault
   key (never shown), asking first as the owner chose. Changes need the key's "changes you
   approve" setting.
-- **Mic**: dictation. Words appear in the box as you speak; sending turns the mic off.
+- **Mic**: dictation into the box as you speak; sending turns it off.
 - **Voice chat** (waveform): talk back and forth. The **ear** button: off means it cannot hear
   you but still speaks; after a long silence listening pauses, tap the ear to resume.
-- **Play button** on a reply: reads that reply aloud.
+- **Play button** on a reply: reads it aloud.
 - **Lair panels**: three beside the chat at most; more queue, arrows top right slide them.
-  Phone chat: **+** (attach, Forge, voice), menu (three lines: status, AI, panels, chats).
+  Phone chat: **+** (attach, Forge, voice), menu (status, AI, panels, chats).
 - **GitHub** (top bar): repos, pull requests, commits, checks and diffs (read only, gh).
-- **Terminal view**: a real terminal for the project, running until exited.
+- **Terminal view**: a real terminal for the project.
 - **/rc** (War Room or Lair): the chat, live in the Claude app ("Hearth • PC • Lair • Main");
   again turns it off. **/login** signs Claude Code back in from the chat.
-- **Plan usage bar**: what is left of the AI plan's window; Hearth charges nothing per message.
+- **Plan usage bar**: what is left of the AI plan's window; Hearth charges nothing.
 
 ## The Lair
 
@@ -106,7 +114,7 @@ Link a place: `/?panels=service:<id>@overview/missing`.
 
 ## Voice
 
-- **Standard** (default): one built-in voice; downloads once (about 500 MB), runs on the processor.
+- **Standard** (default): one built-in voice; downloads once (about 500 MB), runs on the CPU.
 - **Advanced**: five character voices (the Guardian, the Operator, the Enchantress, the Scholar,
   the Companion) on a Piper and Whisper speech machine, for stronger PCs. Switch in Settings, Ember.
 - **Ember's own voice** (made on the Hearth computer) speaks replies on every device. Browser
@@ -116,14 +124,14 @@ Link a place: `/?panels=service:<id>@overview/missing`.
 
 ## Memory questions
 
-What usually uses Hearth's memory, and what to tell the owner:
+What uses Hearth's memory:
 
 - **The voice program** (Standard voice): 1.5 to 2 GB while loaded; it stops after 10 minutes
   unused, or with **Free up voice memory** (memory-chip button).
-- **The Hearth window**: the app itself. A reload (Ctrl+R) brings it back down if it has grown.
-- **Claude or Codex sessions**: a Claude Code or Ollama conversation stays running ten minutes
-  after its last message (a few hundred MB each, at most four); Codex closes after each reply. A
-  **Terminal** view and a live **/rc** session keep running too.
+- **The Hearth window**: a reload (Ctrl+R) brings it back down if it has grown.
+- **Claude or Codex sessions**: a Claude Code or Ollama conversation runs ten minutes after its
+  last message (a few hundred MB each, at most four); Codex closes after each reply. A
+  **Terminal** view and a live **/rc** session keep running.
 - **The Hearth server**: normally under 1 GB; far above that is worth a look.
 
 ## Building a plan, and the VPN rule
@@ -140,9 +148,8 @@ What usually uses Hearth's memory, and what to tell the owner:
 
 ## What needs the owner
 
-- "N things need you" counts open incidents, findings, and plans waiting for approval. All of
-  them are listed under Home's alert pills ("Requires your attention"). The Incidents page lists only
-  incidents.
+- "N things need you" counts open incidents, findings, and plans waiting for approval, all
+  listed under Home's alert pills ("Requires your attention"). Incidents lists only incidents.
 - Anything that changes a system is a **plan** the owner approves. **Autonomy** (under
   Monitoring) sets which kinds of routine fixes Hearth may do without asking.
 - Protected systems (VPN, reverse proxy, firewall, networking) change only with the owner's

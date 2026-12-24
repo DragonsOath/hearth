@@ -100,6 +100,7 @@ import { fileKeyGuard, memoryKeyGuard } from "./auth/keyguard";
 import { Auth } from "./auth/service";
 import { RateLimiter } from "./auth/rate-limit";
 import { Engine } from "./engine/service";
+import { FAKE_CHATS, seedFakeStores } from "./council/fake-stores";
 import { fakeOllamaFetch, ollamaIsLocalOnly } from "./engine/ollama";
 import WebSocket from "ws";
 import { Vault } from "./auth/vault";
@@ -16862,5 +16863,264 @@ describe("Settings > Security (one page, three presets)", () => {
     expect(emberRefusal("GET", "/api/security")).toBeUndefined();
     expect(emberRefusal("PUT", "/api/security")).toMatch(/owner's to change/);
     expect(emberRefusal("PUT", "/api/security/network")).toMatch(/owner's to change/);
+  });
+});
+
+describe("the Council and past chats belong to the owner", () => {
+  const withEngine = () =>
+    makeApp({
+      scenario: "calm",
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+          // Stand-in chats: never this machine's own.
+          sessionStores: seedFakeStores(path.join(dir, "chats")),
+          pcName: () => "Test PC",
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+
+  it("the signed-in owner makes a Council and sees their past chats; nobody else reaches either", async () => {
+    const app = await withEngine();
+    const list = await app.call("GET", "/api/council");
+    expect(list.statusCode).toBe(200);
+    expect(list.json<{ pc: string; councils: unknown[] }>()).toMatchObject({
+      pc: "Test PC",
+      councils: [],
+    });
+    const made = await app.call("POST", "/api/council", {
+      title: "Plan a garden",
+      task: "Plan a small vegetable garden.",
+      seats: { codex: { mode: "resume", session: FAKE_CHATS.codex[0].id } },
+    });
+    expect(made.statusCode).toBe(200);
+    const council = made.json<{ id: string; phase: string; seats: Record<string, unknown> }>();
+    expect(council.phase).toBe("draft");
+    expect(council.seats.codex).toMatchObject({
+      mode: "resume",
+      source: { title: "Bake sale price list" },
+    });
+    // The picker: this PC's chats, named.
+    const chats = await app.call("GET", "/api/engine/sessions?engine=codex&q=bake");
+    expect(chats.json<{ pc: string; chats: { title: string }[] }>()).toMatchObject({
+      pc: "Test PC",
+      chats: [{ title: "Bake sale price list" }],
+    });
+    // A team, as Start a project sends it: how many of each kind, a color, and not started.
+    const team = await app.call("POST", "/api/council", {
+      title: "Plan the bake sale",
+      task: "Price list and a flyer.",
+      team: { "claude-code": 2, chatgpt: 1 },
+      seats: { "claude-code-2": { mode: "resume", session: FAKE_CHATS.claude[0].id } },
+      color: "green",
+      start: false,
+    });
+    expect(team.statusCode).toBe(200);
+    const pair = team.json<{ phase: string; running: boolean; seats: Record<string, unknown> }>();
+    expect(Object.keys(pair.seats)).toEqual(["claude-code", "claude-code-2", "chatgpt"]);
+    expect(pair.seats["claude-code-2"]).toMatchObject({ mode: "resume" });
+    expect([pair.phase, pair.running]).toEqual(["draft", false]);
+    // Its project carries the color to Home.
+    const projects = await app.call("GET", "/api/engine/projects");
+    expect(
+      projects.json<{ slug: string; color?: string }[]>().find((p) => /bake-sale/.test(p.slug)),
+    ).toMatchObject({ color: "green" });
+    // The short list, for the places that only link to Councils: no sign-in check of the programs.
+    const brief = await app.call("GET", "/api/council?brief=1");
+    expect(brief.json<{ councils: unknown[]; seats: unknown[] }>()).toMatchObject({
+      seats: [],
+      councils: [
+        {
+          title: "Plan the bake sale",
+          project: "council-plan-the-bake-sale",
+          team: ["claude-code", "claude-code-2", "chatgpt"],
+        },
+        { title: "Plan a garden", team: ["claude-code", "claude", "codex", "chatgpt"] },
+      ],
+    });
+    // A team the rules do not allow is refused in words, and nothing is made.
+    const alone = await app.call("POST", "/api/council", {
+      title: "Alone",
+      task: "x",
+      team: { codex: 1 },
+    });
+    expect(alone.statusCode).toBe(400);
+    expect(alone.json<{ message: string }>().message).toBe("A team needs at least 2 agents.");
+    // A plain mistake is said plainly.
+    const bad = await app.call("POST", "/api/council", { title: "", task: "x" });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json<{ message: string }>().message).toBe("Give the Council a title.");
+    // The owner's Documents for a room: listed for a Council and for a War Room project, with
+    // the limits, and a room that is not there is not found.
+    const docs = await app.call("GET", `/api/documents/council/${council.id}`);
+    expect(docs.statusCode).toBe(200);
+    expect(docs.json<{ documents: unknown[]; limits: { files: number } }>()).toMatchObject({
+      documents: [],
+      limits: { files: 300 },
+    });
+    expect((await app.call("GET", "/api/documents/war-room/sandbox")).statusCode).toBe(200);
+    expect((await app.call("GET", "/api/documents/war-room/no-such-project")).statusCode).toBe(404);
+    // An agent's name and picture in the War Room, and a name that could not be told apart.
+    const named = await app.call("PUT", "/api/engine/agents/codex", { name: "Cinder" });
+    expect(named.json<{ engines: Record<string, { name: string }> }>().engines.codex).toMatchObject(
+      { name: "Cinder", program: "codex" },
+    );
+    const clash = await app.call("PUT", "/api/engine/agents/ollama", { name: "cinder" });
+    expect(clash.statusCode).toBe(400);
+    expect(clash.json<{ message: string }>().message).toBe(
+      "Two agents cannot both be called cinder.",
+    );
+    // Without a session: nothing, for every Council, Documents and past-chat address.
+    for (const [method, url] of [
+      ["GET", "/api/council"],
+      ["GET", `/api/documents/council/${council.id}`],
+      ["GET", "/api/documents/war-room/sandbox"],
+      ["DELETE", "/api/documents/war-room/sandbox?path=notes.txt"],
+      ["GET", `/api/council/${council.id}`],
+      ["POST", `/api/council/${council.id}/start`],
+      ["POST", `/api/council/${council.id}/plan/approve`],
+      ["GET", "/api/engine/sessions"],
+      ["POST", "/api/engine/projects/sandbox/resume-from"],
+    ] as const) {
+      const res = await app.app.inject({ method, url });
+      expect(res.statusCode, `${method} ${url}`).toBe(401);
+    }
+    // An access key reaches none of it either (no scope opens these addresses).
+    const key = (await app.call("POST", "/api/keys", { name: "t", scopes: ["read"] })).json<{
+      key: string;
+    }>().key;
+    const keyed = await app.app.inject({
+      method: "GET",
+      url: "/api/council",
+      headers: { authorization: `Bearer ${key}` },
+    });
+    expect(keyed.statusCode).toBe(403);
+    const keyedDocs = await app.app.inject({
+      method: "GET",
+      url: "/api/documents/war-room/sandbox",
+      headers: { authorization: `Bearer ${key}` },
+    });
+    expect(keyedDocs.statusCode).toBe(403);
+  });
+
+  it("Ember cannot read a Council or the owner's past chats, and no plan can approve for them", () => {
+    for (const url of [
+      "/api/council",
+      "/api/council/abc",
+      "/api/engine/sessions",
+      "/api/engine/sessions?engine=codex",
+      // A room's Documents are the owner's own files.
+      "/api/documents/council/abc",
+      "/api/documents/war-room/sandbox",
+    ])
+      expect(emberRefusal("GET", url), url).toMatch(/owner's alone/);
+    expect(emberRefusal("POST", "/api/council/abc/plan/approve")).toMatch(/owner's alone/);
+    expect(emberRefusal("POST", "/api/engine/projects/sandbox/resume-from")).toMatch(
+      /owner's alone/,
+    );
+    expect(planRefusal("POST", "/api/council/abc/plan/approve")).toMatch(
+      /Not even with your approval/,
+    );
+    expect(planRefusal("POST", "/api/council")).toMatch(/Not even with your approval/);
+  });
+
+  it("the War Room route copies a past chat into a project, for the owner only", async () => {
+    const app = await withEngine();
+    const ok = await app.call("POST", "/api/engine/projects/sandbox/resume-from", {
+      engine: "claude-code",
+      session: FAKE_CHATS.claude[0].id,
+    });
+    expect(ok.json()).toEqual({ title: "Plan a vegetable garden" });
+    const gone = await app.call("POST", "/api/engine/projects/sandbox/resume-from", {
+      engine: "codex",
+      session: "01a2b3c4-2222-7bbb-9bbb-0000000000ff",
+    });
+    expect(gone.statusCode).toBe(400);
+    expect(gone.json<{ message: string }>().message).toMatch(/not on this PC any more/);
+  });
+});
+
+describe("Delete project from Home's edit window", () => {
+  const withEngine = () =>
+    makeApp({
+      scenario: "calm",
+      engine: (handle, auth, dir) => {
+        const e = new Engine({
+          db: handle.sqlite,
+          dataDir: dir,
+          workspaces: path.join(dir, "projects"),
+          session: (token) => auth.session(token),
+          cookieName: "dc_session",
+          fakeRunner: true,
+          pcName: () => "Test PC",
+        });
+        e.start();
+        cleanup.push(() => e.stop());
+        return e;
+      },
+    });
+
+  it("has the same guard as editing: signed in for a Lair or War Room project, the owner for a Council", async () => {
+    const app = await withEngine();
+    const lair = (await app.call("POST", "/api/projects", { name: "Plan a garden" })).json<{
+      id: string;
+    }>();
+    const war = (await app.call("POST", "/api/engine/projects", { name: "Bake sale" })).json<{
+      slug: string;
+      path: string;
+    }>();
+    const council = (
+      await app.call("POST", "/api/council", { title: "Plan a party", task: "Food and music." })
+    ).json<{ id: string; project: string }>();
+    const addresses = [
+      `/api/projects/${lair.id}`,
+      `/api/engine/projects/${war.slug}/keep-files`,
+      `/api/council/${council.id}/project`,
+    ];
+    // Without a session: nothing.
+    for (const url of addresses) {
+      const res = await app.app.inject({ method: "DELETE", url });
+      expect(res.statusCode, url).toBe(401);
+    }
+    // An access key opens none of them.
+    const key = (await app.call("POST", "/api/keys", { name: "t", scopes: ["read"] })).json<{
+      key: string;
+    }>().key;
+    for (const url of addresses) {
+      const res = await app.app.inject({
+        method: "DELETE",
+        url,
+        headers: { authorization: `Bearer ${key}` },
+      });
+      expect(res.statusCode, url).toBe(403);
+    }
+    // Ember: a Lair project as it may edit one, never a War Room project or a Council directly.
+    expect(emberRefusal("DELETE", addresses[0]!)).toBe(
+      emberRefusal("PATCH", `/api/projects/${lair.id}`),
+    );
+    expect(emberRefusal("DELETE", addresses[1]!)).toBeTruthy();
+    expect(emberRefusal("DELETE", addresses[2]!)).toBeTruthy();
+
+    // The owner deletes each; the War Room project's folder stays.
+    for (const url of addresses) {
+      const res = await app.call("DELETE", url);
+      expect(res.statusCode, `${url} ${res.body}`).toBe(200);
+    }
+    expect((await app.call("GET", `/api/projects/${lair.id}`)).statusCode).toBe(404);
+    const left = (await app.call("GET", "/api/engine/projects")).json<{ slug: string }[]>();
+    expect(left.map((p) => p.slug)).not.toContain(war.slug);
+    expect(left.map((p) => p.slug)).not.toContain(council.project);
+    expect(fs.existsSync(war.path)).toBe(true);
+    expect(
+      (await app.call("GET", "/api/council")).json<{ councils: unknown[] }>().councils,
+    ).toEqual([]);
   });
 });

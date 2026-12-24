@@ -43,7 +43,8 @@ import {
   QueueError,
   type EngineInfo,
 } from "./queue";
-import { EngineStore } from "./store";
+import { ACTIVE, EngineStore } from "./store";
+import { AgentError, RoomAgents, type RoomAgent } from "./agents";
 import {
   OLLAMA_DEFAULT_URL,
   normalizeOllamaUrl,
@@ -57,6 +58,14 @@ import { Usage } from "./usage";
 import { isFullSession } from "../auth/limited";
 import { viaPublic } from "../auth/routes";
 import { findCompanion } from "./companion";
+import {
+  listPastChats,
+  requirePastChat,
+  SessionError,
+  storeNote,
+  type SessionStores,
+} from "./session-picker";
+import type { CouncilCli, PastChatList } from "@dragon-control/core";
 import { GitHub, GitHubError, fakeGhApi, ghApi, repoOfRemote } from "./github";
 
 /** Names a preview never serves, besides hidden files: keys, credentials, secrets, databases. */
@@ -91,6 +100,8 @@ export interface EngineOptions {
   fakeRunner?: boolean;
   /** Tests and demos: how Ollama is reached (a stand-in under DC_FAKE_AGENT). */
   ollamaFetch?: typeof fetch;
+  /** Where past chats are read from (tests: stand-in stores, never this machine's own). */
+  sessionStores?: SessionStores;
 }
 
 const RC_CMD = /^\/(?:rc|remote-control)(?:\s+(\w+))?\s*$/i;
@@ -119,6 +130,10 @@ export class Engine {
   readonly store: EngineStore;
   readonly projects: Projects;
   readonly queue: EngineQueue;
+  /** The War Room's agents: their names and pictures, and who knows the owner (agents.ts). */
+  readonly agents: RoomAgents;
+  /** More for an agent's note at the start of a turn (the project's Documents). */
+  roomNote?: (project: string, engine: string) => string;
   private readonly sockets = new Set<WebSocket>();
   readonly terminals = new Terminals();
   readonly remotes: Remotes;
@@ -184,6 +199,7 @@ export class Engine {
         models: [],
       },
     };
+    this.agents = new RoomAgents(this.store, () => this.engines);
     this.queue = new EngineQueue(
       this.store,
       this.projects,
@@ -194,6 +210,11 @@ export class Engine {
         hearth: (engine) => this.hearthTools?.(engine) ?? Promise.resolve(null),
         persona: () => this.persona?.() ?? Promise.resolve(undefined),
         voiceQuick: () => this.voiceQuick?.() ?? Promise.resolve({ on: false }),
+        roomNote: (project, engine) =>
+          [this.agents.note(project, engine), this.roomNote?.(project, engine) ?? ""]
+            .filter(Boolean)
+            .join("\n"),
+        agentName: (label) => this.agents.nameOf(label),
         uploads: this.uploads,
         timeoutMinutes: 60,
         maxAttempts: 2,
@@ -335,6 +356,76 @@ export class Engine {
     for (const s of this.sockets) if (s.readyState === s.OPEN) s.send(text);
   }
 
+  /* ---------- Resume a past chat (session-picker.ts) ---------- */
+
+  /** Past chats of Claude Code or Codex on this PC, newest first. Read only. */
+  pastChats(cli: CouncilCli, query?: string): PastChatList {
+    const note = storeNote(cli, this.opts.sessionStores);
+    return {
+      pc: this.opts.pcName?.() ?? hostname(),
+      cli,
+      chats: note ? [] : listPastChats(cli, { query, stores: this.opts.sessionStores }),
+      ...(note ? { note } : {}),
+    };
+  }
+
+  /**
+   * The owner picked a past chat for a project: the next message to that AI starts from a copy of
+   * it (the original stays as it is), and the copy is the project's conversation from then on.
+   */
+  resumeFrom(
+    slug: string,
+    engineName: string,
+    session: string,
+    /** This chat holds the owner's background: that AI is the one that knows them here. */
+    knowsMe = false,
+  ): { title: string } {
+    this.projects.get(slug);
+    if (engineName !== "claude-code" && engineName !== "codex")
+      throw new QueueError("Past chats can be resumed for Claude Code and Codex.");
+    let chat;
+    try {
+      chat = requirePastChat(
+        engineName === "codex" ? "codex" : "claude",
+        session,
+        this.opts.sessionStores,
+      );
+    } catch (e) {
+      if (e instanceof SessionError) throw new QueueError(e.message);
+      throw e;
+    }
+    this.store.setSetting(`fork:${slug}:${engineName}`, { id: chat.id, title: chat.title });
+    // One agent per project knows the owner: marking this one moves the mark, and resuming
+    // another chat for the marked one without the mark takes it away.
+    if (knowsMe) this.agents.setKnower(slug, engineName);
+    else if (this.agents.knower(slug) === engineName) this.agents.setKnower(slug, null);
+    const label = this.engines[engineName]?.label ?? engineName;
+    const called = this.agents.nameOf(label);
+    this.send({
+      type: "message",
+      message: this.store.addMessage(
+        slug,
+        "sys",
+        `Your next message to ${called} continues from a copy of "${chat.title}". The original chat stays as it is.`,
+        "resume",
+      ),
+    });
+    // Its own line (the room shows one short line per note), and a change to who is marked.
+    if (knowsMe) {
+      this.send({
+        type: "message",
+        message: this.store.addMessage(
+          slug,
+          "sys",
+          `${called} is the one that knows you in this project. The other agents are told to ask it about you.`,
+          "resume",
+        ),
+      });
+    }
+    this.broadcast({ type: "config", config: this.config() });
+    return { title: chat.title };
+  }
+
   /* ---------- the live terminal ---------- */
 
   /** Which program a terminal request runs, and where (null when the project or program is unknown). */
@@ -426,6 +517,58 @@ export class Engine {
     for (const engine of Object.keys(this.engines)) this.terminals.end(`${slug}:${engine}`);
     this.projects.remove(slug);
     this.broadcast({ type: "project_deleted", project: slug });
+    this.tellDeleted(slug);
+  }
+
+  /**
+   * Home's Delete project (12-24): removes the project from Hearth and keeps its folder and every
+   * file in it. Its tasks are cancelled first (a running one is stopped); if they have not
+   * stopped within `waitMs`, nothing is deleted and it says so, so no half-deleted project is left.
+   */
+  async forgetProject(slug: string, waitMs = 15_000): Promise<void> {
+    this.projects.get(slug);
+    if (slug === "sandbox") throw new ProjectError("the Sandbox can't be deleted");
+    await this.stopProjectWork(slug, waitMs);
+    this.rcPending.delete(slug);
+    this.remotes.get(slug)?.stop();
+    for (const engine of Object.keys(this.engines)) this.terminals.end(`${slug}:${engine}`);
+    this.projects.forget(slug);
+    this.broadcast({ type: "project_deleted", project: slug });
+    this.tellDeleted(slug);
+  }
+
+  /** Cancels a project's queued and waiting tasks and stops its running one, then waits for them. */
+  async stopProjectWork(slug: string, waitMs = 15_000): Promise<void> {
+    const mine = this.store.list(0).filter((t) => t.project === slug && ACTIVE.includes(t.state));
+    for (const t of mine) {
+      try {
+        this.queue.act(t.id, "cancel", "you");
+      } catch {
+        /* it settled on its own meanwhile */
+      }
+    }
+    const end = Date.now() + waitMs;
+    while (this.store.activeIn(slug) > 0) {
+      if (Date.now() >= end)
+        throw new ProjectError(
+          "Its work is still stopping, so nothing was deleted. Try again in a moment.",
+        );
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+
+  /**
+   * Set by Hearth: told after a project is deleted (either way), so what Hearth keeps elsewhere
+   * about it (its Documents copies) goes too. A listener's failure never undoes the delete.
+   */
+  onProjectDeleted?: (slug: string) => void;
+
+  private tellDeleted(slug: string) {
+    try {
+      this.onProjectDeleted?.(slug);
+    } catch {
+      /* the project is already gone; a listener never brings it back */
+    }
   }
 
   /** Set by Hearth: run when the War Room opens (makes the Homelab project when it is due). */
@@ -512,15 +655,23 @@ export class Engine {
   }
 
   config() {
+    const agents = this.agents.list();
     return {
       // The name set for this PC in Hearth (PCs and devices), else the computer's own name.
       machine: this.opts.pcName?.() ?? hostname(),
-      projects: Object.fromEntries(this.projects.list().map((p) => [p.slug, p])),
+      projects: Object.fromEntries(
+        this.projects.list().map((p) => {
+          const knows = this.agents.knower(p.slug);
+          return [p.slug, knows ? { ...p, knows } : p];
+        }),
+      ),
       engines: Object.fromEntries(
         Object.entries(this.engines).map(([k, e]) => [
           k,
           {
             label: e.label,
+            // Who it is in the War Room: the owner's name for it, its picture, its badge.
+            ...agentLook(agents, k),
             enabled: e.enabled,
             installed: Boolean(e.binary),
             note: !e.binary
@@ -1000,7 +1151,7 @@ export function registerEngine(
   };
   void scheduleOff();
   const fail = (reply: FastifyReply, e: unknown) => {
-    if (e instanceof QueueError || e instanceof ProjectError)
+    if (e instanceof QueueError || e instanceof ProjectError || e instanceof AgentError)
       return reply.code(400).send({ error: e.message, message: e.message });
     throw e;
   };
@@ -1158,6 +1309,66 @@ export function registerEngine(
     }
   });
   app.get("/api/engine/projects", async () => engine.projects.list());
+  // "Resume a past chat": the chats Claude Code and Codex keep on this PC. They are the owner's
+  // own conversations, so only the owner sees them: not an access key, a tablet, a TV or Ember
+  // (agent/hearth-api.ts keeps this address on its never-list).
+  app.get<{ Querystring: { engine?: string; q?: string } }>(
+    "/api/engine/sessions",
+    async (r, reply) => {
+      if (!r.session || !isFullSession(r.session) || r.session.id === "ember" || r.key)
+        return reply
+          .code(403)
+          .send({ error: "owner-only", message: "Only you can see your past chats." });
+      return engine.pastChats(
+        r.query.engine === "codex" ? "codex" : "claude",
+        String(r.query.q ?? "").slice(0, 200),
+      );
+    },
+  );
+  app.post<{
+    Params: { slug: string };
+    Body: { engine?: string; session?: string; knowsMe?: boolean };
+  }>("/api/engine/projects/:slug/resume-from", async (r, reply) => {
+    if (!r.session || !isFullSession(r.session) || r.session.id === "ember" || r.key)
+      return reply
+        .code(403)
+        .send({ error: "owner-only", message: "Only you can resume one of your chats." });
+    try {
+      return engine.resumeFrom(
+        r.params.slug,
+        String(r.body?.engine ?? "claude-code"),
+        String(r.body?.session ?? ""),
+        r.body?.knowsMe === true,
+      );
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+  // Nobody in this project knows the owner any more (the mark is set where a past chat is
+  // resumed, above; here it is only ever taken away).
+  app.delete<{ Params: { slug: string } }>("/api/engine/projects/:slug/knows", async (r, reply) => {
+    try {
+      engine.projects.get(r.params.slug);
+      engine.agents.setKnower(r.params.slug, null);
+      engine.broadcast({ type: "config", config: engine.config() });
+      return engine.config();
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+  // An agent's name and picture in the War Room (the same agents in every project).
+  app.put<{ Params: { engine: string }; Body: { name?: unknown; image?: unknown } }>(
+    "/api/engine/agents/:engine",
+    async (r, reply) => {
+      try {
+        engine.agents.set(r.params.engine, r.body ?? {});
+        engine.broadcast({ type: "config", config: engine.config() });
+        return engine.config();
+      } catch (e) {
+        return fail(reply, e);
+      }
+    },
+  );
   // Settings, PCs and devices: this PC's Projects folder, and moving it (with its projects).
   app.get("/api/engine/projects-folder", async () => ({
     folder: engine.projects.workspaces,
@@ -1343,6 +1554,20 @@ export function registerEngine(
       return fail(reply, e);
     }
   });
+  // Home's Delete project: Hearth forgets the project, its folder and files stay. A route of its
+  // own (not a flag on the one above), so an older Hearth on another PC answers "not found"
+  // instead of deleting the folder.
+  app.delete<{ Params: { slug: string } }>(
+    "/api/engine/projects/:slug/keep-files",
+    async (r, reply) => {
+      try {
+        await engine.forgetProject(r.params.slug);
+        return { deleted: r.params.slug, filesKept: true };
+      } catch (e) {
+        return fail(reply, e);
+      }
+    },
+  );
   app.get<{ Params: { slug: string }; Querystring: { limit?: string } }>(
     "/api/engine/projects/:slug/messages",
     async (r) => engine.store.messages(r.params.slug, Math.min(1000, Number(r.query.limit) || 150)),
@@ -1469,4 +1694,10 @@ export function registerEngine(
     engine.stop();
     wss.close();
   });
+}
+
+/** An agent's look for the War Room's config: its name, its picture, and what it runs on. */
+function agentLook(agents: RoomAgent[], engine: string) {
+  const a = agents.find((x) => x.engine === engine);
+  return a ? { name: a.name, image: a.image, program: a.program } : {};
 }

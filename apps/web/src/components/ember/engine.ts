@@ -6,6 +6,10 @@ import type { ProjectColor } from "@dragon-control/core";
 
 export interface EmberEngine {
   label: string;
+  /** Who it is in the War Room: the owner's name for it, its picture, what it runs on. */
+  name?: string;
+  image?: string;
+  program?: string;
   enabled: boolean;
   installed?: boolean;
   version?: string;
@@ -15,6 +19,8 @@ export interface EmberEngine {
 
 export interface EmberProject {
   slug: string;
+  /** The agent (engine id) that knows the owner in this project, when one does. */
+  knows?: string;
   /** Hearth's old Homelab project. */
   homelab?: boolean;
   /** Kept to read its conversation; no longer a tab (the Lair tab is the homelab zone). */

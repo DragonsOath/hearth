@@ -2156,3 +2156,48 @@ export const vaultRemoved = sqliteTable(
     index("vault_removed_owner").on(x.ownerId),
   ],
 );
+
+/**
+ * Councils (docs/design/COUNCIL.md): a task the owner and a team of AI agents work on together. The
+ * task and the background are the owner's own words: they go to the agents in each turn and are
+ * never written into the project folder. `seats`, `steps` and `actions` are JSON (council/store.ts).
+ */
+export const councils = sqliteTable("councils", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  task: text("task").notNull(),
+  background: text("background").notNull().default(""),
+  /** The War Room project (engine_projects.slug) its work happens in. */
+  project: text("project").notNull(),
+  phase: text("phase").notNull().default("draft"),
+  round: integer("round").notNull().default(0),
+  maxRounds: integer("max_rounds").notNull().default(3),
+  /** How many times a plan was drafted (the drafter rotates when the owner sends one back). */
+  attempt: integer("attempt").notNull().default(0),
+  draftedBy: text("drafted_by"),
+  running: integer("running").notNull().default(0),
+  /** Why it is not running, when the owner should know. */
+  stopped: text("stopped"),
+  seats: text("seats").notNull().default("{}"),
+  steps: text("steps").notNull().default("[]"),
+  actions: text("actions").notNull().default("[]"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/** What was said in a Council, in order: the agents, the owner, and Hearth's own notes. */
+export const councilMessages = sqliteTable(
+  "council_messages",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    councilId: text("council_id").notNull(),
+    at: text("at").notNull(),
+    author: text("author").notNull(),
+    kind: text("kind").notNull(),
+    round: integer("round").notNull().default(0),
+    body: text("body").notNull(),
+    devil: integer("devil").notNull().default(0),
+    step: integer("step"),
+  },
+  (x) => [index("council_messages_council").on(x.councilId, x.id)],
+);

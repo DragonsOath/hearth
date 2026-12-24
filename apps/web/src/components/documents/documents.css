@@ -1,0 +1,41 @@
+/* A room's Documents section (components/documents/DocumentsSection.tsx).
+   The few rules its classes cannot say. They name the section first, so they also hold inside the
+   War Room, whose own rules restyle every button there. */
+
+/* The drop zone: a dashed outline that lights up while files are held over the section. Only its
+   color and tint change, so nothing on the page moves. */
+[data-documents-drop] .documents-zone {
+  border-color: var(--color-line-strong);
+  background-color: transparent;
+  transition:
+    border-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+[data-documents-drop] .documents-zone[data-over="true"] {
+  border-color: var(--color-gold);
+  background-color: color-mix(in srgb, var(--color-gold) 10%, transparent);
+}
+
+/* Remove: quiet until it is pointed at or reached by keyboard, then it says what it does. */
+[data-documents-drop] button.documents-remove {
+  color: var(--color-muted);
+  border: 1px solid transparent;
+}
+[data-documents-drop] button.documents-remove:hover:not(:disabled),
+[data-documents-drop] button.documents-remove:focus-visible {
+  color: var(--color-bad);
+  border-color: color-mix(in srgb, var(--color-bad) 45%, transparent);
+}
+[data-documents-drop] button.documents-dismiss {
+  color: var(--color-bad);
+}
+[data-documents-drop] button.documents-dismiss:focus-visible {
+  outline: 2px solid var(--color-bad);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-documents-drop] .documents-zone {
+    transition: none;
+  }
+}

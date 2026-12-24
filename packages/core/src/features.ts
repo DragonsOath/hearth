@@ -569,6 +569,203 @@ export const FEATURES: Feature[] = [
     ],
   },
   {
+    id: "council",
+    name: "The Council",
+    summary:
+      "You and a team of two to four AI agents (Claude Code, Claude, Codex, ChatGPT; none, one or two of each) on one task: each proposes a plan, they debate with one devil's advocate per round, agree on one plan you approve, then carry it out in a project folder. Every seat has a name, one of Ember's pictures and a badge for what it runs on, shown on every message; one seat resumed from a past chat can be marked Knows me, and tells the others about you. Its room has a Documents section every seat can read. Started from the Council page, or from Home's Start a project or the War Room's New project by picking A team (Council).",
+    aliases: [
+      "council",
+      "four agents",
+      "name the agents",
+      "agent pictures",
+      "which agent is talking",
+      "the agent that knows me",
+      "knows me",
+      "a team of agents",
+      "multiple agents",
+      "more than one agent",
+      "two claude codes",
+      "how many agents",
+      "agents discuss",
+      "agents debate",
+      "devil's advocate",
+      "claude and chatgpt together",
+      "group chat with the ais",
+      "think it through together",
+    ],
+    where: { route: "/council", path: "Council (sidebar; under More on a phone)" },
+    labels: [
+      "Council",
+      "New Council",
+      "Start the Council",
+      "A team (Council)",
+      "One agent",
+      "Who is on the team?",
+      "Start with a team",
+      "Start the discussion",
+      "Resume a past chat",
+      "Approve plan",
+      "Send back",
+      "Review and approve",
+    ],
+    status: "working",
+    statusNote:
+      "Needs Claude Code or Codex installed and signed in on the PC Hearth runs on (your own Claude and ChatGPT sign-ins; no API keys). A program that is missing or signed out sits out, named on the page, and the Council runs with the rest. Works on a phone.",
+    evidence: [
+      {
+        file: E2E("council.spec.ts"),
+        test: "Council: make one with a seat resumed from a past chat, see the rounds, approve the plan",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "Council: the stop button stops it, and Continue picks it up",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "Start a project: War Room, a team of chosen seats, and the Council's room opens",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "War Room: New project offers a team, and the Open menu lists Councils",
+      },
+      {
+        file: "apps/server/src/council/council.test.ts",
+        test: "runs each seat as its own agent, under its own name, and tells it who else is there",
+      },
+      {
+        file: "apps/server/src/council/council.test.ts",
+        test: "what an agent asks to send becomes a Hearth plan that waits; nothing is sent",
+      },
+      {
+        file: "apps/server/src/council/council.test.ts",
+        test: "keeps each seat's name and picture, and tells every agent who is who",
+      },
+      {
+        file: "apps/server/src/council/council.test.ts",
+        test: "tells the others about the owner before round 1, once, and every seat is told to ask it",
+      },
+      {
+        file: "apps/web/src/components/council/Message.test.tsx",
+        test: "shows each seat's picture, its name, and a badge for what it runs on",
+      },
+    ],
+    ownerOnly:
+      "A Council holds your private background, and its approvals are yours: Ember cannot open, read or approve one. Ember can say where it is and how it works.",
+  },
+  {
+    id: "room-agents",
+    name: "The War Room's agents: names, pictures and badges",
+    summary:
+      "Each of the War Room's AIs (Claude Code, Codex, Ollama) has a name you can change and one of Ember's pictures, no two the same. Every message it writes shows its picture, its name and a badge for what it runs on. An agent resumed from the chat that holds your background can be marked Knows me for that project.",
+    aliases: [
+      "name my agents",
+      "rename claude code",
+      "agent names",
+      "agent pictures",
+      "who wrote this message",
+      "war room agents",
+    ],
+    where: {
+      route: "/war-room",
+      path: "War Room, the Agents panel (top of the left column), Names and pictures",
+    },
+    labels: ["Agents", "Names and pictures", "Your agents", "Knows me"],
+    status: "working",
+    statusNote:
+      "The agents are the same in every project. Until one is named it is called what its program is called. Not on a phone, where there is no War Room.",
+    evidence: [
+      {
+        file: E2E("council.spec.ts"),
+        test: "War Room: every agent has a name, a picture and a badge, one can know you, and the project has Documents",
+      },
+      {
+        file: "apps/server/src/council/runners.test.ts",
+        test: "every agent has a name and a picture of its own, kept for every project",
+      },
+      {
+        file: "apps/server/src/council/runners.test.ts",
+        test: "the agent resumed from the chat that knows the owner says so, and the others are told to ask it",
+      },
+    ],
+  },
+  {
+    id: "room-documents",
+    name: "Documents (in a Council and a War Room project)",
+    summary:
+      "A room's Documents: drop files or whole folders in, or pick them, and every agent in that room can read them at any time. Working agents get Hearth's copies as files in the room's folder; a Council's seats that only talk are given the text (plain text, Word, OpenDocument and PDFs that hold text). Removing one deletes Hearth's copy only.",
+    aliases: [
+      "documents",
+      "give the agents a file",
+      "upload a resume",
+      "add a folder for the agents",
+      "drag and drop files",
+      "can the agents read my pdf",
+    ],
+    where: {
+      route: "/council",
+      path: "A Council's room, Documents (under Task and background); or the War Room, a project's tab, Documents (right column, under Project files)",
+    },
+    labels: ["Documents", "Add files", "Add a folder", "Remove"],
+    status: "working",
+    statusNote:
+      "Up to 25 MB a file, and 200 MB or 300 files in a room. Pictures, scans, spreadsheets and other files a seat that only talks cannot read say so on their line. Not yet for a War Room project that lives on another PC.",
+    evidence: [
+      {
+        file: E2E("council.spec.ts"),
+        test: "Council: make one with a seat resumed from a past chat, see the rounds, approve the plan",
+      },
+      {
+        file: "apps/server/src/council/council.test.ts",
+        test: "every seat is told about them: the working seats get files, the chat seats get the text",
+      },
+      {
+        file: "apps/server/src/documents/routes.test.ts",
+        test: "refuses names that could leave the room, and writes nothing anywhere",
+      },
+    ],
+    ownerOnly:
+      "A room's documents are your own files: only you, signed in, can list, add or remove them. Ember cannot read them.",
+  },
+  {
+    id: "resume-past-chat",
+    name: "Resume a past chat (as a copy)",
+    summary:
+      "Carry on from a chat you already had with Claude Code or Codex: it joins a War Room project, or a Council seat, as a copy made by the program itself, and the original chat stays as it is.",
+    aliases: [
+      "resume a chat",
+      "resume a session",
+      "continue an old chat",
+      "past chats",
+      "fork a session",
+      "bring my claude chat into hearth",
+      "bring my codex chat into hearth",
+    ],
+    where: {
+      route: "/war-room",
+      path: "War Room, a project's tab, Resume a past chat (top right); or Council, New Council, a seat's Resume a past chat",
+    },
+    labels: ["Resume a past chat"],
+    status: "working",
+    statusNote:
+      "Lists the chats Claude Code and Codex keep on the PC the project or Council runs on, newest first, with search. A chat can only be resumed on the PC it was made on. Ollama has no past chats to resume.",
+    evidence: [
+      {
+        file: E2E("council.spec.ts"),
+        test: "War Room: Resume a past chat joins the project as a copy",
+      },
+      {
+        file: "apps/server/src/council/runners.test.ts",
+        test: "Claude seats join as a copy (--resume <id> --fork-session) and the original is untouched",
+      },
+      {
+        file: "apps/server/src/council/runners.test.ts",
+        test: "Codex seats join as a copy too (codex exec fork <id> -), then continue the copy",
+      },
+    ],
+    ownerOnly:
+      "Your past chats are your own conversations: only you, signed in, see the list. Ember cannot read it.",
+  },
+  {
     id: "remote-control",
     name: "Remote Control (/rc)",
     summary:
@@ -4364,6 +4561,40 @@ export const FEATURES: Feature[] = [
         approval: "none",
       },
     },
+  },
+  {
+    id: "delete-project",
+    name: "Delete a project from Home",
+    summary:
+      "Removes a project from Hearth (its card, its chats or Council room, and its Documents copies) and never touches your files.",
+    aliases: [
+      "delete a project",
+      "remove a project",
+      "get rid of a project",
+      "delete a council",
+      "does deleting a project delete my files",
+    ],
+    where: {
+      route: "/",
+      path: "Home, a project card's pencil (or right-click), Edit project, Delete project",
+    },
+    labels: ["Delete project", "Removed from Hearth", "Not touched", "Cancel"],
+    status: "working",
+    evidence: [
+      {
+        file: E2E("delete-project.spec.ts"),
+        test: "a Lair project: Cancel first, a failure keeps it, the second press deletes it",
+      },
+      {
+        file: E2E("delete-project.spec.ts"),
+        test: "a War Room project and a Council: deleted from Home, the folder kept",
+      },
+      {
+        file: "apps/server/src/projects/delete.test.ts",
+        test: "stops the team first, then removes the Council and its War Room project; files stay",
+      },
+    ],
+    ownerOnly: "Deleting a Council's project is the owner's alone, like every Council change.",
   },
   {
     id: "projects",

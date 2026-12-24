@@ -23,6 +23,7 @@ const SCREENS = [
   "/logs",
   "/backups",
   "/todo",
+  "/council",
   "/releases",
   "/forge",
   "/jobs",

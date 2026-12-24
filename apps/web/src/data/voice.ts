@@ -1,7 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { ARCHETYPES, SentenceStream, type LookPersonaSetting } from "@dragon-control/core";
-import { deviceVoiceSetting, speakOnDevice, stopDeviceVoice } from "../lib/device-voice";
+import {
+  canSpeakOnDevice,
+  deviceVoiceSetting,
+  speakOnDevice,
+  stopDeviceVoice,
+} from "../lib/device-voice";
 import type {
   SpeechFound,
   VoiceConfig,
@@ -141,8 +146,29 @@ export async function transcribe(pcm: Int16Array, rate: number): Promise<string>
 
 /* ---------- The speaker: one answer at a time, stoppable from anywhere ---------- */
 
-/** `key`: which message is being read (its play button shows it), when one was named. */
-type SpeakerState = { status: "idle" | "loading" | "playing"; error?: string; key?: string };
+/**
+ * `key`: which message is being read (its play button shows it), when one was named. `note`: why
+ * the last line was read by this device's own voice instead of Hearth's (12-23).
+ */
+type SpeakerState = {
+  status: "idle" | "loading" | "playing";
+  error?: string;
+  note?: string;
+  key?: string;
+};
+
+/** How a line is spoken. */
+export interface SpeakOptions {
+  /**
+   * Hearth's voice only, never this device's: Settings' and Welcome's "Hear" buttons test Hearth's
+   * voice, so a stand-in would mislead.
+   */
+  hearthOnly?: boolean;
+}
+
+/** Shown when Hearth's voice could not speak and this device's voice read the reply instead. */
+export const DEVICE_FALLBACK_NOTE =
+  "Hearth's voice couldn't speak just now, so this device's own voice read the reply.";
 let state: SpeakerState = { status: "idle" };
 const listeners = new Set<() => void>();
 let audio: HTMLAudioElement | undefined;
@@ -162,11 +188,11 @@ function set(next: SpeakerState) {
 export const speaker = {
   /**
    * Reads a line aloud a sentence at a time (12-19): the first sentence plays while the next is
-   * made. With Device voice (the default in a browser or the phone app) this device speaks it and
-   * Hearth makes no audio; otherwise Hearth's own voice. Resolves when it has been read.
+   * made, in Hearth's own voice (the default, 12-23). Only someone who picked Device voice before
+   * 12-23 hears this device's voice. Resolves when it has been read.
    */
-  async say(text: string, profile?: string, key?: string) {
-    const s = speaker.stream(key, profile);
+  async say(text: string, profile?: string, key?: string, opts: SpeakOptions = {}) {
+    const s = speaker.stream(key, profile, opts);
     const cut = new SentenceStream();
     for (const part of [...cut.push(text), ...cut.end()]) s.push(part);
     await s.end();
@@ -174,12 +200,24 @@ export const speaker = {
   /**
    * A reply spoken while it is still being written (12-19): push() each sentence as it is
    * complete, end() when the reply is. Stopping, or a newer line, cuts it off.
+   *
+   * When Hearth's voice can't make a sentence (the speech machine is down or not set up), this
+   * device's own voice reads it and the rest of the reply, as a last resort so Ember is never
+   * mute, and the state's note says why (12-23). Never with `hearthOnly`.
    */
-  stream(key?: string, profile?: string) {
+  stream(key?: string, profile?: string, opts: SpeakOptions = {}) {
     const mine = ++run;
     speaker.stop(false);
     set({ status: "loading", key });
-    const device = deviceVoiceSetting().source === "device";
+    const device = !opts.hearthOnly && deviceVoiceSetting().source === "device";
+    const canFallBack = !opts.hearthOnly && canSpeakOnDevice();
+    // Hearth's voice failed once in this reply: the rest goes straight to this device.
+    let fellBack = false;
+    const onDevice = (sentence: string) => async () => {
+      if (mine !== run) return;
+      set({ status: "playing", key });
+      await speakOnDevice(sentence);
+    };
     let chain: Promise<void> = Promise.resolve();
     const make = (part: string) =>
       fetch("/api/voice/speak", {
@@ -187,9 +225,17 @@ export const speaker = {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ text: part, ...(profile ? { profile } : {}) }),
       }).then(async (res) => (res.ok ? res.blob() : failure(res)));
-    const play = (made: Promise<Blob>) => async () => {
+    const play = (made: Promise<Blob>, sentence: string) => async () => {
       if (mine !== run) return;
-      const blob = await made;
+      if (fellBack) return onDevice(sentence)();
+      let blob: Blob;
+      try {
+        blob = await made;
+      } catch (e) {
+        if (!canFallBack) throw e;
+        fellBack = true;
+        return onDevice(sentence)();
+      }
       if (mine !== run) return;
       if (url) URL.revokeObjectURL(url);
       url = URL.createObjectURL(blob);
@@ -207,23 +253,20 @@ export const speaker = {
     return {
       push(sentence: string) {
         if (!sentence.trim() || mine !== run) return;
-        if (device)
-          chain = chain.then(async () => {
-            if (mine !== run) return;
-            set({ status: "playing", key });
-            await speakOnDevice(sentence);
-          });
+        if (device || fellBack) chain = chain.then(onDevice(sentence));
         else {
           // Made now, while the sentences before it play.
           const made = make(sentence);
           made.catch(() => undefined);
-          chain = chain.then(play(made));
+          chain = chain.then(play(made, sentence));
         }
       },
       async end() {
         try {
           await chain;
-          if (mine === run) speaker.stop(false);
+          if (mine !== run) return;
+          speaker.stop(false);
+          if (fellBack) set({ status: "idle", key, note: DEVICE_FALLBACK_NOTE });
         } catch (e) {
           if (mine !== run) return;
           speaker.stop(false);

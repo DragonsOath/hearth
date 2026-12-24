@@ -109,8 +109,10 @@ Link a place: `/?panels=service:<id>@overview/missing`.
 - **Standard** (default): one built-in voice; downloads once (about 500 MB), runs on the processor.
 - **Advanced**: five character voices (the Guardian, the Operator, the Enchantress, the Scholar,
   the Companion) on a Piper and Whisper speech machine, for stronger PCs. Switch in Settings, Ember.
-- **Who speaks on this device**: this device's voice (default; Online or Natural voices send the
-  words out) or Hearth's voice. Quick spoken answers use the fastest model, read-only.
+- **Ember's own voice** (made on the Hearth computer) speaks replies on every device. Browser
+  voices are not offered; a device that picked one before keeps it until it switches back, and
+  one stands in only when Hearth can't speak. Quick spoken answers use the fastest model,
+  read-only.
 
 ## Memory questions
 

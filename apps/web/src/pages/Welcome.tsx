@@ -322,7 +322,9 @@ function VoiceStep() {
                       aria-describedby={blocked ? `${radio}-why` : undefined}
                       onClick={() => {
                         setPlaying(p.id);
-                        void speaker.say(VOICE_LINES[p.id] ?? SAMPLE, p.id);
+                        void speaker.say(VOICE_LINES[p.id] ?? SAMPLE, p.id, undefined, {
+                          hearthOnly: true,
+                        });
                       }}
                     >
                       {playing === p.id && speaking.status === "loading"

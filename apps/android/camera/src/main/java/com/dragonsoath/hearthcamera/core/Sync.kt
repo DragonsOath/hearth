@@ -64,7 +64,41 @@ data class Plan(
     val ledger: Ledger,
 )
 
+/** What the sync's status line means for the camera's folder chip: quiet, still sending, or a problem to look at. */
+enum class SyncFlag { FINE, WAITING, PROBLEM }
+
 object Sync {
+    const val ALL_SENT = "All sent"
+    const val UP_TO_DATE = "Up to date"
+    const val UNREACHABLE = "Couldn't reach the vault just now. It'll try again by itself."
+    private val WAITING = Regex("^\\d+ waiting to send$")
+
+    /**
+     * The status line after a sync. Something that went wrong is said in its own words ([said]:
+     * the vault's answer in plain words, or the one file that couldn't go), and a run that failed
+     * without any says the vault couldn't be reached. It never keeps saying "All sent" over a
+     * problem.
+     */
+    fun status(failed: Boolean, said: String?, waiting: Int, sent: Int): String = when {
+        !said.isNullOrBlank() -> said
+        failed -> UNREACHABLE
+        waiting > 0 -> "$waiting waiting to send"
+        sent > 0 -> ALL_SENT
+        else -> UP_TO_DATE
+    }
+
+    /**
+     * Whether the camera's folder chip shows a dot while its panel is closed: nothing when all is
+     * sent; a quiet one while files wait or the vault couldn't be reached (it tries again by
+     * itself, so one missed try is not an alarm); and a stronger one for anything else the status
+     * line says (every other line is a problem in plain words that needs the person).
+     */
+    fun flag(status: String): SyncFlag = when {
+        status.isBlank() || status == ALL_SENT || status == UP_TO_DATE -> SyncFlag.FINE
+        WAITING.matches(status) || status == UNREACHABLE -> SyncFlag.WAITING
+        else -> SyncFlag.PROBLEM
+    }
+
     /** Removing more than this many, and more than half of what was shared, waits for the person. */
     const val HOLD_OVER = 20
 

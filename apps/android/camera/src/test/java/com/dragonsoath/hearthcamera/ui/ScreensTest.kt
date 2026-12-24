@@ -48,11 +48,11 @@ class ScreensTest {
         HearthTheme { MoveScreen(3, listOf(folder("Family", true), folder("Lake trip", false)), listOf(folder("Mum's 60th", false)), {}, {}) }
     }
 
-    private fun camera(current: Folder, notes: List<String> = emptyList(), ui: CameraUi = CameraUi()) = paparazzi.snapshot {
+    private fun camera(current: Folder, notes: List<String> = emptyList(), ui: CameraUi = CameraUi(), status: String = "All sent") = paparazzi.snapshot {
         val family = folder("Family", true)
         HearthTheme {
             CameraLayout(
-                CameraState(current, family, listOf(family, folder("Lake trip", false)), false, "All sent", notes, emptyMap(), null),
+                CameraState(current, family, listOf(family, folder("Lake trip", false)), false, status, notes, emptyMap(), null),
                 CameraActions({}, {}, {}, {}, {}, {}, {}),
                 ui, CameraControls(),
                 preview = {
@@ -68,8 +68,21 @@ class ScreensTest {
 
     @Test fun cameraInAnEvent() = camera(folder("Lake trip", false))
 
-    /** A folder made with the +: its own colour, and "Who can see this" under the label. */
+    /** A folder made with the +: its own colour on the chip, and the view left clear. */
     @Test fun cameraInAFolderTheyMade() = camera(folder("Beach day", false).copy(color = "sky", mine = true))
+
+    private val panelOpen = CameraUi(prefs = com.dragonsoath.hearthcamera.core.CameraPrefs(panel = true))
+
+    /** The chip tapped: where it saves, the way back to the everyday folder, who can see it, and what's sent. */
+    @Test fun cameraPanelOpen() = camera(folder("Beach day", false).copy(color = "sky", mine = true), ui = panelOpen)
+
+    /** Closed, with photos still to send: the chip carries a dot, so nothing is hidden. */
+    @Test fun cameraPanelClosedWaitingToSend() = camera(folder("Family", true), status = "3 waiting to send")
+
+    /** Closed, with a problem only the person can sort out: a stronger dot. */
+    @Test fun cameraPanelClosedWithAProblem() = camera(folder("Family", true), status = "The vault doesn't recognise this phone any more. Ask for a new invite.")
+
+    @Test fun cameraPanelOpenWithAProblem() = camera(folder("Family", true), ui = panelOpen, status = "The vault doesn't recognise this phone any more. Ask for a new invite.")
 
     @Test fun newFolder() = paparazzi.snapshot {
         HearthTheme {

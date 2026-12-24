@@ -1,5 +1,10 @@
 import { execFile } from "node:child_process";
-import { type CouncilSeatHealth, type CouncilSeatId, councilSeat } from "@dragon-control/core";
+import {
+  COUNCIL_AGENT_IDS,
+  type CouncilSeatHealth,
+  type CouncilSeatId,
+  councilSeat,
+} from "@dragon-control/core";
 import { commandGate } from "../security/command-gate";
 import { launchFor } from "../engine/launch";
 import {
@@ -14,7 +19,7 @@ import {
 import { claudeForkArgs } from "../engine/session-picker";
 
 /**
- * The Council's four seats, run through the same programs and stream handling as the War Room
+ * The Council's seats, run through the same programs and stream handling as the War Room
  * (engine/runners.ts), on the owner's own sign-ins: Claude Code and Claude on their Claude
  * subscription (the `claude` program), Codex and ChatGPT on their ChatGPT sign-in (the `codex`
  * program). No API keys and no other services.
@@ -67,10 +72,10 @@ const TALK_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
 const WORK_TOOLS = [...TALK_TOOLS, "Edit", "Write"];
 
 export const DOER_NOTE =
-  "You are taking part in a Council inside Hearth, the owner's home server app: a discussion between four AI agents and the owner, then shared work in this project folder. You cannot ask questions mid-run, so make sensible choices and say what you assumed. You have no shell and no connectors here. Never try to send, submit, post or spend anything: prepare it and say so, and Hearth asks the owner.";
+  "You are taking part in a Council inside Hearth, the owner's home server app: a discussion between a few AI agents and the owner, then shared work in this project folder. You cannot ask questions mid-run, so make sensible choices and say what you assumed. You have no shell and no connectors here. Never try to send, submit, post or spend anything: prepare it and say so, and Hearth asks the owner.";
 
 export const chatPersona = (name: string) =>
-  `You are ${name}, taking part as an ordinary chat assistant in a group discussion with three other AI agents and the person whose task it is. You have no tools: you cannot read files, browse the web, run code or take any action, and you must never say or imply that you did. You think, advise, write and review, in plain English.`;
+  `You are ${name}, taking part as an ordinary chat assistant in a group discussion with other AI agents and the person whose task it is. You have no tools: you cannot read files, browse the web, run code or take any action, and you must never say or imply that you did. You think, advise, write and review, in plain English.`;
 
 /** Claude Code as a Council seat: the full program, with the tools its mode allows. */
 export class CouncilClaudeCode extends ClaudeCode {
@@ -131,6 +136,8 @@ export class CouncilClaude extends ClaudeCode {
     binary: string,
     private readonly turn: Pick<SeatTurn, "persist">,
     private readonly pre: string[] = [],
+    /** The name it speaks under ("Claude", or "Claude 2" for a second seat). */
+    private readonly speaksAs = "Claude",
   ) {
     super(binary);
   }
@@ -153,7 +160,7 @@ export class CouncilClaude extends ClaudeCode {
       "none",
       // Its own words instead of Claude Code's instructions: a chat assistant, not a coding agent.
       "--system-prompt",
-      chatPersona("Claude"),
+      chatPersona(this.speaksAs),
     ];
     if (o.fork) a.push(...claudeForkArgs(o.fork));
     else if (o.resume) a.push("--resume", o.resume);
@@ -255,13 +262,19 @@ export class CouncilCodex extends Codex {
 
 /** Regular ChatGPT: Codex with its tools switched off and a chat persona. Read only. */
 export class CouncilChatGpt extends CouncilCodex {
-  constructor(binary: string, turn: Pick<SeatTurn, "persist">, pre: string[] = []) {
+  constructor(
+    binary: string,
+    turn: Pick<SeatTurn, "persist">,
+    pre: string[] = [],
+    /** The name it speaks under ("ChatGPT", or "ChatGPT 2" for a second seat). */
+    private readonly speaksAs = "ChatGPT",
+  ) {
     super(binary, { mode: "talk", persist: turn.persist }, pre);
   }
 
   // Codex has no system prompt switch: the persona goes in front of every turn.
   protected override input(o: RunOptions): string {
-    return `${chatPersona("ChatGPT")}\n\n${o.prompt}`;
+    return `${chatPersona(this.speaksAs)}\n\n${o.prompt}`;
   }
 
   protected override extras(): string[] {
@@ -305,18 +318,20 @@ const NO_PROJECT = (cwd: string): RunOptions["project"] => ({
 export function realSeats(programs: () => SeatPrograms): SeatRunners {
   return (seat) => {
     const p = programs();
-    const binary = councilSeat(seat).cli === "claude" ? p.claude : p.codex;
+    // A second seat of a kind is the same program with the same switches, as its own run.
+    const { agent, cli, name } = councilSeat(seat);
+    const binary = cli === "claude" ? p.claude : p.codex;
     if (!binary) return null;
     return {
       run(turn) {
         const runner =
-          seat === "claude-code"
+          agent === "claude-code"
             ? new CouncilClaudeCode(binary, turn, p.claudePre)
-            : seat === "claude"
-              ? new CouncilClaude(binary, turn, p.claudePre)
-              : seat === "codex"
+            : agent === "claude"
+              ? new CouncilClaude(binary, turn, p.claudePre, name)
+              : agent === "codex"
                 ? new CouncilCodex(binary, turn, p.codexPre)
-                : new CouncilChatGpt(binary, turn, p.codexPre);
+                : new CouncilChatGpt(binary, turn, p.codexPre, name);
         let res: Promise<ExecResult>;
         try {
           res = runner.run({
@@ -372,7 +387,7 @@ function ask(
 }
 
 /**
- * Which seats can take part on this computer: the program is installed and signed in
+ * Which kinds of agent can take part on this computer: the program is installed and signed in
  * (`claude auth status --json` says loggedIn; `codex login status` says "Logged in" and exits 0).
  * Kept for a minute, so opening the room does not start four programs each time.
  */
@@ -404,12 +419,10 @@ export function seatHealth(programs: () => SeatPrograms): () => Promise<CouncilS
     };
     const [c, x] = await Promise.all([claude(), codex()]);
     const reason = { claude: c, codex: x };
-    const value: CouncilSeatHealth[] = (["claude-code", "claude", "codex", "chatgpt"] as const).map(
-      (seat) => {
-        const why = reason[councilSeat(seat).cli];
-        return { seat, ready: !why, ...(why ? { reason: why } : {}) };
-      },
-    );
+    const value: CouncilSeatHealth[] = COUNCIL_AGENT_IDS.map((agent) => {
+      const why = reason[councilSeat(agent).cli];
+      return { agent, ready: !why, ...(why ? { reason: why } : {}) };
+    });
     cached = { at: Date.now(), value };
     return value;
   };

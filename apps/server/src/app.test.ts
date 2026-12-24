@@ -16914,6 +16914,46 @@ describe("the Council and past chats belong to the owner", () => {
       pc: "Test PC",
       chats: [{ title: "Bake sale price list" }],
     });
+    // A team, as Start a project sends it: how many of each kind, a color, and not started.
+    const team = await app.call("POST", "/api/council", {
+      title: "Plan the bake sale",
+      task: "Price list and a flyer.",
+      team: { "claude-code": 2, chatgpt: 1 },
+      seats: { "claude-code-2": { mode: "resume", session: FAKE_CHATS.claude[0].id } },
+      color: "green",
+      start: false,
+    });
+    expect(team.statusCode).toBe(200);
+    const pair = team.json<{ phase: string; running: boolean; seats: Record<string, unknown> }>();
+    expect(Object.keys(pair.seats)).toEqual(["claude-code", "claude-code-2", "chatgpt"]);
+    expect(pair.seats["claude-code-2"]).toMatchObject({ mode: "resume" });
+    expect([pair.phase, pair.running]).toEqual(["draft", false]);
+    // Its project carries the color to Home.
+    const projects = await app.call("GET", "/api/engine/projects");
+    expect(
+      projects.json<{ slug: string; color?: string }[]>().find((p) => /bake-sale/.test(p.slug)),
+    ).toMatchObject({ color: "green" });
+    // The short list, for the places that only link to Councils: no sign-in check of the programs.
+    const brief = await app.call("GET", "/api/council?brief=1");
+    expect(brief.json<{ councils: unknown[]; seats: unknown[] }>()).toMatchObject({
+      seats: [],
+      councils: [
+        {
+          title: "Plan the bake sale",
+          project: "council-plan-the-bake-sale",
+          team: ["claude-code", "claude-code-2", "chatgpt"],
+        },
+        { title: "Plan a garden", team: ["claude-code", "claude", "codex", "chatgpt"] },
+      ],
+    });
+    // A team the rules do not allow is refused in words, and nothing is made.
+    const alone = await app.call("POST", "/api/council", {
+      title: "Alone",
+      task: "x",
+      team: { codex: 1 },
+    });
+    expect(alone.statusCode).toBe(400);
+    expect(alone.json<{ message: string }>().message).toBe("A team needs at least 2 agents.");
     // A plain mistake is said plainly.
     const bad = await app.call("POST", "/api/council", { title: "", task: "x" });
     expect(bad.statusCode).toBe(400);

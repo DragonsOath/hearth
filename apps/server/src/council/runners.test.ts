@@ -14,7 +14,7 @@ import { chatPersona, realSeats, seatHealth, type SeatPrograms, type SeatTurn } 
 import { Council } from "./service";
 
 /**
- * The four seats' real runners, switches and stream handling, against a stand-in for the `claude`
+ * The seats' real runners, switches and stream handling, against a stand-in for the `claude`
  * and `codex` programs that answers the way the real ones do (fake-cli.cjs; shapes and switches
  * checked against Claude Code 2.1.330 and Codex 0.177.3). Each run's arguments are logged by the
  * stand-in, so these tests see exactly what Hearth would start.
@@ -274,20 +274,67 @@ describe("a seat resumed from a past chat, as programs", () => {
   });
 });
 
+describe("a second seat of a kind", () => {
+  it("is the same program with the same switches, speaking under its own name", async () => {
+    const say = (name: string) =>
+      `You are ${name}, one of three AI agents.\n\nYOUR TURN: ROUND 1 (independent)\n\nPropose a plan.`;
+    const first = await turn("claude", { prompt: say("Claude") });
+    const second = await turn("claude-2", { prompt: say("Claude 2") });
+    expect(first.result).toContain("Claude's own plan");
+    expect(second.result).toContain("Claude 2's own plan");
+    const [a, b] = runs();
+    // Its own persona, and otherwise argument for argument what the first seat runs with.
+    expect(after(b!.args, "--system-prompt")).toBe(chatPersona("Claude 2"));
+    const plain = (args: string[]) => args.filter((x) => x !== after(args, "--system-prompt"));
+    expect(plain(b!.args)).toEqual(plain(a!.args));
+    expect(after(b!.args, "--tools")).toBe("");
+
+    const gpt = await turn("chatgpt-2", { prompt: say("ChatGPT 2") });
+    expect(gpt.result).toContain("ChatGPT 2's own plan");
+    const chat = runs()[2]!;
+    expect(chat.cli).toBe("codex");
+    expect(chat.prompt.startsWith(chatPersona("ChatGPT 2"))).toBe(true);
+    expect(chat.args).toContain("--ignore-user-config");
+    expect(after(chat.args, "-s")).toBe("read-only");
+
+    // The doers: a second Claude Code and a second Codex get the doer's tools, no more.
+    await turn("claude-code-2", { mode: "work", prompt: say("Claude Code 2") });
+    await turn("claude-code", { mode: "work", prompt: say("Claude Code") });
+    const [code2, code] = runs().slice(3);
+    expect(after(code2!.args, "--tools")).toBe("Read,Glob,Grep,WebSearch,WebFetch,Edit,Write");
+    expect(code2!.args).toEqual(code!.args);
+    await turn("codex-2", { prompt: say("Codex 2") });
+    const x2 = runs()[5]!;
+    expect(x2.cli).toBe("codex");
+    expect(after(x2.args, "-s")).toBe("read-only");
+    expect(x2.args).not.toContain("--ignore-user-config");
+  });
+
+  it("is a run of its own each turn: two seats of a kind never share a conversation", async () => {
+    const past = FAKE_CHATS.claude[0];
+    const one = await turn("claude", { fork: past.id, persist: true });
+    const two = await turn("claude-2", { fork: past.id, persist: true });
+    expect(one.sessionId).toBeTruthy();
+    expect(two.sessionId).toBeTruthy();
+    expect(one.sessionId).not.toBe(two.sessionId);
+    expect([one.sessionId, two.sessionId]).not.toContain(past.id);
+  });
+});
+
 describe("which seats are ready", () => {
-  it("says which program is missing or signed out, by seat", async () => {
+  it("says which program is missing or signed out, by kind of agent", async () => {
     expect((await seatHealth(() => programs)()).every((h) => h.ready)).toBe(true);
     process.env.FAKE_CLI_SIGNED_OUT = "codex";
     expect(await seatHealth(() => programs)()).toEqual([
-      { seat: "claude-code", ready: true },
-      { seat: "claude", ready: true },
+      { agent: "claude-code", ready: true },
+      { agent: "claude", ready: true },
       {
-        seat: "codex",
+        agent: "codex",
         ready: false,
         reason: "Codex is signed out on this computer. Run `codex login` in a terminal there.",
       },
       {
-        seat: "chatgpt",
+        agent: "chatgpt",
         ready: false,
         reason: "Codex is signed out on this computer. Run `codex login` in a terminal there.",
       },
@@ -296,11 +343,11 @@ describe("which seats are ready", () => {
     const none = await seatHealth(() => ({ ...programs, claude: null }))();
     expect(none.slice(0, 2)).toEqual([
       {
-        seat: "claude-code",
+        agent: "claude-code",
         ready: false,
         reason: "Claude Code is not installed on this computer.",
       },
-      { seat: "claude", ready: false, reason: "Claude Code is not installed on this computer." },
+      { agent: "claude", ready: false, reason: "Claude Code is not installed on this computer." },
     ]);
     expect(realSeats(() => ({ ...programs, claude: null }))("claude")).toBeNull();
   });

@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  COUNCIL_SEAT_IDS,
+  COUNCIL_AGENT_IDS,
+  COUNCIL_DEFAULT_SEATS,
   councilSeat,
+  type CouncilAgent,
   type CouncilSeatHealth,
   type CouncilSeatId,
 } from "@dragon-control/core";
@@ -22,10 +24,13 @@ import { roundPrompt, visibleFor } from "./prompts";
 import { Council, CouncilError } from "./service";
 
 /**
- * The Council's rounds, plan and work, with scripted agents in the four seats (the programs
+ * The Council's rounds, plan and work, with scripted agents in the seats (the programs
  * themselves are tested in runners.test.ts). Plans here are Hearth's real plans (jobs/engine.ts),
  * so an approval in these tests is a real approval.
  */
+
+/** The usual team: one of each. */
+const COUNCIL_SEAT_IDS = COUNCIL_DEFAULT_SEATS;
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -72,7 +77,7 @@ interface World {
 async function world(
   o: {
     missing?: CouncilSeatId[];
-    signedOut?: CouncilSeatId[];
+    signedOut?: CouncilAgent[];
     fullAccess?: boolean;
   } = {},
 ): Promise<World> {
@@ -97,10 +102,10 @@ async function world(
           },
         };
   const health = async (): Promise<CouncilSeatHealth[]> =>
-    COUNCIL_SEAT_IDS.map((seat) =>
-      o.signedOut?.includes(seat)
-        ? { seat, ready: false, reason: "Codex is signed out on this computer." }
-        : { seat, ready: true },
+    COUNCIL_AGENT_IDS.map((agent) =>
+      o.signedOut?.includes(agent)
+        ? { agent, ready: false, reason: "Codex is signed out on this computer." }
+        : { agent, ready: true },
     );
   const steps: { current?: CouncilOutsideOperations } = {};
   const ops: JobOperations = {
@@ -650,7 +655,7 @@ describe("a seat resumed from a past chat", () => {
     const other = w.calls.find((t) => t.seat === "codex")!;
     expect(other).toMatchObject({ resume: null, persist: false });
     expect(other.fork).toBeUndefined();
-    expect((await w.council.view(c.id)).seats["claude-code"].session).toBe("copy-1");
+    expect((await w.council.view(c.id)).seats["claude-code"]!.session).toBe("copy-1");
   });
 
   it("refuses a chat that is not on this PC when the Council is made", async () => {
@@ -687,7 +692,7 @@ describe("a seat resumed from a past chat", () => {
     const view = await w.council.view(c.id);
     const problem =
       'The past chat "Bake sale price list" is not on this PC any more, so ChatGPT could not join from it. Pick another chat for this seat, or switch it to a new one.';
-    expect(view.seats.chatgpt.problem).toBe(problem);
+    expect(view.seats.chatgpt!.problem).toBe(problem);
     expect(view.messages.some((m) => m.author === "system" && m.body === problem)).toBe(true);
     // It was tried once, then sat out; the other three finished the discussion.
     expect(w.calls.filter((t) => t.seat === "chatgpt")).toHaveLength(1);
@@ -735,6 +740,274 @@ describe("what a seat is shown", () => {
     expect(visibleFor("claude", all, { since: all[1]!.id }).map((m) => m.author)).toEqual([
       "claude",
       "chatgpt",
+    ]);
+  });
+});
+
+describe("a team with more than one seat of a kind", () => {
+  it("runs each seat as its own agent, under its own name, and tells it who else is there", async () => {
+    const w = await world();
+    const c = w.council.create({
+      ...garden,
+      maxRounds: 3,
+      team: { "claude-code": 2, chatgpt: 1 },
+    });
+    const view = await w.council.view(c.id);
+    expect(Object.keys(view.seats)).toEqual(["claude-code", "claude-code-2", "chatgpt"]);
+    expect(view.team).toEqual(["claude-code", "claude-code-2", "chatgpt"]);
+    expect(w.council.summaries()[0]).toMatchObject({
+      team: ["claude-code", "claude-code-2", "chatgpt"],
+      project: "council-plan-a-garden",
+    });
+    w.council.start(c.id);
+    await w.council.idle();
+    // Three turns a round, one per seat, and nobody who is not in the team.
+    const first = rounds(w.calls, "ROUND 1");
+    expect(first.map((t) => t.seat).sort()).toEqual(["chatgpt", "claude-code", "claude-code-2"]);
+    expect(new Set(w.calls.map((t) => t.seat)).size).toBe(3);
+    const second = first.find((t) => t.seat === "claude-code-2")!;
+    expect(second.prompt).toContain("You are Claude Code 2, one of three AI agents in a Council");
+    expect(second.prompt).toContain(
+      "The seats: Claude Code and Claude Code 2 can work in the Council's project folder. ChatGPT only talks.",
+    );
+    expect(second.prompt).toContain("Speak only as yourself, Claude Code 2.");
+    expect(second.prompt).toContain("Claude Code is a separate agent of your kind");
+    // The one ChatGPT has no twin, so it is told nothing about one.
+    expect(first.find((t) => t.seat === "chatgpt")!.prompt).not.toContain("agent of your kind");
+    // Each wrote its own plan, and in the debate each is shown both Claude Codes' plans apart.
+    const plans = (await w.council.view(c.id)).messages.filter((m) => m.kind === "proposal");
+    expect(plans.map((m) => m.author)).toEqual(["claude-code", "claude-code-2", "chatgpt"]);
+    for (const t of rounds(w.calls, "ROUND 2 ")) {
+      expect(t.prompt).toContain("[Claude Code (round 1, own plan)]\nPLAN-OF-claude-code:");
+      expect(t.prompt).toContain("[Claude Code 2 (round 1, own plan)]\nPLAN-OF-claude-code-2:");
+    }
+  });
+
+  it("rotates the devil's advocate and the drafter through every seat, doubles included", async () => {
+    const w = await world();
+    const c = w.council.create({ ...garden, maxRounds: 5, team: { "claude-code": 2, chatgpt: 1 } });
+    w.council.start(c.id);
+    await w.council.idle();
+    const view = await w.council.view(c.id);
+    expect(view.messages.filter((m) => m.devil).map((m) => [m.round, m.author])).toEqual([
+      [2, "claude-code-2"],
+      [3, "chatgpt"],
+      [4, "claude-code"],
+      [5, "claude-code-2"],
+    ]);
+    // One devil's advocate a round, never two.
+    for (const r of [2, 3, 4, 5])
+      expect(
+        rounds(w.calls, `ROUND ${r} `).filter((t) =>
+          t.prompt.includes("DEVIL'S ADVOCATE: this round that is you"),
+        ),
+      ).toHaveLength(1);
+    expect(rounds(w.calls, "DRAFT").map((t) => t.seat)).toEqual(["claude-code"]);
+    w.council.sendBack(c.id, "Shorter.");
+    await w.council.idle();
+    w.council.sendBack(c.id, "Shorter still.");
+    await w.council.idle();
+    expect(rounds(w.calls, "DRAFT").map((t) => t.seat)).toEqual([
+      "claude-code",
+      "claude-code-2",
+      "chatgpt",
+    ]);
+  });
+
+  it("the plan names seats by number, and work goes to exactly the seat named", async () => {
+    const w = await world();
+    w.answer((t) =>
+      scripted(t, {
+        agree: true,
+        plan: "1. [Claude Code 2] Write the list to list.md\n2. [Codex] Check list.md\n3. [ChatGPT] Read it once more",
+      }),
+    );
+    const c = w.council.create({ ...garden, maxRounds: 2, team: { "claude-code": 2, chatgpt: 1 } });
+    w.council.start(c.id);
+    await w.council.idle();
+    // The drafter is told who can own a step: this team, not the four kinds.
+    expect(rounds(w.calls, "DRAFT")[0]!.prompt).toContain(
+      "Owner is one of: Claude Code, Claude Code 2, ChatGPT, You. Claude Code and Claude Code 2 do the work in the project folder (research, writing files). ChatGPT writes or checks text.",
+    );
+    let view = await w.council.view(c.id);
+    // There is no Codex in this team, so its line is not a step.
+    expect(view.steps.map((s) => [s.n, s.owner])).toEqual([
+      [1, "claude-code-2"],
+      [2, "chatgpt"],
+    ]);
+    const before = w.calls.length;
+    w.council.approve(c.id);
+    await w.council.idle();
+    view = await w.council.view(c.id);
+    expect(view.phase).toBe("done");
+    expect(w.calls.slice(before).map((t) => [t.seat, t.mode, turnOf(t.prompt)])).toEqual([
+      ["claude-code-2", "work", "DO STEP 1"],
+      ["chatgpt", "talk", "REVIEW STEP 1"],
+      // The only chat seat wrote step 2, so the two doers read it: never changing anything.
+      ["chatgpt", "talk", "DO STEP 2"],
+      ["claude-code", "talk", "REVIEW STEP 2"],
+      ["claude-code-2", "talk", "REVIEW STEP 2"],
+    ]);
+    expect(view.messages.filter((m) => m.kind === "work").map((m) => m.author)).toEqual([
+      "claude-code-2",
+      "chatgpt",
+    ]);
+    // The owner cannot hand a step to someone who is not in the room.
+    const d = w.council.create({ ...garden, title: "Second", team: { claude: 2 } });
+    w.answer((t) => scripted(t, { agree: true, plan: "1. [Claude 2] Write the note" }));
+    w.council.start(d.id);
+    await w.council.idle();
+    expect((await w.council.view(d.id)).steps.map((s) => s.owner)).toEqual(["claude-2"]);
+    expect(() => w.council.editPlan(d.id, [{ owner: "codex", text: "Check it" }])).toThrow(
+      "Step 1 needs an owner from this Council.",
+    );
+    w.council.editPlan(d.id, [{ owner: "claude", text: "Check it" }]);
+  });
+
+  it("two seats of a kind resumed from the same past chat each get a copy of their own", async () => {
+    const w = await world();
+    const past = FAKE_CHATS.claude[0];
+    let copies = 0;
+    w.answer((t) =>
+      ok(scripted(t, { agree: true }), t.fork ? `copy-${++copies}` : (t.resume ?? null)),
+    );
+    const c = w.council.create({
+      ...garden,
+      maxRounds: 2,
+      team: { claude: 2, codex: 1 },
+      seats: {
+        claude: { mode: "resume", session: past.id },
+        "claude-2": { mode: "resume", session: past.id },
+      },
+    });
+    w.council.start(c.id);
+    await w.council.idle();
+    const view = await w.council.view(c.id);
+    const mine = [view.seats.claude!.session, view.seats["claude-2"]!.session];
+    // Two copies, never one shared conversation, and the original is only ever copied.
+    expect(new Set(mine)).toEqual(new Set(["copy-1", "copy-2"]));
+    for (const seat of ["claude", "claude-2"] as const) {
+      const turns = w.calls.filter((t) => t.seat === seat);
+      expect(turns[0]).toMatchObject({ fork: past.id, resume: null, persist: true });
+      for (const t of turns.slice(1)) {
+        expect(t.fork).toBeUndefined();
+        expect(t.resume).toBe(view.seats[seat]!.session);
+      }
+    }
+    expect(w.calls.some((t) => t.resume === past.id)).toBe(false);
+    // A seat with a new chat next to them leaves nothing behind.
+    expect(w.calls.find((t) => t.seat === "codex")).toMatchObject({ resume: null, persist: false });
+  });
+
+  it("the owner calls a second seat by its number", async () => {
+    const w = await world();
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2, team: { codex: 2, claude: 1 } });
+    w.council.start(c.id);
+    await w.council.idle();
+    const before = w.calls.length;
+    w.council.post(c.id, "@Codex 2 is one list enough?");
+    await w.council.idle();
+    expect(w.calls.slice(before).map((t) => [t.seat, turnOf(t.prompt)])).toEqual([
+      ["codex-2", "ANSWER THE OWNER"],
+    ]);
+    const view = await w.council.view(c.id);
+    expect(view.messages.at(-1)).toMatchObject({ author: "codex-2", body: "Codex 2: yes." });
+    // "@everyone" is this team, and a kind that is not in it is not called at all.
+    const mid = w.calls.length;
+    w.council.post(c.id, "@ChatGPT and you? @everyone");
+    await w.council.idle();
+    expect(
+      w.calls
+        .slice(mid)
+        .map((t) => t.seat)
+        .sort(),
+    ).toEqual(["claude", "codex", "codex-2"]);
+  });
+
+  it("a second seat sits out with its program, and is named when it does", async () => {
+    const w = await world({ signedOut: ["codex"] });
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2, team: { codex: 2, claude: 2 } });
+    w.council.start(c.id);
+    await w.council.idle();
+    const view = await w.council.view(c.id);
+    expect(new Set(w.calls.map((t) => t.seat))).toEqual(new Set(["claude", "claude-2"]));
+    expect(view.messages.find((m) => /sitting out/.test(m.body))!.body).toBe(
+      "Codex and Codex 2 are sitting out: Codex is signed out on this computer. The Council goes on with Claude and Claude 2.",
+    );
+    expect(view.phase).toBe("review");
+  });
+
+  it("refuses a team that is too small, too big, or not a team", async () => {
+    const w = await world();
+    const make = (team: unknown, seats?: unknown) => () =>
+      w.council.create({ ...garden, team, ...(seats ? { seats } : {}) });
+    expect(make({ "claude-code": 1 })).toThrow("A team needs at least 2 agents.");
+    expect(make({})).toThrow("A team needs at least 2 agents.");
+    expect(make({ "claude-code": 2, claude: 2, codex: 1 })).toThrow("A team has at most 4 agents.");
+    expect(make({ codex: 3 })).toThrow("A team has at most 2 of each agent.");
+    expect(make({ gemini: 2 })).toThrow("Say how many of each agent you want: 0, 1 or 2.");
+    expect(make("two of each")).toThrow("Say how many of each agent you want: 0, 1 or 2.");
+    // A past chat for a seat that is not in the team is refused, not dropped.
+    const past = FAKE_CHATS.codex[0];
+    expect(make({ claude: 2 }, { "codex-2": { mode: "resume", session: past.id } })).toThrow(
+      "Codex 2 is not in this team, so it cannot resume a past chat.",
+    );
+    // Nothing was made by any of those: no Council, and no project folder left behind.
+    expect(w.council.summaries()).toEqual([]);
+    // No team given: one of each, as before.
+    const c = w.council.create(garden);
+    expect(Object.keys((await w.council.view(c.id)).seats)).toEqual([...COUNCIL_SEAT_IDS]);
+    // A seat outside the team cannot be set afterwards either.
+    const d = w.council.create({ ...garden, title: "Pair", team: { claude: 1, chatgpt: 1 } });
+    expect(() => w.council.setSeat(d.id, "codex", { mode: "new" })).toThrow(
+      "That seat is not in this Council.",
+    );
+    expect(() => w.council.setSeat(d.id, "claude-2", { mode: "new" })).toThrow(
+      "That seat is not in this Council.",
+    );
+    expect(Object.keys((await w.council.view(d.id)).seats)).toEqual(["claude", "chatgpt"]);
+  });
+
+  it("a team of chat seats cannot act outside: what it asks for is the owner's to do", async () => {
+    const w = await world();
+    w.answer((t) =>
+      turnOf(t.prompt).startsWith("DO STEP")
+        ? "Here is the email.\nOUTSIDE ACTION: Email the plan to the office\nCONTENT: Dear office."
+        : scripted(t, { agree: true, plan: "1. [Claude] Write the email to the office" }),
+    );
+    const c = w.council.create({ ...garden, maxRounds: 2, team: { claude: 1, chatgpt: 1 } });
+    w.council.start(c.id);
+    await w.council.idle();
+    w.council.approve(c.id);
+    await w.council.idle();
+    const view = await w.council.view(c.id);
+    expect(view.actions).toHaveLength(1);
+    expect(view.actions[0]).toMatchObject({
+      status: "yours",
+      what: "Email the plan to the office",
+    });
+    // No plan was made for it, and nothing ran in the mode that can reach outside.
+    expect(view.actions[0]!.jobId).toBeUndefined();
+    expect(w.calls.some((t) => t.mode === "outside")).toBe(false);
+    expect(view.stopped).toBe("Step 1 has something only you can do.");
+  });
+
+  it("a Council kept before teams existed still has its four seats", async () => {
+    const w = await world();
+    const c = w.council.create(garden);
+    // What an older row holds: the four seats. And a damaged one, naming nobody.
+    expect(Object.keys(w.council.store.get(c.id)!.seats)).toEqual([...COUNCIL_SEAT_IDS]);
+    w.handle.sqlite.prepare("UPDATE councils SET seats='{}' WHERE id=?").run(c.id);
+    expect(Object.keys(w.council.store.get(c.id)!.seats)).toEqual([...COUNCIL_SEAT_IDS]);
+    w.handle.sqlite
+      .prepare("UPDATE councils SET seats=? WHERE id=?")
+      .run('{"chatgpt-2":{"mode":"new"},"claude":{"mode":"new"},"chatgpt":{"mode":"new"}}', c.id);
+    expect(Object.keys(w.council.store.get(c.id)!.seats)).toEqual([
+      "claude",
+      "chatgpt",
+      "chatgpt-2",
     ]);
   });
 });

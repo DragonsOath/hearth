@@ -1,5 +1,5 @@
 import { ASK_LEVEL_TEXT, type AskLevel } from "../../data/fullAccess";
-import { SentenceStream, type ProjectColor } from "@dragon-control/core";
+import { COUNCIL_PHASE_NAMES, SentenceStream, type ProjectColor } from "@dragon-control/core";
 import {
   canSpeakOnDevice,
   deviceVoiceSetting,
@@ -37,6 +37,7 @@ import {
   Play,
   Plus,
   SquareTerminal,
+  UsersRound,
   X,
 } from "lucide-react";
 import { mobilePrimaryNav, moreNav } from "../nav";
@@ -91,6 +92,10 @@ import { useDragScroll } from "../../lib/dragScroll";
 import { GitHubMark, GitHubPanel, useGitHub, type GhItem } from "./GitHubPanel";
 import { ArtifactsPanel } from "./ArtifactsPanel";
 import { PastChatPicker } from "../council/PastChatPicker";
+import { Reveal, TeamSeats } from "../council/TeamPicker";
+import { shake } from "../council/parts";
+import { councilFromProject, newTeamDraft, startProblem, type Agents } from "../council/team";
+import { useCouncilLinks, useCouncils, useCreateCouncil } from "../../data/council";
 import type { PastChatList } from "@dragon-control/core";
 import {
   CopyButton,
@@ -575,6 +580,16 @@ export function EmberRoom({
   const [npErr, setNpErr] = useState("");
   // New projects live on this PC unless you choose another.
   const [npPc, setNpPc] = useState<string | null>(pc);
+  // A new project is one agent, or a team (a Council, 12-23): the same choice as on Home.
+  const [npAgents, setNpAgents] = useState<Agents>("one");
+  const [npDraft, setNpDraft] = useState(newTeamDraft);
+  const npTeam = newProj && npAgents === "team";
+  const createCouncil = useCreateCouncil();
+  // Which agents are signed in is only asked once a team is being put together.
+  const councilHome = useCouncils(npTeam);
+  // The Councils, for the Open menu (the list alone: nothing is asked of the programs).
+  const councilLinks = useCouncilLinks();
+  const npCard = useRef<HTMLFormElement>(null);
   const [modal, setModal] = useState<{ title: string; body: string } | null>(null);
   const [optsOpen, setOptsOpen] = useState(false);
   const [engineNote, setEngineNote] = useState<string | null>(null);
@@ -3133,6 +3148,7 @@ export function EmberRoom({
             <button
               type="button"
               className="btn small tb tb-open"
+              data-testid="ember-open-menu"
               aria-haspopup="true"
               aria-expanded={pmenu}
               onClick={() => {
@@ -3146,6 +3162,7 @@ export function EmberRoom({
             <button
               type="button"
               className="btn small primary tb tb-new"
+              data-testid="ember-new-project"
               onClick={() => {
                 setNewProj(true);
                 setNpErr("");
@@ -3191,6 +3208,45 @@ export function EmberRoom({
           </div>
           {pmenu && (
             <div className="pmenu" role="menu">
+              {/* Councils first: a team's room is not a tab here, so this is the way in. */}
+              <div className="pmenu-pc pmenu-councils" data-testid="pmenu-councils">
+                <p className="pmenu-pc-head">
+                  <UsersRound aria-hidden className="council-icon" /> Councils
+                </p>
+                {(councilLinks.data ?? []).slice(0, 4).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="menuitem"
+                    data-testid="pmenu-council-room"
+                    onClick={() => {
+                      setPmenu(false);
+                      navigate(`/council/${encodeURIComponent(c.id)}`);
+                    }}
+                  >
+                    <b>{c.title}</b>
+                    <small>
+                      {c.running
+                        ? "The team is working"
+                        : `Team of ${c.team.length} · ${COUNCIL_PHASE_NAMES[c.phase]}`}
+                    </small>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="pmenu-council"
+                  onClick={() => {
+                    setPmenu(false);
+                    navigate("/council");
+                  }}
+                >
+                  <b>{(councilLinks.data ?? []).length ? "All Councils" : "Council"}</b>
+                  <small>
+                    A team of agents on one task: they plan it, argue it out, then do it
+                  </small>
+                </button>
+              </div>
               {(lairProjects.data ?? []).length > 0 && (
                 <div className="pmenu-pc" data-testid="pmenu-lair">
                   <p className="pmenu-pc-head">
@@ -3215,6 +3271,9 @@ export function EmberRoom({
                   ))}
                 </div>
               )}
+              {/* The War Room's own projects get a heading, so they do not read as part of
+                  the group above them. */}
+              <p className="pmenu-pc-head pmenu-rule">Projects</p>
               {Object.values(projects)
                 .sort(
                   (a, b) =>
@@ -3917,10 +3976,42 @@ export function EmberRoom({
         {newProj && (
           <div className="overlay">
             <form
-              className="modal-card np-card"
+              ref={npCard}
+              className="modal-card np-card np-new"
               autoComplete="off"
+              data-testid="np-card"
               onSubmit={async (ev) => {
                 ev.preventDefault();
+                const refuse = (why: string) => {
+                  setNpErr(why);
+                  shake(npCard.current);
+                };
+                if (npTeam) {
+                  // A team is a Council: its room opens, not yet started. The project's name is
+                  // its title and the description its task.
+                  const problem = startProblem({ name: npName, agents: "team", draft: npDraft });
+                  if (problem) return refuse(problem);
+                  try {
+                    const c = await createCouncil.mutateAsync(
+                      councilFromProject({
+                        name: npName,
+                        about: npDesc,
+                        draft: npDraft,
+                        color: npColor,
+                      }),
+                    );
+                    setNewProj(false);
+                    setNpName("");
+                    setNpDesc("");
+                    setNpColor(undefined);
+                    setNpAgents("one");
+                    setNpDraft(newTeamDraft());
+                    navigate(`/council/${encodeURIComponent(c.id)}`);
+                  } catch (err) {
+                    refuse((err as Error).message);
+                  }
+                  return;
+                }
                 try {
                   const p = await ember<EmberConfig["projects"][string] & { slug: string }>(
                     "projects",
@@ -3957,6 +4048,54 @@ export function EmberRoom({
                   Close
                 </button>
               </div>
+              <span className="np-l" id="np-agents-l">
+                One agent, or a team?
+              </span>
+              <div
+                className="np-pcs np-agents"
+                role="radiogroup"
+                aria-labelledby="np-agents-l"
+                data-testid="np-agents"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={npAgents === "one"}
+                  className={`np-pc ${npAgents === "one" ? "on" : ""}`}
+                  onClick={() => setNpAgents("one")}
+                  data-testid="np-agents-one"
+                >
+                  <span>One agent</span>
+                  <small>Works on it alone, in its own project folder</small>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={npAgents === "team"}
+                  className={`np-pc ${npAgents === "team" ? "on" : ""}`}
+                  onClick={() => {
+                    setNpAgents("team");
+                    setNpErr("");
+                  }}
+                  data-testid="np-agents-team"
+                >
+                  <span>A team (Council)</span>
+                  <small>Two to four agents plan it together, then do it once you approve</small>
+                </button>
+              </div>
+              <Reveal open={npTeam} stagger testId="np-team-reveal">
+                <div className="np-team">
+                  <TeamSeats
+                    draft={npDraft}
+                    onChange={(next) => {
+                      setNpDraft(next);
+                      setNpErr("");
+                    }}
+                    health={councilHome.data?.seats}
+                    pc={councilHome.data?.pc}
+                  />
+                </div>
+              </Reveal>
               <label className="np-l" htmlFor="np-name">
                 Project Name
               </label>
@@ -3969,7 +4108,9 @@ export function EmberRoom({
               />
               <label className="np-l" htmlFor="np-desc">
                 Project Description{" "}
-                <span className="hint">Agents read this before every task.</span>
+                <span className="hint">
+                  {npTeam ? "This is the team's task." : "Agents read this before every task."}
+                </span>
               </label>
               <textarea
                 id="np-desc"
@@ -3979,7 +4120,7 @@ export function EmberRoom({
               />
               <span className="np-l">Color on Home</span>
               <ProjectColorPicker value={npColor} onChange={setNpColor} />
-              {machines.length > 1 && (
+              {machines.length > 1 && !npTeam && (
                 <>
                   <span className="np-l">Which PC should this live on?</span>
                   <div className="np-pcs" role="radiogroup" aria-label="Which PC">
@@ -4002,13 +4143,22 @@ export function EmberRoom({
                 </>
               )}
               <p className="hint">
-                A new folder with its own git history is created in that PC&apos;s Hearth Projects
-                folder.
+                {npTeam
+                  ? "The Council's room opens. Nothing runs until you press Start there."
+                  : "A new folder with its own git history is created in that PC's Hearth Projects folder."}
               </p>
-              <p className="err">{npErr}</p>
+              {/* Why it was refused sits beside the button, so both stay in view at the foot. */}
               <div className="np-acts">
-                <button type="submit" className="btn primary">
-                  Create project
+                <p className="err" role="alert">
+                  {npErr}
+                </p>
+                <button
+                  type="submit"
+                  className="btn primary"
+                  disabled={createCouncil.isPending}
+                  data-testid="np-submit"
+                >
+                  {npTeam ? "Start with a team" : "Create project"}
                 </button>
               </div>
             </form>

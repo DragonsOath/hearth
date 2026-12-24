@@ -2158,7 +2158,7 @@ export const vaultRemoved = sqliteTable(
 );
 
 /**
- * Councils (docs/design/COUNCIL.md): a task the owner and four AI agents work on together. The
+ * Councils (docs/design/COUNCIL.md): a task the owner and a team of AI agents work on together. The
  * task and the background are the owner's own words: they go to the agents in each turn and are
  * never written into the project folder. `seats`, `steps` and `actions` are JSON (council/store.ts).
  */

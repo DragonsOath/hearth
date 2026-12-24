@@ -2,14 +2,31 @@ import { describe, expect, it } from "vitest";
 import {
   addressedSeats,
   agrees,
+  canAddSeat,
+  canRemoveSeat,
+  COUNCIL_DEFAULT_SEATS,
+  COUNCIL_DEFAULT_TEAM,
   COUNCIL_MAX_STEPS,
-  COUNCIL_SEAT_IDS,
+  councilLineup,
+  councilSeat,
   devilsAdvocate,
+  isCouncilSeatId,
   objects,
   parseOutsideActions,
   parsePlan,
   planDrafter,
+  readTeam,
+  seatAgent,
+  stepTeam,
+  teamOf,
+  teamProblem,
+  teamSeats,
+  teamSize,
+  type CouncilSeatId,
+  type CouncilTeam,
 } from "./council";
+
+const COUNCIL_SEAT_IDS = COUNCIL_DEFAULT_SEATS;
 
 describe("the Council's rules", () => {
   it("gives every debate round one devil's advocate, rotating through the seats taking part", () => {
@@ -118,5 +135,165 @@ describe("the Council's rules", () => {
     expect(addressedSeats("ChatGPT: your turn. Codex, you too.")).toEqual(["codex", "chatgpt"]);
     expect(addressedSeats("@everyone what do you think?")).toEqual([...COUNCIL_SEAT_IDS]);
     expect(addressedSeats("I like the second plan.")).toEqual([]);
+  });
+});
+
+describe("a Council's team: how many of each agent", () => {
+  const team = (c: number, cl: number, x: number, g: number): CouncilTeam => ({
+    "claude-code": c,
+    claude: cl,
+    codex: x,
+    chatgpt: g,
+  });
+
+  it("starts as one of each, the four seats in speaking order", () => {
+    expect(teamSeats(COUNCIL_DEFAULT_TEAM)).toEqual(["claude-code", "claude", "codex", "chatgpt"]);
+    expect(teamSize(COUNCIL_DEFAULT_TEAM)).toBe(4);
+    expect(teamProblem(COUNCIL_DEFAULT_TEAM)).toBeNull();
+  });
+
+  it("names a second seat of a kind with a 2, right after the first", () => {
+    const seats = teamSeats(team(2, 0, 1, 1));
+    expect(seats).toEqual(["claude-code", "claude-code-2", "codex", "chatgpt"]);
+    expect(seats.map((id) => councilSeat(id).name)).toEqual([
+      "Claude Code",
+      "Claude Code 2",
+      "Codex",
+      "ChatGPT",
+    ]);
+    // A second seat is the same kind of agent: same program, same reach, same color.
+    const second = councilSeat("claude-code-2");
+    expect(second).toMatchObject({ agent: "claude-code", cli: "claude", kind: "doer" });
+    expect(second.color).toBe(councilSeat("claude-code").color);
+    expect(seatAgent("chatgpt-2")).toBe("chatgpt");
+    expect(isCouncilSeatId("codex-2")).toBe(true);
+    expect(isCouncilSeatId("codex-3")).toBe(false);
+    expect(teamOf(seats)).toEqual(team(2, 0, 1, 1));
+  });
+
+  it("holds a team to two of a kind, four seats in all, and at least two", () => {
+    expect(teamProblem(team(1, 0, 0, 0))).toBe("A team needs at least 2 agents.");
+    expect(teamProblem(team(0, 0, 0, 0))).toBe("A team needs at least 2 agents.");
+    expect(teamProblem(team(2, 2, 1, 0))).toBe("A team has at most 4 agents.");
+    expect(teamProblem(team(3, 0, 0, 0))).toBe("A team has at most 2 of each agent.");
+    expect(teamProblem(team(1.5, 1, 0, 0))).toBe("A team has at most 2 of each agent.");
+    expect(teamProblem(team(2, 0, 0, 0))).toBeNull();
+    expect(teamProblem(team(2, 2, 0, 0))).toBeNull();
+    expect(teamProblem(team(0, 1, 0, 1))).toBeNull();
+  });
+
+  it("steps a count up and down only where the team stays allowed", () => {
+    // Full at four: nothing more fits until one leaves.
+    const full = { ...COUNCIL_DEFAULT_TEAM };
+    expect(canAddSeat(full, "claude-code")).toBe(false);
+    expect(stepTeam(full, "claude-code", 1)).toEqual(full);
+    const three = stepTeam(full, "chatgpt", -1);
+    expect(three).toEqual(team(1, 1, 1, 0));
+    expect(canAddSeat(three, "claude-code")).toBe(true);
+    const twoCode = stepTeam(three, "claude-code", 1);
+    expect(twoCode).toEqual(team(2, 1, 1, 0));
+    // Two of a kind is the most.
+    expect(canAddSeat(stepTeam(twoCode, "codex", -1), "claude-code")).toBe(false);
+    // Never under two seats, and never under none of a kind.
+    const two = team(1, 1, 0, 0);
+    expect(canRemoveSeat(two, "claude")).toBe(false);
+    expect(stepTeam(two, "claude", -1)).toEqual(two);
+    expect(canRemoveSeat(three, "chatgpt")).toBe(false);
+    // The team handed in is never changed in place.
+    expect(full).toEqual(COUNCIL_DEFAULT_TEAM);
+  });
+
+  it("reads a team from a request, and refuses anything that is not counts per agent", () => {
+    expect(readTeam({ "claude-code": 2, chatgpt: 1 })).toEqual(team(2, 0, 0, 1));
+    expect(readTeam({})).toEqual(team(0, 0, 0, 0));
+    expect(readTeam({ gemini: 1 })).toBeNull();
+    expect(readTeam({ codex: "2" })).toBeNull();
+    expect(readTeam({ codex: -1 })).toBeNull();
+    expect(readTeam([1, 1])).toBeNull();
+    expect(readTeam("two of each")).toBeNull();
+  });
+
+  it("lists a stored Council's seats in speaking order, whatever order they were kept in", () => {
+    expect(
+      councilLineup({
+        "chatgpt-2": { mode: "new" },
+        claude: { mode: "new" },
+        chatgpt: { mode: "new" },
+        ...({ gemini: { mode: "new" } } as object),
+      }),
+    ).toEqual(["claude", "chatgpt", "chatgpt-2"]);
+  });
+
+  it("keeps the devil's advocate and the drafter rotating through every seat, doubles included", () => {
+    const seats = teamSeats(team(2, 1, 0, 1));
+    // Round 2 starts with the second seat, so the first drafter is not also the first critic.
+    expect([2, 3, 4, 5, 6].map((r) => devilsAdvocate(r, seats))).toEqual([
+      "claude-code-2",
+      "claude",
+      "chatgpt",
+      "claude-code",
+      "claude-code-2",
+    ]);
+    expect([0, 1, 2, 3, 4].map((a) => planDrafter(a, seats))).toEqual([
+      "claude-code",
+      "claude-code-2",
+      "claude",
+      "chatgpt",
+      "claude-code",
+    ]);
+    // Two of one kind and nobody else: they take turns.
+    const pair: CouncilSeatId[] = ["codex", "codex-2"];
+    expect([2, 3, 4].map((r) => devilsAdvocate(r, pair))).toEqual(["codex-2", "codex", "codex-2"]);
+    // Nobody is the devil's advocate twice before everyone has been once.
+    const six = [2, 3, 4, 5].map((r) => devilsAdvocate(r, seats));
+    expect(new Set(six).size).toBe(4);
+  });
+
+  it("reads a plan's steps for numbered seats, and only for seats in the team", () => {
+    const seats = teamSeats(team(2, 1, 0, 1));
+    const steps = parsePlan(
+      [
+        "1. [Claude Code 2] Write the price list",
+        "2. [Claude Code] Check the sums",
+        "3. Claude Code 2: Tidy the file",
+        "4. [ChatGPT 2] Write the flyer",
+        "5. [Codex] Run the numbers",
+        "6. [claude code 1] Read it once more",
+        "7. [You] Book the hall",
+      ].join("\n"),
+      seats,
+    );
+    expect(steps.map((s) => [s.n, s.owner])).toEqual([
+      [1, "claude-code-2"],
+      [2, "claude-code"],
+      [3, "claude-code-2"],
+      // There is one ChatGPT here: a step for a second one goes to it.
+      [4, "chatgpt"],
+      // No Codex in this team: that line is not a step. The rest are renumbered.
+      [5, "claude-code"],
+      [6, "you"],
+    ]);
+    // Without a team to check against, a numbered seat is read as written.
+    expect(parsePlan("1. [Codex 2] Check it")[0]!.owner).toBe("codex-2");
+  });
+
+  it("knows which numbered seat the owner is talking to", () => {
+    const seats = teamSeats(team(2, 1, 2, 0));
+    expect(addressedSeats("@Claude Code 2 where is the file?", seats)).toEqual(["claude-code-2"]);
+    expect(addressedSeats("@Claude Code where is the file?", seats)).toEqual(["claude-code"]);
+    expect(addressedSeats("Codex 2, check the sums. Claude: read it.", seats)).toEqual([
+      "claude",
+      "codex-2",
+    ]);
+    expect(addressedSeats("@Codex and @Codex 2, both of you.", seats)).toEqual([
+      "codex",
+      "codex-2",
+    ]);
+    // Everyone means this Council's seats, not the four kinds.
+    expect(addressedSeats("@everyone thoughts?", seats)).toEqual(seats);
+    // Someone who is not in the team is not named, and a number with no such seat means the first.
+    expect(addressedSeats("@ChatGPT what do you think?", seats)).toEqual([]);
+    expect(addressedSeats("@Claude 2 are you there?", seats)).toEqual(["claude"]);
+    expect(addressedSeats("@Codex 20 files is a lot", seats)).toEqual(["codex"]);
   });
 });

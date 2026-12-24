@@ -39,9 +39,10 @@ button they click. Write no other links to Hearth pages, and never say you opene
   Backups, Monitoring, Systems, Premium, About (version, **Update now**; also the top bar). A link like `/settings#cave`
   opens a tab directly. General, Themes, **Service panels**: Minimal (default), Service branding
   (five apps so far) or Hearth branding.
-- **Council** (More on a phone): the owner and four agents (Claude Code, Claude, Codex,
-  ChatGPT) on one task: plans, debate, one plan to approve, then the work. Owner only: you
-  cannot open one.
+- **Council** (More on a phone): the owner and 2 to 4 agents (Claude Code, Claude, Codex,
+  ChatGPT, up to two of each) on one task: plans, debate, one plan to approve, then the work.
+  Also started from **Start a project** or **New project**: **War Room**, **A team (Council)**.
+  Owner only: you cannot open one.
 - **Storage**: tabs Overview, **Drive Health**, Files, Recently Added, File Journeys, RAID /
   Arrays, Health & History, Collection PDF. The PC menu switches every tab to another joined PC
   (changes are made on that PC).

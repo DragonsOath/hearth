@@ -16,7 +16,7 @@ export function PastChatPicker({
   onPick,
   onClose,
 }: {
-  /** Whose chats these are, as shown: "Claude Code", "Claude", "Codex", "ChatGPT". */
+  /** Whose chats these are, as shown: "Claude Code", "Claude", "Codex", "ChatGPT", "Codex 2". */
   who: string;
   /** Reads the list (the caller knows which PC and which program). */
   load: (query: string) => Promise<PastChatList>;
@@ -51,7 +51,8 @@ export function PastChatPicker({
     };
   }, [typed, load]);
 
-  const program = who === "Codex" || who === "ChatGPT" ? "Codex" : "Claude Code";
+  // A second seat of a kind ("Codex 2") reads the same program's chats as the first.
+  const program = /^(Codex|ChatGPT)\b/.test(who) ? "Codex" : "Claude Code";
   return (
     <Sheet
       label={`Resume a past chat as ${who}`}

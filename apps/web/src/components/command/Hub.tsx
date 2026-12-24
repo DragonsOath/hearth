@@ -2,9 +2,11 @@ import { useAiName } from "../../data/api";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { ArrowRight, Plus } from "lucide-react";
-import type { ProjectPhase, ProjectSummary } from "@dragon-control/core";
+import type { CouncilSummary, ProjectPhase, ProjectSummary } from "@dragon-control/core";
 import { cx } from "../ui";
 import { useProjects } from "../../data/projects";
+import { useCouncilLinks } from "../../data/council";
+import { councilHomeRank } from "../council/team";
 import { WardenPortrait } from "../shell/DragonEmblem";
 import { useCave } from "../shell/cave-context";
 import { ProjectCard, WarRoomProjectCard, tintOf } from "./ProjectCard";
@@ -220,7 +222,8 @@ function Connectors({ w, h, lines }: { w: number; h: number; lines: Line[] }) {
   );
 }
 
-type Slot = { war: WarRoomProject } | { mem: ProjectSummary } | "start";
+type Slot =
+  { war: WarRoomProject; council?: CouncilSummary | undefined } | { mem: ProjectSummary } | "start";
 
 /** Lower comes first: what needs the owner, then what is being worked on, then the rest. */
 const PHASE_RANK: Record<ProjectPhase, number> = {
@@ -236,11 +239,15 @@ const PHASE_RANK: Record<ProjectPhase, number> = {
 };
 // A War Room project just started (no messages yet) counts as in progress, so it shows on Home
 // where it was started (11-13).
+// A Council's project follows its Council (waiting for the owner first, finished last): its
+// War Room folder never gets a message of its own, so it would look "just started" for ever.
 const rank = (s: Exclude<Slot, "start">) =>
   "war" in s
-    ? s.war.active || (s.war.created && s.war.messages === 0)
-      ? 2
-      : 4
+    ? s.council
+      ? councilHomeRank(s.council)
+      : s.war.active || (s.war.created && s.war.messages === 0)
+        ? 2
+        : 4
     : PHASE_RANK[s.mem.phase];
 
 /** A card's height plus the gap below it: how many fit beside Ember. */
@@ -265,13 +272,17 @@ const slotTint = (s: Slot) =>
 export function CommandHub({ className }: { className?: string }) {
   const projects = useProjects();
   const war = useWarRoomProjects();
+  // A Council's shared folder is a War Room project on this Hearth: its card opens the room.
+  const councils = useCouncilLinks((war.data ?? []).length > 0);
+  const councilOf = (w: WarRoomProject) =>
+    w.where.pc === null ? councils.data?.find((c) => c.project === w.slug) : undefined;
   const desktop = useDesktop();
   const [box, height] = useHeight<HTMLDivElement>();
   const list: ProjectSummary[] = projects.data ?? [];
   // No War Room on a phone (11-13): its projects open on a tablet or computer.
   const phone = usePhone();
   const all = [
-    ...(phone ? [] : (war.data ?? [])).map((w) => ({ war: w })),
+    ...(phone ? [] : (war.data ?? [])).map((w) => ({ war: w, council: councilOf(w) })),
     ...list.map((m) => ({ mem: m })),
   ]
     .map((s, i) => ({ s, i }))
@@ -309,7 +320,7 @@ export function CommandHub({ className }: { className?: string }) {
       {s === "start" ? (
         <StartCard compact={compact} />
       ) : "war" in s ? (
-        <WarRoomProjectCard project={s.war} compact={compact} />
+        <WarRoomProjectCard project={s.war} council={s.council} compact={compact} />
       ) : (
         <ProjectCard project={s.mem} compact={compact} />
       )}

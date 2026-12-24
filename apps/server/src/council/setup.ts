@@ -5,7 +5,7 @@ import { realSeats, seatHealth, type SeatPrograms } from "./runners";
 import { Council, type CouncilJobs } from "./service";
 
 /**
- * The Council on this Hearth: its four seats run on the same Claude Code and Codex programs the
+ * The Council on this Hearth: its seats run on the same Claude Code and Codex programs the
  * War Room found, and its work happens in War Room project folders. Under DC_FAKE_AGENT (tests)
  * the programs are a stand-in that answers the way the real ones do (fake-cli.cjs).
  */

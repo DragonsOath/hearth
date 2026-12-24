@@ -1389,7 +1389,7 @@ export async function buildApp({
         return { allowed: hours > 0, hours };
       },
     );
-  // The Council: the owner and four AI agents on one task (docs/design/COUNCIL.md). What its
+  // The Council: the owner and a team of AI agents on one task (docs/design/COUNCIL.md). What its
   // agents ask to do outside this computer becomes a plan step here, approved like any other.
   if (engine) {
     const council = setUpCouncil({

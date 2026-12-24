@@ -572,10 +572,15 @@ export const FEATURES: Feature[] = [
     id: "council",
     name: "The Council",
     summary:
-      "You and four AI agents (Claude Code, Claude, Codex, ChatGPT) on one task: each proposes a plan, they debate with one devil's advocate per round, agree on one plan you approve, then carry it out in a project folder.",
+      "You and a team of two to four AI agents (Claude Code, Claude, Codex, ChatGPT; none, one or two of each) on one task: each proposes a plan, they debate with one devil's advocate per round, agree on one plan you approve, then carry it out in a project folder. Started from the Council page, or from Home's Start a project or the War Room's New project by picking A team (Council).",
     aliases: [
       "council",
       "four agents",
+      "a team of agents",
+      "multiple agents",
+      "more than one agent",
+      "two claude codes",
+      "how many agents",
       "agents discuss",
       "agents debate",
       "devil's advocate",
@@ -588,6 +593,11 @@ export const FEATURES: Feature[] = [
       "Council",
       "New Council",
       "Start the Council",
+      "A team (Council)",
+      "One agent",
+      "Who is on the team?",
+      "Start with a team",
+      "Start the discussion",
       "Resume a past chat",
       "Approve plan",
       "Send back",
@@ -604,6 +614,18 @@ export const FEATURES: Feature[] = [
       {
         file: E2E("council.spec.ts"),
         test: "Council: the stop button stops it, and Continue picks it up",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "Start a project: War Room, a team of chosen seats, and the Council's room opens",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "War Room: New project offers a team, and the Open menu lists Councils",
+      },
+      {
+        file: "apps/server/src/council/council.test.ts",
+        test: "runs each seat as its own agent, under its own name, and tells it who else is there",
       },
       {
         file: "apps/server/src/council/council.test.ts",

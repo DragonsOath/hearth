@@ -20,10 +20,13 @@ import {
   Swords,
   Tv,
   type LucideIcon,
+  UsersRound,
   Wrench,
 } from "lucide-react";
 import {
+  COUNCIL_PHASE_NAMES,
   PROJECT_PHASE_LABEL,
+  type CouncilSummary,
   type ProjectIcon,
   type ProjectPhase,
   type ProjectSummary,
@@ -274,16 +277,19 @@ export function ProjectCard({
 /** A War Room project on Home: opens the War Room with that project open. */
 export function WarRoomProjectCard({
   project,
+  council,
   className,
   compact = false,
 }: {
   project: WarRoomProject;
+  /** The Council this project is the shared folder of: the card then opens its room. */
+  council?: CouncilSummary | undefined;
   className?: string;
   compact?: boolean;
 }) {
   const glow = glowOf(project);
   const tint = glow ?? "var(--color-tint-gold)";
-  const Icon = Swords;
+  const Icon = council ? UsersRound : Swords;
   return (
     <Editable
       className={className}
@@ -297,7 +303,11 @@ export function WarRoomProjectCard({
       }}
     >
       <Link
-        to={warRoomProjectHref(project.slug, project.where.pc)}
+        to={
+          council
+            ? `/council/${encodeURIComponent(council.id)}`
+            : warRoomProjectHref(project.slug, project.where.pc)
+        }
         style={glowStyle(glow, tint)}
         className={cx(
           "cc-card group relative flex h-full w-full flex-col rounded-xl",
@@ -305,8 +315,13 @@ export function WarRoomProjectCard({
           compact ? "px-3 py-2.5" : "p-4",
         )}
         data-color={project.color}
-        aria-label={`${project.name}, a War Room project on ${project.where.name}`}
+        aria-label={
+          council
+            ? `${project.name}, a Council of ${council.team.length} agents on ${project.where.name}`
+            : `${project.name}, a War Room project on ${project.where.name}`
+        }
         data-testid="war-room-project-card"
+        data-council={council?.id}
       >
         <div className={cx("flex gap-3", compact ? "items-center" : "items-start")}>
           <span
@@ -346,11 +361,15 @@ export function WarRoomProjectCard({
           <ZoneBadge zone="war-room" />
           <PcChip where={project.where} className="max-w-[40%]" />
           <span className="min-w-0 flex-1 truncate">
-            {project.active
-              ? "Working on it now"
-              : project.last
-                ? `Last used ${shortAgo(project.last)} ago`
-                : "Not used yet"}
+            {council
+              ? council.running
+                ? "The team is working"
+                : `Team of ${council.team.length} · ${COUNCIL_PHASE_NAMES[council.phase]}`
+              : project.active
+                ? "Working on it now"
+                : project.last
+                  ? `Last used ${shortAgo(project.last)} ago`
+                  : "Not used yet"}
           </span>
           <ChevronRight
             strokeWidth={1.5}

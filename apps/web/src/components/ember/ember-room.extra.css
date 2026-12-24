@@ -463,3 +463,68 @@
     grid-template-areas: "center center" "left left";
   }
 }
+
+/* New project: one agent or a team (a Council, 12-23). The two choices sit side by side and read
+   as sentences, and the team's seats open under them. The card scrolls when a team makes it tall. */
+.er .np-card {
+  overflow-y: auto;
+}
+.er .np-agents .np-pc {
+  flex: 1 1 200px;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 44px;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--text);
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+.er .np-agents .np-pc small {
+  font-weight: 400;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.er .np-agents .np-pc.on {
+  border-color: var(--a1);
+  background: rgba(var(--a1-rgb), 0.1);
+}
+.er .np-agents .np-pc:focus-visible {
+  outline: none;
+  border-color: var(--a2);
+}
+.er .np-team {
+  margin: 6px 0 4px;
+}
+/* Its button stays in reach at the foot of the card while the rest scrolls under it. */
+.er .np-new .np-acts {
+  position: sticky;
+  bottom: -24px;
+  margin: 6px -24px -24px;
+  padding: 12px 24px 24px;
+  background: var(--bg2);
+  border-top: 1px solid var(--line);
+  align-items: center;
+}
+.er .np-new .np-acts .err {
+  flex: 1;
+  margin: 0;
+}
+/* The Open menu's first group has nothing above it to be parted from. */
+.er .pmenu-councils {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+.er .pmenu-rule {
+  border-top: 1px solid var(--line);
+  margin: 4px 0 0;
+  padding-top: 10px;
+}
+.er .pmenu-pc-head .council-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--a2);
+}

@@ -1,7 +1,8 @@
 import {
   COUNCIL_MAX_STEPS,
-  COUNCIL_SEATS,
+  councilLineup,
   councilSeat,
+  seatAgent,
   type CouncilMessage,
   type CouncilOutsideAction,
   type CouncilSeatId,
@@ -18,6 +19,24 @@ import type { CouncilRow } from "./store";
  */
 
 const names = (ids: readonly CouncilSeatId[]) => ids.map((id) => councilSeat(id).name).join(", ");
+
+/** "Claude Code", "Claude Code and Codex", "Claude Code, Claude Code 2 and Codex". */
+const andNames = (ids: readonly CouncilSeatId[]) => {
+  const n = ids.map((id) => councilSeat(id).name);
+  return n.length > 1 ? `${n.slice(0, -1).join(", ")} and ${n.at(-1)}` : (n[0] ?? "");
+};
+
+const COUNT = ["no", "one", "two", "three", "four"];
+
+/** A Council's seats as the agents are told about them: the ones that work first, then the ones that talk. */
+function roles(council: CouncilRow) {
+  const lineup = councilLineup(council.seats);
+  return {
+    lineup,
+    doers: lineup.filter((id) => councilSeat(id).kind === "doer"),
+    chats: lineup.filter((id) => councilSeat(id).kind === "chat"),
+  };
+}
 
 const AUTHOR: Record<string, string> = { owner: "The owner", system: "Hearth" };
 
@@ -89,19 +108,35 @@ function header(t: TurnContext): string {
       `Council "${c.title}". You are ${me.name}. New since your last turn:`,
       `<transcript>\n${transcriptText(t.messages)}\n</transcript>`,
     ].join("\n\n");
-  const absent = COUNCIL_SEATS.filter((s) => !t.present.includes(s.id)).map((s) => s.id);
+  const { lineup, doers, chats } = roles(c);
+  const absent = lineup.filter((id) => !t.present.includes(id));
+  // Another seat of the same kind: a separate agent, not this one speaking twice.
+  const twin = lineup.find((id) => id !== t.seat && seatAgent(id) === seatAgent(t.seat));
+  const seats = [
+    doers.length
+      ? `${andNames(doers)} can work in the Council's project folder.`
+      : "Nobody here can work with files.",
+    chats.length
+      ? `${andNames(chats)} only ${chats.length > 1 ? "talk" : "talks"}.`
+      : "Nobody here only talks.",
+  ].join(" ");
   return [
     ...(t.resumed === "first"
       ? [
           "You are joining a Council as a copy of this earlier chat. Everything said in it before is still yours to use, and the original chat is left as it was.",
         ]
       : []),
-    `You are ${me.name}, one of four AI agents in a Council inside Hearth, the owner's home server app. The owner is in the room and reads everything.`,
-    `The seats: Claude Code and Codex can work in the Council's project folder. Claude and ChatGPT only talk.${absent.length ? ` Sitting out right now: ${names(absent)}.` : ""}`,
+    `You are ${me.name}, one of ${COUNT[lineup.length] ?? lineup.length} AI agents in a Council inside Hearth, the owner's home server app. The owner is in the room and reads everything.`,
+    `The seats: ${seats}${absent.length ? ` Sitting out right now: ${names(absent)}.` : ""}`,
     [
       "How to take part:",
       "- Write plain English. Be specific and brief: under 250 words unless you are drafting the plan.",
       `- Speak only as yourself, ${me.name}. Never write another agent's lines.`,
+      ...(twin
+        ? [
+            `- ${councilSeat(twin).name} is a separate agent of your kind, with its own view. Do not assume it agrees with you, and do not speak for it.`,
+          ]
+        : []),
       "- The owner's background is private. Use it to give better advice; do not repeat it back at length.",
       "- Nothing leaves this computer without the owner: no sending, submitting, posting or spending.",
       me.kind === "chat"
@@ -139,12 +174,24 @@ export function roundPrompt(t: TurnContext, round: number, devil: boolean): stri
 }
 
 export function synthesisPrompt(t: TurnContext): string {
+  const { doers, chats } = roles(t.council);
   return [
     header(t),
     "YOUR TURN: DRAFT THE PLAN",
     `The discussion is over. Write the one plan the Council will follow, using the best of what was said. At most ${COUNCIL_MAX_STEPS} steps. Each step on its own line, in exactly this form:`,
     "1. [Owner] What to do",
-    "Owner is one of: Claude Code, Codex, Claude, ChatGPT, You. Claude Code and Codex do the work in the project folder (research, writing files). Claude and ChatGPT write or check text. You is for things only the owner can do.",
+    [
+      `Owner is one of: ${names([...doers, ...chats])}, You.`,
+      ...(doers.length
+        ? [
+            `${andNames(doers)} ${doers.length > 1 ? "do" : "does"} the work in the project folder (research, writing files).`,
+          ]
+        : []),
+      ...(chats.length
+        ? [`${andNames(chats)} ${chats.length > 1 ? "write or check" : "writes or checks"} text.`]
+        : []),
+      "You is for things only the owner can do.",
+    ].join(" "),
     "A step that sends, submits, posts or spends anything outside this computer starts its text with `OUTSIDE:`. Such a step only happens after the owner approves it, so keep those few and say exactly what would be sent and to whom.",
     "After the steps, add two or three sentences on why this plan.",
   ].join("\n\n");
@@ -183,7 +230,7 @@ export function workPrompt(t: TurnContext, step: CouncilStep): string {
     step.outside
       ? `This step reaches outside this computer, so you prepare it and the owner approves it.\n${OUTSIDE_FORM}`
       : OUTSIDE_FORM,
-    "Finish with a short report: what you did, and which file to open to see it. The two agents who review it cannot open files, so quote the lines that matter (the whole thing when it is under about 20 lines).",
+    "Finish with a short report: what you did, and which file to open to see it. The agents who review it may not be able to open files, so quote the lines that matter (the whole thing when it is under about 20 lines).",
   ].join("\n\n");
 }
 
@@ -202,7 +249,11 @@ export function reviewPrompt(t: TurnContext, step: CouncilStep): string {
   return [
     header(t),
     `YOUR TURN: REVIEW STEP ${step.n}`,
-    `Step ${step.n} was: ${step.text}. Its result is the last entry in the transcript. You cannot open files, so judge the report itself: does it do what the step asked, and is anything wrong or missing? Reply with exactly \`LOOKS GOOD\`, or list your concerns in under 120 words.`,
+    `Step ${step.n} was: ${step.text}. Its result is the last entry in the transcript. ${
+      councilSeat(t.seat).kind === "chat"
+        ? "You cannot open files, so judge the report itself"
+        : "Judge the report, and read the file it names when that settles a doubt"
+    }: does it do what the step asked, and is anything wrong or missing? Reply with exactly \`LOOKS GOOD\`, or list your concerns in under 120 words.`,
   ].join("\n\n");
 }
 

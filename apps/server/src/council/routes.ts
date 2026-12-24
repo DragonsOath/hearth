@@ -27,9 +27,12 @@ export function registerCouncilRoutes(
   type Id = { Params: { id: string } };
   type Body = { Body?: Record<string, unknown> };
 
-  app.get("/api/council", async (r, reply) => {
+  app.get<{ Querystring: { brief?: string } }>("/api/council", async (r, reply) => {
     if (!owner(r, reply)) return;
-    return { pc: pcName(), councils: council.summaries(), seats: await council.health() };
+    // "brief" is for the places that only link to Councils (Home, the War Room's Open menu): the
+    // list alone, without asking both programs whether they are signed in.
+    const seats = r.query.brief ? [] : await council.health();
+    return { pc: pcName(), councils: council.summaries(), seats };
   });
   app.post<Body>("/api/council", async (r, reply) => {
     if (!owner(r, reply)) return;

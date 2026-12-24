@@ -3,26 +3,32 @@ import { mkdirSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import {
   COUNCIL_DEFAULT_ROUNDS,
+  COUNCIL_DEFAULT_TEAM,
   COUNCIL_MAX_ROUNDS,
   COUNCIL_MAX_STEPS,
   COUNCIL_MIN_ROUNDS,
-  COUNCIL_SEATS,
-  COUNCIL_SEAT_IDS,
   COUNCIL_TEXT_MAX,
   THIS_HOST,
   addressedSeats,
   agrees,
+  councilLineup,
   councilSeat,
   devilsAdvocate,
   isCouncilSeatId,
+  isProjectColor,
   objects,
   parseOutsideActions,
   parsePlan,
   planDrafter,
+  readTeam,
+  seatAgent,
+  teamProblem,
+  teamSeats,
   type CouncilMessage,
   type CouncilOutsideAction,
   type CouncilSeatHealth,
   type CouncilSeatId,
+  type CouncilSeats,
   type CouncilSeatState,
   type CouncilStep,
   type CouncilStepOwner,
@@ -86,7 +92,7 @@ export interface CouncilDeps {
   db: DatabaseSync;
   projects: Projects;
   seats: SeatRunners;
-  /** Which seats are installed and signed in. */
+  /** Which kinds of agent are installed and signed in. */
   health: () => Promise<CouncilSeatHealth[]>;
   /** An empty folder the chat seats run in (they have no tools, so nothing is read from it). */
   chatDir: string;
@@ -126,8 +132,18 @@ export interface NewCouncil {
   task?: unknown;
   background?: unknown;
   maxRounds?: unknown;
-  /** Per seat: a new chat, or a copy of a past one ({mode:"resume", session:"<id>"}). */
+  /**
+   * How many of each kind of agent: {"claude-code": 2, chatgpt: 1}. Two of a kind at most, two
+   * to four seats in all. Left out, the team is one of each.
+   */
+  team?: unknown;
+  /**
+   * Per seat of that team: a new chat, or a copy of a past one ({mode:"resume",
+   * session:"<id>"}). A second seat of a kind is "<kind>-2". Seats left out start new.
+   */
   seats?: unknown;
+  /** The color of its project on Home. */
+  color?: unknown;
 }
 
 export class Council {
@@ -193,17 +209,17 @@ export class Council {
   /** The seats taking part now: installed, signed in, and not stopped by a problem of their own. */
   private async present(c: CouncilRow): Promise<CouncilSeatId[]> {
     const health = await this.deps.health();
-    return COUNCIL_SEAT_IDS.filter(
+    return councilLineup(c.seats).filter(
       (id) =>
-        health.find((h) => h.seat === id)?.ready !== false &&
-        !c.seats[id].problem &&
+        health.find((h) => h.agent === seatAgent(id))?.ready !== false &&
+        !c.seats[id]?.problem &&
         this.deps.seats(id) !== null,
     );
   }
 
   /** Says once who is sitting out and why, each time that changes. */
   private async announceAbsent(c: CouncilRow, present: CouncilSeatId[]) {
-    const absent = COUNCIL_SEAT_IDS.filter((id) => !present.includes(id));
+    const absent = councilLineup(c.seats).filter((id) => !present.includes(id));
     const key = absent.join(",");
     if (this.absentSaid.get(c.id) === key) return;
     this.absentSaid.set(c.id, key);
@@ -212,8 +228,8 @@ export class Council {
     const why = new Map<string, CouncilSeatId[]>();
     for (const id of absent) {
       const reason =
-        c.seats[id].problem ??
-        health.find((h) => h.seat === id)?.reason ??
+        c.seats[id]?.problem ??
+        health.find((h) => h.agent === seatAgent(id))?.reason ??
         `${councilSeat(id).cli === "claude" ? "Claude Code" : "Codex"} is not installed on this computer.`;
       why.set(reason, [...(why.get(reason) ?? []), id]);
     }
@@ -231,6 +247,8 @@ export class Council {
     return this.store.list().map((c) => ({
       id: c.id,
       title: c.title,
+      project: c.project,
+      team: councilLineup(c.seats),
       phase: c.phase,
       round: c.round,
       maxRounds: c.maxRounds,
@@ -253,6 +271,8 @@ export class Council {
     return {
       id: c.id,
       title: c.title,
+      project: c.project,
+      team: councilLineup(c.seats),
       phase: c.phase,
       round: c.round,
       maxRounds: c.maxRounds,
@@ -261,7 +281,6 @@ export class Council {
       updatedAt: c.updatedAt,
       task: c.task,
       background: c.background,
-      project: c.project,
       folder,
       seats: c.seats,
       steps: c.steps,
@@ -284,15 +303,27 @@ export class Council {
     const maxRounds = Number.isInteger(rounds)
       ? Math.min(Math.max(rounds, COUNCIL_MIN_ROUNDS), COUNCIL_MAX_ROUNDS)
       : COUNCIL_DEFAULT_ROUNDS;
+    // The team: how many of each kind. Each seat is its own agent with its own conversation.
+    const team = input.team === undefined ? { ...COUNCIL_DEFAULT_TEAM } : readTeam(input.team);
+    if (!team) throw new CouncilError("Say how many of each agent you want: 0, 1 or 2.");
+    const unfit = teamProblem(team);
+    if (unfit) throw new CouncilError(unfit);
+    const lineup = teamSeats(team);
     const asked = (input.seats && typeof input.seats === "object" ? input.seats : {}) as Record<
       string,
       unknown
     >;
-    let seats: Record<CouncilSeatId, CouncilSeatState>;
+    // A past chat chosen for a seat that is not in the team would be dropped without a word.
+    for (const [k, v] of Object.entries(asked))
+      if ((v as { mode?: unknown } | null)?.mode === "resume" && !lineup.some((id) => id === k))
+        throw new CouncilError(
+          `${isCouncilSeatId(k) ? councilSeat(k).name : "That seat"} is not in this team, so it cannot resume a past chat.`,
+        );
+    let seats: CouncilSeats;
     try {
       seats = Object.fromEntries(
-        COUNCIL_SEAT_IDS.map((id) => [id, this.seatState(id, asked[id])]),
-      ) as Record<CouncilSeatId, CouncilSeatState>;
+        lineup.map((id) => [id, this.seatState(id, asked[id])]),
+      ) as CouncilSeats;
     } catch (e) {
       if (e instanceof SessionError) throw new CouncilError(e.message);
       throw e;
@@ -303,7 +334,12 @@ export class Council {
     let slug = base;
     for (let n = 2; this.deps.projects.has(slug); n++) slug = `${base.slice(0, 36)}-${n}`;
     try {
-      this.deps.projects.create(title, `A Council's shared work: ${title}.`, slug);
+      this.deps.projects.create(
+        title,
+        `A Council's shared work: ${title}.`,
+        slug,
+        isProjectColor(input.color) ? input.color : undefined,
+      );
     } catch (e) {
       if (e instanceof ProjectError) throw new CouncilError(e.message);
       throw e;
@@ -345,7 +381,7 @@ export class Council {
     const m = this.store.say(id, { author: "owner", kind: "owner", body, round: 0 });
     this.changed(id);
     if (!this.live.has(id) && c.phase !== "draft") {
-      const named = addressedSeats(body);
+      const named = addressedSeats(body, councilLineup(c.seats));
       if (named.length || body.includes("?")) this.answer(id, named);
     }
     return m;
@@ -354,7 +390,8 @@ export class Council {
   /** Change one seat before the Council starts, or after its past chat could not be opened. */
   setSeat(id: string, seat: unknown, v: unknown): void {
     const c = this.need(id);
-    if (!isCouncilSeatId(seat)) throw new CouncilError("No such seat.");
+    if (!isCouncilSeatId(seat) || !c.seats[seat])
+      throw new CouncilError("That seat is not in this Council.");
     if (this.live.has(id)) throw new CouncilError("Stop the Council before changing a seat.");
     try {
       this.store.update(id, { seats: { ...c.seats, [seat]: this.seatState(seat, v) } });
@@ -366,14 +403,14 @@ export class Council {
     this.changed(id);
   }
 
-  private planFrom(v: unknown): CouncilStep[] {
+  private planFrom(v: unknown, lineup: readonly CouncilSeatId[]): CouncilStep[] {
     if (!Array.isArray(v) || !v.length) throw new CouncilError("A plan needs at least one step.");
     if (v.length > COUNCIL_MAX_STEPS)
       throw new CouncilError(`A plan has at most ${COUNCIL_MAX_STEPS} steps.`);
     return v.map((s: { owner?: unknown; text?: unknown; outside?: unknown }, i) => {
       const owner = s?.owner;
-      if (owner !== "you" && !isCouncilSeatId(owner))
-        throw new CouncilError(`Step ${i + 1} needs an owner.`);
+      if (owner !== "you" && !(isCouncilSeatId(owner) && lineup.includes(owner)))
+        throw new CouncilError(`Step ${i + 1} needs an owner from this Council.`);
       const text = clean(s?.text, 500);
       if (!text) throw new CouncilError(`Step ${i + 1} is empty.`);
       return {
@@ -391,7 +428,7 @@ export class Council {
     const c = this.need(id);
     if (c.phase !== "review")
       throw new CouncilError("The plan can be edited while it waits for you.");
-    this.store.update(id, { steps: this.planFrom(steps) });
+    this.store.update(id, { steps: this.planFrom(steps, councilLineup(c.seats)) });
     this.note(c, "You edited the plan.");
   }
 
@@ -399,7 +436,8 @@ export class Council {
   approve(id: string, steps?: unknown): void {
     const c = this.need(id);
     if (c.phase !== "review") throw new CouncilError("There is no plan waiting for your approval.");
-    if (steps !== undefined) this.store.update(id, { steps: this.planFrom(steps) });
+    if (steps !== undefined)
+      this.store.update(id, { steps: this.planFrom(steps, councilLineup(c.seats)) });
     if (!this.need(id).steps.length) throw new CouncilError("The plan has no steps to approve.");
     this.store.update(id, { phase: "doing", stopped: null });
     this.note(c, "You approved the plan. The work starts now, one step at a time.");
@@ -495,7 +533,7 @@ export class Council {
     try {
       const run = async (fresh: boolean) => {
         const c = this.need(id);
-        const state = c.seats[seat];
+        const state: CouncilSeatState = c.seats[seat] ?? { mode: "new" };
         const resumed = state.mode === "resume" && Boolean(state.source);
         const own = resumed && !fresh ? (state.session ?? null) : null;
         const all = this.store.messages(id);
@@ -711,7 +749,7 @@ export class Council {
         continue;
       }
       this.store.say(c.id, { author: who, kind: "synthesis", body: r.text, round: c.round });
-      steps = parsePlan(r.text);
+      steps = parsePlan(r.text, councilLineup(c.seats));
       if (!steps.length)
         this.note(c, `${nameOf(who)}'s draft had no numbered steps Hearth could read.`);
     }
@@ -813,8 +851,11 @@ export class Council {
     const asked = parseOutsideActions(r.text);
     if (step.outside && !asked.length)
       asked.push({ what: step.text, content: r.text.slice(0, 4000) });
-    // The two chat seats read the result (whichever of them did not write it).
-    const reviewers = present.filter((s) => councilSeat(s).kind === "chat" && s !== seat);
+    // The chat seats read the result (whichever of them did not write it). A team with no chat
+    // seat still gets a second pair of eyes: its other doers read it, without changing anything.
+    const others = present.filter((s) => s !== seat);
+    const chats = others.filter((s) => councilSeat(s).kind === "chat");
+    const reviewers = chats.length ? chats : others;
     const reviews = await Promise.all(
       reviewers.map(async (rev) => ({
         rev,
@@ -890,16 +931,29 @@ export class Council {
     by: CouncilSeatId,
     asked: { what: string; content: string },
   ) {
+    // A chat seat has no way to act: its request is carried out by the team's first doer.
+    const doer =
+      councilSeat(by).kind === "doer"
+        ? by
+        : councilLineup(c.seats).find((id) => councilSeat(id).kind === "doer");
     const action: CouncilOutsideAction = {
       id: randomUUID(),
       step: step.n,
-      // A chat seat has no way to act: its request is carried out by Claude Code.
-      by: councilSeat(by).kind === "doer" ? by : "claude-code",
+      by: doer ?? by,
       what: asked.what,
       content: asked.content,
       status: "pending",
     };
     this.store.addAction(c.id, action);
+    if (!doer) {
+      // A team of chat seats only: nobody in it can act, so what was prepared is the owner's to do.
+      this.store.patchAction(c.id, action.id, {
+        status: "yours",
+        result: "Nobody in this Council can act outside it, so this one is yours to do.",
+      });
+      this.note(c, `Only you can do this one: ${action.what}`);
+      return;
+    }
     if (!this.deps.jobs) {
       this.store.patchAction(c.id, action.id, {
         status: "yours",
@@ -1064,5 +1118,3 @@ export class Council {
     return { ok, result };
   }
 }
-
-export { COUNCIL_SEATS };

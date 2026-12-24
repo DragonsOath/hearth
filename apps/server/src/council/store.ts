@@ -1,19 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
-  COUNCIL_SEAT_IDS,
+  COUNCIL_DEFAULT_SEATS,
+  councilLineup,
   type CouncilMessage,
   type CouncilMessageKind,
   type CouncilOutsideAction,
   type CouncilPhase,
   type CouncilSeatId,
+  type CouncilSeats,
   type CouncilSeatState,
   type CouncilStep,
 } from "@dragon-control/core";
 
 /**
  * What Hearth keeps about each Council (the councils and council_messages tables). Reads and
- * writes are synchronous, so a change to one seat, step or action made while four agents answer
+ * writes are synchronous, so a change to one seat, step or action made while several agents answer
  * at once always starts from the row as it is now, never from an older copy.
  */
 
@@ -30,7 +32,8 @@ export interface CouncilRow {
   draftedBy: CouncilSeatId | null;
   running: boolean;
   stopped: string | null;
-  seats: Record<CouncilSeatId, CouncilSeatState>;
+  /** The seats of its team (two to four), each with how it joined. */
+  seats: CouncilSeats;
   steps: CouncilStep[];
   actions: CouncilOutsideAction[];
   createdAt: string;
@@ -68,7 +71,10 @@ function parse<T>(text: string, fallback: T): T {
 }
 
 function toRow(r: Raw): CouncilRow {
-  const seats = parse<Partial<Record<CouncilSeatId, CouncilSeatState>>>(r.seats, {});
+  const stored = parse<CouncilSeats>(r.seats, {});
+  // The seats kept are the team. A row that names none (a damaged one) gets the usual four.
+  const kept = councilLineup(stored);
+  const lineup = kept.length ? kept : COUNCIL_DEFAULT_SEATS;
   return {
     id: r.id,
     title: r.title,
@@ -82,10 +88,9 @@ function toRow(r: Raw): CouncilRow {
     draftedBy: (r.drafted_by as CouncilSeatId | null) ?? null,
     running: r.running === 1,
     stopped: r.stopped,
-    // Every seat has a state, whatever an older row held.
     seats: Object.fromEntries(
-      COUNCIL_SEAT_IDS.map((id) => [id, seats[id] ?? { mode: "new" }]),
-    ) as Record<CouncilSeatId, CouncilSeatState>,
+      lineup.map((id) => [id, stored[id] ?? { mode: "new" }]),
+    ) as CouncilSeats,
     steps: parse<CouncilStep[]>(r.steps, []),
     actions: parse<CouncilOutsideAction[]>(r.actions, []),
     createdAt: r.created_at,
@@ -141,7 +146,7 @@ export class CouncilStore {
     background: string;
     project: string;
     maxRounds: number;
-    seats: Record<CouncilSeatId, CouncilSeatState>;
+    seats: CouncilSeats;
   }): CouncilRow {
     const id = randomUUID();
     const at = now();
@@ -199,8 +204,10 @@ export class CouncilStore {
   /** One seat changed, starting from the row as it is now. */
   patchSeat(id: string, seat: CouncilSeatId, patch: Partial<CouncilSeatState>) {
     const c = this.get(id);
-    if (!c) return;
-    const next = { ...c.seats[seat], ...patch };
+    // A seat that is not in this Council's team is never added by a patch.
+    const now = c?.seats[seat];
+    if (!c || !now) return;
+    const next = { ...now, ...patch };
     for (const k of Object.keys(next) as (keyof CouncilSeatState)[])
       if (next[k] === undefined) delete next[k];
     this.update(id, { seats: { ...c.seats, [seat]: next } });

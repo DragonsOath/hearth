@@ -67,8 +67,13 @@ function reply(who, prompt, remembered, canWrite) {
     return prompt.includes("DEVIL'S ADVOCATE: this round that is you")
       ? `${who}, arguing the other side: the list is too long and nobody owns it. I would cut it in half.\nVERDICT: KEEP DEBATING`
       : `${who}: the plans mostly agree. I would merge them and keep the short list.\nVERDICT: AGREE`;
-  if (/^DRAFT THE PLAN/.test(turn))
-    return "1. [Claude Code] Write the plan to plan.md\n2. [Codex] Check the list in plan.md\n\nWhy this plan: it is the shortest path that everyone agreed on.";
+  if (/^DRAFT THE PLAN/.test(turn)) {
+    // The prompt says who can own a step ("Owner is one of: Claude Code, Codex, Claude, ChatGPT,
+    // You."): the first two of this Council's own seats get one each.
+    const listed = (/Owner is one of: ([^\n]*?), You\./.exec(prompt) || [])[1];
+    const owners = (listed || "Claude Code, Codex").split(", ").filter(Boolean);
+    return `1. [${owners[0]}] Write the plan to plan.md\n2. [${owners[1] || owners[0]}] Check the list in plan.md\n\nWhy this plan: it is the shortest path that everyone agreed on.`;
+  }
   if (/^OBJECT/.test(turn)) return "NO OBJECTION";
   const step = /^DO STEP (\d+)/.exec(turn);
   if (step) {
@@ -85,7 +90,7 @@ function reply(who, prompt, remembered, canWrite) {
 }
 
 const whoIn = (prompt, fallback) =>
-  (/You are (Claude Code|Claude|Codex|ChatGPT)\b/.exec(prompt) || [])[1] || fallback;
+  (/You are ((?:Claude Code|Claude|Codex|ChatGPT)(?: 2)?)\b/.exec(prompt) || [])[1] || fallback;
 
 function readStdin(then) {
   let text = "";

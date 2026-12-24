@@ -1,16 +1,67 @@
 # The Council
 
-A room where the owner and four AI agents work on one task: they each propose a plan, argue it
-out, agree on one, and then do the work together once the owner approves it. Asked for on
+A room where the owner and a team of AI agents work on one task: they each propose a plan, argue
+it out, agree on one, and then do the work together once the owner approves it. Asked for on
 2026-12-23, to be usable from a phone. The same day the owner added "Resume a past chat": an
-agent they have already been talking to, with all it knows, can take one of the four seats, and
-the same picker works for a War Room project.
+agent they have already been talking to, with all it knows, can take a seat, and the same picker
+works for a War Room project. Later that day: a Council is started where a project is started,
+and its team is chosen there (see "Starting one" and "The team").
 
 Code: `packages/core/src/council.ts` (rules shared with the web app), `apps/server/src/council/`
 (the service, the seats, the routes), `apps/server/src/engine/session-picker.ts` (past chats),
-`apps/web/src/pages/Council.tsx`.
+`apps/web/src/pages/Council.tsx`, `apps/web/src/components/council/` (the team picker and its
+rules: `TeamPicker.tsx`, `team.ts`).
 
-## The four seats
+## Starting one
+
+The owner's words: "start a project in the war room and then when I click on it it should be like
+single agent multiple agents and then if you want multiple agents how many of what".
+
+- **Home, Start a project.** Picking **War Room** brings one more question, **One agent** (a War
+  Room project, as before) or **A team (Council)**. A team opens the seat pickers. The project's
+  name is the Council's title, its description is the task (the name, when there is none), and its
+  color is the color of the Council's project on Home.
+- **The War Room, New project.** The same question and the same pickers.
+- **The Council page, New Council.** The same pickers, with the background and the number of
+  rounds, and it starts at once.
+- From Home and the War Room the Council is made but **not started**: its room opens with the
+  team listed and one **Start the discussion** button, so nothing runs (and no usage is spent)
+  until the owner presses it. Each seat can still be switched to a past chat there.
+- **Finding it again.** Council is in the sidebar. The War Room's **Open** menu lists Councils
+  first (the four used last, then **All Councils**): that menu is where the War Room's projects
+  are listed, and a Council's room is not a tab there, so it is the one place a team would
+  otherwise be missing from. A tab was not used because the toolbar is full and a Council is not
+  a view of the open project. On Home, the card of a Council's own project opens its room.
+- No War Room on a phone, so no team from Home's dialog there. The Council page works on a phone.
+
+## The team
+
+A team has two to four seats: none, one or two of each kind (`COUNCIL_TEAM` in
+`packages/core/src/council.ts`). One of each is where the pickers start, and what a Council made
+without a team gets.
+
+- The first seat of a kind carries the kind's own id (`claude-code`); a second ends in `-2`
+  (`claude-code-2`) and is shown as "Claude Code 2", with a small 2 on its icon. It is the same
+  program with the same switches, as a separate run: its own turn, its own conversation, its own
+  copy of a past chat (two seats resumed from the same chat each fork it).
+- Speaking order is kind by kind, a second seat right after its first. The devil's advocate and
+  the plan's drafter rotate through that order, doubles included, so no seat is skipped and
+  nobody has the role twice before everyone has had it once.
+- Every agent is told who is in the room: how many agents, which of them can work with files, and
+  when there is another seat of its own kind, that it is a separate agent with its own view.
+- The plan names seats by number (`[Claude Code 2]`). A step for a second seat that is not there
+  goes to the first of that kind; a step for a kind that is not in the team is not a step. The
+  owner cannot hand a step to a seat outside the team either.
+- `@Codex 2` calls the second Codex; the bare name is the first. `@everyone` is the team.
+- Reviews: the chat seats read each result. A team with no chat seat free (none at all, or its
+  only one wrote the step) still gets a second pair of eyes: the other seats read it, in the mode
+  that changes nothing.
+- A team of chat seats only cannot act outside this computer, so anything it asks for is the
+  owner's to do by hand.
+- A stored Council's seats are its team. Rows made before teams hold the four seats and read the
+  same as ever.
+
+## The four kinds of seat
 
 | Seat | Program | What it can do |
 |---|---|---|
@@ -69,7 +120,7 @@ it answers; a new seat leaves no chat behind (`--no-session-persistence`, `--eph
    back. Sending it back buys exactly one more round and a new draft.
 6. **Doing.** Steps run in order. Claude Code and Codex carry theirs out in the Council's project
    folder (a War Room project, so the same folders and the same runners, `engine/runners.ts`). The
-   two chat seats review each result. A step owned by a chat seat is written in its reply. A step
+   chat seats review each result. A step owned by a chat seat is written in its reply. A step
    owned by You waits for the owner.
 
 Every agent is given the whole task, the owner's background and the transcript on every turn.
@@ -144,6 +195,13 @@ labels that swap (Approve plan, Approving), Stop and Continue swapping icons in 
 that draws itself when the plan is approved and when the work is done, and a shake with the
 message when the new-Council form is refused. All of it stops under reduced motion.
 
+Where a team is chosen: the seat pickers open under the choice that asked for them (the row grows
+while they fade in, each kind arriving just after the one before, and closes a little quicker), a
+count gives a small pop when a seat is added or taken away, the Start button's words swap with the
+choice, and a refused form shakes with its message. Buttons are 44 pixels, the pickers go to one
+column where there is little room, and Start stays in reach at the foot of the dialog. Under
+reduced motion the pickers are simply there.
+
 ## Choices the owner may want to change
 
 - Claude Code has no shell in a Council (so it cannot run programs or tests there). It keeps
@@ -157,6 +215,9 @@ message when the new-Council form is refused. All of it stops under reduced moti
 ## Not built yet
 
 - A Council on another PC of the account (seats run on the PC Hearth runs on).
+- Changing the team, the task or the background after the Council is made (a seat's chat can
+  be changed; adding or removing a seat cannot).
+- Three or more of one kind, or more than four seats.
 - Attachments in the room, voice, and a bell notice when the plan is ready.
 - Models and thinking levels per seat (each program's default is used).
 - Running approved outside actions against real services is untested: it depends on which

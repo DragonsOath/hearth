@@ -1,7 +1,7 @@
 /**
- * The Council (docs/design/COUNCIL.md): a room where the owner and four AI agents work on one
- * task. Two of them can do work in the Council's project folder (Claude Code and Codex); two only
- * talk (Claude and ChatGPT, with no tools). They each propose a plan, debate it with one
+ * The Council (docs/design/COUNCIL.md): a room where the owner and a team of AI agents (two to
+ * four of them) work on one task. Claude Code and Codex can do work in the Council's project
+ * folder; Claude and ChatGPT only talk, with no tools. They each propose a plan, debate it with one
  * devil's advocate per round, agree on one plan the owner approves, then carry it out.
  *
  * Everything here is shared by the server (which runs the Council) and the web app (which shows
@@ -11,10 +11,20 @@
 /** Which program a seat runs on: the owner's Claude subscription or their ChatGPT sign-in. */
 export type CouncilCli = "claude" | "codex";
 
-export type CouncilSeatId = "claude-code" | "claude" | "codex" | "chatgpt";
+/** The four kinds of agent that can sit in a Council. */
+export type CouncilAgent = "claude-code" | "claude" | "codex" | "chatgpt";
+
+/**
+ * One seat. The first of its kind carries the agent's own id; a second one of the same kind ends
+ * in "-2" ("claude-code-2", shown as "Claude Code 2"). Each seat is its own agent with its own
+ * conversation, whatever else shares its program.
+ */
+export type CouncilSeatId = CouncilAgent | `${CouncilAgent}-2`;
 
 export interface CouncilSeat {
   id: CouncilSeatId;
+  /** Which of the four kinds of agent sits here. */
+  agent: CouncilAgent;
   /** The name on its messages. */
   name: string;
   cli: CouncilCli;
@@ -22,14 +32,15 @@ export interface CouncilSeat {
   kind: "doer" | "chat";
   /** One line under its name when choosing seats. */
   about: string;
-  /** Its color in the room (a theme token, so every theme keeps the four apart). */
+  /** Its color in the room (a theme token, so every theme keeps the four kinds apart). */
   color: "tint-gold" | "tint-violet" | "tint-teal" | "tint-blue";
 }
 
-/** The four seats, in speaking order. The order also decides the devil's advocate rotation. */
-export const COUNCIL_SEATS: readonly CouncilSeat[] = [
+/** The four kinds of agent, in speaking order (each is also the first seat of its kind). */
+export const COUNCIL_AGENTS: readonly CouncilSeat[] = [
   {
     id: "claude-code",
+    agent: "claude-code",
     name: "Claude Code",
     cli: "claude",
     kind: "doer",
@@ -38,6 +49,7 @@ export const COUNCIL_SEATS: readonly CouncilSeat[] = [
   },
   {
     id: "claude",
+    agent: "claude",
     name: "Claude",
     cli: "claude",
     kind: "chat",
@@ -46,6 +58,7 @@ export const COUNCIL_SEATS: readonly CouncilSeat[] = [
   },
   {
     id: "codex",
+    agent: "codex",
     name: "Codex",
     cli: "codex",
     kind: "doer",
@@ -54,6 +67,7 @@ export const COUNCIL_SEATS: readonly CouncilSeat[] = [
   },
   {
     id: "chatgpt",
+    agent: "chatgpt",
     name: "ChatGPT",
     cli: "codex",
     kind: "chat",
@@ -62,13 +76,117 @@ export const COUNCIL_SEATS: readonly CouncilSeat[] = [
   },
 ];
 
-export const COUNCIL_SEAT_IDS: readonly CouncilSeatId[] = COUNCIL_SEATS.map((s) => s.id);
+export const COUNCIL_AGENT_IDS: readonly CouncilAgent[] = COUNCIL_AGENTS.map((s) => s.agent);
+
+/** How many of one kind may sit in a Council, and how big a team is. */
+export const COUNCIL_TEAM = { perAgent: 2, min: 2, max: 4 } as const;
+
+/**
+ * Every seat there can be, in speaking order: a kind's second seat follows its first. The order
+ * also decides the devil's advocate rotation and who drafts the plan.
+ */
+export const COUNCIL_ALL_SEAT_IDS: readonly CouncilSeatId[] = COUNCIL_AGENT_IDS.flatMap(
+  (a): CouncilSeatId[] => [a, `${a}-2`],
+);
+
+export const isCouncilAgent = (v: unknown): v is CouncilAgent =>
+  typeof v === "string" && (COUNCIL_AGENT_IDS as readonly string[]).includes(v);
 
 export const isCouncilSeatId = (v: unknown): v is CouncilSeatId =>
-  typeof v === "string" && (COUNCIL_SEAT_IDS as readonly string[]).includes(v);
+  typeof v === "string" && (COUNCIL_ALL_SEAT_IDS as readonly string[]).includes(v);
 
-export const councilSeat = (id: CouncilSeatId): CouncilSeat =>
-  COUNCIL_SEATS.find((s) => s.id === id)!;
+/** The kind of agent in a seat ("claude-code-2" is a Claude Code). */
+export const seatAgent = (id: CouncilSeatId): CouncilAgent =>
+  (id.endsWith("-2") ? id.slice(0, -2) : id) as CouncilAgent;
+
+/** 1 for the first seat of its kind, 2 for the second. */
+export const seatNumber = (id: CouncilSeatId): 1 | 2 => (id.endsWith("-2") ? 2 : 1);
+
+export function councilSeat(id: CouncilSeatId): CouncilSeat {
+  const base = COUNCIL_AGENTS.find((s) => s.agent === seatAgent(id))!;
+  return seatNumber(id) === 2 ? { ...base, id, name: `${base.name} 2` } : base;
+}
+
+/** Seat ids in speaking order, each once. */
+export const seatOrder = (ids: Iterable<CouncilSeatId>): CouncilSeatId[] => {
+  const has = new Set(ids);
+  return COUNCIL_ALL_SEAT_IDS.filter((id) => has.has(id));
+};
+
+/* ---------- The team: how many of each kind ---------- */
+
+/** How many of each kind of agent sit in a Council. */
+export type CouncilTeam = Record<CouncilAgent, number>;
+
+/** One of each: the Council as it was first built. */
+export const COUNCIL_DEFAULT_TEAM: Readonly<CouncilTeam> = {
+  "claude-code": 1,
+  claude: 1,
+  codex: 1,
+  chatgpt: 1,
+};
+
+export const teamSize = (team: Readonly<CouncilTeam>): number =>
+  COUNCIL_AGENT_IDS.reduce((n, a) => n + team[a], 0);
+
+/** The seats of a team, in speaking order. */
+export const teamSeats = (team: Readonly<CouncilTeam>): CouncilSeatId[] =>
+  COUNCIL_AGENT_IDS.flatMap((a): CouncilSeatId[] =>
+    team[a] >= 2 ? [a, `${a}-2`] : team[a] === 1 ? [a] : [],
+  );
+
+/** The four seats of the default team. */
+export const COUNCIL_DEFAULT_SEATS: readonly CouncilSeatId[] = teamSeats(COUNCIL_DEFAULT_TEAM);
+
+/** Why a team cannot start, in plain words, or null when it can. */
+export function teamProblem(team: Readonly<CouncilTeam>): string | null {
+  for (const a of COUNCIL_AGENT_IDS) {
+    const n = team[a];
+    if (!Number.isInteger(n) || n < 0 || n > COUNCIL_TEAM.perAgent)
+      return `A team has at most ${COUNCIL_TEAM.perAgent} of each agent.`;
+  }
+  const size = teamSize(team);
+  if (size < COUNCIL_TEAM.min) return `A team needs at least ${COUNCIL_TEAM.min} agents.`;
+  if (size > COUNCIL_TEAM.max) return `A team has at most ${COUNCIL_TEAM.max} agents.`;
+  return null;
+}
+
+/** Whether one more of this kind fits (two of a kind at most, and the team's size). */
+export const canAddSeat = (team: Readonly<CouncilTeam>, agent: CouncilAgent): boolean =>
+  team[agent] < COUNCIL_TEAM.perAgent && teamSize(team) < COUNCIL_TEAM.max;
+
+/** Whether one of this kind can leave (a team never drops under its smallest size). */
+export const canRemoveSeat = (team: Readonly<CouncilTeam>, agent: CouncilAgent): boolean =>
+  team[agent] > 0 && teamSize(team) > COUNCIL_TEAM.min;
+
+/** One more (+1) or one fewer (-1) of a kind; the team is returned unchanged when that is not allowed. */
+export function stepTeam(
+  team: Readonly<CouncilTeam>,
+  agent: CouncilAgent,
+  by: 1 | -1,
+): CouncilTeam {
+  const ok = by === 1 ? canAddSeat(team, agent) : canRemoveSeat(team, agent);
+  return ok ? { ...team, [agent]: team[agent] + by } : { ...team };
+}
+
+/** A team as it arrives from outside (a request): counts per kind, missing kinds are 0. */
+export function readTeam(v: unknown): CouncilTeam | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const team = { "claude-code": 0, claude: 0, codex: 0, chatgpt: 0 } as CouncilTeam;
+  for (const [k, n] of Object.entries(o)) {
+    if (!isCouncilAgent(k) || typeof n !== "number" || !Number.isInteger(n) || n < 0) return null;
+    team[k] = n;
+  }
+  return team;
+}
+
+/** The team a set of seats makes (what a stored Council holds). */
+export function teamOf(seats: Iterable<CouncilSeatId>): CouncilTeam {
+  const team = { "claude-code": 0, claude: 0, codex: 0, chatgpt: 0 } as CouncilTeam;
+  for (const id of new Set(seats)) team[seatAgent(id)] += 1;
+  return team;
+}
 
 /** Discussion rounds before the plan is drafted: the first is independent, the rest debate. */
 export const COUNCIL_DEFAULT_ROUNDS = 3;
@@ -152,6 +270,13 @@ export interface CouncilSeatState {
   problem?: string;
 }
 
+/** A Council's seats and how each joined. Only the seats of its team are present. */
+export type CouncilSeats = Partial<Record<CouncilSeatId, CouncilSeatState>>;
+
+/** The seats of a Council, in speaking order. */
+export const councilLineup = (seats: CouncilSeats): CouncilSeatId[] =>
+  seatOrder(Object.keys(seats).filter(isCouncilSeatId));
+
 export type CouncilMessageKind =
   | "proposal"
   | "critique"
@@ -181,6 +306,10 @@ export interface CouncilMessage {
 export interface CouncilSummary {
   id: string;
   title: string;
+  /** The War Room project its work happens in (so a list of projects can point at its room). */
+  project: string;
+  /** Its seats, in speaking order. */
+  team: CouncilSeatId[];
   phase: CouncilPhase;
   round: number;
   maxRounds: number;
@@ -192,10 +321,9 @@ export interface CouncilSummary {
 export interface CouncilView extends CouncilSummary {
   task: string;
   background: string;
-  /** The War Room project its work happens in. */
-  project: string;
   folder: string;
-  seats: Record<CouncilSeatId, CouncilSeatState>;
+  /** The seats of this Council (its team): two to four, each with how it joined. */
+  seats: CouncilSeats;
   steps: CouncilStep[];
   /** Who drafted the plan now shown. */
   draftedBy?: CouncilSeatId;
@@ -207,9 +335,9 @@ export interface CouncilView extends CouncilSummary {
   stopped?: string;
 }
 
-/** How a seat is doing on this computer: the program found, and signed in. */
+/** How a kind of agent is doing on this computer: its program found, and signed in. */
 export interface CouncilSeatHealth {
-  seat: CouncilSeatId;
+  agent: CouncilAgent;
   ready: boolean;
   /** Plain words when it is not ready ("Codex is not installed on this computer."). */
   reason?: string;
@@ -237,30 +365,47 @@ export function planDrafter(
   return present[attempt % present.length];
 }
 
-const OWNER_NAMES: [RegExp, CouncilStepOwner][] = [
+const AGENT_NAMES: [RegExp, CouncilAgent][] = [
   [/^claude[\s-]*code$/i, "claude-code"],
   [/^claude$/i, "claude"],
   [/^codex$/i, "codex"],
   [/^chat\s*gpt$/i, "chatgpt"],
-  [/^(you|owner|the owner|me)$/i, "you"],
 ];
+
+/** A seat from its name as an agent writes it: "Codex", "Claude Code 2", "chatgpt 1". */
+function seatFromName(name: string): CouncilSeatId | undefined {
+  const m = /^(.*?)(?:\s*#?([12]))?$/.exec(name.trim());
+  const agent = AGENT_NAMES.find(([re]) => re.test(m?.[1]?.trim() ?? ""))?.[1];
+  if (!agent) return undefined;
+  return m?.[2] === "2" ? `${agent}-2` : agent;
+}
 
 /**
  * The plan in an agent's draft: lines like `1. [Codex] Write the sign text` (an owner in square
  * brackets, or `Codex:` before the text). `OUTSIDE:` at the start of the text marks a step that
  * reaches outside this computer. Lines that are not steps are ignored; steps are renumbered.
+ *
+ * With `lineup` (the Council's seats), a step for a second seat that is not there goes to the
+ * first seat of that kind, and a step for a kind of agent that is not in the team is ignored.
  */
-export function parsePlan(text: string): CouncilStep[] {
+export function parsePlan(text: string, lineup?: readonly CouncilSeatId[]): CouncilStep[] {
   const steps: CouncilStep[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim().replace(/^[-*]\s+/, "");
     const m =
       /^(?:step\s*)?\d{1,2}[.):]\s*\**\[([^\]]{1,20})\]\**\s*[:-]?\s*(.+)$/i.exec(line) ??
-      /^(?:step\s*)?\d{1,2}[.):]\s*\**(claude code|claude|codex|chatgpt|you)\**\s*:\s*(.+)$/i.exec(
+      /^(?:step\s*)?\d{1,2}[.):]\s*\**((?:claude code|claude|codex|chatgpt)(?:\s*[12])?|you)\**\s*:\s*(.+)$/i.exec(
         line,
       );
     if (!m) continue;
-    const owner = OWNER_NAMES.find(([re]) => re.test(m[1]!.trim()))?.[1];
+    const name = m[1]!.trim();
+    let owner: CouncilStepOwner | undefined = /^(you|owner|the owner|me)$/i.test(name)
+      ? "you"
+      : seatFromName(name);
+    if (owner && owner !== "you" && lineup && !lineup.includes(owner)) {
+      const first = seatAgent(owner);
+      owner = lineup.includes(first) ? first : undefined;
+    }
     if (!owner) continue;
     let body = m[2]!.replace(/\*\*/g, "").trim();
     const outside = /^outside\s*:/i.test(body);
@@ -312,28 +457,29 @@ export function parseOutsideActions(reply: string): { what: string; content: str
 
 /**
  * Which seats the owner's message is addressed to: "@Codex", "Codex," or "ChatGPT:" at the start
- * of a sentence. "Claude" alone means the chat seat; "Claude Code" the one that does work.
+ * of a sentence. "Claude" alone means the chat seat; "Claude Code" the one that does work. A
+ * second seat is called by its number ("@Codex 2"); the bare name means the first of its kind.
+ * Only seats in `lineup` (the Council's own) are ever named.
  */
-export function addressedSeats(text: string): CouncilSeatId[] {
+export function addressedSeats(
+  text: string,
+  lineup: readonly CouncilSeatId[] = COUNCIL_DEFAULT_SEATS,
+): CouncilSeatId[] {
+  if (/@(everyone|all)\b/i.test(text)) return [...lineup];
   const found = new Set<CouncilSeatId>();
-  const t = text.replace(/claude[\s-]*code/gi, (m) => {
-    if (new RegExp(`(@|^|[.!?]\\s+)${m.replace(/[-\s]/g, "[-\\s]*")}\\b`, "i").test(text))
-      found.add("claude-code");
-    return " ";
-  });
-  // "@Claude Code" anywhere, even mid-sentence.
-  if (/@claude[\s-]*code\b/i.test(text)) found.add("claude-code");
-  const names: [RegExp, CouncilSeatId][] = [
-    [/(@|^|[.!?\n]\s*)claude\b\s*[,:]?/i, "claude"],
-    [/(@|^|[.!?\n]\s*)codex\b\s*[,:]?/i, "codex"],
-    [/(@|^|[.!?\n]\s*)chat\s*gpt\b\s*[,:]?/i, "chatgpt"],
-  ];
-  for (const [re, id] of names) {
-    const m = re.exec(t);
-    if (m && (m[1] === "@" || /[,:]\s*$/.test(m[0]) || m.index === 0)) found.add(id);
+  const re =
+    /(@|^|[.!?\n]\s*)(claude[\s-]*code|claude|codex|chat\s*gpt)(?:\s*([12])\b)?\b(\s*[,:])?/gi;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const agent = AGENT_NAMES.find(([name]) => name.test(m![2]!))![1];
+    // "Claude Code" opening a sentence is a name being called. The shorter names are also
+    // ordinary words in a sentence ("Codex wrote that"), so they need an "@", a comma or a
+    // colon, or to open the message.
+    const called = m[1] === "@" || Boolean(m[4]) || m.index === 0 || agent === "claude-code";
+    if (!called) continue;
+    const second: CouncilSeatId = `${agent}-2`;
+    found.add(m[3] === "2" && lineup.includes(second) ? second : agent);
   }
-  if (/@(everyone|all)\b/i.test(text)) return [...COUNCIL_SEAT_IDS];
-  return COUNCIL_SEAT_IDS.filter((id) => found.has(id));
+  return lineup.filter((id) => found.has(id));
 }
 
 /** What a phase is called on screen. */

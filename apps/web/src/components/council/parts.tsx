@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Braces, Flame, MessageCircle, MessagesSquare, SquareTerminal, User } from "lucide-react";
 import {
-  COUNCIL_SEATS,
   councilSeat,
+  seatAgent,
+  seatNumber,
+  type CouncilAgent,
   type CouncilSeatId,
   type CouncilStepOwner,
 } from "@dragon-control/core";
 import { cx } from "../ui";
 
 /**
- * The Council's small parts: who is who (a name, a color and an icon each, so four voices never
+ * The Council's small parts: who is who (a name, a color and an icon each, so the voices never
  * blur together), and the room's few moments of motion (docs/design/COUNCIL.md, "Motion").
  */
 
-const ICONS = {
+const ICONS: Record<CouncilAgent | "owner" | "you" | "system", typeof User> = {
   "claude-code": SquareTerminal,
   claude: MessageCircle,
   codex: Braces,
@@ -21,7 +23,10 @@ const ICONS = {
   owner: User,
   you: User,
   system: Flame,
-} as const;
+};
+
+const isSeat = (who: Speaker): who is CouncilSeatId =>
+  who !== "owner" && who !== "you" && who !== "system";
 
 export type Speaker = CouncilSeatId | "owner" | "system" | "you";
 
@@ -49,14 +54,16 @@ export function SeatAvatar({
   /** Sitting out: dimmed. */
   off?: boolean;
 }) {
-  const Icon = ICONS[who];
+  const Icon = ICONS[isSeat(who) ? seatAgent(who) : who];
   const color = speakerColor(who);
+  // A second seat of a kind shares its kind's icon and color: the 2 tells the two apart.
+  const second = isSeat(who) && seatNumber(who) === 2;
   return (
     <span
       aria-hidden
       data-thinking={thinking ? "true" : undefined}
       className={cx(
-        "council-avatar flex shrink-0 items-center justify-center rounded-full border",
+        "council-avatar relative flex shrink-0 items-center justify-center rounded-full border",
         size === "sm" ? "h-7 w-7" : "h-9 w-9",
         off && "opacity-40",
       )}
@@ -67,6 +74,17 @@ export function SeatAvatar({
       }}
     >
       <Icon strokeWidth={1.5} className={size === "sm" ? "h-3.5 w-3.5" : "h-[18px] w-[18px]"} />
+      {second && (
+        <span
+          className={cx(
+            "absolute -right-1 -bottom-1 flex items-center justify-center rounded-full border bg-bg font-medium tabular-nums",
+            size === "sm" ? "h-3.5 w-3.5 text-[0.55rem]" : "h-4 w-4 text-[0.62rem]",
+          )}
+          style={{ borderColor: `color-mix(in srgb, ${color} 45%, transparent)` }}
+        >
+          2
+        </span>
+      )}
     </span>
   );
 }
@@ -88,12 +106,15 @@ export function OwnerChip({ owner }: { owner: CouncilStepOwner }) {
   );
 }
 
-export const OWNER_CHOICES: { value: CouncilStepOwner; label: string }[] = [
-  ...COUNCIL_SEATS.map((s) => ({ value: s.id as CouncilStepOwner, label: s.name })),
+/** Who a plan step can belong to in this Council: its own seats, or the owner. */
+export const ownerChoices = (
+  lineup: readonly CouncilSeatId[],
+): { value: CouncilStepOwner; label: string }[] => [
+  ...lineup.map((id) => ({ value: id as CouncilStepOwner, label: councilSeat(id).name })),
   { value: "you", label: "You" },
 ];
 
-const calm = () =>
+export const calm = () =>
   typeof window !== "undefined" &&
   typeof window.matchMedia === "function" &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -146,18 +167,49 @@ export function SwapText({ children }: { children: string }) {
   );
 }
 
+/** Shakes an element once: a refused form. The message next to it does the telling. */
+export function shake(el: HTMLElement | null) {
+  if (!el || calm() || typeof el.animate !== "function") return;
+  el.animate(
+    [0, -6, 6, -4, 4, -2, 0].map((x) => ({ transform: `translateX(${x}px)` })),
+    { duration: 360, easing: "ease-out" },
+  );
+}
+
 /** Shakes its child once each time `nonce` changes: a refused form. The message does the telling. */
 export function useShake<T extends HTMLElement>(nonce: number) {
   const ref = useRef<T>(null);
   useEffect(() => {
-    const el = ref.current;
-    if (!nonce || !el || calm() || typeof el.animate !== "function") return;
-    el.animate(
-      [0, -6, 6, -4, 4, -2, 0].map((x) => ({ transform: `translateX(${x}px)` })),
-      { duration: 360, easing: "ease-out" },
-    );
+    if (nonce) shake(ref.current);
   }, [nonce]);
   return ref;
+}
+
+/**
+ * A count that gives a small pop when it changes (a seat added or taken away), so the eye lands
+ * on what moved. The digits keep their width, and the number is real text.
+ */
+export function PopNumber({ value, className }: { value: number; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const last = useRef(value);
+  useEffect(() => {
+    const el = ref.current;
+    if (last.current === value) return;
+    last.current = value;
+    if (!el || calm() || typeof el.animate !== "function") return;
+    el.animate(
+      [{ transform: "scale(1)" }, { transform: "scale(1.2)" }, { transform: "scale(1)" }],
+      {
+        duration: 220,
+        easing: "cubic-bezier(0.2,0.8,0.2,1)",
+      },
+    );
+  }, [value]);
+  return (
+    <span ref={ref} className={cx("inline-block tabular-nums", className)}>
+      {value}
+    </span>
+  );
 }
 
 /** A tick that draws itself: for the two moments the owner waited for (approved, finished). */

@@ -907,11 +907,68 @@ html[data-theme="hearth"] .stroke-bg {
   }
 }
 
-/* The past chats list sits on a solid surface in every theme, over whatever page opened it. */
+/* The past chats list and the Start a project dialog sit on a solid surface in every theme, over
+   whatever page opened them: both hold a lot of small text. */
 .council-solid {
   background:
     linear-gradient(var(--color-panel), var(--color-panel)),
     linear-gradient(var(--color-panel), var(--color-panel)),
     linear-gradient(var(--color-panel), var(--color-panel)),
     linear-gradient(var(--color-panel), var(--color-panel)), var(--color-bg);
+}
+
+/* ---------- A team where a project is started (docs/design/COUNCIL.md, "Starting one") ----------
+   Picking "A team" opens the seat pickers under it: the row they sit in grows from nothing while
+   they fade in, each kind of agent arriving just after the one before. Closing is the same, a
+   little quicker. Closed, the part is hidden for real (not only see-through), so nothing in it
+   can be clicked or read. */
+.team-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 0s linear 200ms;
+}
+.team-reveal[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 240ms cubic-bezier(0.2, 0.8, 0.2, 1) 60ms,
+    visibility 0s;
+}
+/* The team's tiles: one column where there is little room, two where there is more. (Named, not
+   Tailwind's "grid": the War Room has a class of that name for its own columns.) */
+.team-tiles {
+  display: grid;
+  gap: 0.5rem;
+}
+@container (min-width: 34rem) {
+  .team-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* The row clips what is inside while it grows; the small padding keeps focus outlines whole. */
+.team-reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+  margin: 0 -3px;
+  padding: 0 3px 3px;
+}
+.team-reveal[data-stagger][data-open="true"] .team-tile {
+  animation: council-reveal 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(70ms + var(--i, 0) * 45ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-reveal,
+  .team-reveal[data-open="true"] {
+    transition: none;
+  }
+  .team-reveal[data-stagger][data-open="true"] .team-tile {
+    animation: none;
+  }
 }

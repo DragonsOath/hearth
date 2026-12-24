@@ -7,22 +7,25 @@ import {
   COUNCIL_MAX_STEPS,
   COUNCIL_MIN_ROUNDS,
   COUNCIL_PHASE_NAMES,
-  COUNCIL_SEATS,
   COUNCIL_TEXT_MAX,
+  councilLineup,
   councilSeat,
+  seatAgent,
+  teamProblem,
   type CouncilMessage,
   type CouncilOutsideAction,
   type CouncilSeatHealth,
   type CouncilSeatId,
   type CouncilStep,
-  type PastChat,
 } from "@dragon-control/core";
 import { Button, EmptyState, ErrorState, PageHeader, cx } from "../components/ui";
 import { PastChatPicker } from "../components/council/PastChatPicker";
+import { TeamSeats } from "../components/council/TeamPicker";
+import { newTeamDraft, seatChoices } from "../components/council/team";
 import {
   Card,
-  OWNER_CHOICES,
   OwnerChip,
+  ownerChoices,
   SeatAvatar,
   SuccessCheck,
   SwapText,
@@ -40,12 +43,11 @@ import {
   useRemoveCouncil,
   type CouncilRoom,
   type PlanStepInput,
-  type SeatChoice,
 } from "../data/council";
 import { ago } from "../lib/format";
 
 /**
- * The Council (docs/design/COUNCIL.md): you and four AI agents on one task. Built for a phone
+ * The Council (docs/design/COUNCIL.md): you and a team of AI agents on one task. Built for a phone
  * first: one column, each agent's messages under its own name, color and icon, and the message
  * box always within reach at the bottom.
  */
@@ -53,8 +55,9 @@ import { ago } from "../lib/format";
 const field =
   "w-full rounded-lg border border-line-strong bg-bg px-3 py-2.5 text-[0.95rem] leading-relaxed text-ink placeholder:text-faint focus:border-gold focus:outline-none";
 
+/** How a seat's program is doing: every seat of a kind shares its kind's program. */
 const healthOf = (health: CouncilSeatHealth[] | undefined, seat: CouncilSeatId) =>
-  health?.find((h) => h.seat === seat);
+  health?.find((h) => h.agent === seatAgent(seat));
 
 /* ---------- The list, and a new Council ---------- */
 
@@ -71,7 +74,7 @@ export function CouncilPage() {
       <PageHeader
         eyebrow="Ember"
         title="Council"
-        subtitle="You and four AI agents on one task. Each proposes a plan, they argue it out with one of them playing devil's advocate, agree on one plan, and then do the work together once you approve it."
+        subtitle="You and a team of two to four AI agents on one task. Each proposes a plan, they argue it out with one of them playing devil's advocate, agree on one plan, and then do the work together once you approve it."
         actions={
           !making && (
             <Button tone="primary" onClick={() => setMaking(true)} data-testid="council-new">
@@ -143,17 +146,12 @@ function NewCouncil({
   const [task, setTask] = useState("");
   const [background, setBackground] = useState("");
   const [rounds, setRounds] = useState(COUNCIL_DEFAULT_ROUNDS);
-  const [seats, setSeats] = useState<Partial<Record<CouncilSeatId, PastChat>>>({});
-  const [picking, setPicking] = useState<CouncilSeatId | null>(null);
+  const [draft, setDraft] = useState(newTeamDraft);
   const [problem, setProblem] = useState<string | null>(null);
   const [refused, setRefused] = useState(0);
   const form = useShake<HTMLFormElement>(refused);
   const titleRef = useRef<HTMLInputElement>(null);
   const taskRef = useRef<HTMLTextAreaElement>(null);
-  const loaders = useMemo(
-    () => ({ claude: loadPastChats("claude"), codex: loadPastChats("codex") }),
-    [],
-  );
 
   const refuse = (why: string, focus?: HTMLElement | null) => {
     setProblem(why);
@@ -164,14 +162,19 @@ function NewCouncil({
     e.preventDefault();
     if (!title.trim()) return refuse("Give the Council a title.", titleRef.current);
     if (!task.trim()) return refuse("Say what the task is.", taskRef.current);
+    const unfit = teamProblem(draft.team);
+    if (unfit) return refuse(unfit);
     setProblem(null);
-    const chosen: Partial<Record<CouncilSeatId, SeatChoice>> = {};
-    for (const s of COUNCIL_SEATS) {
-      const chat = seats[s.id];
-      chosen[s.id] = chat ? { mode: "resume", session: chat.id } : { mode: "new" };
-    }
     create.mutate(
-      { title, task, background, maxRounds: rounds, seats: chosen, start: true },
+      {
+        title,
+        task,
+        background,
+        maxRounds: rounds,
+        team: draft.team,
+        seats: seatChoices(draft),
+        start: true,
+      },
       {
         onSuccess: (c) => void navigate(`/council/${c.id}`),
         onError: (err) => refuse(err.message),
@@ -236,80 +239,17 @@ function NewCouncil({
         </span>
       </label>
 
-      <fieldset className="mt-5">
-        <legend className="mb-2 text-[0.85rem] text-muted">The four seats</legend>
-        <ul className="space-y-2">
-          {COUNCIL_SEATS.map((s) => {
-            const h = healthOf(health, s.id);
-            const chat = seats[s.id];
-            return (
-              <li
-                key={s.id}
-                className="rounded-lg border border-line bg-raised/50 p-3"
-                data-testid={`seat-${s.id}`}
-              >
-                <div className="flex items-start gap-3">
-                  <SeatAvatar who={s.id} off={h?.ready === false} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[0.95rem] text-ink" style={{ color: speakerColor(s.id) }}>
-                      {s.name}
-                    </p>
-                    <p className="text-[0.8rem] leading-snug text-muted">{s.about}</p>
-                    {h?.ready === false && (
-                      <p className="mt-1 text-[0.8rem] leading-snug text-warn" role="status">
-                        Sitting out: {h.reason}
-                      </p>
-                    )}
-                    {chat && (
-                      <p
-                        className="mt-1.5 text-[0.8rem] leading-snug text-ink"
-                        data-testid="seat-chat"
-                      >
-                        Resumes &ldquo;{chat.title}&rdquo;. Joins as a copy; your original chat
-                        stays as it is.
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <div className="mt-2.5 flex flex-wrap gap-2 pl-12">
-                  <button
-                    type="button"
-                    aria-pressed={!chat}
-                    onClick={() => setSeats((v) => ({ ...v, [s.id]: undefined }))}
-                    className={cx(
-                      "min-h-10 rounded-full border px-3.5 text-[0.82rem] transition-colors duration-150",
-                      !chat
-                        ? "border-gold text-gold"
-                        : "border-line-strong text-muted hover:text-ink",
-                    )}
-                  >
-                    New chat
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={Boolean(chat)}
-                    onClick={() => setPicking(s.id)}
-                    data-testid={`seat-resume-${s.id}`}
-                    className={cx(
-                      "min-h-10 rounded-full border px-3.5 text-[0.82rem] transition-colors duration-150",
-                      chat
-                        ? "border-gold text-gold"
-                        : "border-line-strong text-muted hover:text-ink",
-                    )}
-                  >
-                    Resume a past chat
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        {pc && (
-          <p className="mt-2 text-[0.8rem] text-faint">
-            The agents run on {pc}, on your own Claude and ChatGPT sign-ins there.
-          </p>
-        )}
-      </fieldset>
+      <div className="mt-5">
+        <TeamSeats
+          draft={draft}
+          onChange={(next) => {
+            setDraft(next);
+            setProblem(null);
+          }}
+          health={health}
+          pc={pc}
+        />
+      </div>
 
       <label className="mt-5 block">
         <span className="mb-1.5 block text-[0.85rem] text-muted">Rounds of discussion</span>
@@ -350,17 +290,6 @@ function NewCouncil({
         </Button>
         <Button onClick={onCancel}>Cancel</Button>
       </div>
-      {picking && (
-        <PastChatPicker
-          who={councilSeat(picking).name}
-          load={loaders[councilSeat(picking).cli]}
-          onClose={() => setPicking(null)}
-          onPick={(chat) => {
-            setSeats((v) => ({ ...v, [picking]: chat }));
-            setPicking(null);
-          }}
-        />
-      )}
     </form>
   );
 }
@@ -445,6 +374,9 @@ function PlanCard({ room }: { room: CouncilRoom }) {
   const review = room.phase === "review";
   const busy = move.isPending;
   const did = move.variables?.do;
+  // A step belongs to one of this Council's own seats, or to the owner.
+  const lineup = councilLineup(room.seats);
+  const owners = ownerChoices(lineup);
 
   if (editing)
     return (
@@ -467,7 +399,7 @@ function PlanCard({ room }: { room: CouncilRoom }) {
                   }
                   className="min-h-10 flex-1 rounded-lg border border-line-strong bg-bg px-2 text-[0.88rem] text-ink"
                 >
-                  {OWNER_CHOICES.map((o) => (
+                  {owners.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
                     </option>
@@ -528,7 +460,7 @@ function PlanCard({ room }: { room: CouncilRoom }) {
           {editing.length < COUNCIL_MAX_STEPS && (
             <Button
               onClick={() =>
-                setEditing([...editing, { owner: "claude-code", text: "", outside: false }])
+                setEditing([...editing, { owner: lineup[0] ?? "you", text: "", outside: false }])
               }
             >
               Add a step
@@ -822,16 +754,19 @@ export function CouncilRoomPage() {
       </div>
     );
 
-  const canRun = ["draft", "rounds", "synthesis", "doing"].includes(room.phase);
+  // Before it starts, Start sits with the team (below), where the seats can still be changed.
+  const canRun = ["rounds", "synthesis", "doing"].includes(room.phase);
   const send = (e: FormEvent) => {
     e.preventDefault();
     const body = text.trim();
     if (!body || move.isPending) return;
     move.mutate({ do: "message", text: body }, { onSuccess: () => setText("") });
   };
-  const sittingOut = COUNCIL_SEATS.filter(
-    (s) => room.seats[s.id].problem || healthOf(room.health, s.id)?.ready === false,
+  const lineup = councilLineup(room.seats).map(councilSeat);
+  const sittingOut = lineup.filter(
+    (s) => room.seats[s.id]?.problem || healthOf(room.health, s.id)?.ready === false,
   );
+  const draft = room.phase === "draft" && !room.running;
 
   return (
     <div data-testid="council-room" data-phase={room.phase} data-running={room.running}>
@@ -857,7 +792,7 @@ export function CouncilRoomPage() {
               type="button"
               disabled={move.isPending}
               onClick={() => move.mutate({ do: room.running ? "stop" : "start" })}
-              aria-label={room.running ? "Stop" : room.phase === "draft" ? "Start" : "Continue"}
+              aria-label={room.running ? "Stop" : "Continue"}
               data-testid={room.running ? "council-stop" : "council-continue"}
               className={cx(
                 "ml-auto inline-flex min-h-11 items-center gap-2 rounded-lg border px-4 text-[0.85rem] font-medium transition-colors duration-150 disabled:opacity-40",
@@ -878,18 +813,25 @@ export function CouncilRoomPage() {
                   className="h-4 w-4"
                 />
               </span>
-              <SwapText>
-                {room.running ? "Stop" : room.phase === "draft" ? "Start" : "Continue"}
-              </SwapText>
+              <SwapText>{room.running ? "Stop" : "Continue"}</SwapText>
             </button>
           )}
         </div>
-        <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-2" aria-label="The four seats">
-          {COUNCIL_SEATS.map((s) => {
+        <ul
+          className="mt-4 flex flex-wrap gap-x-4 gap-y-2"
+          aria-label="The seats"
+          data-testid="council-seats"
+        >
+          {lineup.map((s) => {
             const thinking = room.thinking.some((t) => t.seat === s.id);
             const off = sittingOut.includes(s);
             return (
-              <li key={s.id} className="flex items-center gap-2 text-[0.8rem]">
+              <li
+                key={s.id}
+                className="flex items-center gap-2 text-[0.8rem]"
+                data-testid="council-seat"
+                data-seat={s.id}
+              >
                 <SeatAvatar who={s.id} size="sm" thinking={thinking} off={off} />
                 <span className={off ? "text-faint line-through" : "text-muted"}>{s.name}</span>
               </li>
@@ -904,9 +846,9 @@ export function CouncilRoomPage() {
           >
             <p>
               <span style={{ color: speakerColor(s.id) }}>{s.name}</span> is sitting out:{" "}
-              {room.seats[s.id].problem ?? healthOf(room.health, s.id)?.reason}
+              {room.seats[s.id]?.problem ?? healthOf(room.health, s.id)?.reason}
             </p>
-            {room.seats[s.id].problem && !room.running && (
+            {room.seats[s.id]?.problem && !room.running && (
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button onClick={() => setPicking(s.id)}>Pick another chat</Button>
                 <Button onClick={() => move.mutate({ do: "seat", seat: s.id, mode: "new" })}>
@@ -953,10 +895,84 @@ export function CouncilRoomPage() {
       </header>
 
       <div className="space-y-5" data-testid="council-transcript">
-        {room.messages.length === 0 && !room.running && (
+        {room.messages.length === 0 && !room.running && !draft && (
           <p className="py-6 text-center text-[0.9rem] text-muted">
-            Nothing has been said yet. Press Start and the four agents each write their own plan.
+            Nothing has been said yet. Press Continue and the agents each write their own plan.
           </p>
+        )}
+        {draft && (
+          <Card testId="council-draft" className="border-gold/40">
+            <h2 className="font-display text-[1.25rem] text-ink">The team</h2>
+            <p className="mt-0.5 text-[0.85rem] leading-relaxed text-muted">
+              Nothing has been said yet. Press Start and the agents each write their own plan. Any
+              of them can join from a chat you already had.
+            </p>
+            <ul className="mt-3 space-y-2">
+              {lineup.map((s, i) => {
+                const state = room.seats[s.id];
+                const off = sittingOut.includes(s);
+                return (
+                  <li
+                    key={s.id}
+                    className="council-reveal flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-raised/50 p-2.5"
+                    style={{ ["--i" as string]: i }}
+                    data-testid={`draft-seat-${s.id}`}
+                  >
+                    <SeatAvatar who={s.id} off={off} />
+                    <div className="min-w-0 flex-1 basis-48">
+                      <p
+                        className="text-[0.95rem] leading-tight"
+                        style={{ color: speakerColor(s.id) }}
+                      >
+                        {s.name}
+                      </p>
+                      <p className="mt-0.5 text-[0.8rem] leading-snug break-words text-muted">
+                        {state?.source
+                          ? `Resumes “${state.source.title}”. Joins as a copy; your original chat stays as it is.`
+                          : s.about}
+                      </p>
+                    </div>
+                    {state?.source ? (
+                      <Button
+                        disabled={move.isPending}
+                        onClick={() => move.mutate({ do: "seat", seat: s.id, mode: "new" })}
+                      >
+                        Start it new instead
+                      </Button>
+                    ) : (
+                      <Button
+                        disabled={move.isPending}
+                        onClick={() => setPicking(s.id)}
+                        data-testid={`draft-resume-${s.id}`}
+                      >
+                        Resume a past chat
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-4">
+              <Button
+                tone="primary"
+                disabled={move.isPending}
+                onClick={() => move.mutate({ do: "start" })}
+                data-testid="council-begin"
+              >
+                <Play aria-hidden strokeWidth={1.75} className="h-4 w-4" />
+                <SwapText>
+                  {move.isPending && move.variables?.do === "start"
+                    ? "Starting"
+                    : "Start the discussion"}
+                </SwapText>
+              </Button>
+            </div>
+            {move.isError && (move.variables?.do === "seat" || move.variables?.do === "start") && (
+              <p role="alert" className="mt-3 text-[0.88rem] text-bad">
+                {move.error.message}
+              </p>
+            )}
+          </Card>
         )}
         {room.messages.map((m, i) => {
           const divider = dividerFor(m, room.messages[i - 1]);
@@ -994,7 +1010,7 @@ export function CouncilRoomPage() {
 
       <form onSubmit={send} className="council-composer" data-testid="council-composer">
         <div className="mb-2 flex gap-2 overflow-x-auto pb-0.5">
-          {COUNCIL_SEATS.map((s) => (
+          {lineup.map((s) => (
             <button
               key={s.id}
               type="button"

@@ -142,6 +142,8 @@ const AUTH_RE =
 export type LineKind = "system" | "text" | "tool" | "output" | "error" | "result" | "raw";
 
 export interface ExecResult {
+  /** The stream is inside a text block (its end is a paragraph break). */
+  textOpen?: boolean;
   exitCode: number | null;
   isError: boolean;
   result: string;
@@ -584,10 +586,16 @@ export class ClaudeCode extends StreamRunner {
       }
     } else if (t === "stream_event") {
       const e = ev.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
-      if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text)
+      if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) {
+        res.textOpen = true;
         o.onDelta?.(e.delta.text);
-      // A new text block after a tool call starts a new paragraph for the listener.
-      else if (e?.type === "content_block_stop") o.onDelta?.("\n\n");
+      }
+      // A text block that ends starts a new paragraph for the listener; tool and thinking blocks
+      // add nothing (12-23: each one was a blank paragraph, tall gaps in a working answer).
+      else if (e?.type === "content_block_stop" && res.textOpen) {
+        res.textOpen = false;
+        o.onDelta?.("\n\n");
+      }
     } else if (t === "rate_limit_event") {
       o.onRateLimit?.((ev.rate_limit_info as Record<string, unknown>) ?? {});
     } else if (t === "result") {

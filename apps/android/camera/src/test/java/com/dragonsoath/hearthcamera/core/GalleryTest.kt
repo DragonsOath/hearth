@@ -130,4 +130,59 @@ class GalleryTest {
         assertEquals("original of beach.jpg", out.toString())
         assertFalse(runCatching { viewer.original("nope", ByteArrayOutputStream()) }.isSuccess)
     }
+
+    @Test fun `a video plays from Immich's video stream, with the same key header as the pictures`() {
+        val clip = vault.put("u-mindy", "v1", name = "VID_1.mp4", video = true)
+        val src = viewer.video(clip.id)
+        assertEquals("https://photos.example.com/api/assets/${clip.id}/video/playback", src.url)
+        assertEquals(mapOf("x-api-key" to "key-mindy"), src.headers)
+        // The key is in a header, never in the address (addresses end up in logs).
+        assertFalse(src.url.contains("key-mindy"))
+        // Those headers open the vault exactly as a picture's do; without them it refuses.
+        assertTrue(vault.bytes(viewer.thumbnailUrl(clip.id), src.headers) != null)
+        assertEquals(null, vault.bytes(src.url, emptyMap()))
+        assertEquals(null, vault.bytes(src.url, mapOf("x-api-key" to "someone-else")))
+    }
+
+    @Test fun `each person's video carries their own key`() {
+        val clip = vault.put("u-mindy", "v1", video = true)
+        val sam = Viewer(Immich("https://photos.example.com", "key-sam", vault)).video(clip.id)
+        assertEquals("key-sam", sam.headers["x-api-key"])
+        assertEquals(viewer.video(clip.id).url, sam.url)
+    }
+
+    @Test fun `a video that can't play says why in plain words, and whether to try again`() {
+        // The vault answered, but not with the video.
+        assertEquals(PlayFault.Answer(404), Playback.fault(404, 2004))
+        val notReady = Playback.problem(PlayFault.Answer(404))
+        assertTrue(notReady.retry)
+        assertTrue(notReady.message.contains("Try again in a minute"))
+        // The key stopped working: trying again can't help.
+        val gone = Playback.problem(Playback.fault(401, 2004))
+        assertFalse(gone.retry)
+        assertEquals("The vault doesn't recognise this phone any more. Ask for a new invite.", gone.message)
+        assertFalse(Playback.problem(PlayFault.Answer(403)).retry)
+        assertTrue(Playback.problem(PlayFault.Answer(503)).retry)
+        // No answer at all: the connection.
+        assertEquals(PlayFault.Network, Playback.fault(null, 2001))
+        assertTrue(Playback.problem(PlayFault.Network).message.contains("connection"))
+        // It arrived but this phone can't play it (Immich hasn't finished its copy for playing).
+        assertEquals(PlayFault.Format, Playback.fault(null, 4003))
+        assertEquals(PlayFault.Format, Playback.fault(null, 3001))
+        val preparing = Playback.problem(PlayFault.Format)
+        assertTrue(preparing.retry)
+        assertTrue(preparing.message.contains("still be preparing"))
+        assertEquals(PlayFault.Other, Playback.fault(null, 1000))
+        // Never a server's raw words, and never a dash standing in for a pause.
+        for (f in listOf(PlayFault.Answer(500), PlayFault.Network, PlayFault.Format, PlayFault.Other))
+            assertFalse(Playback.problem(f).message.contains("\u2014"))
+    }
+
+    @Test fun `the video's clock reads like a clock`() {
+        assertEquals("0:00", Playback.clock(0))
+        assertEquals("0:07", Playback.clock(7_200))
+        assertEquals("1:05", Playback.clock(65_000))
+        assertEquals("1:02:03", Playback.clock(3_723_000))
+        assertEquals("0:00", Playback.clock(-5))
+    }
 }

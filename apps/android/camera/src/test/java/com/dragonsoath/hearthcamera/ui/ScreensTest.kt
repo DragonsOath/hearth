@@ -20,7 +20,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.dragonsoath.hearthcamera.core.AlbumInfo
 import com.dragonsoath.hearthcamera.core.Activity
+import com.dragonsoath.hearthcamera.core.PlayFault
+import com.dragonsoath.hearthcamera.core.Playback
 import com.dragonsoath.hearthcamera.core.RemoteAsset
+import com.dragonsoath.hearthcamera.core.VideoSource
 import java.time.Instant
 import java.time.LocalDate
 
@@ -138,11 +141,32 @@ class ScreensTest {
         HearthTheme {
             PhotoViewer(
                 items, 1, people, "u", true, stand,
-                ViewerActions({ likes }, { likes[0] }, {}, { _, _ -> likes[1] }, {}, {}, {}, { "" to emptyMap() }),
+                ViewerActions({ likes }, { likes[0] }, {}, { _, _ -> likes[1] }, {}, {}, {}, { VideoSource("", emptyMap()) }),
                 onBack = {}, today = today, cameraSaving = "Lake trip",
             )
         }
     }
+
+    /** A video in the viewer, over a stand-in picture: the page of the pager, with the viewer's bars around it. */
+    private fun video(ui: VideoUi) = paparazzi.snapshot {
+        val clip = items[2]
+        HearthTheme {
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+                VideoStage(ui, stand.cached("p-${clip.id}"), {}, { _, _ -> }, {}, {}) {}
+                CameraButton("Lake trip", {}, lift = ViewerBar)
+            }
+        }
+    }
+
+    /** Play was tapped: the still stays, with a spinner, until the video has a picture to show. */
+    @Test fun videoLoading() = video(VideoUi(loading = true))
+
+    @Test fun videoPlaying() = video(VideoUi(loading = false, playing = true, showing = false, position = 4_000, duration = 12_000, ratio = 9f / 16f))
+
+    /** Immich hasn't finished its copy for playing, and this phone can't play the original. */
+    @Test fun videoStillPreparing() = video(VideoUi(loading = false, problem = Playback.problem(PlayFault.Format)))
+
+    @Test fun videoCannotReachTheVault() = video(VideoUi(loading = false, problem = Playback.problem(PlayFault.Network)))
 
     /** A phone with three lenses and the maker's Night and Portrait: lens buttons, modes, looks. */
     @Test fun cameraFull() = camera(

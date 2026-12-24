@@ -251,7 +251,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 shown = null
                             },
-                            video = { a -> viewer.videoUrl(a.id) to viewer.headers() },
+                            video = { a -> viewer.video(a.id) },
                         ),
                         onBack = { shown = null },
                         cameraSaving = cameraFrom(f).name,

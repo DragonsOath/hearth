@@ -83,6 +83,9 @@ dependencies {
     // A filtered or square photo keeps its date and place when it is saved again.
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // Plays the folder's videos straight from the vault, with the person's key on each request.
+    // (1.8 is the newest that builds against Android 15's SDK, which this app compiles with.)
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
     // Reads an invite's QR code (pure Java, no Google services needed).
     implementation("com.google.zxing:core:3.5.3")
 

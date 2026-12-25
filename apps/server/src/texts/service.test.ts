@@ -147,7 +147,9 @@ async function line(
   });
   jobs.onChange = () => void texts.jobsChanged();
   jobs.onFinished = () => void texts.jobsChanged();
-  await texts.saveSettings({ enabled: opts.enabled ?? true });
+  // These tests are a phone just for requests unless one says otherwise (the default is the
+  // owner's own phone, which passes on only texts that look like a request).
+  await texts.saveSettings({ enabled: opts.enabled ?? true, mode: "line" });
   await texts.addPerson({ name: "Mary", phone: "(555) 010-2233" });
   await texts.addPerson({ name: "Sam", phone: SAM });
   const settle = async () => {
@@ -1440,7 +1442,8 @@ describe("settings and people", () => {
       phone: async () => undefined,
     });
     const s = await texts.settings();
-    expect(s).toMatchObject({ enabled: false, approveByText: false, mode: "line" });
+    // Off, and set for the owner's own phone: the safer choice until they say it is a spare.
+    expect(s).toMatchObject({ enabled: false, approveByText: false, mode: "own" });
     const next = await texts.saveSettings({
       wording: { approved: "  On it: {title}!  " } as never,
     });

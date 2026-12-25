@@ -237,9 +237,53 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                   permissions: reading incoming texts, and sending the replies. Nothing else on the
                   phone is touched.
                 </p>
+                {/* Asked here, at the moment it matters: a spare phone has every text read. */}
+                <p className="mb-2 text-[0.84rem] text-ink" id="request-line-which-phone">
+                  Before you turn it on: is {status.phone} your own everyday phone?
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="request-line-which-phone"
+                  className="mb-3 grid gap-2 sm:grid-cols-2"
+                  data-testid="request-line-which-phone"
+                >
+                  {(
+                    [
+                      [
+                        "own",
+                        "Yes, it's my own phone",
+                        "Only texts that look like a request, from people on your list, ever leave it.",
+                      ],
+                      [
+                        "line",
+                        "No, it's a spare just for requests",
+                        "Every text to its number is read as a possible request.",
+                      ],
+                    ] as const
+                  ).map(([value, label, what]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={mode === value}
+                      disabled={save.isPending}
+                      onClick={() => mode !== value && save.mutate({ mode: value })}
+                      className={cx(
+                        "min-h-11 rounded-xl border px-3 py-2 text-left transition-colors",
+                        mode === value
+                          ? "border-gold bg-gold/10 text-ink"
+                          : "border-line text-muted hover:text-ink",
+                      )}
+                      data-testid={`request-line-which-${value}`}
+                    >
+                      <span className="block text-[0.86rem]">{label}</span>
+                      <span className="mt-0.5 block text-[0.76rem] text-faint">{what}</span>
+                    </button>
+                  ))}
+                </div>
                 <Button
                   tone="primary"
-                  disabled={connect.isPending}
+                  disabled={connect.isPending || save.isPending}
                   onClick={() =>
                     connect.mutate(status.phone, {
                       // The key goes straight to the app and is not kept by this page.
@@ -249,7 +293,11 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                   data-testid="request-line-use-this-phone"
                 >
                   <Swap at={connect.isPending ? "b" : "a"}>
-                    {connect.isPending ? "Connecting" : "Use this phone"}
+                    {connect.isPending
+                      ? "Connecting"
+                      : mode === "own"
+                        ? "Use this phone, my own"
+                        : "Use this phone, a spare"}
                   </Swap>
                 </Button>
                 {connect.error && (
@@ -260,7 +308,10 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                 <p className="mt-3 text-[0.78rem] leading-relaxed text-faint">
                   If Android says the setting is restricted (newer versions can, for an app
                   installed outside the Play Store): open the phone's Settings, Apps, Hearth, the
-                  menu at the top, Allow restricted settings. Then press Use this phone again.
+                  menu (three dots) at the top, Allow restricted settings. Then press Use this phone
+                  again. On a Samsung phone, if that menu is not there, Auto Blocker is hiding it:
+                  open Settings, Security and privacy, Auto Blocker, turn it off, allow the
+                  restricted setting, and turn Auto Blocker back on afterwards if you like.
                 </p>
               </div>
             )

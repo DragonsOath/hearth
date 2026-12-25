@@ -3536,15 +3536,19 @@ day like any other.
   Under it, four lines say what is ready: your request app, the phone, who can ask, and Ember's
   AI. Without an AI only plain asks are caught, which still works.
 - **The phone**: texts reach Hearth through the Hearth app on an Android phone. In the app, open
-  this page and press **Use this phone**. The phone says what will happen and asks first, then
+  this page. Right above the button it asks whose phone this is: **Yes, it's my own phone**
+  (the default and the safer choice: only texts that mention getting, adding or a movie or show,
+  from people on your list, ever leave the phone; everything else stays private on it) or **No,
+  it's a spare just for requests** (a spare phone with its own number: every text to it is
+  read). Then press **Use this phone**. The phone says what will happen and asks first, then
   Android asks for two permissions: reading incoming texts, and sending texts. Hearth does not
-  read old messages or contacts. Choose **A phone just for requests** (a spare phone with its own
-  number: every text to it is read) or **My own phone** (only texts that mention getting, adding
-  or a movie or show, from people on your list, ever leave the phone; everything else stays
-  private on it). **Disconnect** ends the phone's access at once. The phone has to reach Hearth
-  on your home network or Tailscale. If Android says the setting is restricted (newer versions
-  can, for an app installed outside the Play Store), open the phone's Settings, Apps, Hearth, the
-  menu at the top, Allow restricted settings, then press **Use this phone** again.
+  read old messages or contacts. **Disconnect** ends the phone's access at once. The phone has
+  to reach Hearth on your home network or Tailscale. If Android says the setting is restricted
+  (newer versions can, for an app installed outside the Play Store), open the phone's Settings,
+  Apps, Hearth, the menu (three dots) at the top, Allow restricted settings, then press **Use
+  this phone** again. On a Samsung phone, if that menu is missing, Auto Blocker is hiding it:
+  open Settings, Security and privacy, Auto Blocker, turn it off, allow the restricted setting,
+  and turn Auto Blocker back on afterwards if you like.
 - **Who can ask**: names and mobile numbers. People from Shared Vault are offered with one tap.
   A number that is not on the list gets no reply and is never shown to an AI. If it plainly asks
   for a title, it shows up once as **Unknown number**: give it a name and press **Allow**, or

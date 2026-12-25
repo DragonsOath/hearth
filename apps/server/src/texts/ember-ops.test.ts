@@ -58,6 +58,8 @@ async function line(opts: { phone?: boolean; requestApp?: boolean; vault?: strin
           }
         : undefined,
   });
+  // A phone just for requests, unless a test says otherwise.
+  await texts.saveSettings({ mode: "line" });
   const requestLine = new RequestLineOperations({ texts, quietHours: async () => true });
   holder.current = requestLine;
   /** Ember proposes; the plan waits; the owner approves; it runs. */

@@ -124,7 +124,7 @@ export interface RequestLineSettings {
 
 export const REQUEST_LINE_DEFAULTS: RequestLineSettings = {
   enabled: false,
-  mode: "line",
+  mode: "own",
   askQuestions: true,
   answerHave: true,
   declineReply: true,
@@ -452,8 +452,8 @@ export const REQUEST_LINE_PHONE_STEPS: readonly string[] = [
   "In the app on that phone, open Settings, then Request line.",
   "Press Use this phone. The phone says what will happen and asks first.",
   "Allow the two permissions Android asks for: reading incoming texts, and sending texts.",
-  "Choose A phone just for requests (a spare phone with its own number) or My own phone.",
-  "The phone has to reach Hearth on the home network or Tailscale. If Android says the setting is restricted, open the phone's Settings, Apps, Hearth, the menu at the top, Allow restricted settings, then press Use this phone again.",
+  "Say whose phone it is, right above the button: your own everyday phone (the default, and the safer choice: only texts that look like a request from people on your list leave it) or a spare just for requests (every text to it is read).",
+  "The phone has to reach Hearth on the home network or Tailscale. If Android says the setting is restricted, open the phone's Settings, Apps, Hearth, the menu (three dots) at the top, Allow restricted settings, then press Use this phone again. On a Samsung phone, if that menu is missing, Auto Blocker is hiding it: Settings, Security and privacy, Auto Blocker, turn it off, allow the restricted setting, then turn it back on if you like.",
 ];
 
 /** The Request line's switches and names, as Settings words them (for a plan's before and after). */

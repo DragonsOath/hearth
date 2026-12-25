@@ -18,6 +18,7 @@ import {
   useRightsRefresh,
   type RightsResult,
 } from "../../data/adminRights";
+import { scrollVertically } from "../../lib/scroll";
 import { passkeyProblem } from "../RootApprovalPrompt";
 import { Button, Switch, Tag, cx } from "../ui";
 
@@ -293,6 +294,7 @@ export function AdminRightsSetting() {
   }>();
   const [shake, setShake] = useState(0);
   const field = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const linked = hash === "#admin-rights";
   const view = q.data;
   const asked = view?.requests.find((r) => r.id === params.get("ask"));
@@ -303,6 +305,15 @@ export function AdminRightsSetting() {
   useEffect(() => {
     if (shake) field.current?.focus();
   }, [shake]);
+  // A link straight here (Ember's Yes): the switch is brought into view, and again once the rows
+  // above it have loaded and pushed it down, so the owner lands on it, not near it.
+  const loaded = Boolean(view);
+  useEffect(() => {
+    if (!linked || !loaded) return;
+    const show = () => box.current && scrollVertically(box.current, "center");
+    const timers = [0, 350, 900].map((ms) => window.setTimeout(show, ms));
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [linked, loaded]);
 
   if (q.isLoading) return <p className="text-[0.85rem] text-faint">Loading…</p>;
   if (!view)
@@ -457,7 +468,10 @@ export function AdminRightsSetting() {
             data-testid="admin-rights-no-passkey"
           >
             Add a passkey first (Passkeys, further down this page). Every admin step is approved
-            with one.
+            with one.{" "}
+            <button type="button" className="min-h-9 px-1 text-muted underline" onClick={reset}>
+              Cancel
+            </button>
           </p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
@@ -571,6 +585,7 @@ export function AdminRightsSetting() {
 
   return (
     <div
+      ref={box}
       className={cx("space-y-4 rounded-xl", linked && "ar-flash")}
       data-testid="admin-rights"
       data-state={view.state}
@@ -673,7 +688,20 @@ export function AdminRightsSetting() {
         </div>
       )}
 
-      {(on || view.state === "paused") && view.scope && !reviewing && flow.step !== "password" && (
+      {view.state === "paused" && !blocked && flow.step === "idle" && (
+        <Button
+          tone="quiet"
+          onClick={() => {
+            setProblem(undefined);
+            setFlow({ step: "review", action: "remove" });
+          }}
+          data-testid="admin-rights-remove"
+        >
+          Remove the helper from this computer
+        </Button>
+      )}
+
+      {on && view.scope && !reviewing && flow.step !== "password" && (
         <div className="space-y-2" data-testid="admin-rights-scope">
           <h4 className="flex items-center gap-2 text-[0.8rem] tracking-wide text-faint uppercase">
             <ShieldCheck className="h-4 w-4 text-live" strokeWidth={1.8} aria-hidden />
@@ -700,22 +728,20 @@ export function AdminRightsSetting() {
           )}
           {!blocked && (
             <div className="flex flex-wrap gap-2 pt-1">
-              {on && (
-                <Button
-                  onClick={() => {
-                    setProblem(undefined);
-                    setEditing(true);
-                    setFlow({
-                      step: "review",
-                      action: "change",
-                      scope: startScope(view, asked?.want),
-                    });
-                  }}
-                  data-testid="admin-rights-change"
-                >
-                  Change what&apos;s included
-                </Button>
-              )}
+              <Button
+                onClick={() => {
+                  setProblem(undefined);
+                  setEditing(true);
+                  setFlow({
+                    step: "review",
+                    action: "change",
+                    scope: startScope(view, asked?.want),
+                  });
+                }}
+                data-testid="admin-rights-change"
+              >
+                Change what&apos;s included
+              </Button>
               <Button
                 tone="quiet"
                 onClick={() => {

@@ -970,6 +970,25 @@ export class AdminRights {
     await recordAudit(this.d.handle.db, { actor: "you", action, target: "security", detail });
   }
 
+  /**
+   * Browser tests only (the simulated machine): back to a Hearth where nothing was ever turned
+   * on or asked, so one test's switch never leaks into the next.
+   */
+  async forgetForTests() {
+    for (const [id, w] of this.waiters) {
+      clearTimeout(w.timer);
+      w.resolve({ granted: false, why: "Reset." });
+      this.waiters.delete(id);
+    }
+    this.wrong.length = 0;
+    this.notAdmin = false;
+    this.d.elevation.disconnect();
+    this.d.elevation.setOff(false);
+    this.stored = {};
+    await setSetting(this.d.handle.db, "admin_rights", {});
+    this.d.onChange?.();
+  }
+
   /* ---------- Ember's question: "Give me admin rights?" ---------- */
 
   requests(): RightsRequest[] {

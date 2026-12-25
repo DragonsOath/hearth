@@ -617,6 +617,7 @@ export function CaveChat({
           {/* "Give me admin rights?": Yes and No under the answer that asked; Yes carries on here. */}
           {conversationId && (
             <AdminRightsAsks
+              as="li"
               surface="lair"
               conversationId={conversationId}
               onContinue={(text) => void send(text)}

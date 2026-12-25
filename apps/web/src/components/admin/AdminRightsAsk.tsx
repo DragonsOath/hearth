@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { ShieldQuestion } from "lucide-react";
-import { adminRightsHref, adminRightsQuestion, type RightsRequest } from "@dragon-control/core";
+import {
+  ADMIN_RIGHTS_PASSWORD_NOTE,
+  adminRightsHref,
+  adminRightsQuestion,
+  type RightsRequest,
+} from "@dragon-control/core";
 import {
   CARRY_ON,
   claimContinue,
@@ -26,8 +31,11 @@ export function AdminRightsAsk({
   request,
   onContinue,
   className,
+  said,
 }: {
   request: RightsRequest;
+  /** Ember said the whole question just above (a conversation): the card only asks for the answer. */
+  said?: boolean;
   /** Tells this conversation to carry on (sends a message as the owner). Absent: nothing is sent. */
   onContinue?: (request: RightsRequest) => void;
   className?: string;
@@ -76,7 +84,11 @@ export function AdminRightsAsk({
               strokeWidth={1.6}
               aria-hidden
             />
-            <span>{adminRightsQuestion(request.reason)}</span>
+            <span>
+              {said
+                ? `Give Ember admin rights? ${ADMIN_RIGHTS_PASSWORD_NOTE}`
+                : adminRightsQuestion(request.reason)}
+            </span>
           </p>
           {until && (
             <p className="mt-1 pl-7 text-[0.8rem] text-muted">
@@ -157,6 +169,7 @@ export function AdminRightsAsks({
   onContinue,
   carryOn = CARRY_ON,
   className,
+  as: Tag = "div",
 }: {
   surface: RightsRequest["surface"];
   conversationId?: string;
@@ -165,6 +178,8 @@ export function AdminRightsAsks({
   onContinue?: (text: string) => void;
   carryOn?: string;
   className?: string;
+  /** "li" where the conversation is a list (the Lair's messages are list items). */
+  as?: "div" | "li";
 }) {
   const asks = useRightsAsks(
     (r) =>
@@ -174,15 +189,17 @@ export function AdminRightsAsks({
   );
   if (!asks.length) return null;
   return (
-    <div className={cx("space-y-2", className)} data-testid="admin-rights-asks">
+    <Tag className={cx("space-y-2", className)} data-testid="admin-rights-asks">
       {[...asks].reverse().map((r) => (
         <AdminRightsAsk
           key={r.id}
           request={r}
+          // Ember (in the Lair and the War Room) has just said the question in her own message.
+          said={surface === "lair" || surface === "war-room"}
           {...(onContinue ? { onContinue: () => onContinue(carryOn) } : {})}
         />
       ))}
-    </div>
+    </Tag>
   );
 }
 

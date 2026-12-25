@@ -38,7 +38,7 @@ export function sampleRights(
   | "suggestedRoots"
   | "env"
   | "fallbackTarget"
-> & { installed: () => boolean; calls: string[][] } {
+> & { installed: () => boolean; reset: () => void; calls: string[][] } {
   let scope: Scope | undefined;
   let trusted: { id: string; name: string; rpId: string }[] = [];
   const calls: string[][] = [];
@@ -141,6 +141,11 @@ export function sampleRights(
     fallbackTarget: { service: "hearth", userService: true },
     suggestedRoots: async () => ["/srv/docker/compose", "/srv/docker/config"],
     installed: () => Boolean(scope),
+    reset: () => {
+      scope = undefined;
+      trusted = [];
+      calls.length = 0;
+    },
     calls,
   };
 }

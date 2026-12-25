@@ -202,11 +202,11 @@ export const ADMIN_RIGHTS_PASSWORD_NOTE = "You'll be asked for your computer's p
 
 /** Where Yes goes: the switch itself, highlighted, remembering what asked and where to return. */
 export function adminRightsHref(request?: { id: string }, from?: string): string {
-  const q = new URLSearchParams();
-  if (request) q.set("ask", request.id);
-  if (from && from.startsWith("/") && !from.startsWith("//")) q.set("from", from);
-  const s = q.toString();
-  return `/settings${s ? `?${s}` : ""}#admin-rights`;
+  const q: string[] = [];
+  if (request) q.push(`ask=${encodeURIComponent(request.id)}`);
+  if (from && from.startsWith("/") && !from.startsWith("//"))
+    q.push(`from=${encodeURIComponent(from)}`);
+  return `/settings${q.length ? `?${q.join("&")}` : ""}#admin-rights`;
 }
 
 /**

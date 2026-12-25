@@ -155,3 +155,30 @@ bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --uninstall
 [[ ! -e /run/hearth/elevated.sock ]] || fail "socket still there"
 [[ -f /var/log/hearth/elevated.jsonl ]] || fail "log not kept"
 pass "uninstalled, log kept"
+
+echo "== Admin rights for Ember: Hearth's own switch, through a real sudo"
+# Settings, Security, Admin rights for Ember runs this same setup with the password of the account
+# Hearth runs as. Here: an account with a password and sudo rights, and the very code the switch
+# uses to start sudo (apps/server/src/admin/admin-rights-sudo.ts), against the real thing.
+admin=hearth-ci-admin
+# Characters a shell would act on: it must reach sudo exactly as typed.
+admin_password='ci p@ss "$(id)" `w0rd` \ end'
+id "$admin" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$admin"
+printf '%s:%s\n' "$admin" "$admin_password" | chpasswd
+printf '%s ALL=(ALL) ALL\n' "$admin" >/etc/sudoers.d/hearth-ci-admin
+chmod 0440 /etc/sudoers.d/hearth-ci-admin
+chmod -R o+rX "$repo/apps/server/src/admin" "$repo/apps/server/dist-elevated" "$repo/deploy"
+[[ ! -e /etc/hearth/elevation.json ]] || fail "the executor should be uninstalled before this part"
+# The test is handed the password in a file only that account can read: never in an argument or
+# the environment, which is exactly what it then checks for.
+password_file="$(mktemp)"
+printf '%s' "$admin_password" >"$password_file"
+chown "$admin" "$password_file"
+chmod 0600 "$password_file"
+runuser -u "$admin" -- "$node_bin" "$repo/scripts/admin-rights-ci.ts" \
+  "$repo/deploy/linux/install-elevation.sh" "$svc" "$base/compose" "$password_file" \
+  || { rm -f "$password_file"; fail "Hearth's switch through a real sudo"; }
+rm -f "$password_file"
+[[ ! -e /run/hearth/elevated.sock ]] || fail "socket still there after the switch removed the helper"
+rm -f /etc/sudoers.d/hearth-ci-admin
+pass "the switch's own sudo path: wrong password refused, right one installs and removes, nothing restarted"

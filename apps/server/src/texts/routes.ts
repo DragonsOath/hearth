@@ -39,6 +39,8 @@ const settingsPatch = z
         ready: z.string().max(400).optional(),
         bannerTop: z.string().max(400).optional(),
         bannerLabel: z.string().max(400).optional(),
+        haveTop: z.string().max(400).optional(),
+        haveLabel: z.string().max(400).optional(),
       })
       .strict()
       .optional(),
@@ -161,7 +163,7 @@ export function registerTextRequestRoutes(
     return reply.type(p.type).header("cache-control", "private, max-age=3600").send(p.bytes);
   });
   // What the arrival picture looks like with a server name (Settings shows it while typing).
-  app.get<{ Querystring: { name?: string; top?: string; label?: string } }>(
+  app.get<{ Querystring: { name?: string; top?: string; label?: string; kind?: string } }>(
     "/api/text-requests/preview/arrival",
     async (r, reply) => {
       owner(r);
@@ -170,6 +172,8 @@ export function registerTextRequestRoutes(
         ...(r.query.name !== undefined ? { name: String(r.query.name).slice(0, 60) } : {}),
         ...(words(r.query.top) ? { top: words(r.query.top)! } : {}),
         ...(words(r.query.label) ? { label: words(r.query.label)! } : {}),
+        // Which picture: the arrival one, or the one for a title already in the library.
+        kind: r.query.kind === "available" ? "available" : "ready",
       });
       if (!jpeg)
         return reply

@@ -5,6 +5,7 @@ import {
   REQUEST_HINT_WORDS,
   REQUEST_LINE_DEFAULTS,
   TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURES,
   TEXT_REQUEST_WORDING,
   arrivalText,
   fillWording,
@@ -17,6 +18,7 @@ import {
   type RequestLineSettings,
   type RequestLineView,
   type ServerNameDetected,
+  type TextRequestPicture,
   type TextLogEntry,
   type TextPerson,
   type TextRequest,
@@ -1320,15 +1322,18 @@ export class TextRequests {
   }
 
   /**
-   * The arrival text, as it would go now: the owner's sentence, the title's own trailer, and
-   * where to watch it, each link only when one can be made. With the banner when it can be
-   * drawn (the same drawing as the Discord "new in your library" banner).
+   * A text about a title that is in the library, as it would go now: the arrival text (`ready`),
+   * or the answer that it was there already (`available`). The owner's sentence, the title's own
+   * trailer, and where to watch it, each link only when one can be made. With the banner when it
+   * can be drawn (the same drawing as the Discord "new in your library" banner).
    */
-  private async arrival(
+  private async withLinks(
     row: RequestRow,
     details: TitleDetails,
     settings: RequestLineSettings,
+    kind: TextRequestPicture,
   ): Promise<{ text: string; picture?: Buffer }> {
+    const words = TEXT_REQUEST_PICTURES[kind];
     const title = row.title!;
     const watch = await (
       this.deps.watch?.(title.mediaType, title.title, title.year) ?? Promise.resolve([])
@@ -1341,7 +1346,7 @@ export class TextRequests {
     const links = watch.flatMap((w) =>
       w.url?.startsWith("https://") ? [{ app: w.app, url: w.url }] : [],
     );
-    const text = arrivalText(await this.wordingFor(row, "ready", landed), {
+    const text = arrivalText(await this.wordingFor(row, kind, landed), {
       ...(details.trailer &&
       /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
         ? { trailer: details.trailer }
@@ -1360,7 +1365,7 @@ export class TextRequests {
       ? `${Math.floor(details.runtime / 60) ? `${Math.floor(details.runtime / 60)}h ` : ""}${details.runtime % 60}m`
       : undefined;
     const input: ArrivalBanner = {
-      eyebrow: (await this.wordingFor(row, "bannerTop", landed)).slice(0, 60),
+      eyebrow: (await this.wordingFor(row, words.top, landed)).slice(0, 60),
       title: title.title,
       ...(title.year ? { year: title.year } : {}),
       meta: [
@@ -1375,7 +1380,7 @@ export class TextRequests {
       ]
         .filter(Boolean)
         .join(" · "),
-      when: (await this.wordingFor(row, "bannerLabel", landed)).slice(0, 40),
+      when: (await this.wordingFor(row, words.label, landed)).slice(0, 40),
       ...(poster ? { poster } : {}),
       ...(backdrop ? { backdrop } : {}),
     };
@@ -1391,11 +1396,33 @@ export class TextRequests {
   private async tellHave(id: string) {
     const row = await this.row(id);
     if (row.state !== "have" || row.told) return;
-    await this.send(
-      row.phone,
-      await this.wordingFor(row, row.have === "available" ? "available" : "requested"),
-      { requestId: id, test: row.test },
-    );
+    // Already in the library: the same kind of text as an arrival, with the trailer, where to
+    // watch it and the picture. If the title cannot be read just now, the sentence goes alone.
+    const details =
+      row.have === "available" && row.title && row.serviceId
+        ? await this.deps
+            .details(row.serviceId, row.title.mediaType, row.title.tmdbId)
+            .catch(() => undefined)
+        : undefined;
+    if (details) {
+      const { text, picture } = await this.withLinks(
+        row,
+        details,
+        await this.settings(),
+        "available",
+      );
+      await this.send(row.phone, text, {
+        requestId: id,
+        test: row.test,
+        long: true,
+        ...(picture ? { picture } : {}),
+      });
+    } else
+      await this.send(
+        row.phone,
+        await this.wordingFor(row, row.have === "available" ? "available" : "requested"),
+        { requestId: id, test: row.test },
+      );
     await this.set(id, { told: true });
   }
 
@@ -1954,7 +1981,7 @@ export class TextRequests {
       if (haveAlready(details, row.title.mediaType, seasons) !== "available") continue;
       await this.set(row.id, { state: "ready" });
       if (settings.tellWhenReady) {
-        const { text, picture } = await this.arrival(row, details, settings);
+        const { text, picture } = await this.withLinks(row, details, settings, "ready");
         await this.send(row.phone, text, {
           requestId: row.id,
           test: row.test,
@@ -1972,8 +1999,9 @@ export class TextRequests {
    * drawing, with a made-up title and no artwork.
    */
   async previewBanner(
-    typed: { name?: string; top?: string; label?: string } = {},
+    typed: { name?: string; top?: string; label?: string; kind?: TextRequestPicture } = {},
   ): Promise<Buffer | undefined> {
+    const words = TEXT_REQUEST_PICTURES[typed.kind ?? "ready"];
     const clean = (v?: string) => v?.replace(/\s+/g, " ").trim().slice(0, 240) ?? "";
     const s = await this.settings();
     const values = {
@@ -1987,11 +2015,11 @@ export class TextRequests {
     };
     return this.deps.banner?.(
       {
-        eyebrow: fillWording(clean(typed.top) || s.wording.bannerTop, values).slice(0, 60),
+        eyebrow: fillWording(clean(typed.top) || s.wording[words.top], values).slice(0, 60),
         title: "Tracker",
         year: 2024,
         meta: "Season 3 · Drama",
-        when: fillWording(clean(typed.label) || s.wording.bannerLabel, values).slice(0, 40),
+        when: fillWording(clean(typed.label) || s.wording[words.label], values).slice(0, 40),
       },
       82,
     );

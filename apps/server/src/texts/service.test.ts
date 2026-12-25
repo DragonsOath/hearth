@@ -403,12 +403,104 @@ describe("what Hearth already has", () => {
     const r = await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
     expect(r.outcome).toBe("have");
     expect((await l.requests())[0]).toMatchObject({ state: "have", have: "available", told: true });
+    // Like the arrival text: the sentence, the title's own trailer, and where to watch it.
     expect(await l.out()).toEqual([
-      { to: MARY, body: "Good news: Harbor Lights (2019) is already on Plex.", status: "queued" },
+      {
+        to: MARY,
+        body: `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+        status: "queued",
+      },
     ]);
     // Nothing to approve, so nothing waits and nobody is pinged.
     expect(await l.texts.waiting()).toEqual([]);
     expect(l.notices).toEqual([]);
+  });
+
+  it("sends the already-here answer with its own picture, the server's name and the owner's words", async () => {
+    const servers: MediaServerName[] = [
+      { serviceId: "plex1", app: "plex", name: "Sample Plex" },
+      { serviceId: "jf1", app: "jellyfin", name: "homeserver" },
+    ];
+    const l = await line({ servers });
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    expect((await l.out())[0]!.body.split("\n")[0]).toBe(
+      "Good news: Harbor Lights (2019) is already on Sample Plex.",
+    );
+    // The same drawing as the arrival picture, with its own two lines.
+    expect(l.banners).toHaveLength(1);
+    expect(l.banners[0]).toMatchObject({
+      eyebrow: "Already on Sample Plex",
+      title: "Harbor Lights",
+      year: 2019,
+      when: "Ready to watch",
+      meta: "Drama · 1h 52m · PG-13",
+    });
+    expect(l.banners[0]!.backdrop?.toString()).toBe(`backdrop:/backdrop${HARBOR}.jpg`);
+    // The phone is told it has a picture; if the picture cannot go, the words went alone.
+    const { messages } = await l.texts.outbox();
+    expect(messages[0]).toMatchObject({ picture: true });
+    expect((await l.texts.picture(messages[0]!.id, true))!.bytes.length).toBe(90_000);
+    await l.texts.sent(messages[0]!.id, true, undefined, false);
+    expect((await l.texts.view()).log[0]).toMatchObject({
+      status: "sent",
+      picture: true,
+      error: "The phone could not send the picture, so the text went on its own.",
+    });
+
+    // It is on Jellyfin only: Jellyfin's name. The owner's own words go on the picture.
+    const own = await line({
+      servers,
+      watch: [
+        { app: "Jellyfin", serviceId: "jf1", url: "https://watch.example/web/#/details?id=9" },
+      ],
+    });
+    await own.texts.saveSettings({
+      wording: {
+        available: "{name}, {title} is here already.",
+        haveTop: "Waiting for you on {server}",
+        haveLabel: "Press play",
+      } as never,
+    });
+    own.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await own.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    expect((await own.out())[0]!.body).toBe(
+      `Mary, Harbor Lights (2019) is here already.\nWatch the trailer: ${TRAILER}\nWatch on Jellyfin: https://watch.example/web/#/details?id=9`,
+    );
+    expect(own.banners[0]).toMatchObject({
+      eyebrow: "Waiting for you on homeserver",
+      when: "Press play",
+    });
+    // The arrival picture keeps its own words.
+    expect((await own.texts.settings()).wording).toMatchObject({
+      bannerTop: "New on {server}",
+      bannerLabel: "Your request",
+    });
+  });
+
+  it("sends the already-here answer as words alone when the picture is off or no link can be made", async () => {
+    const off = await line({ watch: [] });
+    await off.texts.saveSettings({ readyPicture: false });
+    off.media.control({ have: { tmdbId: SIGNAL, on: true } });
+    await off.texts.incoming({ from: MARY, body: "do you have Signal Hill?" });
+    // Signal Hill has no trailer in the stand-in, and no server gave a link: just the sentence.
+    expect((await off.out())[0]!.body).toBe("Good news: Signal Hill (2018) is already on Plex.");
+    expect(off.banners).toEqual([]);
+    expect((await off.texts.outbox()).messages[0]!.picture).toBeUndefined();
+
+    // The request app stops answering between the search and the reply: the sentence still goes.
+    let down = false;
+    const flaky = await line({ down: () => down });
+    flaky.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await flaky.texts.saveSettings({ answerHave: false });
+    await flaky.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    const [req] = await flaky.requests();
+    down = true;
+    await flaky.texts.tell(req!.id, true);
+    expect((await flaky.out())[0]!.body).toBe(
+      "Good news: Harbor Lights (2019) is already on Plex.",
+    );
+    expect(flaky.banners).toEqual([]);
   });
 
   it("says it is on its way when it was already requested", async () => {
@@ -443,7 +535,7 @@ describe("what Hearth already has", () => {
     expect(l.notices[0]!.message.lines[0]).toMatch(/already in your library/);
     await l.texts.tell(waiting!.id, true);
     expect((await l.out()).map((m) => m.body)).toEqual([
-      "Good news: Harbor Lights (2019) is already on Plex.",
+      `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
     ]);
     expect(await l.texts.waiting()).toEqual([]);
   });
@@ -600,6 +692,11 @@ describe("what Hearth already has", () => {
     expect(l.banners[2]!.eyebrow).toBe("New on The Den");
     await l.texts.previewBanner({ top: "Fresh on {server}", label: "For {name}" });
     expect(l.banners[3]).toMatchObject({ eyebrow: "Fresh on The Den", when: "For Mary" });
+    // The picture for a title already in the library has its own two lines.
+    await l.texts.previewBanner({ kind: "available" });
+    expect(l.banners[4]).toMatchObject({ eyebrow: "Already on The Den", when: "Ready to watch" });
+    await l.texts.previewBanner({ kind: "available", top: "Here on {server}", label: " " });
+    expect(l.banners[5]).toMatchObject({ eyebrow: "Here on The Den", when: "Ready to watch" });
   });
 
   it("calls the server what its owner named it, the one the title landed on", async () => {
@@ -1209,7 +1306,8 @@ describe("the phone", () => {
       {
         id: expect.any(Number),
         to: MARY,
-        body: "Good news: Harbor Lights (2019) is already on Plex.",
+        body: `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+        picture: true,
       },
     ]);
     // Asked again before it answered: not handed over twice.

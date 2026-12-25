@@ -3521,7 +3521,12 @@ A request that does not work (the request app is down or refuses, or nothing by 
 exists) is never dropped quietly: it waits with the reason, and **Try again** or **Clear**.
 
 A title that is already in your library, or already requested, is not asked about: Ember just
-tells them so. Nothing is ever requested without your approval, whatever Autonomy is set to. The
+tells them so. One that is already in your library is answered like an arrival: "Good news: Dune
+(2021) is already on Sample Plex." (your server's own name), then "Watch the trailer:" and
+"Watch on Plex:" with their links, each on its own line and only when there is a real one, sent
+as a picture message with the title's banner ("Already on Sample Plex" above the title, "Ready
+to watch" under it). If the phone cannot send a picture, the words and links go on their own.
+Nothing is ever requested without your approval, whatever Autonomy is set to. The
 approval is one of Hearth's ordinary plans, so it is also on the Jobs page and expires after a
 day like any other.
 
@@ -3550,9 +3555,12 @@ day like any other.
   what you already have**, **Text them when you decline**, **Text them when it arrives**, **Send
   a picture with it**) and the words of each text, which you can rewrite. `{title}`, `{name}` and
   `{server}` are filled in. Under each text is what they will get, changing as you type. **The
-  picture** has two lines of its own you can rewrite too (**On the picture, above the title**,
-  "New on {server}", and **On the picture, under the title**, "Your request"), with the picture
-  itself drawn below them. **Save the words** keeps them. With **Text them when it arrives**
+  pictures** are the two picture messages: **When it arrives** (**On the picture, above the
+  title**, "New on {server}", and **On the picture, under the title**, "Your request") and
+  **Already in your library** (**Already have it: above the title**, "Already on {server}", and
+  **Already have it: under the title**, "Ready to watch"). Each line can be rewritten, with the
+  picture itself drawn below. **Send a picture with it** switches both pictures on or off.
+  **Save the words** keeps them. With **Text them when it arrives**
   off, Hearth's own approval text does not promise one.
 - **What you call your media server**: what `{server}` becomes. Left empty, Hearth uses the name
   you gave the server itself when you set it up, read from it: Plex's friendly name, or

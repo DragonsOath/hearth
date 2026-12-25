@@ -153,6 +153,14 @@ describe("the replies as Settings previews them", () => {
       "Yes, Mary!",
     );
   });
+  it("shows the already-in-your-library answer with its links too", () => {
+    expect(replyPreview("available", "", on)).toBe(
+      "Good news: Tracker (2024), season 3 is already on The Den.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+    );
+    // The other texts stay one sentence.
+    expect(replyPreview("requested", "", on)).not.toContain("Watch");
+    expect(replyPreview("declined", "", on)).not.toContain("Watch");
+  });
   it("shows the arrival text with the server's name and where the links go", () => {
     expect(replyPreview("ready", "", on)).toBe(
       "New on The Den: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",

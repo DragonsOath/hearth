@@ -160,7 +160,7 @@ export class RequestLineOperations {
       },
       quietHours: (await this.deps.quietHours?.().catch(() => true)) ?? true,
       rules: [
-        'Change it with propose_job: one request-line step per change (serviceId "hearth"), all in ONE plan the owner approves. params.what: add-person (name, phone), remove-person (name or phone), or set (settings: JSON of any of enabled, mode line|own, askQuestions, answerHave, declineReply, tellWhenReady, readyPicture, serverName, ownerPhone, approveByText, wording {approved, declined, available, requested, ready, bannerTop, bannerLabel}).',
+        'Change it with propose_job: one request-line step per change (serviceId "hearth"), all in ONE plan the owner approves. params.what: add-person (name, phone), remove-person (name or phone), or set (settings: JSON of any of enabled, mode line|own, askQuestions, answerHave, declineReply, tellWhenReady, readyPicture, serverName, ownerPhone, approveByText, wording {approved, declined, available, requested, ready, bannerTop, bannerLabel, haveTop, haveLabel}).',
         "Quiet hours are a Hearth setting: a hearth-api-call step, PATCH /api/settings {quietHours}.",
         "The owner's alone, never yours: approving or declining a text request, allowing or blocking an unknown number, connecting the phone (give them phone.steps), linking their Discord account, and reading what people texted.",
         "Ask the owner for a person's mobile number; never guess one.",

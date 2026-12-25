@@ -19,7 +19,10 @@ export interface TextRequestWording {
   approved: string;
   /** After the owner declined (only when `declineReply` is on). */
   declined: string;
-  /** The title is already in the library. */
+  /**
+   * The title is already in the library. Like the arrival text, Hearth adds the trailer and the
+   * watch link after it, and sends it with a picture when the phone can.
+   */
   available: string;
   /** The title was already requested and is on its way. */
   requested: string;
@@ -32,6 +35,10 @@ export interface TextRequestWording {
   bannerTop: string;
   /** On the arrival picture, the pill under the title. */
   bannerLabel: string;
+  /** On the "already in your library" picture, the small line above the title. */
+  haveTop: string;
+  /** On the "already in your library" picture, the pill under the title. */
+  haveLabel: string;
 }
 
 export const TEXT_REQUEST_WORDING: TextRequestWording = {
@@ -42,6 +49,8 @@ export const TEXT_REQUEST_WORDING: TextRequestWording = {
   ready: "New on {server}: {title}, your request.",
   bannerTop: "New on {server}",
   bannerLabel: "Your request",
+  haveTop: "Already on {server}",
+  haveLabel: "Ready to watch",
 };
 
 /**
@@ -59,12 +68,29 @@ export const TEXT_REQUEST_WORDING_NAMES: Record<keyof TextRequestWording, string
   ready: "When it arrives",
   bannerTop: "On the picture, above the title",
   bannerLabel: "On the picture, under the title",
+  haveTop: "Already have it: above the title",
+  haveLabel: "Already have it: under the title",
 };
 
-/** The two wordings that go on the arrival picture, not in a text. */
+/**
+ * The two texts that go with a picture when the phone can send one (the arrival text, and the
+ * answer that a title is already in the library), and the two lines on each picture.
+ */
+export const TEXT_REQUEST_PICTURES = {
+  ready: { top: "bannerTop", label: "bannerLabel" },
+  available: { top: "haveTop", label: "haveLabel" },
+} as const satisfies Record<
+  string,
+  { top: keyof TextRequestWording; label: keyof TextRequestWording }
+>;
+export type TextRequestPicture = keyof typeof TEXT_REQUEST_PICTURES;
+
+/** The wordings that go on a picture, not in a text. */
 export const TEXT_REQUEST_PICTURE_WORDING: readonly (keyof TextRequestWording)[] = [
   "bannerTop",
   "bannerLabel",
+  "haveTop",
+  "haveLabel",
 ];
 
 export interface RequestLineSettings {
@@ -79,7 +105,10 @@ export interface RequestLineSettings {
   declineReply: boolean;
   /** A text when the requested title arrives in the library. */
   tellWhenReady: boolean;
-  /** That text goes as a picture message with the title's banner, when the phone can send one. */
+  /**
+   * That text, and the answer that a title is already in the library, go as picture messages
+   * with the title's banner, when the phone can send one.
+   */
   readyPicture: boolean;
   /**
    * The owner's own name for their media server, for {server} in the texts and on the picture.

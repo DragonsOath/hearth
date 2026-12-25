@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { ArrowDownLeft, ArrowUpRight, Smartphone, Trash2 } from "lucide-react";
 import {
   TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURES,
   TEXT_REQUEST_PICTURE_WORDING,
   TEXT_REQUEST_WAITING,
   TEXT_REQUEST_WORDING,
@@ -17,6 +18,7 @@ import {
   type TextLogEntry,
   type TextRequest,
   type TextRequestState,
+  type TextRequestPicture,
   type TextRequestWording,
 } from "@dragon-control/core";
 import {
@@ -483,7 +485,8 @@ export function replyPreview(
     name: "Mary",
     server: o.server,
   });
-  return key === "ready" ? arrivalText(text, SAMPLE_LINKS) : text;
+  // The two texts about a title that is in the library get the links added.
+  return key === "ready" || key === "available" ? arrivalText(text, SAMPLE_LINKS) : text;
 }
 
 /** The arrival picture as it will look with what is being typed, drawn by Hearth. */
@@ -536,7 +539,7 @@ function RepliesSection({ view }: { view: RequestLineView }) {
   const textKeys = (Object.keys(TEXT_REQUEST_WORDING) as (keyof TextRequestWording)[]).filter(
     (k) => !TEXT_REQUEST_PICTURE_WORDING.includes(k),
   );
-  const onPicture = (k: "bannerTop" | "bannerLabel") =>
+  const onPicture = (k: keyof TextRequestWording) =>
     fillWording(wording[k].trim() || TEXT_REQUEST_WORDING[k], {
       title: "Tracker (2024), season 3",
       name: "Mary",
@@ -598,7 +601,7 @@ function RepliesSection({ view }: { view: RequestLineView }) {
         </Row>
         <Row
           label="Send a picture with it"
-          hint="The arrival text goes as a picture message with the title's banner, like the Discord notice. If the phone cannot send a picture, the words and links go on their own."
+          hint="The arrival text, and the answer that a title is already in your library, go as picture messages with the title's banner, like the Discord notice. If the phone cannot send a picture, the words and links go on their own."
         >
           <Switch
             label="Send a picture with it"
@@ -665,7 +668,7 @@ function RepliesSection({ view }: { view: RequestLineView }) {
               {replyPreview(k, wording[k], { server: serverShown, tellWhenReady: s.tellWhenReady })}
               ”
             </p>
-            {k === "ready" && (
+            {(k === "ready" || k === "available") && (
               <p className="mt-1 text-[0.78rem] text-faint">
                 The trailer and the watch link are added for you, each only when there is a real
                 link to give.
@@ -677,36 +680,53 @@ function RepliesSection({ view }: { view: RequestLineView }) {
 
       {s.readyPicture && (
         <>
-          <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">The picture</h3>
+          <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">The pictures</h3>
           <p className="mb-3 text-[0.8rem] leading-relaxed text-faint">
-            What goes with the arrival text: the title on its own artwork, with these two lines.
-            This is how it looks with a made-up title.
+            What goes with the arrival text, and with the answer that a title is already in your
+            library: the title on its own artwork, with two lines you can rewrite. This is how each
+            looks with a made-up title.
           </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {TEXT_REQUEST_PICTURE_WORDING.map((k) => (
-              <div key={k}>
-                <label htmlFor={`${ids}-${k}`} className="mb-1 block text-[0.8rem] text-muted">
-                  {TEXT_REQUEST_WORDING_NAMES[k]}
-                </label>
-                <input
-                  id={`${ids}-${k}`}
-                  value={wording[k]}
-                  onChange={(e) => setWording({ ...wording, [k]: e.target.value })}
-                  maxLength={60}
-                  className={input}
-                  data-testid={`wording-${k}`}
-                />
-              </div>
-            ))}
-          </div>
-          <ArrivalPicture
-            src={arrivalPreview({
-              name: server,
-              top: wording.bannerTop,
-              label: wording.bannerLabel,
+          <div className="grid gap-6 lg:grid-cols-2">
+            {(Object.keys(TEXT_REQUEST_PICTURES) as TextRequestPicture[]).map((kind) => {
+              const lines = TEXT_REQUEST_PICTURES[kind];
+              return (
+                <div key={kind} data-testid={`picture-${kind}`}>
+                  <p className="mb-2 text-[0.84rem] text-ink">
+                    {kind === "ready" ? "When it arrives" : "Already in your library"}
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {[lines.top, lines.label].map((k) => (
+                      <div key={k}>
+                        <label
+                          htmlFor={`${ids}-${k}`}
+                          className="mb-1 block text-[0.8rem] text-muted"
+                        >
+                          {TEXT_REQUEST_WORDING_NAMES[k]}
+                        </label>
+                        <input
+                          id={`${ids}-${k}`}
+                          value={wording[k]}
+                          onChange={(e) => setWording({ ...wording, [k]: e.target.value })}
+                          maxLength={60}
+                          className={input}
+                          data-testid={`wording-${k}`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <ArrivalPicture
+                    src={arrivalPreview({
+                      name: server,
+                      top: wording[lines.top],
+                      label: wording[lines.label],
+                      kind,
+                    })}
+                    alt={`The picture they get: ${onPicture(lines.top)}, the title, and ${onPicture(lines.label)}.`}
+                  />
+                </div>
+              );
             })}
-            alt={`The picture they get: ${onPicture("bannerTop")}, the title, and ${onPicture("bannerLabel")}.`}
-          />
+          </div>
         </>
       )}
       <div className="mt-4 flex items-center justify-end gap-3" aria-live="polite">

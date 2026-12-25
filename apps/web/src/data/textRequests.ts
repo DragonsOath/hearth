@@ -171,14 +171,21 @@ export const textPicture = (messageId: number) =>
   `/api/text-requests/messages/${messageId}/picture`;
 
 /**
- * What the arrival picture will look like with what is being typed: the name for the media
- * server (empty: the server's own name) and the two lines of words on the picture.
+ * What a picture will look like with what is being typed: the name for the media server (empty:
+ * the server's own name) and the two lines of words on it. `kind`: the arrival picture, or the
+ * one for a title that was already in the library.
  */
-export const arrivalPreview = (typed: { name: string; top: string; label: string }) =>
+export const arrivalPreview = (typed: {
+  name: string;
+  top: string;
+  label: string;
+  kind?: "ready" | "available";
+}) =>
   `/api/text-requests/preview/arrival?${new URLSearchParams({
     name: typed.name.trim(),
     top: typed.top.trim(),
     label: typed.label.trim(),
+    ...(typed.kind === "available" ? { kind: "available" } : {}),
   }).toString()}`;
 
 /** Makes this phone the Request line: its key, shown to the app once and never kept by the page. */

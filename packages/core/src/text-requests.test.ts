@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   REQUEST_LINE_DEFAULTS,
   TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURES,
   TEXT_REQUEST_PICTURE_WORDING,
   TEXT_REQUEST_WORDING,
   arrivalText,
@@ -105,7 +106,26 @@ describe("the server's name when none was typed", () => {
     );
   });
   it("has words for the picture that can be rewritten like the texts", () => {
-    expect(TEXT_REQUEST_PICTURE_WORDING).toEqual(["bannerTop", "bannerLabel"]);
+    expect(TEXT_REQUEST_PICTURE_WORDING).toEqual([
+      "bannerTop",
+      "bannerLabel",
+      "haveTop",
+      "haveLabel",
+    ]);
+    // Each text that goes with a picture, and that picture's two lines.
+    expect(TEXT_REQUEST_PICTURES).toEqual({
+      ready: { top: "bannerTop", label: "bannerLabel" },
+      available: { top: "haveTop", label: "haveLabel" },
+    });
+    expect(
+      fillWording(TEXT_REQUEST_WORDING.haveTop, {
+        title: "Dune",
+        name: "Mary",
+        server: "Sample Plex",
+      }),
+    ).toBe("Already on Sample Plex");
+    expect(TEXT_REQUEST_WORDING.haveLabel).toBe("Ready to watch");
+    expect(TEXT_REQUEST_WORDING.available).toBe("Good news: {title} is already on {server}.");
     expect(
       fillWording(TEXT_REQUEST_WORDING.bannerTop, {
         title: "Dune",

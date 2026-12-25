@@ -122,6 +122,18 @@ request app. Once it is available the request becomes `ready` and, once, the arr
   under 280 KB, which carriers accept. If it cannot be drawn, the words go alone. It is kept
   beside the text in `text_message_pictures` and removed with it.
 
+### Already in the library
+
+The answer that a title is already in the library (`tellHave`, sent automatically or when the
+owner presses to tell them) is built by the same code as the arrival text (`withLinks`): the
+`available` wording ("Good news: {title} is already on {server}."), the title's own trailer, the
+watch link, and the banner, with its own two lines (`haveTop`, "Already on {server}", and
+`haveLabel`, "Ready to watch"). `{server}` names the server that has the title. The same switch
+(`readyPicture`) and the same fallback apply: no picture when it is off, cannot be drawn or is
+too large, and the phone sends the words alone when a picture message does not go. If the title
+cannot be read from the request app at that moment, the sentence goes on its own. "Already
+requested" stays one sentence: there is nothing to watch yet.
+
 ## Safety
 
 - **Never automatic.** The plan is made as the owner's own (`requestedBy: "you"`), which the

@@ -65,6 +65,8 @@ import {
   type CouncilRoom,
   type PlanStepInput,
 } from "../data/council";
+import { CARRY_ON_COUNCIL } from "../data/adminRights";
+import { AdminRightsAsks } from "../components/admin/AdminRightsAsk";
 import { ago } from "../lib/format";
 
 /**
@@ -1239,6 +1241,13 @@ export function CouncilRoomPage() {
             {otherThinking.map((t) => (
               <Thinking key={t.seat} who={t.seat} what={t.what} />
             ))}
+            {/* An agent here needs administrator rights: the owner answers Yes or No. */}
+            <AdminRightsAsks
+              surface="council"
+              roomId={room.id}
+              carryOn={CARRY_ON_COUNCIL}
+              onContinue={(t) => move.mutate({ do: "message", text: t })}
+            />
             {room.stopped && (
               <p
                 className="rounded-lg border border-amber/40 bg-panel p-3 text-[0.88rem] leading-relaxed text-ink"

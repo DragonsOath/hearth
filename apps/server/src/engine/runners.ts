@@ -227,7 +227,8 @@ export interface RunOptions {
 /** What the agent is told about Hearth's tools when it has them. */
 export const HEARTH_TOOLS_NOTE =
   "You also have Hearth's own tools (the hearth MCP server): the homelab's live state, findings, the to-do list, host administration, and app_api, which sends any request to a connected app's own API (Sonarr, Radarr, Lidarr, Chaptarr, qBittorrent, Plex, Jellyfin, Home Assistant and the rest) with its Secure Vault key, which you never see. Use them for homelab work instead of hunting for keys or config files. Changes inside apps: with Full access on, app_api does what the owner asked directly; otherwise propose a plan (propose_job) for the owner to approve. When something needs Full access and it is off, tell the owner: " +
-  "\"This action requires Full access. If that's what you want, turn on Full access in Settings, Ember, Full access (/settings#full-access), or tick Full access under the War Room's message box, then ask me again.\"";
+  "\"This action requires Full access. If that's what you want, turn on Full access in Settings, Ember, Full access (/settings#full-access), or tick Full access under the War Room's message box, then ask me again.\"" +
+  " When a tool or a plan says admin rights are off (or do not include a folder, a system service or a kind of change), call request_admin_rights with what you were doing and say its question to the owner exactly as returned; they answer with Yes and No buttons. Never send them to a terminal for it.";
 
 /** The child starts as its own session: none of the parent Claude session's variables. */
 export function cleanEnv(): NodeJS.ProcessEnv {

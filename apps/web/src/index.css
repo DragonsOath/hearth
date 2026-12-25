@@ -1021,6 +1021,40 @@ html[data-theme="hearth"] .stroke-bg {
   display: none;
 }
 
+/* ---------- Admin rights for Ember (Settings, Security; Ember's question in a chat) ---------- */
+
+/* The switch a link from Ember led to: one short glow, so the eye lands on it. */
+.ar-flash {
+  animation: ar-flash 1.4s 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes ar-flash {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-gold) 60%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 16px transparent;
+  }
+}
+/* A step of the switch, or Ember's question, arriving: it rises into place. */
+.ar-rise {
+  animation: ar-rise 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes ar-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ar-flash {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--color-gold);
+  }
+  .ar-rise {
+    animation: none;
+  }
+}
+
 /* ---------- The Request line (docs/design/TEXT_REQUESTS.md, "Motion") ---------- */
 
 /* A button's label changing state (Approve, Approving, Approved): the new words rise in. */

@@ -41,6 +41,7 @@ import { useOpenPanels } from "../desk/useOpenPanels";
 import { CredentialPrompts } from "../credentials/CredentialPrompts";
 import { HandoverPrompt, VisiblePrompt } from "../browser/Handover";
 import { TodoPrompts } from "../todos/TodoPrompts";
+import { AdminRightsAsks } from "../admin/AdminRightsAsk";
 import { useWritingAssist } from "./useWritingAssist";
 import { carryVoiceChat, useVoiceChat } from "./useVoiceChat";
 import { AttachedImages } from "../capture/AttachedImages";
@@ -613,6 +614,14 @@ export function CaveChat({
             </Fragment>
           ))}
           {conversationId && <ConversationPlans conversationId={conversationId} drawn={drawn} />}
+          {/* "Give me admin rights?": Yes and No under the answer that asked; Yes carries on here. */}
+          {conversationId && (
+            <AdminRightsAsks
+              surface="lair"
+              conversationId={conversationId}
+              onContinue={(text) => void send(text)}
+            />
+          )}
           {/* An unfinished build: always one next action under Ember's latest message (any chat). */}
           {!working && messages.at(-1)?.role === "agent" && <BuildNext />}
           {ask.isPending &&

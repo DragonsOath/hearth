@@ -20,6 +20,7 @@ import { readInstallIdentity } from "./db/meta";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AppDashboard, SeerrDashboard } from "@dragon-control/core";
 import type {
+  AdminRightsView,
   HostScan,
   GettingStarted,
   TodoDetail,
@@ -10070,6 +10071,7 @@ describe("the AI operator", () => {
         "get_overview",
         "get_service",
         "container_config",
+        "request_admin_rights",
         "resource_history",
         "home_assistant",
         "qbittorrent",
@@ -17548,5 +17550,126 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
     // "Check now" looks for arrivals at once and answers with the page.
     const checked = await call("POST", "/api/text-requests/check", {});
     expect(checked.json<RequestLineView>().settings.enabled).toBe(true);
+  });
+});
+
+describe("Admin rights for Ember belong to the owner", () => {
+  // The simulated Linux machine (admin/admin-rights-sample.ts): never this machine's sudo.
+  const simulated = async (opts: Parameters<typeof makeApp>[0] = {}) => {
+    process.env.DC_FAKE_ADMIN_RIGHTS = "1";
+    try {
+      return await makeApp(opts);
+    } finally {
+      delete process.env.DC_FAKE_ADMIN_RIGHTS;
+    }
+  };
+  const ROUTES: [Method, string][] = [
+    ["GET", "/api/admin/rights"],
+    ["POST", "/api/admin/rights/begin"],
+    ["POST", "/api/admin/rights/confirm"],
+    ["POST", "/api/admin/rights/apply"],
+    ["POST", "/api/admin/rights/off"],
+    ["POST", "/api/admin/rights/requests/abc/decline"],
+    ["POST", "/api/admin/rights/requests/abc/continue"],
+  ];
+
+  it("no access key, no signed-out visitor and no home tablet reaches the switch", async () => {
+    const { call, send, app } = await simulated({ scenario: "calm" });
+    // Every one of its routes is registered (a renamed one would silently drop out of this test).
+    for (const [m, url] of ROUTES)
+      expect(app.apiRoutes, `${m} ${url}`).toContain(`${m} ${url.replace("/abc/", "/:id/")}`);
+    for (const [m, url] of ROUTES)
+      expect((await send(m, url, m === "GET" ? undefined : {})).statusCode, url).toBe(401);
+    // An access key with every scope there is still gets nothing.
+    const { key } = (
+      await call("POST", "/api/keys", {
+        name: "Everything",
+        scopes: ["read", "converse", "approve", "act"],
+      })
+    ).json<{ key: string }>();
+    const auth = { authorization: `Bearer ${key}` };
+    for (const [m, url] of ROUTES)
+      expect(
+        (await send(m, url, m === "GET" ? undefined : {}, undefined, auth)).statusCode,
+        url,
+      ).toBe(403);
+    // The owner, signed in, sees the switch: off, with what it would include.
+    const view = (await call("GET", "/api/admin/rights")).json<AdminRightsView>();
+    expect(view).toMatchObject({ state: "off", account: "sam", requests: [] });
+    expect(view.blocked).toBeUndefined();
+  });
+
+  it("Ember can ask, and never reads or changes the switch, not even through a plan", async () => {
+    const { emberRefusal, planRefusal } = await import("./agent/hearth-api");
+    for (const [m, url] of ROUTES) {
+      expect(emberRefusal(m, url), `${m} ${url}`).toBeTypeOf("string");
+      expect(planRefusal(m, url), `${m} ${url}`).toBeTypeOf("string");
+    }
+    // Her own in-process session is refused by the routes themselves too.
+    const { READ_ONLY_TOOLS, CHANGING_TOOLS } = await import("./agent/tools");
+    expect(READ_ONLY_TOOLS.has("request_admin_rights")).toBe(true);
+    expect([...READ_ONLY_TOOLS, ...CHANGING_TOOLS].filter((n) => /admin_rights/.test(n))).toEqual([
+      "request_admin_rights",
+    ]);
+  });
+
+  it("nothing runs without the passkey tap, and the password is never logged", async () => {
+    const log: string[] = [];
+    const { call, app, send } = await simulated({
+      scenario: "calm",
+      logStream: { write: (l) => log.push(l) },
+    });
+    const cookie = (
+      await send("POST", "/api/auth/login", { password: TEST_PASSWORD })
+    ).cookies.find((c) => c.name === "dc_session")!;
+    const apply = (headers: Record<string, string>, payload: Buffer | string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/admin/rights/apply",
+        payload,
+        headers: {
+          cookie: `dc_session=${cookie.value}`,
+          "content-type": "application/octet-stream",
+          ...headers,
+        },
+      });
+    // This owner has no passkey yet: the switch says to add one, and nothing starts.
+    const begin = await call("POST", "/api/admin/rights/begin", { action: "on" });
+    expect(begin.statusCode).toBe(409);
+    expect(begin.json<{ message: string }>().message).toMatch(/Add a passkey first/);
+    // The password alone does nothing: no tap, no ticket.
+    const SECRET = "the-real-computer-password-9f3";
+    const bare = await apply({}, Buffer.from(SECRET));
+    expect(bare.statusCode).toBe(400);
+    expect(bare.json<{ message: string }>().message).toBe("Tap your passkey first.");
+    // A made-up ticket is not a tap either.
+    const forged = await apply({ "x-hearth-ticket": "A".repeat(32) }, Buffer.from(SECRET));
+    expect(forged.statusCode).toBe(409);
+    expect(forged.json<{ message: string }>().message).toMatch(/passkey tap expired/);
+    // An unknown field is refused; a scope can't smuggle an option to the setup script.
+    expect(
+      (await call("POST", "/api/admin/rights/begin", { action: "on", args: ["--uninstall"] }))
+        .statusCode,
+    ).toBe(400);
+    expect((await call("POST", "/api/admin/rights/begin", { action: "sudo" })).statusCode).toBe(
+      400,
+    );
+    // More than a password's worth of bytes is not read at all.
+    expect(
+      (await apply({ "x-hearth-ticket": "A".repeat(32) }, Buffer.alloc(5000, 97))).statusCode,
+    ).toBe(413);
+    expect((await call("GET", "/api/admin/rights")).json<AdminRightsView>().state).toBe("off");
+    // Whatever was typed is in no log line and no record.
+    expect(log.join("\n")).not.toContain(SECRET);
+    expect(JSON.stringify((await call("GET", "/api/audit")).json())).not.toContain(SECRET);
+  });
+
+  it("off needs nothing, and Ember's question waits in the owner's list until answered", async () => {
+    const { call, app, workspace } = await simulated({ scenario: "calm" });
+    void app;
+    const off = await call("POST", "/api/admin/rights/off", {});
+    expect(off.statusCode).toBe(200);
+    expect(off.json<AdminRightsView>().state).toBe("off");
+    expect((await workspace()).adminRights).toEqual({ waiting: 0 });
   });
 });

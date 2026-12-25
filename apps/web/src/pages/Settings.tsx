@@ -40,6 +40,7 @@ import { ago } from "../lib/format";
 import { SUPPORT_URL } from "../lib/support";
 import { SecuritySettings } from "./auth/Security";
 import { SecurityPosture } from "../components/settings/SecurityPosture";
+import { AdminRightsSetting } from "../components/settings/AdminRightsSetting";
 import { DevicesContent } from "./Devices";
 import { PcBadge } from "../components/devices/PcBadge";
 import { usePcs } from "../data/pcs";
@@ -479,6 +480,8 @@ const SECTION_TABS: Record<string, SettingsTab> = {
   "full-access": "cave",
   "show-and-tell": "cave",
   blueprint: "backups",
+  // Where Ember's "Give me admin rights?" sends the owner: the switch itself.
+  "admin-rights": "security",
 };
 
 /** This PC's icon and name, with a way to change them (Settings, PCs and devices). */
@@ -781,6 +784,9 @@ export function SettingsPage() {
           {tab === "security" && (
             <>
               <SecurityPosture />
+              <Section title="Admin rights for Ember" id="admin-rights">
+                <AdminRightsSetting />
+              </Section>
               <SecuritySettings />
               <AccessKeysSection />
             </>

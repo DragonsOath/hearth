@@ -40,6 +40,10 @@
 #   --status            shows the executor, its scope, and checks its log
 #   --verify            runs the post-install checks (see docs/ELEVATED_EXECUTOR.md)
 #   --uninstall         removes the executor and its units; keeps its log, state, and backups
+#   --no-restart        does not restart Hearth afterwards. Hearth's own switch (Settings, Security,
+#                       Admin rights for Ember) runs this script with it: that Hearth starts or
+#                       stops using the executor itself, and a restart would stop the plans it is
+#                       running.
 set -euo pipefail
 
 service=hearth
@@ -56,6 +60,7 @@ remove_ops=()
 operations=""
 backup_root=""
 user_service=""
+no_restart=""
 
 while (($#)); do
   case "$1" in
@@ -81,6 +86,7 @@ while (($#)); do
       else remove_ops+=("$2"); fi
       mode=scope; shift ;;
     --dry-run) dry_run=1 ;;
+    --no-restart) no_restart=1 ;;
     --status) mode=status ;;
     --trust-passkeys) mode=trust ;;
     --verify) mode=verify ;;
@@ -433,7 +439,9 @@ case "$mode" in
     run rm -f "$socket_unit" "$service_unit" "$dropin" "$prog" "$cfg" "$key" "$owner_keys"
     run rmdir --ignore-fail-on-non-empty "$dropin_dir" "$prog_dir" "$etc"
     run systemctl daemon-reload
-    if [[ -n "$user_service" ]]; then user_systemctl daemon-reload; user_systemctl restart "$service"
+    [[ -z "$user_service" ]] || user_systemctl daemon-reload
+    if [[ -n "$no_restart" ]]; then echo "Not restarting $service (--no-restart): it stops using the executor itself."
+    elif [[ -n "$user_service" ]]; then user_systemctl restart "$service"
     else run systemctl restart "$service"; fi
     echo "Kept: $log, $state, and its backups."
     exit 0
@@ -520,9 +528,14 @@ write "$dropin" root:root 0644 <<<"$(dropin_text)"
 run systemctl daemon-reload
 run systemctl enable --now hearth-elevated.socket
 if [[ "$mode" == install ]]; then
-  say "Restarting $service so it knows about the executor"
-  if [[ -n "$user_service" ]]; then user_systemctl daemon-reload; user_systemctl restart "$service"
-  else run systemctl restart "$service"; fi
+  [[ -z "$user_service" ]] || user_systemctl daemon-reload
+  if [[ -n "$no_restart" ]]; then
+    say "Not restarting $service (--no-restart): it starts using the executor itself"
+  else
+    say "Restarting $service so it knows about the executor"
+    if [[ -n "$user_service" ]]; then user_systemctl restart "$service"
+    else run systemctl restart "$service"; fi
+  fi
 fi
 if [[ -z "$dry_run" ]]; then
   status

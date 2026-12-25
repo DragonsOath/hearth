@@ -330,7 +330,10 @@ import { SignInError, makeKeyBySignIn } from "./credentials/sign-in-key";
 import { localTlsFetch } from "./apps/local-tls";
 import { keyImportOperations } from "./credentials/import-step";
 import { runnerOperations } from "./jobs/operations";
-import { createAdmin, registerAdminRoutes, type Admin } from "./admin";
+import { createAdmin, registerAdminRightsRoutes, registerAdminRoutes, type Admin } from "./admin";
+import { sampleRights } from "./admin/admin-rights-sample";
+import { homelabRootsFrom } from "./admin/compose";
+import { composeRoot } from "./admin/compose-ops";
 import { GapError } from "./admin/scope";
 import { realRun } from "./admin/host";
 import { checkMySetup } from "./investigation/sweep";
@@ -1423,6 +1426,8 @@ export async function buildApp({
       jobs,
       fullAccess: async () => withDefaults(await getSetting(db, "security")).fullAccessHours > 0,
       fake: process.env.DC_FAKE_AGENT === "1",
+      askAdminRights: (roomId, reason) =>
+        void admin.rights.ask(reason, { surface: "council", roomId }).catch(() => undefined),
     });
     councilSteps.current = councilOutside(council);
     registerCouncilRoutes(app, council, () => engine.opts.pcName?.() ?? "This PC");
@@ -1604,6 +1609,35 @@ export async function buildApp({
     );
   };
   app.addHook("onReady", exportRootPasskeys);
+  // Admin rights for Ember (Settings, Security): where this Hearth is installed, the folders it
+  // already manages (offered as the first scope), and the passkey list the setup step reads.
+  admin.rights.use({
+    appDir: path.resolve(SERVER_ROOT, "../.."),
+    ownDirs: [config.dataDir, config.keyDir].filter((x): x is string => Boolean(x)),
+    fallbackTarget: installInfo(
+      config.dataDir ?? config.keyDir,
+      path.resolve(SERVER_ROOT, "../.."),
+    ),
+    exportPasskeys: exportRootPasskeys,
+    suggestedRoots: async () => {
+      const compose = await composeRoot(realRun).catch(() => undefined);
+      return [...homelabRootsFrom(process.env), ...(compose ? [compose] : [])];
+    },
+    onChange: () => notifier.kick(),
+    // Browser tests and the demo: a simulated Linux machine, never this one's sudo.
+    ...(process.env.DC_FAKE_ADMIN_RIGHTS === "1"
+      ? sampleRights(admin.elevation, () =>
+          handle.db
+            .select({
+              id: tables.passkeys.id,
+              name: tables.passkeys.name,
+              rpId: tables.passkeys.rpId,
+            })
+            .from(tables.passkeys),
+        )
+      : {}),
+  });
+  app.addHook("onReady", () => admin.rights.load());
 
   // Security checklist F8: the owner's own network facts, for the "from the internet" test.
   const loadNetworkRules = async () =>
@@ -1780,6 +1814,7 @@ export async function buildApp({
   registerAdminRoutes(app, admin, (request) =>
     Boolean(request.session && auth.recentlyVerified(request.session)),
   );
+  registerAdminRightsRoutes(app, admin);
   await agents.recoverInterrupted();
   // A job running when Hearth stopped is marked interrupted, never resumed by itself.
   await jobs.recoverInterrupted();

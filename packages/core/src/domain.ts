@@ -444,6 +444,12 @@ export interface Workspace {
    * Only numbers and ids: the texts themselves are read from /api/text-requests, by you alone.
    */
   textRequests?: { waiting: number; jobIds: string[] };
+  /**
+   * Ember asked "Give me admin rights?" and the owner has not answered yet (Settings, Security,
+   * Admin rights for Ember). Only how many: the questions are read from /api/admin/rights, by
+   * the owner alone.
+   */
+  adminRights?: { waiting: number };
   /** Automatic repairs may run on your real systems (sample data and test containers always may). */
   liveRepairs: boolean;
   /** Your picture and the AI's beside each message in conversations (Settings, on by default). */

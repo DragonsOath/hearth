@@ -1,0 +1,298 @@
+/**
+ * Text requests (docs/design/TEXT_REQUESTS.md): friends and family text "can you get this movie"
+ * like they always did, the Hearth app on an Android phone passes the text to Hearth, Ember works
+ * out the real title, and the owner gets one approval with Approve and Decline. Approving sends
+ * the request through the owner's request app (Seerr, Overseerr, Jellyseerr). Nothing is ever
+ * requested without the owner's own approval.
+ */
+
+/** Whose phone the Request line runs on. */
+export type RequestLineMode =
+  /** A phone (often a spare) whose number is only for requests: every text is read. */
+  | "line"
+  /** The owner's own phone: only texts that look like requests leave it. */
+  | "own";
+
+/** The texts Hearth sends, as the owner worded them. {title}, {name} and {server} are filled in. */
+export interface TextRequestWording {
+  /** After the owner approved and the request app took it. */
+  approved: string;
+  /** After the owner declined (only when `declineReply` is on). */
+  declined: string;
+  /** The title is already in the library. */
+  available: string;
+  /** The title was already requested and is on its way. */
+  requested: string;
+  /** Later, when a requested title arrives (only when `tellWhenReady` is on). */
+  ready: string;
+}
+
+export const TEXT_REQUEST_WORDING: TextRequestWording = {
+  approved: "Approved: {title}. It'll show up in {server} when it's ready.",
+  declined: "Sorry, {title} isn't going to be added right now.",
+  available: "Good news: {title} is already on {server}.",
+  requested: "{title} is already on its way. It'll show up in {server} when it's ready.",
+  ready: "{title} is ready to watch on {server}.",
+};
+
+export const TEXT_REQUEST_WORDING_NAMES: Record<keyof TextRequestWording, string> = {
+  approved: "When you approve",
+  declined: "When you decline",
+  available: "Already in your library",
+  requested: "Already requested",
+  ready: "When it arrives",
+};
+
+export interface RequestLineSettings {
+  /** Off until the owner turns it on. Off: texts from the phone are dropped unread. */
+  enabled: boolean;
+  mode: RequestLineMode;
+  /** Ember may text the requester one short question when the title is unclear. */
+  askQuestions: boolean;
+  /** "Already in your library" and "already requested" answers go out without asking the owner. */
+  answerHave: boolean;
+  /** A declined request gets the polite text. */
+  declineReply: boolean;
+  /** A text when the requested title arrives in the library. */
+  tellWhenReady: boolean;
+  /** The owner's own mobile number, for approving by text (empty: none). */
+  ownerPhone: string;
+  /** The owner may approve by texting YES to the Request line from `ownerPhone`. */
+  approveByText: boolean;
+  wording: TextRequestWording;
+}
+
+export const REQUEST_LINE_DEFAULTS: RequestLineSettings = {
+  enabled: false,
+  mode: "line",
+  askQuestions: true,
+  answerHave: true,
+  declineReply: true,
+  tellWhenReady: true,
+  ownerPhone: "",
+  approveByText: false,
+  wording: TEXT_REQUEST_WORDING,
+};
+
+/** Someone whose texts are read. */
+export interface TextPerson {
+  id: string;
+  name: string;
+  /** Their number, digits with a leading + when it has a country code. */
+  phone: string;
+  status: "allowed" | "blocked";
+  /** The Shared Vault person this is, when the owner picked one. */
+  vaultPersonId?: string;
+  createdAt: string;
+  lastTextAt?: string;
+}
+
+/**
+ * Where a text request is.
+ *
+ * - unknown: from a number the owner has not allowed; waits for Allow or Block, nothing else.
+ * - asking: Ember texted the requester one question and waits for the answer.
+ * - pending: a plan waits for the owner's approval.
+ * - have: already in the library or already requested; nothing to approve.
+ * - approved: the owner approved; the request app is being asked.
+ * - requested: the request app has it.
+ * - ready: it arrived in the library (and the requester was told, when that is on).
+ * - declined, failed, expired, dismissed: ended without a request.
+ */
+export type TextRequestState =
+  | "unknown"
+  | "asking"
+  | "pending"
+  | "have"
+  | "approved"
+  | "requested"
+  | "ready"
+  | "declined"
+  | "failed"
+  | "expired"
+  | "dismissed";
+
+/** States that wait on the owner. */
+export const TEXT_REQUEST_WAITING: readonly TextRequestState[] = ["unknown", "pending", "have"];
+
+export interface TextRequestTitle {
+  mediaType: "movie" | "tv";
+  tmdbId: number;
+  title: string;
+  year?: number;
+  /** TMDB's poster file name, loaded through Hearth's poster route. */
+  poster?: string;
+}
+
+export interface TextRequest {
+  id: string;
+  at: string;
+  /** Who asked, as the owner named them; a stranger's number otherwise. */
+  from: string;
+  phone: string;
+  personId?: string;
+  /** What they texted, word for word. Shown to the owner only, never given to an AI as a task. */
+  text: string;
+  state: TextRequestState;
+  /** What Ember understood, once a real title was found. */
+  title?: TextRequestTitle;
+  /** For a show: the seasons asked for ("all" when none were named). */
+  seasons?: number[] | "all";
+  /** The request app it goes through. */
+  serviceId?: string;
+  serviceName?: string;
+  /** The plan the owner approves, with what approving must send back. */
+  jobId?: string;
+  approval?: { fingerprint: string; expiresAt: string };
+  /** Already in the library, or already requested: said instead of asking. */
+  have?: "available" | "requested";
+  /** Whether the requester has been told (for `have`). */
+  told?: boolean;
+  /** The question Ember texted the requester. */
+  question?: string;
+  /** Why it ended the way it did, in plain words. */
+  note?: string;
+  /** A test text from Settings: no text was or will be sent for it. */
+  test: boolean;
+  /** How the owner decided. */
+  decidedVia?: "hearth" | "discord" | "text";
+  updatedAt: string;
+}
+
+/** One text in or out, as the log shows it. */
+export interface TextLogEntry {
+  id: number;
+  at: string;
+  direction: "in" | "out";
+  phone: string;
+  name?: string;
+  /** Empty for a text that was not a request: Hearth does not keep those. */
+  body: string;
+  /**
+   * in: read (a request or an answer), ignored (not a request), limited (too many texts).
+   * out: queued (waiting for the phone), sent, failed, test (a test, never sent).
+   */
+  status: "read" | "ignored" | "limited" | "queued" | "sent" | "failed" | "test";
+  error?: string;
+  requestId?: string;
+}
+
+/** The phone the Request line runs on. */
+export interface RequestLinePhone {
+  id: string;
+  name: string;
+  connectedAt: string;
+  lastSeenAt?: string;
+  /** It asked Hearth for texts to send within the last two minutes. */
+  online: boolean;
+}
+
+export interface RequestLineView {
+  settings: RequestLineSettings;
+  phone?: RequestLinePhone;
+  /** The request app requests go through; none: connect Seerr first. */
+  requestApp?: { id: string; name: string };
+  /** What {server} becomes: "Plex", "Jellyfin", "Plex or Jellyfin", or "your library". */
+  serverName: string;
+  people: TextPerson[];
+  /** Shared Vault people who are not on the list yet, to add with one tap. */
+  suggestions: { vaultPersonId: string; name: string }[];
+  /** Requests, newest first (the last 50). */
+  requests: TextRequest[];
+  /** Texts in and out, newest first (the last 60). */
+  log: TextLogEntry[];
+  /** Whether Ember has an AI to read unclear texts with. Without one, only plain asks are caught. */
+  ai: boolean;
+  /** The Discord account that may approve from a bot message. */
+  discord: {
+    /** A bot destination is set up where "Needs your attention" goes. */
+    available: boolean;
+    approver?: { id: string; name: string };
+    /** Someone pressed "This is me" and waits for the owner to confirm in Hearth. */
+    claim?: { id: string; name: string; at: string };
+  };
+}
+
+/** Digits only, with a leading + kept. "+1 (555) 010-2233" and "15550102233" compare equal. */
+export function normalizePhone(raw: string): string {
+  const t = raw.trim();
+  const digits = t.replace(/\D/g, "");
+  if (!digits) return "";
+  return t.startsWith("+") ? `+${digits}` : digits;
+}
+
+/**
+ * Whether two numbers are the same phone. Carriers hand over a number with or without its country
+ * code, so the last ten digits decide when both are at least that long.
+ */
+export function samePhone(a: string, b: string): boolean {
+  const x = normalizePhone(a).replace(/^\+/, "");
+  const y = normalizePhone(b).replace(/^\+/, "");
+  if (!x || !y) return false;
+  if (x === y) return true;
+  return x.length >= 10 && y.length >= 10 && x.slice(-10) === y.slice(-10);
+}
+
+/** A number a person can text from: 7 to 15 digits. Short codes and names ("VERIZON") are not. */
+export function isPersonNumber(raw: string): boolean {
+  if (/[a-z]/i.test(raw)) return false;
+  const n = normalizePhone(raw).replace(/^\+/, "");
+  return n.length >= 7 && n.length <= 15;
+}
+
+/** A number as people read it: +1 555 010 2233 stays close to how it was typed. */
+export function showPhone(phone: string): string {
+  const n = normalizePhone(phone);
+  const m = /^\+?1?(\d{3})(\d{3})(\d{4})$/.exec(n);
+  if (m) return `${n.startsWith("+") || n.length === 11 ? "+1 " : ""}(${m[1]}) ${m[2]}-${m[3]}`;
+  return n;
+}
+
+/** A title with what was asked of it: "Tracker (2024), season 3". */
+export function textRequestTitle(title: TextRequestTitle, seasons?: number[] | "all"): string {
+  const base = `${title.title}${title.year ? ` (${title.year})` : ""}`;
+  if (title.mediaType !== "tv" || !seasons || seasons === "all" || !seasons.length) return base;
+  return `${base}, season${seasons.length === 1 ? "" : "s"} ${seasons.join(", ")}`;
+}
+
+/** A wording with its blanks filled in. Unknown blanks are left as written. */
+export function fillWording(
+  template: string,
+  values: { title: string; name: string; server: string },
+): string {
+  return template
+    .replace(/\{(title|name|server)\}/g, (_, k: "title" | "name" | "server") => values[k])
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+/**
+ * Words that make a text worth a look in "my own phone" mode. The phone keeps every text without
+ * one of these to itself, so private conversations never leave it. Sent to the phone by Hearth,
+ * so there is one list.
+ */
+export const REQUEST_HINT_WORDS = [
+  "get",
+  "add",
+  "download",
+  "request",
+  "grab",
+  "find",
+  "put",
+  "movie",
+  "movies",
+  "film",
+  "show",
+  "series",
+  "season",
+  "seasons",
+  "episode",
+  "episodes",
+  "anime",
+  "documentary",
+  "plex",
+  "jellyfin",
+  "emby",
+  "watch",
+] as const;

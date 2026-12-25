@@ -438,6 +438,12 @@ export interface Workspace {
   apps: AppReport[];
   /** Jobs waiting for your approval, oldest first (details at /api/jobs/:id). */
   pendingJobs: PendingJob[];
+  /**
+   * Text requests waiting on you (the Request line): how many (a plan to approve, an unknown
+   * number to allow, a title you already have), and their plans, so a page counts each once.
+   * Only numbers and ids: the texts themselves are read from /api/text-requests, by you alone.
+   */
+  textRequests?: { waiting: number; jobIds: string[] };
   /** Automatic repairs may run on your real systems (sample data and test containers always may). */
   liveRepairs: boolean;
   /** Your picture and the AI's beside each message in conversations (Settings, on by default). */

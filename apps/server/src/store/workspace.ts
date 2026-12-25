@@ -329,6 +329,7 @@ export async function loadWorkspace(db: Database, opts: { demo: boolean }): Prom
       simulated: environment === "demo" ? simulatedServices() : [],
     },
     pendingJobs: await pendingJobs(db),
+    textRequests: await textRequestsWaiting(db),
     apps: (await db.select().from(t.appHealth)).map(toAppReport),
     actions: actionRows.map((a) => toActionRecord(a, names.get(a.targetId) ?? a.targetId)),
     liveRepairs: (await getSetting(db, "live_repairs")) ?? false,
@@ -348,6 +349,24 @@ export async function loadWorkspace(db: Database, opts: { demo: boolean }): Prom
     disks: diskRows
       .map(toDisk)
       .sort((a, b) => (a.volumes[0] ?? "~").localeCompare(b.volumes[0] ?? "~")),
+  };
+}
+
+/** Text requests that wait on the owner (texts/service.ts `waiting`), as a count and their plans. */
+async function textRequestsWaiting(db: Database): Promise<{ waiting: number; jobIds: string[] }> {
+  const rows = (
+    await db
+      .select({
+        state: t.textRequests.state,
+        told: t.textRequests.told,
+        jobId: t.textRequests.jobId,
+      })
+      .from(t.textRequests)
+      .where(inArray(t.textRequests.state, ["unknown", "pending", "have"]))
+  ).filter((r) => r.state !== "have" || !r.told);
+  return {
+    waiting: rows.length,
+    jobIds: rows.filter((r) => r.state === "pending" && r.jobId).map((r) => r.jobId!),
   };
 }
 

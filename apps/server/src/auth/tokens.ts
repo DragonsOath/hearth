@@ -17,7 +17,7 @@ export { KEY_SCOPES };
  * else (settings, security, the vault, keys themselves) needs you, signed in.
  */
 
-export type Scope = KeyScope | "agent";
+export type Scope = KeyScope | "agent" | "texts";
 
 /** Which routes each scope opens, as Fastify route patterns. Anything not listed is closed to keys. */
 export const ROUTE_SCOPES: Record<string, Scope> = {
@@ -54,6 +54,11 @@ export const ROUTE_SCOPES: Record<string, Scope> = {
   "POST /api/work": "work",
   "POST /api/work/:id": "work",
   "GET /api/work": "read",
+  // The Request line's phone (texts/routes.ts): hand over a text, fetch texts to send, say they
+  // were sent. Its key opens nothing else, and no other key opens these.
+  "POST /api/text-relay/incoming": "texts",
+  "GET /api/text-relay/outbox": "texts",
+  "POST /api/text-relay/outbox/:id": "texts",
   "POST /api/mcp": "agent",
   "GET /api/mcp": "agent",
   "DELETE /api/mcp": "agent",
@@ -62,7 +67,7 @@ export const ROUTE_SCOPES: Record<string, Scope> = {
 export interface KeyPrincipal {
   id: string;
   name: string;
-  kind: "key" | "agent";
+  kind: "key" | "agent" | "relay";
   scopes: Scope[];
 }
 
@@ -151,6 +156,72 @@ export class AccessKeys {
     return { key, id };
   }
 
+  /**
+   * The key the Request line's phone uses (docs/design/TEXT_REQUESTS.md). One phone at a time:
+   * making a new one ends the old one. It reaches the three text-relay routes and nothing else.
+   */
+  async issueRelayKey(name: string): Promise<{ key: string; id: string }> {
+    const key = `dcr_${randomToken(32)}`;
+    const id = randomUUID();
+    const label = name.trim().slice(0, 60) || "Android phone";
+    await withTransaction(this.handle, async () => {
+      await this.db
+        .update(t.apiTokens)
+        .set({ revokedAt: new Date().toISOString() })
+        .where(and(eq(t.apiTokens.kind, "relay"), isNull(t.apiTokens.revokedAt)));
+      await this.db.insert(t.apiTokens).values({
+        id,
+        name: label,
+        prefix: key.slice(0, 8),
+        tokenHash: sha256(key),
+        scopes: ["texts"],
+        kind: "relay",
+        createdAt: new Date().toISOString(),
+      });
+      await recordAudit(this.db, {
+        actor: "you",
+        action: `Connected a phone as the Request line: ${label}`,
+        target: "security",
+      });
+    });
+    return { key, id };
+  }
+
+  /** The phone the Request line runs on, if one is connected. */
+  async relay(): Promise<
+    { id: string; name: string; createdAt: string; lastUsedAt?: string } | undefined
+  > {
+    const row = await this.db
+      .select()
+      .from(t.apiTokens)
+      .where(and(eq(t.apiTokens.kind, "relay"), isNull(t.apiTokens.revokedAt)))
+      .get();
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      name: row.name,
+      createdAt: row.createdAt,
+      ...(row.lastUsedAt ? { lastUsedAt: row.lastUsedAt } : {}),
+    };
+  }
+
+  /** Disconnects the Request line's phone: its key stops working at once. */
+  async revokeRelay(): Promise<void> {
+    const row = await this.relay();
+    if (!row) return;
+    await withTransaction(this.handle, async () => {
+      await this.db
+        .update(t.apiTokens)
+        .set({ revokedAt: new Date().toISOString() })
+        .where(eq(t.apiTokens.id, row.id));
+      await recordAudit(this.db, {
+        actor: "you",
+        action: `Disconnected the Request line's phone: ${row.name}`,
+        target: "security",
+      });
+    });
+  }
+
   /** Keeps an agent key alive another 20 minutes (a Remote Control session, while it runs). */
   async renew(id: string) {
     await this.db
@@ -168,7 +239,7 @@ export class AccessKeys {
 
   /** The key behind a bearer token, or null if unknown, revoked, or expired. */
   async verify(token: string): Promise<KeyPrincipal | null> {
-    if (!/^dca?_[A-Za-z0-9_-]{20,}$/.test(token)) return null;
+    if (!/^dc[ar]?_[A-Za-z0-9_-]{20,}$/.test(token)) return null;
     const row = await this.db
       .select()
       .from(t.apiTokens)

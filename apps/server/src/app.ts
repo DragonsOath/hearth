@@ -196,6 +196,8 @@ import { readWatched } from "./apps/crucible-watched";
 import { registerEngine, type Engine } from "./engine/service";
 import { councilOutside, type CouncilOutsideOperations } from "./council/outside";
 import { registerCouncilRoutes } from "./council/routes";
+import { registerTextRequestRoutes } from "./texts/routes";
+import { TextRequests, type TitleDetails, type TitleHit } from "./texts/service";
 import { isRoomId } from "@dragon-control/core";
 import { RoomDocuments } from "./documents/store";
 import { registerDocumentRoutes } from "./documents/routes";
@@ -485,6 +487,11 @@ export interface AppDeps {
   driveSteps?: { current?: DriveHealthService };
   /** A Council's outside actions as plan steps: set here once the Council exists. */
   councilSteps?: { current?: CouncilOutsideOperations };
+  /**
+   * The Request line (texts/service.ts): set here once it exists, so the bots' button presses
+   * and the timers (index.ts) reach it.
+   */
+  textRequests?: { current?: TextRequests };
 }
 
 const autonomyLevel = z.enum(AUTONOMY_LEVELS as [string, ...string[]]);
@@ -884,6 +891,7 @@ export async function buildApp({
   homelabSteps = {} as { current?: HomelabBuilder },
   driveSteps = {} as { current?: DriveHealthService },
   councilSteps = {} as { current?: CouncilOutsideOperations },
+  textRequests = {} as { current?: TextRequests },
   torrentProtection = new TorrentProtection({
     handle,
     run: realRun,
@@ -1782,15 +1790,70 @@ export async function buildApp({
       links: [{ label: `Finding F-${f.number}`, ref: `finding:${f.id}` }],
     });
   };
+  // The Request line (docs/design/TEXT_REQUESTS.md): texts from friends and family become one
+  // approval each. It finds titles through the request app's own search, asks Ember's AI (no
+  // tools, lightly) only about texts from people the owner allowed, and its approval is one of
+  // Hearth's ordinary plans.
+  const texts = new TextRequests({
+    handle,
+    jobs,
+    ask: (system, prompt) => agents.suggest(system, prompt, undefined, undefined, true),
+    aiReady: async () => Boolean(await agents.operator()),
+    requestApp: async () => {
+      const found = (await db.select().from(tables.services)).filter(
+        (x) => appOf(x) === "seerr" && x.lifecycle === "active",
+      );
+      // A real request app before sample data: that's the one that can request.
+      const r = found.sort(
+        (a, b) =>
+          Number(Boolean(a.checkTarget?.startsWith("demo:"))) -
+          Number(Boolean(b.checkTarget?.startsWith("demo:"))),
+      )[0];
+      return r ? { id: r.id, name: r.name } : undefined;
+    },
+    search: async (id, query) =>
+      ((await apps.seerrPanel(id, "search", { query })) as { results?: TitleHit[] }).results ?? [],
+    details: async (id, type, tmdbId) =>
+      (await apps.seerrPanel(id, "title", { type, id: String(tmdbId) })) as unknown as TitleDetails,
+    serverName: async () => {
+      const kinds = new Set(
+        (await db.select().from(tables.services))
+          .filter((x) => x.lifecycle === "active")
+          .map((x) => appOf(x)),
+      );
+      const names = [
+        ...(kinds.has("plex") ? ["Plex"] : []),
+        ...(kinds.has("jellyfin") ? ["Jellyfin"] : []),
+        ...(kinds.has("emby") ? ["Emby"] : []),
+      ];
+      return names.length ? names.join(" or ") : "the library";
+    },
+    vaultPeople: async () =>
+      (await db.select().from(tables.vaultPeople))
+        .filter((p) => p.status !== "removed")
+        .map((p) => ({ id: p.id, name: p.name })),
+    phone: () => keys.relay(),
+    notify: (notice) => notifier.announceTextRequest(notice),
+    quiet: () => notifier.quietHours(),
+    botReady: () => notifier.needsYouBot(),
+    postClaim: (components) => notifier.postTextRequestClaim(components),
+    appUrl: () => getSetting(db, "app_url"),
+  });
+  textRequests.current = texts;
+  registerTextRequestRoutes(app, texts, keys);
+  app.addHook("onClose", async () => texts.stop());
   jobs.onFinished = (id) => {
     void agents.postJobResult(id).catch(() => undefined);
     // A plan linked to a finding: its result goes in the finding, then Hearth rechecks.
     void findings.jobFinished(id).catch(() => undefined);
+    // A text request follows its plan: the requester hears once the request app took it.
+    void texts.jobsChanged().catch(() => undefined);
   };
   jobs.onChange = () => {
     notifier.kick();
     // Items follow the plans made for them (waiting, running, failed).
     void todos.reconcile().catch(() => undefined);
+    void texts.jobsChanged().catch(() => undefined);
   };
   registerTodoRoutes(app, todos);
   registerFindingRoutes(app, handle, findings, todos);

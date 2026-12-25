@@ -68,6 +68,7 @@ export * from "./profile";
 export * from "./work";
 export * from "./getting-started";
 export * from "./features";
+export * from "./text-requests";
 export * from "./agents";
 export * from "./council";
 export * from "./documents";

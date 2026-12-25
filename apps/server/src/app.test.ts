@@ -50,6 +50,7 @@ import type {
   HealthReport,
   ItemProperties,
   Workspace,
+  RequestLineView,
   Job,
   ProjectDetail,
   ProjectSummary,
@@ -17122,5 +17123,128 @@ describe("Delete project from Home's edit window", () => {
     expect(
       (await app.call("GET", "/api/council")).json<{ councils: unknown[] }>().councils,
     ).toEqual([]);
+  });
+});
+
+describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
+  it("the phone's key hands over texts and fetches texts to send, and opens nothing else", async () => {
+    const { call, send } = await makeApp({ scenario: "calm" });
+    // Off until the owner turns it on, with nobody on the list.
+    const view = (await call("GET", "/api/text-requests")).json<RequestLineView>();
+    expect(view.settings.enabled).toBe(false);
+    expect(view.phone).toBeUndefined();
+    const made = await call("POST", "/api/text-requests/phone", { name: "Pixel 7" });
+    expect(made.statusCode, made.body).toBe(200);
+    const { key } = made.json<{ key: string }>();
+    expect(key).toMatch(/^dcr_/);
+    const phone = { authorization: `Bearer ${key}` };
+
+    const given = await send(
+      "POST",
+      "/api/text-relay/incoming",
+      { from: "+15550102233", body: "can you get Dune", ref: "sms-1" },
+      undefined,
+      phone,
+    );
+    expect(given.statusCode, given.body).toBe(200);
+    // The phone learns the text arrived and who may text, never what Hearth made of it.
+    expect(Object.keys(given.json<object>()).sort()).toEqual(["config", "ok"]);
+    const outbox = await send("GET", "/api/text-relay/outbox", undefined, undefined, phone);
+    expect(outbox.json<{ messages: unknown[] }>().messages).toEqual([]);
+    expect(
+      (await send("POST", "/api/text-relay/outbox/1", { ok: true }, undefined, phone)).statusCode,
+    ).toBe(204);
+
+    // Nothing else: not the list, not an approval, not Hearth's own pages, not the AI's door.
+    for (const [method, url, body] of [
+      ["GET", "/api/text-requests", undefined],
+      ["GET", "/api/text-requests/waiting", undefined],
+      ["POST", "/api/text-requests/abc/decision", { decision: "approve" }],
+      ["POST", "/api/text-requests/test", { from: "+15550102233", body: "can you get Dune" }],
+      ["PUT", "/api/text-requests/settings", { enabled: true }],
+      ["GET", "/api/workspace", undefined],
+      ["GET", "/api/jobs", undefined],
+      ["POST", "/api/jobs/abc/decision", { decision: "approve" }],
+      ["POST", "/api/mcp", {}],
+    ] as const) {
+      const res = await send(method, url, body, undefined, phone);
+      expect(res.statusCode, `${method} ${url}`).toBe(403);
+    }
+    expect((await call("GET", "/api/text-requests")).json<RequestLineView>().phone).toMatchObject({
+      name: "Pixel 7",
+    });
+    // The phone's key is not one of the owner's access keys.
+    expect((await call("GET", "/api/keys")).json<unknown[]>()).toEqual([]);
+
+    // Disconnecting the phone ends its key at once.
+    expect((await call("DELETE", "/api/text-requests/phone")).statusCode).toBe(200);
+    expect(
+      (await send("GET", "/api/text-relay/outbox", undefined, undefined, phone)).statusCode,
+    ).toBe(401);
+  });
+
+  it("only the owner, signed in, opens the list or decides: no access key, and never Ember", async () => {
+    const { call, send, workspace } = await makeApp({ scenario: "calm" });
+    const { key } = (
+      await call("POST", "/api/keys", { name: "HA", scopes: ["read", "approve", "act"] })
+    ).json<{ key: string }>();
+    const ha = { authorization: `Bearer ${key}` };
+    for (const [method, url, body] of [
+      ["GET", "/api/text-requests", undefined],
+      ["POST", "/api/text-requests/abc/decision", { decision: "approve" }],
+      ["POST", "/api/text-requests/phone", {}],
+      ["POST", "/api/text-relay/incoming", { from: "+15550102233", body: "can you get Dune" }],
+      ["GET", "/api/text-relay/outbox", undefined],
+    ] as const) {
+      const res = await send(method, url, body, undefined, ha);
+      expect(res.statusCode, `${method} ${url}`).toBe(403);
+    }
+    expect((await send("GET", "/api/text-requests")).statusCode).toBe(401);
+    expect(
+      (await send("POST", "/api/text-relay/incoming", { from: "1", body: "x" })).statusCode,
+    ).toBe(401);
+    // Even signed in, the relay routes are the phone's alone.
+    expect(
+      (await call("POST", "/api/text-relay/incoming", { from: "+15550102233", body: "x" }))
+        .statusCode,
+    ).toBe(403);
+    // Other people's texts and numbers, and the approvals, are out of Ember's reach entirely.
+    for (const url of [
+      "/api/text-requests",
+      "/api/text-requests/waiting",
+      "/api/text-relay/outbox",
+    ])
+      expect(emberRefusal("GET", url), url).toBeTruthy();
+    expect(emberRefusal("POST", "/api/text-requests/abc/decision")).toBeTruthy();
+    expect(planRefusal("POST", "/api/text-requests/abc/decision", "{}")).toBeTruthy();
+    expect(planRefusal("PUT", "/api/text-requests/settings", '{"enabled":true}')).toBeTruthy();
+    // What every page reads carries a count and plan ids only, never a text or a number.
+    expect((await workspace()).textRequests).toEqual({ waiting: 0, jobIds: [] });
+  });
+
+  it("a test text from Settings shows up as waiting, with no text sent", async () => {
+    const { call, workspace } = await makeApp({ scenario: "calm" });
+    await call("POST", "/api/text-requests/people", { name: "Mary", phone: "555 010 2233" });
+    // An unknown number's plain ask: it waits for Allow or Block.
+    const res = await call("POST", "/api/text-requests/test", {
+      from: "+15550109999",
+      body: "can you get the movie Dune",
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const { result, view } = res.json<{ result: { outcome: string }; view: RequestLineView }>();
+    expect(result.outcome).toBe("unknown");
+    expect(view.requests[0]).toMatchObject({ state: "unknown", test: true });
+    expect(view.log.every((m) => m.status !== "queued")).toBe(true);
+    expect((await workspace()).textRequests).toEqual({ waiting: 1, jobIds: [] });
+    const blocked = await call("POST", `/api/text-requests/${view.requests[0]!.id}/block`);
+    expect(blocked.statusCode).toBe(204);
+    expect((await workspace()).textRequests).toEqual({ waiting: 0, jobIds: [] });
+    // Settings are checked: nothing unknown is saved.
+    expect(
+      (await call("PUT", "/api/text-requests/settings", { enabled: true, autoApprove: true }))
+        .statusCode,
+    ).toBe(400);
+    const saved = await call("PUT", "/api/text-requests/settings", { enabled: true, mode: "own" });
+    expect(saved.json<RequestLineView>().settings).toMatchObject({ enabled: true, mode: "own" });
   });
 });

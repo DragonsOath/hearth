@@ -70,6 +70,7 @@ import {
   type PlanStepInput,
 } from "../data/council";
 import { ago } from "../lib/format";
+import { isTouchOnly } from "../lib/media";
 
 /**
  * The Council (docs/design/COUNCIL.md): you and a team of AI agents on one task. Built for a phone
@@ -1066,7 +1067,12 @@ export function CouncilRoomPage() {
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(e);
+                  // The Lair's rule (CaveChat): with a keyboard, Enter sends and Shift+Enter is a
+                  // new line. A phone's on-screen keyboard (touch and no mouse): Enter is a new
+                  // line and the button sends. Never while a word is still being composed.
+                  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                  if (isTouchOnly() && !e.metaKey && !e.ctrlKey) return;
+                  send(e);
                 }}
                 rows={text.length > 80 || text.includes("\n") ? 3 : 1}
                 maxLength={COUNCIL_TEXT_MAX.message}

@@ -81,6 +81,11 @@ the home network or Tailscale only. One phone at a time; **Disconnect** ends the
    for the owner when that switch is off).
 5. Otherwise one plan waits for the owner.
 
+A request that does not work at any point (the request app is down or refuses, nothing is called
+that) is never dropped quietly. It waits on the owner with the reason, they are told like any
+other, and they can try again or clear it. The requester is not texted about Hearth's own
+trouble, and never told "approved" unless the request app really took it.
+
 ## Safety
 
 - **Never automatic.** The plan is made as the owner's own (`requestedBy: "you"`), which the

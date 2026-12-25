@@ -3507,6 +3507,9 @@ app. The Request line lets them keep texting. Open **Settings**, then **Request 
    would, and the person gets a text ("Approved: Dune (2021). It'll show up in Plex when it's
    ready."). **Decline** requests nothing and sends a short, polite no.
 
+A request that does not work (the request app is down or refuses, or nothing by that name
+exists) is never dropped quietly: it waits with the reason, and **Try again** or **Clear**.
+
 A title that is already in your library, or already requested, is not asked about: Ember just
 tells them so. Nothing is ever requested without your approval, whatever Autonomy is set to. The
 approval is one of Hearth's ordinary plans, so it is also on the Jobs page and expires after a
@@ -3524,7 +3527,9 @@ day like any other.
   number: every text to it is read) or **My own phone** (only texts that mention getting, adding
   or a movie or show, from people on your list, ever leave the phone; everything else stays
   private on it). **Disconnect** ends the phone's access at once. The phone has to reach Hearth
-  on your home network or Tailscale.
+  on your home network or Tailscale. If Android says the setting is restricted (newer versions
+  can, for an app installed outside the Play Store), open the phone's Settings, Apps, Hearth, the
+  menu at the top, Allow restricted settings, then press **Use this phone** again.
 - **Who can ask**: names and mobile numbers. People from Shared Vault are offered with one tap.
   A number that is not on the list gets no reply and is never shown to an AI. If it plainly asks
   for a title, it shows up once as **Unknown number**: give it a name and press **Allow**, or

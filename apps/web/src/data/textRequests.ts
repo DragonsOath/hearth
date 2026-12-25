@@ -147,6 +147,16 @@ export function useTellRequester() {
   });
 }
 
+/** A request that did not work, once more. It still ends in an approval, never a request. */
+export function useRetryTextRequest() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<TextRequest>("POST", `/api/text-requests/${encodeURIComponent(id)}/retry`),
+    onError: () => refresh(),
+  });
+}
+
 /** Makes this phone the Request line: its key, shown to the app once and never kept by the page. */
 export function useConnectPhone() {
   const refresh = useRefresh();

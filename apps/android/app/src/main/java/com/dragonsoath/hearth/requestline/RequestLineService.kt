@@ -128,9 +128,13 @@ class RequestLineService : Service() {
         if (!store.on) stopSelf()
     }
 
-    /** Sends one text Hearth asked for. One Hearth handed over twice is sent once. */
+    /** Sends one text Hearth asked for. A text Hearth hands over twice is sent once. */
     private fun send(m: Protocol.Outgoing) {
-        if (store.alreadySent(m.id)) return
+        if (store.alreadySent(m.id)) {
+            // Its first report never reached Hearth: say again that it went, and send nothing.
+            report(m.id, true, null)
+            return
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
             report(m.id, false, "This phone no longer allows Hearth to send texts.")
             return

@@ -141,6 +141,11 @@ export function registerTextRequestRoutes(
     return reply.code(204).send();
   });
 
+  app.post<Id>("/api/text-requests/:id/retry", async (r) => {
+    owner(r);
+    return texts.retry(r.params.id);
+  });
+
   // This phone becomes the Request line: its key is made here and shown to the app once. The
   // Hearth app asks for it from inside the owner's signed-in page (apps/android, RequestLine).
   app.post("/api/text-requests/phone", async (r) => {

@@ -248,6 +248,11 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                     {connect.error.message}
                   </p>
                 )}
+                <p className="mt-3 text-[0.78rem] leading-relaxed text-faint">
+                  If Android says the setting is restricted (newer versions can, for an app
+                  installed outside the Play Store): open the phone's Settings, Apps, Hearth, the
+                  menu at the top, Allow restricted settings. Then press Use this phone again.
+                </p>
               </div>
             )
           ) : (

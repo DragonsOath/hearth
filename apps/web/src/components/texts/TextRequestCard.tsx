@@ -8,6 +8,7 @@ import {
   useBlockNumber,
   useDecideTextRequest,
   useRefreshTextRequests,
+  useRetryTextRequest,
   useTellRequester,
 } from "../../data/textRequests";
 import { shortAgo } from "../../lib/format";
@@ -22,13 +23,14 @@ import { Button, Tag, cx } from "../ui";
  *   card showed, like every approval in Hearth.
  * - an unknown number: a name to give it and Allow, or Block.
  * - a title already in the library (when automatic answers are off): Tell them, or Clear.
+ * - a request that did not work, with the reason: Try again, or Clear.
  */
 
 /** What the card says, as one sentence: "Mary wants Tracker (2024), season 3". */
 export function requestHeadline(r: TextRequest): string {
   const what = r.title ? textRequestTitle(r.title, r.seasons) : "something";
   if (r.state === "unknown") return `Unknown number asked for ${what}`;
-  if (r.state === "have") return `${r.from} asked for ${what}`;
+  if (r.state === "have" || r.state === "failed") return `${r.from} asked for ${what}`;
   return `${r.from} ${r.from === "You" ? "want" : "wants"} ${what}`;
 }
 
@@ -43,6 +45,7 @@ export function requestDetail(r: TextRequest): string {
     ]
       .filter(Boolean)
       .join(" · ");
+  if (r.state === "failed") return [kind, "It didn't work"].filter(Boolean).join(" · ");
   if (r.state === "unknown") return [kind, showPhone(r.phone)].filter(Boolean).join(" · ");
   return [kind, r.title?.mediaType === "tv" && r.seasons === "all" ? "All seasons" : "", through]
     .filter(Boolean)
@@ -116,13 +119,16 @@ export function TextRequestCard({
   const allow = useAllowNumber();
   const block = useBlockNumber();
   const tell = useTellRequester();
+  const retry = useRetryTextRequest();
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState(false);
   const [shake, setShake] = useState(0);
   const nameRef = useRef<HTMLInputElement>(null);
   // Once decided, the card says what happened for a moment, then settles out as the list
   // refreshes without it.
-  const [done, setDone] = useState<"approve" | "decline" | "allow" | "block" | "tell" | "clear">();
+  const [done, setDone] = useState<
+    "approve" | "decline" | "allow" | "block" | "tell" | "clear" | "retry"
+  >();
   const [leaving, setLeaving] = useState(false);
   const refresh = useRefreshTextRequests();
   useEffect(() => {
@@ -137,8 +143,9 @@ export function TextRequestCard({
     };
   }, [done, refresh]);
 
-  const busy = decide.isPending || allow.isPending || block.isPending || tell.isPending;
-  const error = decide.error ?? allow.error ?? block.error ?? tell.error;
+  const busy =
+    decide.isPending || allow.isPending || block.isPending || tell.isPending || retry.isPending;
+  const error = decide.error ?? allow.error ?? block.error ?? tell.error ?? retry.error;
   const headline = requestHeadline(request);
   const detail = requestDetail(request);
 
@@ -170,6 +177,7 @@ export function TextRequestCard({
     block: "Blocked",
     tell: "Sent",
     clear: "Cleared",
+    retry: "Tried again",
   };
 
   return (
@@ -188,9 +196,9 @@ export function TextRequestCard({
             <Tag tone="gold">
               {request.state === "unknown"
                 ? "Unknown number"
-                : request.state === "have"
-                  ? "Text request"
-                  : "Text request awaiting your approval"}
+                : request.state === "pending"
+                  ? "Text request awaiting your approval"
+                  : "Text request"}
             </Tag>
             {request.test && <Tag>Test</Tag>}
             <span className="text-[0.76rem] text-faint">{shortAgo(request.at)} ago</span>
@@ -321,6 +329,29 @@ export function TextRequestCard({
               data-testid="text-request-allow"
             >
               <Swap at={allow.isPending ? "b" : "a"}>{allow.isPending ? "Allowing" : "Allow"}</Swap>
+            </Button>
+          </>
+        ) : request.state === "failed" ? (
+          <>
+            <Button
+              tone="outline"
+              disabled={busy}
+              onClick={() =>
+                tell.mutate({ id: request.id, send: false }, { onSuccess: () => setDone("clear") })
+              }
+              data-testid="text-request-clear"
+            >
+              Clear
+            </Button>
+            <Button
+              tone="primary"
+              disabled={busy}
+              onClick={() => retry.mutate(request.id, { onSuccess: () => setDone("retry") })}
+              data-testid="text-request-retry"
+            >
+              <Swap at={retry.isPending ? "b" : "a"}>
+                {retry.isPending ? "Trying" : "Try again"}
+              </Swap>
             </Button>
           </>
         ) : request.state === "have" ? (

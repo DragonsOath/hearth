@@ -97,7 +97,9 @@ export interface TextPerson {
  * - approved: the owner approved; the request app is being asked.
  * - requested: the request app has it.
  * - ready: it arrived in the library (and the requester was told, when that is on).
- * - declined, failed, expired, dismissed: ended without a request.
+ * - failed: it did not work (nothing found, the request app refused or was down); waits on the
+ *   owner with the reason, to try again or clear.
+ * - declined, expired, dismissed: ended without a request.
  */
 export type TextRequestState =
   | "unknown"
@@ -112,8 +114,13 @@ export type TextRequestState =
   | "expired"
   | "dismissed";
 
-/** States that wait on the owner. */
-export const TEXT_REQUEST_WAITING: readonly TextRequestState[] = ["unknown", "pending", "have"];
+/** States that wait on the owner (a `have` only until the requester was told). */
+export const TEXT_REQUEST_WAITING: readonly TextRequestState[] = [
+  "unknown",
+  "pending",
+  "have",
+  "failed",
+];
 
 export interface TextRequestTitle {
   mediaType: "movie" | "tv";

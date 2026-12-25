@@ -358,7 +358,7 @@ export class TextRequests {
     const rows = await this.db
       .select()
       .from(t.textRequests)
-      .where(inArray(t.textRequests.state, ["unknown", "pending", "have"]))
+      .where(inArray(t.textRequests.state, ["unknown", "pending", "have", "failed"]))
       .orderBy(desc(t.textRequests.at));
     const open = rows.filter((r) => r.state !== "have" || !r.told);
     if (!open.length) return [];
@@ -672,13 +672,15 @@ export class TextRequests {
         .where(eq(t.textPeople.id, person.id));
 
     // The answer to Ember's question, when one is open for this number.
-    const open = await this.db
-      .select()
-      .from(t.textRequests)
-      .where(and(eq(t.textRequests.phone, phone), eq(t.textRequests.state, "asking")))
-      .orderBy(desc(t.textRequests.at))
-      .get();
-    if (open && open.test === msg.test) {
+    // (A carrier may hand the same number over with or without its country code.)
+    const open = (
+      await this.db
+        .select()
+        .from(t.textRequests)
+        .where(eq(t.textRequests.state, "asking"))
+        .orderBy(desc(t.textRequests.at))
+    ).find((r) => samePhone(r.phone, phone) && r.test === msg.test);
+    if (open) {
       await this.logIn(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });
       const r = await this.answer(open, body, settings);
       this.changed();
@@ -831,6 +833,9 @@ export class TextRequests {
       .update(t.textRequests)
       .set({ ...values, updatedAt: this.at() })
       .where(eq(t.textRequests.id, id));
+    // A request that did not work is never dropped quietly: it waits on the owner with the
+    // reason, and they hear about it like any other.
+    if (values.state === "failed") await this.announce(id);
   }
 
   private async nameOf(row: RequestRow): Promise<string> {
@@ -1072,12 +1077,16 @@ export class TextRequests {
       return { outcome: "failed", requestId: id };
     }
     if (job.status !== "awaiting-approval") {
-      // Never reached with requestedBy "you"; if a plan ever started on its own, say so loudly.
+      // Refused (the request app is paused, say), or, which the owner's own plans never do,
+      // started without waiting: either way this request does not follow it.
       await this.set(id, {
         ...base,
         state: "failed",
         jobId: job.id,
-        note: "The plan did not wait for approval, so it was not followed.",
+        note:
+          job.status === "refused"
+            ? (job.summary ?? "The plan was not allowed.")
+            : "The plan did not wait for approval, so it was not followed.",
       });
       return { outcome: "failed", requestId: id };
     }
@@ -1117,7 +1126,7 @@ export class TextRequests {
   private async announce(id: string): Promise<void> {
     const row = await this.row(id);
     if (row.announcedAt) return;
-    if (!["unknown", "pending", "have"].includes(row.state)) return;
+    if (!["unknown", "pending", "have", "failed"].includes(row.state)) return;
     if (await this.deps.quiet?.().catch(() => false)) return;
     const settings = await this.settings();
     const name = await this.nameOf(row);
@@ -1132,7 +1141,18 @@ export class TextRequests {
     const testNote = row.test ? ["This was a test text from Settings."] : [];
     let message: Message;
     let buttons = false;
-    if (row.state === "unknown") {
+    if (row.state === "failed") {
+      message = {
+        title: `${name} asked for ${what}, and it didn't work`,
+        lines: [
+          row.note ?? "The request could not be made.",
+          "Try again or clear it in Hearth.",
+          ...testNote,
+        ],
+        severity: "warning",
+        ...(link ? { link } : {}),
+      };
+    } else if (row.state === "unknown") {
       message = {
         title: `Unknown number asked for ${what}`,
         lines: [
@@ -1453,14 +1473,53 @@ export class TextRequests {
     });
   }
 
-  /** "Already in your library": the owner sends the answer themselves, or just clears it. */
+  /**
+   * "Already in your library": the owner sends the answer themselves, or just clears it. A
+   * request that did not work is cleared the same way (there is nothing to tell).
+   */
   tell(id: string, send: boolean): Promise<void> {
     return this.serial(async () => {
       const row = await this.row(id);
+      if (row.state === "failed") {
+        await this.set(id, { state: "dismissed" });
+        this.changed();
+        return;
+      }
       if (row.state !== "have" || row.told) throw new ConflictError("That was already handled.");
       if (send) await this.tellHave(id);
       else await this.set(id, { told: true, note: "You cleared it without a text." });
       this.changed();
+    });
+  }
+
+  /**
+   * Try a request that did not work once more (the request app was down, say): from the title
+   * Ember had found, or from the text again. It still ends in an approval, never a request.
+   */
+  retry(id: string): Promise<TextRequest> {
+    return this.serial(async () => {
+      const row = await this.row(id);
+      if (row.state !== "failed")
+        throw new ConflictError("That request is not waiting to be tried again.");
+      const settings = await this.settings();
+      const app = await this.deps.requestApp().catch(() => undefined);
+      await this.set(id, { state: "asking", note: null, jobId: null, announcedAt: null });
+      const seasons = row.seasons ?? undefined;
+      if (row.title && app) await this.found(id, row.title, seasons, settings, app);
+      else {
+        const ask = parseAsk(row.text) ??
+          bareTitle(row.text) ?? {
+            query: row.text.toLowerCase().slice(0, 60),
+            confidence: "weak" as const,
+          };
+        await this.resolve(
+          id,
+          { ...ask, ...(ask.seasons === undefined && seasons ? { seasons } : {}) },
+          settings,
+        );
+      }
+      this.changed();
+      return this.toView(await this.row(id), await this.people(), app?.name);
     });
   }
 
@@ -1560,7 +1619,7 @@ export class TextRequests {
         .from(t.textRequests)
         .where(
           and(
-            inArray(t.textRequests.state, ["unknown", "pending", "have"]),
+            inArray(t.textRequests.state, ["unknown", "pending", "have", "failed"]),
             isNull(t.textRequests.announcedAt),
           ),
         );

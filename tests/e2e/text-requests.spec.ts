@@ -207,6 +207,8 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
       await request.post(`/api/text-requests/${r.id}/decision`, { data: { decision: "decline" } });
     for (const r of left.requests.filter((x) => x.state === "unknown"))
       await request.post(`/api/text-requests/${r.id}/block`, { data: {} });
+    for (const r of left.requests.filter((x) => x.state === "failed"))
+      await request.post(`/api/text-requests/${r.id}/tell`, { data: { send: false } });
     await request.post(`/api/services/${id}/remove`, { data: {} });
     await request.post("/api/test/fake-apps", { data: { media: { reset: true } } });
   }

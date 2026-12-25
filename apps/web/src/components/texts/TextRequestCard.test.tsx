@@ -100,6 +100,21 @@ describe("the approval card", () => {
     );
   });
 
+  it("never drops a request that did not work: the reason, Try again and Clear", () => {
+    const r = request({
+      state: "failed",
+      approval: undefined,
+      note: "Seerr did not answer, so Tracker could not be checked.",
+    });
+    const out = html(r);
+    expect(requestHeadline(r)).toBe("Mary asked for Tracker (2024), season 3");
+    expect(requestDetail(r)).toBe("TV show · It didn't work");
+    expect(out).toContain("Seerr did not answer, so Tracker could not be checked.");
+    expect(out).toContain('data-testid="text-request-retry"');
+    expect(out).toContain('data-testid="text-request-clear"');
+    expect(out).not.toContain('data-testid="text-request-approve"');
+  });
+
   it("links to the Request line from Home, and says when a whole show is asked for", () => {
     expect(html(request(), true)).toContain('href="/settings#request-line"');
     expect(html(request())).not.toContain('href="/settings#request-line"');

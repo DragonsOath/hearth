@@ -362,7 +362,7 @@ async function textRequestsWaiting(db: Database): Promise<{ waiting: number; job
         jobId: t.textRequests.jobId,
       })
       .from(t.textRequests)
-      .where(inArray(t.textRequests.state, ["unknown", "pending", "have"]))
+      .where(inArray(t.textRequests.state, ["unknown", "pending", "have", "failed"]))
   ).filter((r) => r.state !== "have" || !r.told);
   return {
     waiting: rows.length,

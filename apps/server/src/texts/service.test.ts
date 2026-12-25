@@ -56,6 +56,8 @@ async function line(
     policy?: "allow" | "approve-first";
     quiet?: () => boolean;
     enabled?: boolean;
+    /** The request app is not answering right now. */
+    down?: () => boolean;
   } = {},
 ) {
   const handle = openDatabase(":memory:");
@@ -65,6 +67,7 @@ async function line(
   /** Every request Hearth made in Seerr: the exact body of POST /api/v1/request. */
   const posted: Record<string, unknown>[] = [];
   const fetchImpl: Fetch = async (url, init) => {
+    if (opts.down?.()) throw new Error("connect ECONNREFUSED");
     if (init.method === "POST" && new URL(url).pathname === "/api/v1/request")
       posted.push(JSON.parse(init.body ?? "{}") as Record<string, unknown>);
     return media.fetch(url, init);
@@ -315,6 +318,54 @@ describe("a text from someone on the list", () => {
     expect(all.map((r) => r.state).sort()).toEqual(["dismissed", "pending"]);
     expect(all.find((r) => r.state === "dismissed")!.note).toMatch(/Mary already asked/);
     expect(l.notices).toHaveLength(1);
+  });
+});
+
+describe("a request that does not work", () => {
+  it("waits on the owner with the reason, and can be tried again or cleared", async () => {
+    let down = true;
+    const l = await line({ down: () => down });
+    const r = await l.texts.incoming({ from: MARY, body: "can you get the movie Harbor Lights" });
+    expect(r.outcome).toBe("failed");
+    const [waiting] = await l.texts.waiting();
+    expect(waiting).toMatchObject({
+      state: "failed",
+      from: "Mary",
+      note: "Seerr did not answer, so the title could not be looked up.",
+    });
+    // The owner hears about it; Mary is not texted about Hearth's own trouble.
+    expect(l.notices.map((n) => n.message.title)).toEqual([
+      "Mary asked for something, and it didn't work",
+    ]);
+    expect(l.notices[0]!.message.severity).toBe("warning");
+    expect(l.notices[0]!.rich?.components).toBeUndefined();
+    expect(await l.out()).toEqual([]);
+
+    // Still down: trying again fails the same way, and still asks nothing of anyone.
+    expect((await l.texts.retry(waiting!.id)).state).toBe("failed");
+    down = false;
+    const again = await l.texts.retry(waiting!.id);
+    expect(again).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
+    expect(l.posted).toEqual([]);
+    await expect(l.texts.retry(waiting!.id)).rejects.toThrow(/not waiting to be tried again/);
+  });
+
+  it("says why when the request app refuses after approval, and clearing ends it", async () => {
+    let down = false;
+    const l = await line({ down: () => down });
+    await l.texts.incoming({ from: MARY, body: "can you get the movie Harbor Lights" });
+    const [req] = await l.requests();
+    down = true;
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    const [failed] = await l.texts.waiting();
+    expect(failed).toMatchObject({ state: "failed" });
+    expect(failed!.note).toBeTruthy();
+    // Nothing was requested, so Mary was not told it was approved.
+    expect(await l.out()).toEqual([]);
+    await l.texts.tell(failed!.id, false);
+    expect(await l.texts.waiting()).toEqual([]);
+    expect((await l.requests())[0]!.state).toBe("dismissed");
   });
 });
 

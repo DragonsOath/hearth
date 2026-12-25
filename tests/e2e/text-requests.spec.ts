@@ -3,11 +3,14 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
 // The Request line (docs/design/TEXT_REQUESTS.md), with test texts from Settings and the sample
 // Seerr (port 5055): a text becomes one approval on Home with the poster, approving it really
 // asks Seerr, an unknown number waits for Allow or Block, and no text is ever sent for a test.
-// Then the title lands in the sample Plex (port 32400): the arrival text carries the owner's own
-// name for the server, the trailer, the Plex link and the banner picture.
+// Then the title lands in the sample Plex (port 32400): the arrival text carries the name that
+// Plex was given (read from it, nothing typed), the trailer, the Plex link and the banner picture.
+// A name typed in Settings, and words of the owner's own on the picture, replace them.
 
 interface View {
-  settings: { enabled: boolean; serverName: string };
+  settings: { enabled: boolean; serverName: string; wording: Record<string, string> };
+  serverName: string;
+  serverDetected: { name: string; from: string };
   requestApp?: { id: string; name: string };
   people: { id: string; name: string; phone: string }[];
   requests: { id: string; from: string; state: string; test: boolean; title?: { title: string } }[];
@@ -84,6 +87,7 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
   const plex = await plexFor(request, run);
   const start = await view(request);
   const before = start.settings.serverName;
+  await request.put("/api/text-requests/settings", { data: { serverName: "" } });
   // Tests share one Hearth, and an earlier one may have left a request app of its own: the
   // Request line uses whichever comes first. They all speak to the same sample Seerr.
   const used = start.requestApp!;
@@ -228,39 +232,86 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     );
     await page.screenshot({ path: `${shots}/text-requests-history.png`, fullPage: true });
 
-    // The owner's own name for the media server: the preview and the picture follow the typing.
+    // Nothing typed: {server} is the name the Plex server itself was given, and Settings says so.
     const again = page.getByTestId("request-line");
+    expect((await view(request)).serverDetected).toEqual({ name: "Sample Plex", from: "plex" });
     await expect(again.getByTestId("preview-approved")).toContainText(
       "Approved: Tracker (2024), season 3. I'll text you when it lands.",
     );
-    await again.getByTestId("server-name").fill("Dragon's Vault");
+    const name = again.getByTestId("server-name");
+    await expect(name).toHaveValue("");
+    await expect(name).toHaveAttribute("placeholder", "Sample Plex");
+    await expect(again.getByTestId("server-name-hint")).toHaveText(
+      "Using your Plex server's name: Sample Plex. Type another name to use that instead.",
+    );
     await expect(again.getByTestId("preview-ready")).toContainText(
-      "New on Dragon's Vault: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+      "New on Sample Plex: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
     );
     const drawn = again.getByTestId("arrival-picture").locator("img");
-    await expect(drawn).toHaveAttribute(
-      "src",
-      "/api/text-requests/preview/arrival?name=Dragon's%20Vault",
-      { timeout: 10_000 },
-    );
-    await expect(drawn).toHaveAttribute("data-loaded", "true", { timeout: 20_000 });
-    await expect(drawn).toHaveCSS("opacity", "1");
-    await again.getByTestId("wording-save").click();
-    await expect.poll(async () => (await view(request)).settings.serverName).toBe("Dragon's Vault");
-    // Saved: the section shows the kept name, and the picture is drawn with it.
-    await expect(again.getByTestId("wording-save")).toBeDisabled();
-    await expect(again.getByTestId("server-name")).toHaveValue("Dragon's Vault");
-    await expect(drawn).toHaveAttribute("data-loaded", "true", { timeout: 20_000 });
-    await expect(drawn).toHaveCSS("opacity", "1");
-    await again.getByTestId("server-name").scrollIntoViewIfNeeded();
+    const settled = async () => {
+      await expect(drawn).toHaveAttribute("data-loaded", "true", { timeout: 20_000 });
+      await expect(drawn).toHaveCSS("opacity", "1");
+    };
+    await settled();
+    await name.scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${shots}/text-requests-arrival-name.png` });
     await drawn.scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${shots}/text-requests-arrival-settings.png` });
 
+    // A name of the owner's own, and their own words on the picture: the previews follow.
+    await name.fill("The Den");
+    await expect(again.getByTestId("server-name-hint")).toHaveText(
+      "Using the name you typed. Clear it to go back to Sample Plex.",
+    );
+    await expect(again.getByTestId("preview-ready")).toContainText(
+      "New on The Den: Tracker (2024), season 3, your request.",
+    );
+    await again.getByTestId("wording-bannerTop").fill("Fresh on {server}");
+    await again.getByTestId("wording-bannerLabel").fill("For {name}");
+    await expect(drawn).toHaveAttribute(
+      "src",
+      "/api/text-requests/preview/arrival?name=The+Den&top=Fresh+on+%7Bserver%7D&label=For+%7Bname%7D",
+      { timeout: 10_000 },
+    );
+    await expect(drawn).toHaveAttribute(
+      "alt",
+      "The picture they get: Fresh on The Den, the title, and For Mary.",
+    );
+    await settled();
+    await again.getByTestId("wording-save").click();
+    await expect.poll(async () => (await view(request)).serverName).toBe("The Den");
+    expect((await view(request)).settings.wording).toMatchObject({
+      bannerTop: "Fresh on {server}",
+      bannerLabel: "For {name}",
+    });
+    // Saved: the section shows what was kept.
+    await expect(again.getByTestId("wording-save")).toBeDisabled();
+    await expect(name).toHaveValue("The Den");
+    await settled();
+    await drawn.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${shots}/text-requests-arrival-custom.png` });
+
+    // Cleared, it goes back to the server's own name and Hearth's own words.
+    await name.fill("");
+    await again.getByTestId("wording-bannerTop").fill("");
+    await again.getByTestId("wording-bannerLabel").fill("");
+    await expect(again.getByTestId("preview-ready")).toContainText("New on Sample Plex: Tracker");
+    await again.getByTestId("wording-save").click();
+    await expect.poll(async () => (await view(request)).serverName).toBe("Sample Plex");
+    const kept = await view(request);
+    expect(kept.settings.serverName).toBe("");
+    expect(kept.settings.wording).toMatchObject({
+      bannerTop: "New on {server}",
+      bannerLabel: "Your request",
+    });
+    await expect(again.getByTestId("wording-bannerTop")).toHaveValue("New on {server}");
+
     // The movie lands. "Check now" finds it: Mary's request is ready, and the text she would get
-    // names the server, links the title's own trailer and opens it in Plex, with the banner.
+    // names the Plex it landed on, links the title's own trailer and opens it in Plex, with the
+    // banner.
     await request.post("/api/test/fake-apps", {
       data: { media: { have: { tmdbId: 9101, on: true } } },
     });
@@ -275,7 +326,7 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
       (m) => m.direction === "out" && m.body.startsWith("New on"),
     )!;
     expect(landed.body).toBe(
-      "New on Dragon's Vault: Harbor Lights (2019), your request.\nWatch the trailer: https://www.youtube.com/watch?v=harborTrl01\nWatch on Plex: https://app.plex.tv/desktop/#!/server/sample-plex-machine/details?key=%2Flibrary%2Fmetadata%2F101",
+      "New on Sample Plex: Harbor Lights (2019), your request.\nWatch the trailer: https://www.youtube.com/watch?v=harborTrl01\nWatch on Plex: https://app.plex.tv/desktop/#!/server/sample-plex-machine/details?key=%2Flibrary%2Fmetadata%2F101",
     );
     expect(landed).toMatchObject({ status: "test", picture: true });
     // The picture is a real JPEG, small enough for a picture message, and only the owner's.

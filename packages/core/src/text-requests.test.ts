@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   REQUEST_LINE_DEFAULTS,
   TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURE_WORDING,
   TEXT_REQUEST_WORDING,
   arrivalText,
   fillWording,
+  serverNameHint,
   isPersonNumber,
   normalizePhone,
   samePhone,
@@ -57,8 +59,8 @@ describe("what a text says", () => {
     expect(fillWording(TEXT_REQUEST_APPROVED_QUIET, values)).toBe(
       "Approved: Dune (2021). It'll show up in Plex when it's ready.",
     );
-    expect(fillWording(TEXT_REQUEST_WORDING.ready, { ...values, server: "Dragon's Vault" })).toBe(
-      "New on Dragon's Vault: Dune (2021), your request.",
+    expect(fillWording(TEXT_REQUEST_WORDING.ready, { ...values, server: "The Den" })).toBe(
+      "New on The Den: Dune (2021), your request.",
     );
     expect(fillWording("Hi {name}, {title} is on {server}. {unknown}", values)).toBe(
       "Hi Mary, Dune (2021) is on Plex. {unknown}",
@@ -68,7 +70,7 @@ describe("what a text says", () => {
 });
 
 describe("the text when a title lands", () => {
-  const sentence = "New on Dragon's Vault: Dune (2021), your request.";
+  const sentence = "New on The Den: Dune (2021), your request.";
   it("adds the trailer and where to watch, each only when there is a link", () => {
     expect(
       arrivalText(sentence, {
@@ -76,12 +78,42 @@ describe("the text when a title lands", () => {
         watch: [{ app: "Plex", url: "https://app.plex.tv/x" }],
       }),
     ).toBe(
-      "New on Dragon's Vault: Dune (2021), your request.\nWatch the trailer: https://www.youtube.com/watch?v=abcdefghijk\nWatch on Plex: https://app.plex.tv/x",
+      "New on The Den: Dune (2021), your request.\nWatch the trailer: https://www.youtube.com/watch?v=abcdefghijk\nWatch on Plex: https://app.plex.tv/x",
     );
     expect(
       arrivalText(sentence, { watch: [{ app: "Jellyfin", url: "https://jf.example/x" }] }),
     ).toBe(`${sentence}\nWatch on Jellyfin: https://jf.example/x`);
     expect(arrivalText(sentence, {})).toBe(sentence);
+  });
+});
+
+describe("the server's name when none was typed", () => {
+  it("says in plain words where the name comes from", () => {
+    expect(serverNameHint({ name: "Sample Plex", from: "plex" })).toBe(
+      "Using your Plex server's name: Sample Plex. Type another name to use that instead.",
+    );
+    expect(serverNameHint({ name: "homeserver", from: "jellyfin" })).toContain(
+      "Using your Jellyfin server's name: homeserver.",
+    );
+    expect(serverNameHint({ name: "Movies", from: "emby" })).toContain("your Emby server's name");
+    expect(serverNameHint({ name: "Lakehouse", from: "hearth" })).toContain(
+      "this Hearth's name is used: Lakehouse.",
+    );
+    expect(serverNameHint({ name: "Plex", from: "apps" })).toContain("so texts say Plex.");
+    expect(serverNameHint({ name: "the library", from: "none" })).toContain(
+      "No Plex, Jellyfin or Emby is connected yet",
+    );
+  });
+  it("has words for the picture that can be rewritten like the texts", () => {
+    expect(TEXT_REQUEST_PICTURE_WORDING).toEqual(["bannerTop", "bannerLabel"]);
+    expect(
+      fillWording(TEXT_REQUEST_WORDING.bannerTop, {
+        title: "Dune",
+        name: "Mary",
+        server: "Sample Plex",
+      }),
+    ).toBe("New on Sample Plex");
+    expect(TEXT_REQUEST_WORDING.bannerLabel).toBe("Your request");
   });
 });
 

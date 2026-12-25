@@ -102,17 +102,23 @@ they wrote one; with the arrival text off, Hearth's wording does not promise it)
 Every two minutes (`tick`), and on **Check now**, each requested title is looked up in the
 request app. Once it is available the request becomes `ready` and, once, the arrival text goes:
 
-- The sentence is the `ready` wording ("New on {server}: {title}, your request."). `{server}`
-  is the owner's own name for their media server (`serverName` in the settings, "Dragon's
-  Vault"), else the apps' names ("Plex or Jellyfin").
+- The sentence is the `ready` wording ("New on {server}: {title}, your request.").
+- `{server}` is the owner's own name for their media server when they typed one (`serverName`
+  in the settings). Left empty, it is the name they gave the server itself at setup, read from
+  it and kept half an hour (`detectServerName`): Plex's `friendlyName`, Jellyfin's or Emby's
+  `ServerName`. With several servers, an arrival names the one the title landed on, the one the
+  watch link opens; other texts name the first (Plex before Jellyfin before Emby). If no name
+  can be read: this Hearth's own name when the owner gave it one, else the apps' names ("Plex",
+  "Plex or Jellyfin"), else "the library". Settings says which is in use. Nothing is hard-coded.
 - "Watch the trailer: ..." is the title's own YouTube trailer from the request app's TMDB data
   (`trailerOf`), never a search. "Watch on Plex: ..." is `watchUrl` from Curator's Watch it: the
   item on app.plex.tv, which works for the people the library is shared with. A Jellyfin or
   Emby link is added only when that server has a public https address; a home address is never
   put in a text. A link that cannot be made is left out.
 - The picture is `makeBanner` (media/banner.ts), the same drawing as the Discord "new in your
-  library" banner: the title on its backdrop with its poster, "New on {server}" above and "Your
-  request" in the pill. It is made as a JPEG and drawn again at a lower quality until it is
+  library" banner: the title on its backdrop with its poster, with two lines the owner can
+  rewrite like the texts: `bannerTop` above the title ("New on {server}") and `bannerLabel` in
+  the pill ("Your request"). It is made as a JPEG and drawn again at a lower quality until it is
   under 280 KB, which carriers accept. If it cannot be drawn, the words go alone. It is kept
   beside the text in `text_message_pictures` and removed with it.
 

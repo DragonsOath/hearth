@@ -35,6 +35,8 @@ const settingsPatch = z
         available: z.string().max(400).optional(),
         requested: z.string().max(400).optional(),
         ready: z.string().max(400).optional(),
+        bannerTop: z.string().max(400).optional(),
+        bannerLabel: z.string().max(400).optional(),
       })
       .strict()
       .optional(),
@@ -157,11 +159,16 @@ export function registerTextRequestRoutes(
     return reply.type(p.type).header("cache-control", "private, max-age=3600").send(p.bytes);
   });
   // What the arrival picture looks like with a server name (Settings shows it while typing).
-  app.get<{ Querystring: { name?: string } }>(
+  app.get<{ Querystring: { name?: string; top?: string; label?: string } }>(
     "/api/text-requests/preview/arrival",
     async (r, reply) => {
       owner(r);
-      const jpeg = await texts.previewBanner(String(r.query.name ?? "").slice(0, 60));
+      const words = (v?: string) => (v === undefined ? undefined : String(v).slice(0, 240));
+      const jpeg = await texts.previewBanner({
+        ...(r.query.name !== undefined ? { name: String(r.query.name).slice(0, 60) } : {}),
+        ...(words(r.query.top) ? { top: words(r.query.top)! } : {}),
+        ...(words(r.query.label) ? { label: words(r.query.label)! } : {}),
+      });
       if (!jpeg)
         return reply
           .code(404)

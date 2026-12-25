@@ -28,6 +28,10 @@ export interface TextRequestWording {
    * trailer and the watch link after it, each only when a working link can be made.
    */
   ready: string;
+  /** On the arrival picture, the small line above the title. */
+  bannerTop: string;
+  /** On the arrival picture, the pill under the title. */
+  bannerLabel: string;
 }
 
 export const TEXT_REQUEST_WORDING: TextRequestWording = {
@@ -36,6 +40,8 @@ export const TEXT_REQUEST_WORDING: TextRequestWording = {
   available: "Good news: {title} is already on {server}.",
   requested: "{title} is already on its way. It'll show up in {server} when it's ready.",
   ready: "New on {server}: {title}, your request.",
+  bannerTop: "New on {server}",
+  bannerLabel: "Your request",
 };
 
 /**
@@ -51,7 +57,15 @@ export const TEXT_REQUEST_WORDING_NAMES: Record<keyof TextRequestWording, string
   available: "Already in your library",
   requested: "Already requested",
   ready: "When it arrives",
+  bannerTop: "On the picture, above the title",
+  bannerLabel: "On the picture, under the title",
 };
+
+/** The two wordings that go on the arrival picture, not in a text. */
+export const TEXT_REQUEST_PICTURE_WORDING: readonly (keyof TextRequestWording)[] = [
+  "bannerTop",
+  "bannerLabel",
+];
 
 export interface RequestLineSettings {
   /** Off until the owner turns it on. Off: texts from the phone are dropped unread. */
@@ -68,8 +82,8 @@ export interface RequestLineSettings {
   /** That text goes as a picture message with the title's banner, when the phone can send one. */
   readyPicture: boolean;
   /**
-   * What the owner calls their media server ("Dragon's Vault"), for {server} in the texts and on
-   * the banner. Empty: the apps' own names ("Plex", "Plex or Jellyfin").
+   * The owner's own name for their media server, for {server} in the texts and on the picture.
+   * Empty (the default): the name they gave the server itself, read from it (`serverDetected`).
    */
   serverName: string;
   /** The owner's own mobile number, for approving by text (empty: none). */
@@ -220,10 +234,10 @@ export interface RequestLineView {
   phone?: RequestLinePhone;
   /** The request app requests go through; none: connect Seerr first. */
   requestApp?: { id: string; name: string };
-  /** What {server} becomes: the owner's own name for it, else `serverAuto`. */
+  /** What {server} becomes: the owner's own name for it, else the detected one. */
   serverName: string;
-  /** The apps' own names: "Plex", "Jellyfin", "Plex or Jellyfin", or "the library". */
-  serverAuto: string;
+  /** What {server} is when the owner typed no name of their own, and where that came from. */
+  serverDetected: ServerNameDetected;
   people: TextPerson[];
   /** Shared Vault people who are not on the list yet, to add with one tap. */
   suggestions: { vaultPersonId: string; name: string }[];
@@ -288,7 +302,7 @@ export function textRequestTitle(title: TextRequestTitle, seasons?: number[] | "
 /**
  * The whole arrival text: the owner's sentence, then the trailer and where to watch it, each only
  * when there is a link, and each on a line of its own so a phone shows the links cleanly:
- * "New on Dragon's Vault: Dune (2021), your request." / "Watch the trailer: https://..." /
+ * "New on Sample Plex: Dune (2021), your request." / "Watch the trailer: https://..." /
  * "Watch on Plex: https://..."
  */
 export function arrivalText(
@@ -300,6 +314,30 @@ export function arrivalText(
     ...(links.trailer ? [`Watch the trailer: ${links.trailer}`] : []),
     ...(links.watch ?? []).map((w) => `Watch on ${w.app}: ${w.url}`),
   ].join("\n");
+}
+
+/**
+ * The name {server} gets when the owner typed none: the media server's own name as they named
+ * it at setup (Plex's friendly name, Jellyfin's or Emby's server name), else this Hearth's own
+ * name, else the app's name ("Plex").
+ */
+export interface ServerNameDetected {
+  name: string;
+  /** A media server's own name, this Hearth's name, the apps' names, or nothing connected. */
+  from: "plex" | "jellyfin" | "emby" | "hearth" | "apps" | "none";
+}
+
+/** Under the server name field: what is used while the field is empty, in plain words. */
+export function serverNameHint(d: ServerNameDetected): string {
+  if (d.from === "plex" || d.from === "jellyfin" || d.from === "emby") {
+    const app = { plex: "Plex", jellyfin: "Jellyfin", emby: "Emby" }[d.from];
+    return `Using your ${app} server's name: ${d.name}. Type another name to use that instead.`;
+  }
+  if (d.from === "hearth")
+    return `Your media server's own name could not be read, so this Hearth's name is used: ${d.name}. Type another name to use that instead.`;
+  if (d.from === "apps")
+    return `Your media server's own name could not be read, so texts say ${d.name}. Type a name to use that instead.`;
+  return `No Plex, Jellyfin or Emby is connected yet, so texts say ${d.name}. Type a name to use that instead.`;
 }
 
 /** A wording with its blanks filled in. Unknown blanks are left as written. */

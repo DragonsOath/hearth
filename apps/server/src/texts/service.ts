@@ -16,6 +16,7 @@ import {
   type Job,
   type RequestLineSettings,
   type RequestLineView,
+  type ServerNameDetected,
   type TextLogEntry,
   type TextPerson,
   type TextRequest,
@@ -84,9 +85,50 @@ export interface TitleDetails {
   certification?: string;
 }
 
+/** One media server Hearth watches, and what its owner named it. */
+export interface MediaServerName {
+  serviceId: string;
+  app: "plex" | "jellyfin" | "emby";
+  /** As the server itself says; missing when it could not be read. */
+  name?: string;
+}
+
+/** A server that has a title. */
+export interface TitlePlace {
+  /** "Plex", "Jellyfin" or "Emby". */
+  app: string;
+  serviceId?: string;
+  /** Opens the title for the people the library is shared with; missing when no link works. */
+  url?: string;
+}
+
+const APP_NAMES = { plex: "Plex", jellyfin: "Jellyfin", emby: "Emby" } as const;
+
+/**
+ * What {server} is when the owner typed no name: the name they gave the media server itself
+ * (the one the title landed on, when that is known), else this Hearth's name, else the apps'
+ * names, else "the library".
+ */
+export function detectServerName(
+  servers: MediaServerName[],
+  homeName?: string,
+  landed: string[] = [],
+): ServerNameDetected {
+  const named = servers.filter((s) => s.name?.trim());
+  const pick =
+    landed.map((id) => named.find((s) => s.serviceId === id)).find((s) => s !== undefined) ??
+    named[0];
+  if (pick) return { name: pick.name!.trim().slice(0, 40), from: pick.app };
+  if (homeName?.trim()) return { name: homeName.trim().slice(0, 40), from: "hearth" };
+  const apps = [...new Set(servers.map((s) => APP_NAMES[s.app]))];
+  return apps.length
+    ? { name: apps.join(" or "), from: "apps" }
+    : { name: "the library", from: "none" };
+}
+
 /** What the arrival banner is drawn from (media/banner.ts draws it, as for Discord). */
 export interface ArrivalBanner {
-  /** "New on Dragon's Vault". */
+  /** "New on Sample Plex". */
   eyebrow: string;
   title: string;
   year?: number;
@@ -124,17 +166,18 @@ export interface TextRequestsDeps {
   requestApp: () => Promise<{ id: string; name: string } | undefined>;
   search: (serviceId: string, query: string) => Promise<TitleHit[]>;
   details: (serviceId: string, type: "movie" | "tv", tmdbId: number) => Promise<TitleDetails>;
-  /** The media servers' own names, for {server} when the owner named none: "Plex or Jellyfin". */
-  serverName: () => Promise<string>;
   /**
-   * Where a title in the library can be opened by the people it is shared with: a link per app
-   * ("Plex", "Jellyfin"), and only links that work from outside the home. None: no link.
+   * The media servers Hearth watches (Plex first), each with the name its owner gave it at setup
+   * when that can be read: Plex's friendly name, Jellyfin's or Emby's server name.
    */
-  watch?: (
-    type: "movie" | "tv",
-    title: string,
-    year?: number,
-  ) => Promise<{ app: string; url: string }[]>;
+  servers: () => Promise<MediaServerName[]>;
+  /** This Hearth's own name, when the owner gave it one. */
+  homeName?: () => Promise<string | undefined>;
+  /**
+   * The servers that have a title: which one, and a link the people it is shared with can open
+   * it by, only when one works from outside the home.
+   */
+  watch?: (type: "movie" | "tv", title: string, year?: number) => Promise<TitlePlace[]>;
   /** One of the title's pictures (a TMDB file name), through Hearth. */
   art?: (file: string, shape: "poster" | "backdrop") => Promise<Buffer | undefined>;
   /** Draws the arrival banner as a JPEG at this quality; undefined when it cannot be drawn here. */
@@ -284,10 +327,19 @@ export class TextRequests {
     return next;
   }
 
-  /** What {server} becomes: the owner's own name for their media server, else the apps' names. */
-  private async server(): Promise<string> {
+  /** {server} when the owner typed no name. `landed`: the servers a title just arrived on. */
+  private async detected(landed: string[] = []): Promise<ServerNameDetected> {
+    const [servers, home] = await Promise.all([
+      this.deps.servers().catch(() => [] as MediaServerName[]),
+      this.deps.homeName?.().catch(() => undefined),
+    ]);
+    return detectServerName(servers, home, landed);
+  }
+
+  /** What {server} becomes: the owner's own name for their media server, else the detected one. */
+  private async server(landed: string[] = []): Promise<string> {
     const named = (await this.settings()).serverName;
-    return named || (await this.deps.serverName().catch(() => "the library"));
+    return named || (await this.detected(landed)).name;
   }
 
   /* ---------- people ---------- */
@@ -468,7 +520,7 @@ export class TextRequests {
         : {}),
       ...(app ? { requestApp: app } : {}),
       serverName: await this.server(),
-      serverAuto: await this.deps.serverName().catch(() => "the library"),
+      serverDetected: await this.detected(),
       people: people
         .filter((p) => p.status === "allowed")
         .sort((a, b) => a.name.localeCompare(b.name))
@@ -1243,7 +1295,12 @@ export class TextRequests {
     return { outcome: "pending", requestId: id };
   }
 
-  private async wordingFor(row: RequestRow, key: keyof TextRequestWording): Promise<string> {
+  private async wordingFor(
+    row: RequestRow,
+    key: keyof TextRequestWording,
+    /** The servers the title landed on, for the arrival text and its picture. */
+    landed: string[] = [],
+  ): Promise<string> {
     const s = await this.settings();
     // Hearth's own approval wording promises a text when it lands: not said when that is off.
     const template =
@@ -1258,7 +1315,7 @@ export class TextRequests {
           )
         : "that",
       name: await this.nameOf(row),
-      server: await this.server(),
+      server: await this.server(landed),
     });
   }
 
@@ -1276,17 +1333,20 @@ export class TextRequests {
     const watch = await (
       this.deps.watch?.(title.mediaType, title.title, title.year) ?? Promise.resolve([])
     ).catch(() => []);
-    const text = arrivalText(await this.wordingFor(row, "ready"), {
+    // The server it landed on names it: the one the watch link opens first.
+    const landed = [...watch.filter((w) => w.url), ...watch.filter((w) => !w.url)]
+      .map((w) => w.serviceId)
+      .filter((id): id is string => Boolean(id));
+    // Only real https links, one per app.
+    const links = watch.flatMap((w) =>
+      w.url?.startsWith("https://") ? [{ app: w.app, url: w.url }] : [],
+    );
+    const text = arrivalText(await this.wordingFor(row, "ready", landed), {
       ...(details.trailer &&
       /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
         ? { trailer: details.trailer }
         : {}),
-      // One link per app, and only real https links.
-      watch: watch
-        .filter(
-          (w, i) => /^https:\/\//.test(w.url) && watch.findIndex((x) => x.app === w.app) === i,
-        )
-        .slice(0, 2),
+      watch: links.filter((w, i) => links.findIndex((x) => x.app === w.app) === i).slice(0, 2),
     });
     if (!settings.readyPicture || !this.deps.banner) return { text };
     const [poster, backdrop] = await Promise.all([
@@ -1300,7 +1360,7 @@ export class TextRequests {
       ? `${Math.floor(details.runtime / 60) ? `${Math.floor(details.runtime / 60)}h ` : ""}${details.runtime % 60}m`
       : undefined;
     const input: ArrivalBanner = {
-      eyebrow: `New on ${await this.server()}`,
+      eyebrow: (await this.wordingFor(row, "bannerTop", landed)).slice(0, 60),
       title: title.title,
       ...(title.year ? { year: title.year } : {}),
       meta: [
@@ -1315,7 +1375,7 @@ export class TextRequests {
       ]
         .filter(Boolean)
         .join(" · "),
-      when: "Your request",
+      when: (await this.wordingFor(row, "bannerLabel", landed)).slice(0, 40),
       ...(poster ? { poster } : {}),
       ...(backdrop ? { backdrop } : {}),
     };
@@ -1911,15 +1971,27 @@ export class TextRequests {
    * What the arrival picture looks like with the owner's server name, for Settings: the same
    * drawing, with a made-up title and no artwork.
    */
-  async previewBanner(serverName?: string): Promise<Buffer | undefined> {
-    const name = serverName?.replace(/\s+/g, " ").trim().slice(0, 40) || (await this.server());
+  async previewBanner(
+    typed: { name?: string; top?: string; label?: string } = {},
+  ): Promise<Buffer | undefined> {
+    const clean = (v?: string) => v?.replace(/\s+/g, " ").trim().slice(0, 240) ?? "";
+    const s = await this.settings();
+    const values = {
+      title: "Tracker (2024), season 3",
+      name: "Mary",
+      // The name being typed; an empty field shows the detected name, as it will be sent.
+      server:
+        typed.name === undefined
+          ? await this.server()
+          : clean(typed.name).slice(0, 40) || (await this.detected()).name,
+    };
     return this.deps.banner?.(
       {
-        eyebrow: `New on ${name}`,
+        eyebrow: fillWording(clean(typed.top) || s.wording.bannerTop, values).slice(0, 60),
         title: "Tracker",
         year: 2024,
         meta: "Season 3 · Drama",
-        when: "Your request",
+        when: fillWording(clean(typed.label) || s.wording.bannerLabel, values).slice(0, 40),
       },
       82,
     );

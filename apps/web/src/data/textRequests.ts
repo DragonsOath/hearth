@@ -170,9 +170,16 @@ export function useCheckArrivals() {
 export const textPicture = (messageId: number) =>
   `/api/text-requests/messages/${messageId}/picture`;
 
-/** What the arrival picture will look like with this name for the media server. */
-export const arrivalPreview = (serverName: string) =>
-  `/api/text-requests/preview/arrival?name=${encodeURIComponent(serverName)}`;
+/**
+ * What the arrival picture will look like with what is being typed: the name for the media
+ * server (empty: the server's own name) and the two lines of words on the picture.
+ */
+export const arrivalPreview = (typed: { name: string; top: string; label: string }) =>
+  `/api/text-requests/preview/arrival?${new URLSearchParams({
+    name: typed.name.trim(),
+    top: typed.top.trim(),
+    label: typed.label.trim(),
+  }).toString()}`;
 
 /** Makes this phone the Request line: its key, shown to the app once and never kept by the page. */
 export function useConnectPhone() {

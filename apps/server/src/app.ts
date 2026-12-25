@@ -198,7 +198,7 @@ import { councilOutside, type CouncilOutsideOperations } from "./council/outside
 import { registerCouncilRoutes } from "./council/routes";
 import { makeBanner } from "./media/banner";
 import { registerTextRequestRoutes } from "./texts/routes";
-import { TextRequests, type TitleDetails, type TitleHit } from "./texts/service";
+import { TextRequests, type TitleDetails, type TitleHit, type TitlePlace } from "./texts/service";
 import { isRoomId } from "@dragon-control/core";
 import { RoomDocuments } from "./documents/store";
 import { registerDocumentRoutes } from "./documents/routes";
@@ -1795,6 +1795,8 @@ export async function buildApp({
   // approval each. It finds titles through the request app's own search, asks Ember's AI (no
   // tools, lightly) only about texts from people the owner allowed, and its approval is one of
   // Hearth's ordinary plans.
+  /** What each media server's owner named it, as the server says: kept a while (see `servers`). */
+  const mediaServerNames = new Map<string, { at: number; name?: string }>();
   const texts = new TextRequests({
     handle,
     jobs,
@@ -1814,18 +1816,50 @@ export async function buildApp({
       ((await apps.seerrPanel(id, "search", { query })) as { results?: TitleHit[] }).results ?? [],
     details: async (id, type, tmdbId) =>
       (await apps.seerrPanel(id, "title", { type, id: String(tmdbId) })) as unknown as TitleDetails,
-    serverName: async () => {
-      const kinds = new Set(
-        (await db.select().from(tables.services))
-          .filter((x) => x.lifecycle === "active")
-          .map((x) => appOf(x)),
+    // Each media server with the name its owner gave it at setup, read from the server itself
+    // (Plex's friendly name, Jellyfin's or Emby's server name). Plex first; sample data last
+    // and never read. A name is kept half an hour; a server that did not answer is asked again
+    // after two minutes.
+    servers: async () => {
+      const order = ["plex", "jellyfin", "emby"] as const;
+      const rows = (await db.select().from(tables.services))
+        .filter((x) => x.lifecycle === "active")
+        .map((x) => ({ x, app: order.find((a) => a === appOf(x)) }))
+        .filter((r): r is typeof r & { app: (typeof order)[number] } => Boolean(r.app))
+        .sort(
+          (a, b) =>
+            Number(Boolean(a.x.checkTarget?.startsWith("demo:"))) -
+              Number(Boolean(b.x.checkTarget?.startsWith("demo:"))) ||
+            order.indexOf(a.app) - order.indexOf(b.app),
+        );
+      return Promise.all(
+        rows.map(async ({ x, app }) => {
+          if (x.checkTarget?.startsWith("demo:")) return { serviceId: x.id, app };
+          const kept = mediaServerNames.get(x.id);
+          if (kept && Date.now() - kept.at < (kept.name ? 30 : 2) * 60_000)
+            return { serviceId: x.id, app, ...(kept.name ? { name: kept.name } : {}) };
+          const name = await (
+            app === "plex"
+              ? homeRows.nameOf(x.id)
+              : apps
+                  .jellyfinGet<{ ServerName?: string }>(
+                    x.id,
+                    "/System/Info",
+                    "read the name this server was given",
+                  )
+                  .then((i) => i?.ServerName)
+          )
+            .then((n) => (typeof n === "string" ? n.replace(/\s+/g, " ").trim() : ""))
+            .catch(() => "");
+          mediaServerNames.set(x.id, { at: Date.now(), ...(name ? { name } : {}) });
+          return { serviceId: x.id, app, ...(name ? { name } : {}) };
+        }),
       );
-      const names = [
-        ...(kinds.has("plex") ? ["Plex"] : []),
-        ...(kinds.has("jellyfin") ? ["Jellyfin"] : []),
-        ...(kinds.has("emby") ? ["Emby"] : []),
-      ];
-      return names.length ? names.join(" or ") : "the library";
+    },
+    // This Hearth's own name, when the owner gave it one (not the name it starts with).
+    homeName: async () => {
+      const name = (await getSetting(db, "instance_name"))?.trim();
+      return name && name !== SETTING_DEFAULTS.instance_name ? name : undefined;
     },
     // Where the people a library is shared with can open a title: Plex through app.plex.tv, a
     // Jellyfin or Emby only at a public https address (a home address is no use to them, and is
@@ -1833,7 +1867,7 @@ export async function buildApp({
     watch: async (type, title, year) => {
       const kind = type === "tv" ? ("show" as const) : ("movie" as const);
       const rows = await db.select().from(tables.services);
-      const out: { app: string; url: string }[] = [];
+      const out: TitlePlace[] = [];
       for (const h of await recommendServers(kind, title)) {
         if (!sameTitle(h.title, title) || !sameYear(h.year, year)) continue;
         const sv = rows.find((x) => x.id === h.serviceId);
@@ -1850,7 +1884,7 @@ export async function buildApp({
           ...(machine ? { machine } : {}),
           ...(app !== "plex" && base ? { base } : {}),
         });
-        if (url) out.push({ app: name, url });
+        out.push({ app: name, serviceId: sv.id, ...(url ? { url } : {}) });
       }
       return out;
     },

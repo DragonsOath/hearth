@@ -3,11 +3,13 @@ import { Link } from "react-router";
 import { ArrowDownLeft, ArrowUpRight, Smartphone, Trash2 } from "lucide-react";
 import {
   TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURE_WORDING,
   TEXT_REQUEST_WAITING,
   TEXT_REQUEST_WORDING,
   TEXT_REQUEST_WORDING_NAMES,
   arrivalText,
   fillWording,
+  serverNameHint,
   isPersonNumber,
   showPhone,
   textRequestTitle,
@@ -484,14 +486,14 @@ export function replyPreview(
   return key === "ready" ? arrivalText(text, SAMPLE_LINKS) : text;
 }
 
-/** The arrival picture as it will look with this server name, drawn by Hearth. */
-function ArrivalPicture({ name }: { name: string }) {
+/** The arrival picture as it will look with what is being typed, drawn by Hearth. */
+function ArrivalPicture({ src, alt }: { src: string; alt: string }) {
   // Drawn again a moment after typing stops, not on every key.
-  const [shown, setShown] = useState(name);
+  const [shown, setShown] = useState(src);
   useEffect(() => {
-    const id = window.setTimeout(() => setShown(name), 450);
+    const id = window.setTimeout(() => setShown(src), 450);
     return () => window.clearTimeout(id);
-  }, [name]);
+  }, [src]);
   const [state, setState] = useState<{ for: string; is: "ready" | "none" }>();
   const is = state?.for === shown ? state.is : "loading";
   if (is === "none")
@@ -510,8 +512,8 @@ function ArrivalPicture({ name }: { name: string }) {
     >
       <img
         key={shown}
-        src={arrivalPreview(shown)}
-        alt={`The picture they get: New on ${shown}, the title, and Your request.`}
+        src={shown}
+        alt={alt}
         data-loaded={is === "ready"}
         onLoad={() => setState({ for: shown, is: "ready" })}
         onError={() => setState({ for: shown, is: "none" })}
@@ -529,8 +531,17 @@ function RepliesSection({ view }: { view: RequestLineView }) {
   const dirty =
     server.trim() !== s.serverName ||
     (Object.keys(wording) as (keyof TextRequestWording)[]).some((k) => wording[k] !== s.wording[k]);
-  // {server} as it will read: the name being typed, else the apps' own names.
-  const serverShown = server.trim() || view.serverAuto;
+  // {server} as it will read: the name being typed, else the media server's own name.
+  const serverShown = server.trim() || view.serverDetected.name;
+  const textKeys = (Object.keys(TEXT_REQUEST_WORDING) as (keyof TextRequestWording)[]).filter(
+    (k) => !TEXT_REQUEST_PICTURE_WORDING.includes(k),
+  );
+  const onPicture = (k: "bannerTop" | "bannerLabel") =>
+    fillWording(wording[k].trim() || TEXT_REQUEST_WORDING[k], {
+      title: "Tracker (2024), season 3",
+      name: "Mary",
+      server: serverShown,
+    });
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     if (!saved) return;
@@ -599,8 +610,7 @@ function RepliesSection({ view }: { view: RequestLineView }) {
 
       <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">What you call your media server</h3>
       <p className="mb-2 text-[0.8rem] leading-relaxed text-faint">
-        The name your people know it by. It fills in {"{server}"} and goes on the picture. Leave it
-        empty to say {view.serverAuto}.
+        The name your people know it by. It fills in {"{server}"} in the texts and on the picture.
       </p>
       <label htmlFor={`${ids}-server`} className="sr-only">
         What you call your media server
@@ -610,10 +620,22 @@ function RepliesSection({ view }: { view: RequestLineView }) {
         value={server}
         onChange={(e) => setServer(e.target.value)}
         maxLength={40}
-        placeholder={view.serverAuto}
+        placeholder={view.serverDetected.name}
+        aria-describedby={`${ids}-server-hint`}
         className={cx(input, "sm:max-w-xs")}
         data-testid="server-name"
       />
+      <p
+        id={`${ids}-server-hint`}
+        className="mt-1.5 text-[0.78rem] leading-relaxed text-faint"
+        data-testid="server-name-hint"
+      >
+        <Swap at={server.trim() ? "typed" : "detected"}>
+          {server.trim()
+            ? `Using the name you typed. Clear it to go back to ${view.serverDetected.name}.`
+            : serverNameHint(view.serverDetected)}
+        </Swap>
+      </p>
 
       <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">The words</h3>
       <p className="mb-4 text-[0.8rem] leading-relaxed text-faint">
@@ -621,7 +643,7 @@ function RepliesSection({ view }: { view: RequestLineView }) {
         Emptying one puts Hearth's own words back.
       </p>
       <div className="space-y-4">
-        {(Object.keys(TEXT_REQUEST_WORDING) as (keyof TextRequestWording)[]).map((k) => (
+        {textKeys.map((k) => (
           <div key={k}>
             <label htmlFor={`${ids}-${k}`} className="mb-1 block text-[0.8rem] text-muted">
               {TEXT_REQUEST_WORDING_NAMES[k]}
@@ -644,17 +666,49 @@ function RepliesSection({ view }: { view: RequestLineView }) {
               ”
             </p>
             {k === "ready" && (
-              <>
-                <p className="mt-1 text-[0.78rem] text-faint">
-                  The trailer and the watch link are added for you, each only when there is a real
-                  link to give.
-                </p>
-                {s.readyPicture && <ArrivalPicture name={serverShown} />}
-              </>
+              <p className="mt-1 text-[0.78rem] text-faint">
+                The trailer and the watch link are added for you, each only when there is a real
+                link to give.
+              </p>
             )}
           </div>
         ))}
       </div>
+
+      {s.readyPicture && (
+        <>
+          <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">The picture</h3>
+          <p className="mb-3 text-[0.8rem] leading-relaxed text-faint">
+            What goes with the arrival text: the title on its own artwork, with these two lines.
+            This is how it looks with a made-up title.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {TEXT_REQUEST_PICTURE_WORDING.map((k) => (
+              <div key={k}>
+                <label htmlFor={`${ids}-${k}`} className="mb-1 block text-[0.8rem] text-muted">
+                  {TEXT_REQUEST_WORDING_NAMES[k]}
+                </label>
+                <input
+                  id={`${ids}-${k}`}
+                  value={wording[k]}
+                  onChange={(e) => setWording({ ...wording, [k]: e.target.value })}
+                  maxLength={60}
+                  className={input}
+                  data-testid={`wording-${k}`}
+                />
+              </div>
+            ))}
+          </div>
+          <ArrivalPicture
+            src={arrivalPreview({
+              name: server,
+              top: wording.bannerTop,
+              label: wording.bannerLabel,
+            })}
+            alt={`The picture they get: ${onPicture("bannerTop")}, the title, and ${onPicture("bannerLabel")}.`}
+          />
+        </>
+      )}
       <div className="mt-4 flex items-center justify-end gap-3" aria-live="polite">
         {save.error && (
           <p role="alert" className="mr-auto text-[0.8rem] text-bad">

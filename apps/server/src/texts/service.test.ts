@@ -16,12 +16,15 @@ import {
   IN_PER_TEN_MINUTES,
   OUT_PER_HOUR,
   TextRequests,
+  detectServerName,
   UNKNOWN_AT_ONCE,
   choose,
   haveAlready,
   questionFor,
   type ArrivalBanner,
+  type MediaServerName,
   type OwnerNotice,
+  type TitlePlace,
   type TitleDetails,
   type TitleHit,
 } from "./service";
@@ -63,8 +66,12 @@ async function line(
     enabled?: boolean;
     /** The request app is not answering right now. */
     down?: () => boolean;
-    /** Where the title can be watched (default: one Plex link). */
-    watch?: { app: string; url: string }[];
+    /** The servers that have the title (default: one Plex, with a link). */
+    watch?: TitlePlace[];
+    /** The media servers and what their owner named them (default: a Plex that does not say). */
+    servers?: MediaServerName[];
+    /** This Hearth's own name, when the owner gave it one. */
+    homeName?: string;
     /** How big the drawn banner is at a quality; undefined: it cannot be drawn here. */
     banner?: (quality: number) => number | undefined;
   } = {},
@@ -117,8 +124,9 @@ async function line(
       ((await readSeerrView(read, "search", { query })) as { results?: TitleHit[] }).results ?? [],
     details: async (_id, type, tmdbId) =>
       (await readSeerrView(read, "title", { type, id: String(tmdbId) })) as unknown as TitleDetails,
-    serverName: async () => "Plex",
-    watch: async () => opts.watch ?? [{ app: "Plex", url: PLEX_LINK }],
+    servers: async () => opts.servers ?? [{ serviceId: "plex1", app: "plex" }],
+    homeName: async () => opts.homeName,
+    watch: async () => opts.watch ?? [{ app: "Plex", serviceId: "plex1", url: PLEX_LINK }],
     art: async (file, shape) => Buffer.from(`${shape}:${file}`),
     banner: async (input, quality) => {
       banners.push(input);
@@ -442,7 +450,7 @@ describe("what Hearth already has", () => {
 
   it("texts the requester when the title lands: the trailer, where to watch, and the banner", async () => {
     const l = await line();
-    await l.texts.saveSettings({ serverName: "  Dragon's Vault " });
+    await l.texts.saveSettings({ serverName: "  The Den " });
     await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
     const [req] = await l.requests();
     await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
@@ -453,12 +461,12 @@ describe("what Hearth already has", () => {
     await l.texts.tick();
     expect((await l.requests())[0]!.state).toBe("ready");
     expect((await l.out()).at(-1)!.body).toBe(
-      `New on Dragon's Vault: Harbor Lights (2019), your request.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+      `New on The Den: Harbor Lights (2019), your request.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
     );
     // The same banner Discord gets, with the owner's own name for the server on it.
     expect(l.banners).toHaveLength(1);
     expect(l.banners[0]).toMatchObject({
-      eyebrow: "New on Dragon's Vault",
+      eyebrow: "New on The Den",
       title: "Harbor Lights",
       year: 2019,
       when: "Your request",
@@ -580,12 +588,127 @@ describe("what Hearth already has", () => {
     expect((await own.out())[0]!.body).toBe("Yes! Harbor Lights (2019) is coming.");
   });
 
-  it("shows what the picture will look like, with the name being typed", async () => {
-    const l = await line();
-    expect((await l.texts.previewBanner("The Vault"))!.length).toBe(90_000);
-    expect(l.banners[0]).toMatchObject({ eyebrow: "New on The Vault", when: "Your request" });
+  it("shows what the picture will look like, with the name and words being typed", async () => {
+    const l = await line({ servers: [{ serviceId: "plex1", app: "plex", name: "Sample Plex" }] });
+    expect((await l.texts.previewBanner({ name: "The Den" }))!.length).toBe(90_000);
+    expect(l.banners[0]).toMatchObject({ eyebrow: "New on The Den", when: "Your request" });
+    // An emptied field shows the server's own name again, as the text will.
+    await l.texts.saveSettings({ serverName: "The Den" });
+    await l.texts.previewBanner({ name: " " });
+    expect(l.banners[1]!.eyebrow).toBe("New on Sample Plex");
     await l.texts.previewBanner();
-    expect(l.banners[1]!.eyebrow).toBe("New on Plex");
+    expect(l.banners[2]!.eyebrow).toBe("New on The Den");
+    await l.texts.previewBanner({ top: "Fresh on {server}", label: "For {name}" });
+    expect(l.banners[3]).toMatchObject({ eyebrow: "Fresh on The Den", when: "For Mary" });
+  });
+
+  it("calls the server what its owner named it, the one the title landed on", async () => {
+    const servers: MediaServerName[] = [
+      { serviceId: "plex1", app: "plex", name: "Sample Plex" },
+      { serviceId: "jf1", app: "jellyfin", name: "homeserver" },
+    ];
+    const land = async (l: Awaited<ReturnType<typeof line>>) => {
+      await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+      const [req] = await l.requests();
+      await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+      await l.settle();
+      l.media.control({ have: { tmdbId: HARBOR, on: true } });
+      await l.texts.tick();
+      return (await l.out()).at(-1)!.body.split("\n");
+    };
+    // On Plex: Plex's own name, in the text and on the picture. Nothing was typed in Settings.
+    const plex = await line({ servers });
+    expect((await plex.texts.view()).settings.serverName).toBe("");
+    expect((await plex.texts.view()).serverDetected).toEqual({ name: "Sample Plex", from: "plex" });
+    expect(await land(plex)).toEqual([
+      "New on Sample Plex: Harbor Lights (2019), your request.",
+      `Watch the trailer: ${TRAILER}`,
+      `Watch on Plex: ${PLEX_LINK}`,
+    ]);
+    expect(plex.banners[0]!.eyebrow).toBe("New on Sample Plex");
+
+    // Only Jellyfin has it: Jellyfin's name, though Plex is listed first.
+    const jf = await line({
+      servers,
+      watch: [
+        { app: "Jellyfin", serviceId: "jf1", url: "https://watch.example/web/#/details?id=9" },
+      ],
+    });
+    expect((await land(jf))[0]).toBe("New on homeserver: Harbor Lights (2019), your request.");
+    expect(jf.banners[0]!.eyebrow).toBe("New on homeserver");
+
+    // On both: the one the watch link opens. A Jellyfin at a home address gets no link.
+    const both = await line({
+      servers,
+      watch: [
+        { app: "Jellyfin", serviceId: "jf1" },
+        { app: "Plex", serviceId: "plex1", url: PLEX_LINK },
+      ],
+    });
+    expect(await land(both)).toEqual([
+      "New on Sample Plex: Harbor Lights (2019), your request.",
+      `Watch the trailer: ${TRAILER}`,
+      `Watch on Plex: ${PLEX_LINK}`,
+    ]);
+
+    // The owner's own name wins everywhere, and clearing it goes back to the server's name.
+    const typed = await line({ servers });
+    await typed.texts.saveSettings({ serverName: "The Den" });
+    expect((await typed.texts.view()).serverName).toBe("The Den");
+    await typed.texts.saveSettings({ serverName: "" });
+    expect((await typed.texts.view()).serverName).toBe("Sample Plex");
+  });
+
+  it("puts the owner's own words on the picture", async () => {
+    const l = await line({ servers: [{ serviceId: "plex1", app: "plex", name: "Sample Plex" }] });
+    await l.texts.saveSettings({
+      wording: { bannerTop: "Fresh on {server}", bannerLabel: "For {name}" } as never,
+    });
+    await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+    const [req] = await l.requests();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.tick();
+    expect(l.banners[0]).toMatchObject({ eyebrow: "Fresh on Sample Plex", when: "For Mary" });
+    // Emptied, Hearth's own words come back.
+    const s = await l.texts.saveSettings({ wording: { bannerTop: " ", bannerLabel: "" } as never });
+    expect(s.wording).toMatchObject({ bannerTop: "New on {server}", bannerLabel: "Your request" });
+  });
+});
+
+describe("the name {server} gets when none was typed", () => {
+  const plex: MediaServerName = { serviceId: "p", app: "plex", name: "Sample Plex" };
+  const jf: MediaServerName = { serviceId: "j", app: "jellyfin", name: "homeserver" };
+  it("is the media server's own name, the one the title landed on when that is known", () => {
+    expect(detectServerName([plex, jf])).toEqual({ name: "Sample Plex", from: "plex" });
+    expect(detectServerName([plex, jf], undefined, ["j"])).toEqual({
+      name: "homeserver",
+      from: "jellyfin",
+    });
+    expect(detectServerName([plex, jf], "Lakehouse", ["j", "p"]).name).toBe("homeserver");
+    expect(detectServerName([{ serviceId: "e", app: "emby", name: " Movies " }])).toEqual({
+      name: "Movies",
+      from: "emby",
+    });
+    // It landed on a server whose name cannot be read: the other server's name, not a guess.
+    expect(detectServerName([plex, { serviceId: "j", app: "jellyfin" }], undefined, ["j"])).toEqual(
+      { name: "Sample Plex", from: "plex" },
+    );
+  });
+  it("falls back to this Hearth's name, then the app's name, then the library", () => {
+    const unread: MediaServerName[] = [
+      { serviceId: "p", app: "plex" },
+      { serviceId: "j", app: "jellyfin", name: " " },
+    ];
+    expect(detectServerName(unread, "Lakehouse")).toEqual({ name: "Lakehouse", from: "hearth" });
+    expect(detectServerName(unread)).toEqual({ name: "Plex or Jellyfin", from: "apps" });
+    expect(detectServerName([{ serviceId: "p", app: "plex" }])).toEqual({
+      name: "Plex",
+      from: "apps",
+    });
+    expect(detectServerName([], "Lakehouse")).toEqual({ name: "Lakehouse", from: "hearth" });
+    expect(detectServerName([])).toEqual({ name: "the library", from: "none" });
   });
 });
 
@@ -1159,7 +1282,7 @@ describe("settings and people", () => {
       requestApp: async () => undefined,
       search: async () => [],
       details: async () => ({ title: "", status: "not requested" }),
-      serverName: async () => "the library",
+      servers: async () => [],
       phone: async () => undefined,
     });
     const s = await texts.settings();
@@ -1198,7 +1321,7 @@ describe("settings and people", () => {
       requestApp: async () => undefined,
       search: async () => [],
       details: async () => ({ title: "", status: "not requested" }),
-      serverName: async () => "the library",
+      servers: async () => [],
       phone: async () => undefined,
     });
     await texts.saveSettings({ enabled: true });

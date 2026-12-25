@@ -627,6 +627,22 @@ export class HomeRows {
   }
   private readonly machines = new Map<string, string>();
 
+  /**
+   * What the owner named this Plex server at setup (its friendly name, as Plex's own apps show
+   * it). Undefined when Plex does not say.
+   */
+  async nameOf(serviceId: string): Promise<string | undefined> {
+    const service = await this.plexService(serviceId);
+    return this.use(service, "read the name this Plex server was given", "read", async (token) => {
+      const r = await this.json<{ MediaContainer?: { friendlyName?: string } }>(
+        service.localUrl,
+        token,
+        "/",
+      );
+      return r.MediaContainer?.friendlyName?.trim() || undefined;
+    });
+  }
+
   private async findIn(
     serviceId: string,
     q: string,

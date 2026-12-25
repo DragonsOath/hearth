@@ -17268,14 +17268,17 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
     const saved = await call("PUT", "/api/text-requests/settings", {
       enabled: true,
       mode: "own",
-      serverName: "Dragon's Vault",
+      serverName: "The Den",
     });
     expect(saved.json<RequestLineView>()).toMatchObject({
-      settings: { enabled: true, mode: "own", serverName: "Dragon's Vault", readyPicture: true },
-      serverName: "Dragon's Vault",
+      settings: { enabled: true, mode: "own", serverName: "The Den", readyPicture: true },
+      serverName: "The Den",
     });
     // What the arrival picture will look like, drawn by Hearth (a JPEG, small enough to text).
-    const picture = await call("GET", "/api/text-requests/preview/arrival?name=The%20Vault");
+    const picture = await call(
+      "GET",
+      "/api/text-requests/preview/arrival?name=Lakehouse&top=Fresh%20on%20%7Bserver%7D&label=Yours",
+    );
     expect(picture.statusCode).toBe(200);
     expect(picture.headers["content-type"]).toBe("image/jpeg");
     expect(picture.rawPayload.subarray(0, 3).toString("hex")).toBe("ffd8ff");

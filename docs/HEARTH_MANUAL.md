@@ -3508,7 +3508,8 @@ app. The Request line lets them keep texting. Open **Settings**, then **Request 
    **Decline** requests nothing and sends a short, polite no.
 6. When the title lands in your library, they get a second text, as a picture message: a banner
    with the title on its own artwork, like the "new in your library" notice on Discord, and
-   under it "New on Dragon's Vault: Dune (2021), your request.", then "Watch the trailer:" with
+   under it "New on Sample Plex: Dune (2021), your request." (your server's own name), then
+   "Watch the trailer:" with
    the YouTube link and "Watch on Plex:" with a link that opens it, each on its own line. A link
    is only added when there is a real one:
    the title's own trailer, never a search, and a watch link that works away from home (Plex
@@ -3548,11 +3549,18 @@ day like any other.
 - **What Ember texts back**: five switches (**Ask one question when it's unclear**, **Answer
   what you already have**, **Text them when you decline**, **Text them when it arrives**, **Send
   a picture with it**) and the words of each text, which you can rewrite. `{title}`, `{name}` and
-  `{server}` are filled in. **What you call your media server** is the name your people know it
-  by ("Dragon's Vault"): it fills in `{server}` and goes on the picture; left empty, Hearth says
-  Plex or Jellyfin. Under each text is what they will get, and under the arrival text the picture
-  itself, both changing as you type. **Save the words** keeps them. With **Text them when it
-  arrives** off, Hearth's own approval text does not promise one.
+  `{server}` are filled in. Under each text is what they will get, changing as you type. **The
+  picture** has two lines of its own you can rewrite too (**On the picture, above the title**,
+  "New on {server}", and **On the picture, under the title**, "Your request"), with the picture
+  itself drawn below them. **Save the words** keeps them. With **Text them when it arrives**
+  off, Hearth's own approval text does not promise one.
+- **What you call your media server**: what `{server}` becomes. Left empty, Hearth uses the name
+  you gave the server itself when you set it up, read from it: Plex's friendly name, or
+  Jellyfin's or Emby's server name. With more than one server, an arrival text names the one
+  the title landed on (the one the watch link opens). The line under the field says which name
+  is in use ("Using your Plex server's name: ..."). If no name can be read, this Hearth's own
+  name is used if you gave it one, else the app's name ("Plex"). Type a name to use that
+  instead; clear the field to go back.
 - **Approve from a message**: with the Hearth bot or your own Discord bot, each request can
   carry **Approve** and **Decline** buttons. Link your Discord account first (**Send the
   button**, press **This is me** in Discord, then **Yes, that's me** here), so nobody else in the

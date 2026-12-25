@@ -140,13 +140,13 @@ describe("the Request line's words", () => {
 });
 
 describe("the replies as Settings previews them", () => {
-  const on = { server: "Dragon's Vault", tellWhenReady: true };
+  const on = { server: "The Den", tellWhenReady: true };
   it("promises a text when it lands only while that text is on", () => {
     expect(replyPreview("approved", "", on)).toBe(
       "Approved: Tracker (2024), season 3. I'll text you when it lands.",
     );
     expect(replyPreview("approved", "", { ...on, tellWhenReady: false })).toBe(
-      "Approved: Tracker (2024), season 3. It'll show up in Dragon's Vault when it's ready.",
+      "Approved: Tracker (2024), season 3. It'll show up in The Den when it's ready.",
     );
     // The owner's own words are shown as written, whatever the switch says.
     expect(replyPreview("approved", "Yes, {name}!", { ...on, tellWhenReady: false })).toBe(
@@ -155,7 +155,7 @@ describe("the replies as Settings previews them", () => {
   });
   it("shows the arrival text with the server's name and where the links go", () => {
     expect(replyPreview("ready", "", on)).toBe(
-      "New on Dragon's Vault: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+      "New on The Den: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
     );
     expect(replyPreview("ready", "{title} is here.", { ...on, server: "Plex" })).toMatch(
       /^Tracker \(2024\), season 3 is here\.\nWatch the trailer: /,

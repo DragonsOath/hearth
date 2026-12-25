@@ -9,7 +9,7 @@ import org.junit.Test
 class MmsTest {
     private val picture = ByteArray(5000) { (it % 251).toByte() }
     private val words =
-        "New on Dragon's Vault: Tracker (2024), your request. Watch the trailer: https://www.youtube.com/watch?v=abcdefghijk"
+        "New on The Den: Tracker (2024), your request. Watch the trailer: https://www.youtube.com/watch?v=abcdefghijk"
     private val pdu = Mms.sendRequest("+1 (555) 010-2233", words, picture, "image/jpeg", "hearth 42!")
 
     /** Reads forward through the message. */

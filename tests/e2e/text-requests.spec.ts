@@ -3,12 +3,37 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
 // The Request line (docs/design/TEXT_REQUESTS.md), with test texts from Settings and the sample
 // Seerr (port 5055): a text becomes one approval on Home with the poster, approving it really
 // asks Seerr, an unknown number waits for Allow or Block, and no text is ever sent for a test.
+// Then the title lands in the sample Plex (port 32400): the arrival text carries the owner's own
+// name for the server, the trailer, the Plex link and the banner picture.
 
 interface View {
-  settings: { enabled: boolean };
+  settings: { enabled: boolean; serverName: string };
+  requestApp?: { id: string; name: string };
   people: { id: string; name: string; phone: string }[];
   requests: { id: string; from: string; state: string; test: boolean; title?: { title: string } }[];
-  log: { direction: string; status: string; body: string }[];
+  log: { id: number; direction: string; status: string; body: string; picture?: boolean }[];
+}
+
+/** The sample Plex, which has Harbor Lights (2019): where the watch link comes from. */
+async function plexFor(request: APIRequestContext, run: string) {
+  const host = `10.${1 + Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}.32`;
+  const res = await request.post("/api/services", {
+    data: { name: `Plex: ${run}`, kind: "web", address: `http://${host}:32400`, category: "Media" },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  const id = ((await res.json()) as { id: string }).id;
+  const key = await request.post("/api/vault/secrets", {
+    data: {
+      name: `Plex ${run} token`,
+      kind: "api-key",
+      tier: "automation",
+      scope: "approved-changes",
+      serviceId: id,
+      value: `e2e-texts-plex-${run}`,
+    },
+  });
+  expect(key.ok(), await key.text()).toBe(true);
+  return id;
 }
 
 async function seerrFor(request: APIRequestContext, run: string) {
@@ -47,7 +72,7 @@ const view = async (request: APIRequestContext) =>
 test("Request line: a text becomes one approval, approving it asks Seerr, and an unknown number waits for Allow", async ({
   page,
 }, testInfo) => {
-  test.setTimeout(150_000);
+  test.setTimeout(210_000);
   const request = page.request;
   const run = `${testInfo.project.name}${Date.now() % 100000}`;
   const shots = `test-results/screens/${testInfo.project.name}`;
@@ -56,6 +81,12 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
   const mary = `555 010 ${tail}`;
   const stranger = `555 019 ${tail}`;
   const id = await seerrFor(request, run);
+  const plex = await plexFor(request, run);
+  const start = await view(request);
+  const before = start.settings.serverName;
+  // Tests share one Hearth, and an earlier one may have left a request app of its own: the
+  // Request line uses whichever comes first. They all speak to the same sample Seerr.
+  const used = start.requestApp!;
   await page.route("**/dashboard/poster?**", (route) =>
     route.fulfill({
       contentType: "image/svg+xml",
@@ -71,7 +102,7 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     // Off by default, and it says what is still missing in plain words.
     await expect(line.getByTestId("request-line-state")).toContainText("Off.");
     await expect(line.getByTestId("request-line-ready")).toContainText(
-      `Requests go through Seerr ${run}`,
+      `Requests go through ${used.name}`,
     );
     await expect(line.getByTestId("request-line-ready")).toContainText("No phone is connected yet");
 
@@ -99,7 +130,7 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     // The poster is asked of Hearth's own route (never the internet), and has loaded.
     await expect(card.locator("img")).toHaveAttribute(
       "src",
-      `/api/services/${id}/dashboard/poster?path=%2Fposter9101.jpg`,
+      `/api/services/${used.id}/dashboard/poster?path=%2Fposter9101.jpg`,
     );
     await expect(card.locator("img")).toHaveAttribute("data-loaded", "true", { timeout: 15_000 });
     await expect(card.locator("img")).toHaveCSS("opacity", "1");
@@ -180,9 +211,7 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     const sent = after.log.filter((m) => m.direction === "out");
     // {server} is filled in with the media servers this Hearth watches.
     expect(
-      sent.some((m) =>
-        /^Approved: Harbor Lights \(2019\)\. It'll show up in .+ when it's ready\.$/.test(m.body),
-      ),
+      sent.some((m) => m.body === "Approved: Harbor Lights (2019). I'll text you when it lands."),
     ).toBe(true);
     expect(sent.every((m) => m.status === "test")).toBe(true);
     expect(after.requests.find((r) => r.from === "Riley")?.state).toBe("declined");
@@ -198,6 +227,74 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
       "Declined",
     );
     await page.screenshot({ path: `${shots}/text-requests-history.png`, fullPage: true });
+
+    // The owner's own name for the media server: the preview and the picture follow the typing.
+    const again = page.getByTestId("request-line");
+    await expect(again.getByTestId("preview-approved")).toContainText(
+      "Approved: Tracker (2024), season 3. I'll text you when it lands.",
+    );
+    await again.getByTestId("server-name").fill("Dragon's Vault");
+    await expect(again.getByTestId("preview-ready")).toContainText(
+      "New on Dragon's Vault: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+    );
+    const drawn = again.getByTestId("arrival-picture").locator("img");
+    await expect(drawn).toHaveAttribute(
+      "src",
+      "/api/text-requests/preview/arrival?name=Dragon's%20Vault",
+      { timeout: 10_000 },
+    );
+    await expect(drawn).toHaveAttribute("data-loaded", "true", { timeout: 20_000 });
+    await expect(drawn).toHaveCSS("opacity", "1");
+    await again.getByTestId("wording-save").click();
+    await expect.poll(async () => (await view(request)).settings.serverName).toBe("Dragon's Vault");
+    // Saved: the section shows the kept name, and the picture is drawn with it.
+    await expect(again.getByTestId("wording-save")).toBeDisabled();
+    await expect(again.getByTestId("server-name")).toHaveValue("Dragon's Vault");
+    await expect(drawn).toHaveAttribute("data-loaded", "true", { timeout: 20_000 });
+    await expect(drawn).toHaveCSS("opacity", "1");
+    await again.getByTestId("server-name").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${shots}/text-requests-arrival-name.png` });
+    await drawn.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${shots}/text-requests-arrival-settings.png` });
+
+    // The movie lands. "Check now" finds it: Mary's request is ready, and the text she would get
+    // names the server, links the title's own trailer and opens it in Plex, with the banner.
+    await request.post("/api/test/fake-apps", {
+      data: { media: { have: { tmdbId: 9101, on: true } } },
+    });
+    await again.getByTestId("check-arrivals").click();
+    await expect(
+      page
+        .getByTestId("text-request-row")
+        .filter({ hasText: "Mary: Harbor Lights (2019)" })
+        .first(),
+    ).toContainText("Arrived", { timeout: 30_000 });
+    const landed = (await view(request)).log.find(
+      (m) => m.direction === "out" && m.body.startsWith("New on"),
+    )!;
+    expect(landed.body).toBe(
+      "New on Dragon's Vault: Harbor Lights (2019), your request.\nWatch the trailer: https://www.youtube.com/watch?v=harborTrl01\nWatch on Plex: https://app.plex.tv/desktop/#!/server/sample-plex-machine/details?key=%2Flibrary%2Fmetadata%2F101",
+    );
+    expect(landed).toMatchObject({ status: "test", picture: true });
+    // The picture is a real JPEG, small enough for a picture message, and only the owner's.
+    const jpeg = await request.get(`/api/text-requests/messages/${landed.id}/picture`);
+    expect(jpeg.headers()["content-type"]).toBe("image/jpeg");
+    const bytes = await jpeg.body();
+    expect(bytes.subarray(0, 3).toString("hex")).toBe("ffd8ff");
+    expect(bytes.length).toBeLessThan(280_000);
+    const shown = page.getByTestId("text-log-picture").first();
+    await shown.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => shown.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth))
+      .toBe(1200);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${shots}/text-requests-arrival-log.png` });
+    await testInfo.attach("arrival-banner", { body: bytes, contentType: "image/jpeg" });
+    await (
+      await import("node:fs/promises")
+    ).writeFile(`${shots}/text-requests-arrival-banner.jpg`, bytes);
   } finally {
     // Tests share one Hearth: leave nobody on the list and no stand-in request behind.
     const left = await view(request);
@@ -209,7 +306,9 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
       await request.post(`/api/text-requests/${r.id}/block`, { data: {} });
     for (const r of left.requests.filter((x) => x.state === "failed"))
       await request.post(`/api/text-requests/${r.id}/tell`, { data: { send: false } });
+    await request.put("/api/text-requests/settings", { data: { serverName: before } });
     await request.post(`/api/services/${id}/remove`, { data: {} });
+    await request.post(`/api/services/${plex}/remove`, { data: {} });
     await request.post("/api/test/fake-apps", { data: { media: { reset: true } } });
   }
 });

@@ -1,3 +1,9 @@
+CREATE TABLE `text_message_pictures` (
+	`message_id` integer PRIMARY KEY NOT NULL,
+	`type` text NOT NULL,
+	`data` text NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE `text_messages` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`at` text NOT NULL,

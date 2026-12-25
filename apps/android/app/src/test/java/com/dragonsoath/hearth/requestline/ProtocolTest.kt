@@ -64,6 +64,17 @@ class ProtocolTest {
         assertEquals("No signal", JSONObject(Protocol.sentBody(false, "No signal")).getString("error"))
     }
 
+    @Test fun knowsWhichTextsComeWithAPictureAndSaysWhetherItWent() {
+        val out = Protocol.outgoing(
+            """{"messages":[{"id":3,"to":"+15550102233","body":"New on the Vault","picture":true},
+               {"id":4,"to":"+15550102233","body":"Approved"}]}""",
+        )
+        assertEquals(listOf(true, false), out.map { it.picture })
+        assertTrue(JSONObject(Protocol.sentBody(true, null, picture = true)).getBoolean("picture"))
+        assertFalse(JSONObject(Protocol.sentBody(true, null, picture = false)).getBoolean("picture"))
+        assertFalse(JSONObject(Protocol.sentBody(true, null)).has("picture"))
+    }
+
     @Test fun onlyHearthsOwnKeysAreKept() {
         assertTrue(Protocol.validKey("dcr_" + "a".repeat(43)))
         assertFalse(Protocol.validKey("dc_" + "a".repeat(43)))

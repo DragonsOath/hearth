@@ -2291,3 +2291,13 @@ export const textMessages = sqliteTable(
     index("text_messages_ref").on(x.relayRef),
   ],
 );
+
+/**
+ * The picture a text carries (the arrival banner), kept apart from the log so listing texts
+ * never loads pictures. Base64 of a small JPEG; removed with its text.
+ */
+export const textMessagePictures = sqliteTable("text_message_pictures", {
+  messageId: integer("message_id").primaryKey(),
+  type: text("type").notNull(),
+  data: text("data").notNull(),
+});

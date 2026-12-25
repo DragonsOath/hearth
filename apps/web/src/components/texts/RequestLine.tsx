@@ -2,9 +2,11 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ArrowDownLeft, ArrowUpRight, Smartphone, Trash2 } from "lucide-react";
 import {
+  TEXT_REQUEST_APPROVED_QUIET,
   TEXT_REQUEST_WAITING,
   TEXT_REQUEST_WORDING,
   TEXT_REQUEST_WORDING_NAMES,
+  arrivalText,
   fillWording,
   isPersonNumber,
   showPhone,
@@ -17,9 +19,12 @@ import {
 } from "@dragon-control/core";
 import {
   appLineStatus,
+  arrivalPreview,
   hearthAppLine,
   inOlderHearthApp,
+  textPicture,
   useAddTextPerson,
+  useCheckArrivals,
   useConnectPhone,
   useDisconnectPhone,
   useDiscordLink,
@@ -451,13 +456,81 @@ function PeopleSection({ view }: { view: RequestLineView }) {
 
 /* ---------- replies ---------- */
 
+/** Made-up links, so the preview reads like the real text. */
+const SAMPLE_LINKS = {
+  trailer: "https://www.youtube.com/watch?v=...",
+  watch: [{ app: "Plex", url: "https://app.plex.tv/..." }],
+};
+
+/**
+ * One reply as the person will get it, from the words being typed. The approval promises a text
+ * when it lands only while that text is on; the arrival text gets its links added.
+ */
+export function replyPreview(
+  key: keyof TextRequestWording,
+  typed: string,
+  o: { server: string; tellWhenReady: boolean },
+): string {
+  const words = typed.trim() || TEXT_REQUEST_WORDING[key];
+  const template =
+    key === "approved" && !o.tellWhenReady && words === TEXT_REQUEST_WORDING.approved
+      ? TEXT_REQUEST_APPROVED_QUIET
+      : words;
+  const text = fillWording(template, {
+    title: "Tracker (2024), season 3",
+    name: "Mary",
+    server: o.server,
+  });
+  return key === "ready" ? arrivalText(text, SAMPLE_LINKS) : text;
+}
+
+/** The arrival picture as it will look with this server name, drawn by Hearth. */
+function ArrivalPicture({ name }: { name: string }) {
+  // Drawn again a moment after typing stops, not on every key.
+  const [shown, setShown] = useState(name);
+  useEffect(() => {
+    const id = window.setTimeout(() => setShown(name), 450);
+    return () => window.clearTimeout(id);
+  }, [name]);
+  const [state, setState] = useState<{ for: string; is: "ready" | "none" }>();
+  const is = state?.for === shown ? state.is : "loading";
+  if (is === "none")
+    return (
+      <p className="mt-2 text-[0.78rem] text-faint">
+        Pictures cannot be drawn on this machine, so the text goes on its own.
+      </p>
+    );
+  return (
+    <div
+      className={cx(
+        "relative mt-2 aspect-[2/1] w-full max-w-md overflow-hidden rounded-lg border border-line bg-raised",
+        is === "loading" && "shimmer",
+      )}
+      data-testid="arrival-picture"
+    >
+      <img
+        key={shown}
+        src={arrivalPreview(shown)}
+        alt={`The picture they get: New on ${shown}, the title, and Your request.`}
+        data-loaded={is === "ready"}
+        onLoad={() => setState({ for: shown, is: "ready" })}
+        onError={() => setState({ for: shown, is: "none" })}
+        className="tr-poster h-full w-full object-cover"
+      />
+    </div>
+  );
+}
+
 function RepliesSection({ view }: { view: RequestLineView }) {
   const save = useSaveRequestLine();
   const s = view.settings;
   const [wording, setWording] = useState<TextRequestWording>(s.wording);
-  const dirty = (Object.keys(wording) as (keyof TextRequestWording)[]).some(
-    (k) => wording[k] !== s.wording[k],
-  );
+  const [server, setServer] = useState(s.serverName);
+  const dirty =
+    server.trim() !== s.serverName ||
+    (Object.keys(wording) as (keyof TextRequestWording)[]).some((k) => wording[k] !== s.wording[k]);
+  // {server} as it will read: the name being typed, else the apps' own names.
+  const serverShown = server.trim() || view.serverAuto;
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     if (!saved) return;
@@ -465,7 +538,6 @@ function RepliesSection({ view }: { view: RequestLineView }) {
     return () => window.clearTimeout(id);
   }, [saved]);
   const toggle = (patch: SettingsPatch) => save.mutate(patch);
-  const sample = { title: "Tracker (2024), season 3", name: "Mary", server: view.serverName };
   const ids = useId();
 
   return (
@@ -513,7 +585,35 @@ function RepliesSection({ view }: { view: RequestLineView }) {
             onChange={(v) => toggle({ tellWhenReady: v })}
           />
         </Row>
+        <Row
+          label="Send a picture with it"
+          hint="The arrival text goes as a picture message with the title's banner, like the Discord notice. If the phone cannot send a picture, the words and links go on their own."
+        >
+          <Switch
+            label="Send a picture with it"
+            checked={s.readyPicture}
+            onChange={(v) => toggle({ readyPicture: v })}
+          />
+        </Row>
       </div>
+
+      <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">What you call your media server</h3>
+      <p className="mb-2 text-[0.8rem] leading-relaxed text-faint">
+        The name your people know it by. It fills in {"{server}"} and goes on the picture. Leave it
+        empty to say {view.serverAuto}.
+      </p>
+      <label htmlFor={`${ids}-server`} className="sr-only">
+        What you call your media server
+      </label>
+      <input
+        id={`${ids}-server`}
+        value={server}
+        onChange={(e) => setServer(e.target.value)}
+        maxLength={40}
+        placeholder={view.serverAuto}
+        className={cx(input, "sm:max-w-xs")}
+        data-testid="server-name"
+      />
 
       <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">The words</h3>
       <p className="mb-4 text-[0.8rem] leading-relaxed text-faint">
@@ -535,9 +635,23 @@ function RepliesSection({ view }: { view: RequestLineView }) {
               className={cx(input, "py-2 leading-relaxed")}
               data-testid={`wording-${k}`}
             />
-            <p className="mt-1 text-[0.78rem] text-faint">
-              They get: “{fillWording(wording[k].trim() || TEXT_REQUEST_WORDING[k], sample)}”
+            <p
+              className="mt-1 whitespace-pre-line break-words text-[0.78rem] text-faint"
+              data-testid={`preview-${k}`}
+            >
+              They get: “
+              {replyPreview(k, wording[k], { server: serverShown, tellWhenReady: s.tellWhenReady })}
+              ”
             </p>
+            {k === "ready" && (
+              <>
+                <p className="mt-1 text-[0.78rem] text-faint">
+                  The trailer and the watch link are added for you, each only when there is a real
+                  link to give.
+                </p>
+                {s.readyPicture && <ArrivalPicture name={serverShown} />}
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -550,7 +664,9 @@ function RepliesSection({ view }: { view: RequestLineView }) {
         <Button
           tone="primary"
           disabled={!dirty || save.isPending}
-          onClick={() => save.mutate({ wording }, { onSuccess: () => setSaved(true) })}
+          onClick={() =>
+            save.mutate({ wording, serverName: server.trim() }, { onSuccess: () => setSaved(true) })
+          }
           data-testid="wording-save"
         >
           <Swap at={save.isPending ? "saving" : saved ? "saved" : "save"}>
@@ -869,12 +985,28 @@ function TestSection({ view }: { view: RequestLineView }) {
 /* ---------- history ---------- */
 
 function History({ view }: { view: RequestLineView }) {
+  const check = useCheckArrivals();
   const past = view.requests.filter(
     (r) => !TEXT_REQUEST_WAITING.includes(r.state) || (r.state === "have" && r.told),
   );
   return (
     <>
       <Section title="Requests" id="request-line-requests" collapsible="request-line-requests">
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <p className="min-w-0 flex-1 text-[0.8rem] leading-relaxed text-faint">
+            Hearth looks every two minutes for requested titles that have landed.
+          </p>
+          <Button
+            tone="outline"
+            disabled={check.isPending}
+            onClick={() => check.mutate()}
+            data-testid="check-arrivals"
+          >
+            <Swap at={check.isPending ? "b" : check.isSuccess ? "c" : "a"}>
+              {check.isPending ? "Checking" : check.isSuccess ? "Checked" : "Check now"}
+            </Swap>
+          </Button>
+        </div>
         {past.length ? (
           <ul className="divide-y divide-line rounded-xl border border-line bg-panel">
             {past.slice(0, 30).map((r) => (
@@ -946,7 +1078,16 @@ function History({ view }: { view: RequestLineView }) {
                   />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="text-[0.84rem] text-ink">
+                  {m.picture && (
+                    <img
+                      src={textPicture(m.id)}
+                      alt="The picture sent with this text: the title's banner."
+                      loading="lazy"
+                      className="mb-1.5 aspect-[2/1] w-full max-w-xs rounded-md border border-line object-cover"
+                      data-testid="text-log-picture"
+                    />
+                  )}
+                  <p className="whitespace-pre-line break-words text-[0.84rem] text-ink">
                     {m.body ? `“${m.body}”` : <span className="text-faint">A text</span>}
                   </p>
                   <p className="text-[0.76rem] text-faint">
@@ -1061,7 +1202,7 @@ export function RequestLine() {
       <PhoneSection view={view} />
       <PeopleSection view={view} />
       <TestSection view={view} />
-      <RepliesSection key={JSON.stringify(s.wording)} view={view} />
+      <RepliesSection key={JSON.stringify([s.wording, s.serverName])} view={view} />
       <ElsewhereSection key={s.ownerPhone} view={view} />
       <History view={view} />
     </div>

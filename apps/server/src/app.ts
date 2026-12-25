@@ -196,6 +196,7 @@ import { readWatched } from "./apps/crucible-watched";
 import { registerEngine, type Engine } from "./engine/service";
 import { councilOutside, type CouncilOutsideOperations } from "./council/outside";
 import { registerCouncilRoutes } from "./council/routes";
+import { makeBanner } from "./media/banner";
 import { registerTextRequestRoutes } from "./texts/routes";
 import { TextRequests, type TitleDetails, type TitleHit } from "./texts/service";
 import { isRoomId } from "@dragon-control/core";
@@ -1826,6 +1827,47 @@ export async function buildApp({
       ];
       return names.length ? names.join(" or ") : "the library";
     },
+    // Where the people a library is shared with can open a title: Plex through app.plex.tv, a
+    // Jellyfin or Emby only at a public https address (a home address is no use to them, and is
+    // never put in a text).
+    watch: async (type, title, year) => {
+      const kind = type === "tv" ? ("show" as const) : ("movie" as const);
+      const rows = await db.select().from(tables.services);
+      const out: { app: string; url: string }[] = [];
+      for (const h of await recommendServers(kind, title)) {
+        if (!sameTitle(h.title, title) || !sameYear(h.year, year)) continue;
+        const sv = rows.find((x) => x.id === h.serviceId);
+        if (!sv) continue;
+        const app: WatchApp =
+          h.app === "plex" ? "plex" : appOf(sv) === "emby" ? "emby" : "jellyfin";
+        const name = app === "plex" ? "Plex" : app === "emby" ? "Emby" : "Jellyfin";
+        if (out.some((o) => o.app === name)) continue;
+        const machine =
+          app === "plex" ? await homeRows.machineOf(sv.id).catch(() => undefined) : undefined;
+        const base = sv.publicUrl && /^https:\/\//i.test(sv.publicUrl) ? sv.publicUrl : undefined;
+        const url = watchUrl(app, {
+          id: h.id,
+          ...(machine ? { machine } : {}),
+          ...(app !== "plex" && base ? { base } : {}),
+        });
+        if (url) out.push({ app: name, url });
+      }
+      return out;
+    },
+    // A title's poster or backdrop from TMDB's public image server, fetched by Hearth.
+    art: async (file, shape) => {
+      if (!/^\/[\w-]+\.(jpg|jpeg|png|webp)$/i.test(file)) return undefined;
+      const get = fakeApps?.fetch ?? (fetch as unknown as Fetch);
+      const res = await get(
+        `https://image.tmdb.org/t/p/${shape === "backdrop" ? "w1280" : "w500"}${file}`,
+        { method: "GET", headers: { Accept: "image/*" }, signal: AbortSignal.timeout(10_000) },
+      ).catch(() => undefined);
+      const type = res?.headers?.get?.("content-type") ?? "";
+      if (!res?.ok || !/^image\//.test(type)) return undefined;
+      return Buffer.from(await (res as unknown as Response).arrayBuffer());
+    },
+    // The same banner Discord's "new in your library" notice gets, as a small JPEG.
+    banner: (b, quality) => makeBanner({ ...b, foot: [] }, quality),
     vaultPeople: async () =>
       (await db.select().from(tables.vaultPeople))
         .filter((p) => p.status !== "removed")

@@ -4,7 +4,9 @@ import {
   JOB_DONE,
   REQUEST_HINT_WORDS,
   REQUEST_LINE_DEFAULTS,
+  TEXT_REQUEST_APPROVED_QUIET,
   TEXT_REQUEST_WORDING,
+  arrivalText,
   fillWording,
   isPersonNumber,
   normalizePhone,
@@ -72,6 +74,28 @@ export interface TitleDetails {
   /** not requested, requested, processing, partly available, available, blocklisted, deleted. */
   status: string;
   seasons?: { number: number; status: string }[];
+  /** TMDB's backdrop file name, for the arrival banner. */
+  backdrop?: string;
+  /** The title's own YouTube trailer, when TMDB has one (never a search). */
+  trailer?: string;
+  genres?: string[];
+  /** Minutes. */
+  runtime?: number;
+  certification?: string;
+}
+
+/** What the arrival banner is drawn from (media/banner.ts draws it, as for Discord). */
+export interface ArrivalBanner {
+  /** "New on Dragon's Vault". */
+  eyebrow: string;
+  title: string;
+  year?: number;
+  /** "Movie · Drama · 1h 52m". */
+  meta: string;
+  /** In the pill: "Your request". */
+  when: string;
+  poster?: Buffer;
+  backdrop?: Buffer;
 }
 
 /** A message for the owner, with the Discord version when a bot can carry buttons. */
@@ -100,8 +124,21 @@ export interface TextRequestsDeps {
   requestApp: () => Promise<{ id: string; name: string } | undefined>;
   search: (serviceId: string, query: string) => Promise<TitleHit[]>;
   details: (serviceId: string, type: "movie" | "tv", tmdbId: number) => Promise<TitleDetails>;
-  /** What {server} becomes in a text: "Plex", "Jellyfin", "Plex or Jellyfin". */
+  /** The media servers' own names, for {server} when the owner named none: "Plex or Jellyfin". */
   serverName: () => Promise<string>;
+  /**
+   * Where a title in the library can be opened by the people it is shared with: a link per app
+   * ("Plex", "Jellyfin"), and only links that work from outside the home. None: no link.
+   */
+  watch?: (
+    type: "movie" | "tv",
+    title: string,
+    year?: number,
+  ) => Promise<{ app: string; url: string }[]>;
+  /** One of the title's pictures (a TMDB file name), through Hearth. */
+  art?: (file: string, shape: "poster" | "backdrop") => Promise<Buffer | undefined>;
+  /** Draws the arrival banner as a JPEG at this quality; undefined when it cannot be drawn here. */
+  banner?: (input: ArrivalBanner, quality: number) => Promise<Buffer | undefined>;
   /** Shared Vault's people, offered when adding someone (names only). */
   vaultPeople?: () => Promise<{ id: string; name: string }[]>;
   /** The phone the Request line runs on (its relay key). */
@@ -142,6 +179,8 @@ const QUEUE_HOURS = 6;
 /** How long Hearth keeps looking for a requested title to arrive. */
 const READY_DAYS = 45;
 const MAX_BODY = 500;
+/** A picture message is small: carriers refuse large ones. */
+const PICTURE_BYTES = 280_000;
 
 export type IncomingOutcome =
   | "off"
@@ -231,6 +270,10 @@ export class TextRequests {
       ...patch,
       ownerPhone,
       wording,
+      serverName:
+        patch.serverName !== undefined
+          ? patch.serverName.replace(/\s+/g, " ").trim().slice(0, 40)
+          : current.serverName,
       mode: patch.mode === "own" || patch.mode === "line" ? patch.mode : current.mode,
     };
     // Approving by text needs a number to trust, and a line that is not the owner's own phone.
@@ -239,6 +282,12 @@ export class TextRequests {
     this.wake();
     this.changed();
     return next;
+  }
+
+  /** What {server} becomes: the owner's own name for their media server, else the apps' names. */
+  private async server(): Promise<string> {
+    const named = (await this.settings()).serverName;
+    return named || (await this.deps.serverName().catch(() => "the library"));
   }
 
   /* ---------- people ---------- */
@@ -382,6 +431,21 @@ export class TextRequests {
       .from(t.textMessages)
       .orderBy(desc(t.textMessages.id))
       .limit(60);
+    const pictures = new Set(
+      log.length
+        ? (
+            await this.db
+              .select({ id: t.textMessagePictures.messageId })
+              .from(t.textMessagePictures)
+              .where(
+                inArray(
+                  t.textMessagePictures.messageId,
+                  log.map((m) => m.id),
+                ),
+              )
+          ).map((p) => p.id)
+        : [],
+    );
     const vault = (await this.deps.vaultPeople?.().catch(() => [])) ?? [];
     const discord = (await getSetting(this.db, "text_requests_discord")) ?? {};
     const claimFresh =
@@ -403,7 +467,8 @@ export class TextRequests {
           }
         : {}),
       ...(app ? { requestApp: app } : {}),
-      serverName: await this.deps.serverName().catch(() => "your library"),
+      serverName: await this.server(),
+      serverAuto: await this.deps.serverName().catch(() => "the library"),
       people: people
         .filter((p) => p.status === "allowed")
         .sort((a, b) => a.name.localeCompare(b.name))
@@ -424,6 +489,7 @@ export class TextRequests {
           status: m.status,
           ...(m.error ? { error: m.error } : {}),
           ...(m.requestId ? { requestId: m.requestId } : {}),
+          ...(pictures.has(m.id) ? { picture: true } : {}),
         };
       }),
       ai: (await this.deps.aiReady?.().catch(() => false)) ?? false,
@@ -467,7 +533,8 @@ export class TextRequests {
    */
   async outbox(waitMs = 0): Promise<{
     config: Awaited<ReturnType<TextRequests["phoneConfig"]>>;
-    messages: { id: number; to: string; body: string }[];
+    /** `picture`: fetch it from /api/text-relay/outbox/<id>/picture and send a picture message. */
+    messages: { id: number; to: string; body: string; picture?: boolean }[];
   }> {
     const due = async () => {
       await this.expireQueue();
@@ -478,7 +545,22 @@ export class TextRequests {
         .orderBy(t.textMessages.id)
         .limit(10);
       const now = this.now().getTime();
-      const out: { id: number; to: string; body: string }[] = [];
+      const out: { id: number; to: string; body: string; picture?: boolean }[] = [];
+      const withPicture = new Set(
+        rows.length
+          ? (
+              await this.db
+                .select({ id: t.textMessagePictures.messageId })
+                .from(t.textMessagePictures)
+                .where(
+                  inArray(
+                    t.textMessagePictures.messageId,
+                    rows.map((r) => r.id),
+                  ),
+                )
+            ).map((p) => p.id)
+          : [],
+      );
       for (const r of rows) {
         const h = this.handed.get(r.id);
         // Handed over a moment ago: wait for the phone to say what happened before repeating it.
@@ -492,7 +574,12 @@ export class TextRequests {
           continue;
         }
         this.handed.set(r.id, { times: (h?.times ?? 0) + 1, at: now });
-        out.push({ id: r.id, to: r.phone, body: r.body });
+        out.push({
+          id: r.id,
+          to: r.phone,
+          body: r.body,
+          ...(withPicture.has(r.id) ? { picture: true } : {}),
+        });
       }
       return out;
     };
@@ -513,7 +600,7 @@ export class TextRequests {
   }
 
   /** The phone says what happened to a text it was handed. */
-  async sent(id: number, ok: boolean, error?: string): Promise<void> {
+  async sent(id: number, ok: boolean, error?: string, pictureSent?: boolean): Promise<void> {
     const row = await this.db
       .select()
       .from(t.textMessages)
@@ -525,7 +612,15 @@ export class TextRequests {
       .update(t.textMessages)
       .set(
         ok
-          ? { status: "sent", sentAt: this.at(), error: null }
+          ? {
+              status: "sent",
+              sentAt: this.at(),
+              // Sent, with something worth knowing: the picture did not go, so the words went alone.
+              error:
+                pictureSent === false
+                  ? "The phone could not send the picture, so the text went on its own."
+                  : null,
+            }
           : {
               status: "failed",
               error: (error ?? "The phone could not send it.").replace(/\s+/g, " ").slice(0, 200),
@@ -553,8 +648,28 @@ export class TextRequests {
    * number that already got its share this hour gets no more: two machines answering each other
    * stop here.
    */
-  private async send(phone: string, body: string, opts: { requestId?: string; test: boolean }) {
-    const text = body.replace(/\s+/g, " ").trim().slice(0, 320);
+  private async send(
+    phone: string,
+    body: string,
+    opts: {
+      requestId?: string;
+      test: boolean;
+      /** The arrival text carries links: it may run longer than an ordinary reply. */
+      long?: boolean;
+      /** A small JPEG to send with it as a picture message, when the phone can. */
+      picture?: Buffer;
+    },
+  ) {
+    // One line, except the arrival text, which keeps its links on lines of their own.
+    const text = (
+      opts.long
+        ? body
+            .split("\n")
+            .map((l) => l.replace(/\s+/g, " ").trim())
+            .filter(Boolean)
+            .join("\n")
+        : body.replace(/\s+/g, " ").trim()
+    ).slice(0, opts.long ? 700 : 320);
     if (!text) return;
     let status: "queued" | "test" | "failed" = opts.test ? "test" : "queued";
     let error: string | undefined;
@@ -579,16 +694,49 @@ export class TextRequests {
         error = "Too many texts to this number for now, so this one was not sent.";
       }
     }
-    await this.db.insert(t.textMessages).values({
-      at: this.at(),
-      direction: "out",
-      phone,
-      body: text,
-      status,
-      error: error ?? null,
-      requestId: opts.requestId ?? null,
-    });
+    const [made] = await this.db
+      .insert(t.textMessages)
+      .values({
+        at: this.at(),
+        direction: "out",
+        phone,
+        body: text,
+        status,
+        error: error ?? null,
+        requestId: opts.requestId ?? null,
+      })
+      .returning({ id: t.textMessages.id });
+    if (made && opts.picture && status !== "failed")
+      await this.db.insert(t.textMessagePictures).values({
+        messageId: made.id,
+        type: "image/jpeg",
+        data: opts.picture.toString("base64"),
+      });
     if (status === "queued") this.wake();
+  }
+
+  /**
+   * A text's picture. For the phone (`queued` only: it fetches it just before sending) and for
+   * the owner's own log.
+   */
+  async picture(
+    id: number,
+    forPhone = false,
+  ): Promise<{ type: string; bytes: Buffer } | undefined> {
+    if (forPhone) {
+      const row = await this.db
+        .select({ status: t.textMessages.status })
+        .from(t.textMessages)
+        .where(eq(t.textMessages.id, id))
+        .get();
+      if (row?.status !== "queued") return undefined;
+    }
+    const p = await this.db
+      .select()
+      .from(t.textMessagePictures)
+      .where(eq(t.textMessagePictures.messageId, id))
+      .get();
+    return p ? { type: p.type, bytes: Buffer.from(p.data, "base64") } : undefined;
   }
 
   private async logIn(
@@ -1097,7 +1245,12 @@ export class TextRequests {
 
   private async wordingFor(row: RequestRow, key: keyof TextRequestWording): Promise<string> {
     const s = await this.settings();
-    return fillWording(s.wording[key], {
+    // Hearth's own approval wording promises a text when it lands: not said when that is off.
+    const template =
+      key === "approved" && !s.tellWhenReady && s.wording.approved === TEXT_REQUEST_WORDING.approved
+        ? TEXT_REQUEST_APPROVED_QUIET
+        : s.wording[key];
+    return fillWording(template, {
       title: row.title
         ? textRequestTitle(
             row.title,
@@ -1105,8 +1258,74 @@ export class TextRequests {
           )
         : "that",
       name: await this.nameOf(row),
-      server: await this.deps.serverName().catch(() => "the library"),
+      server: await this.server(),
     });
+  }
+
+  /**
+   * The arrival text, as it would go now: the owner's sentence, the title's own trailer, and
+   * where to watch it, each link only when one can be made. With the banner when it can be
+   * drawn (the same drawing as the Discord "new in your library" banner).
+   */
+  private async arrival(
+    row: RequestRow,
+    details: TitleDetails,
+    settings: RequestLineSettings,
+  ): Promise<{ text: string; picture?: Buffer }> {
+    const title = row.title!;
+    const watch = await (
+      this.deps.watch?.(title.mediaType, title.title, title.year) ?? Promise.resolve([])
+    ).catch(() => []);
+    const text = arrivalText(await this.wordingFor(row, "ready"), {
+      ...(details.trailer &&
+      /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
+        ? { trailer: details.trailer }
+        : {}),
+      // One link per app, and only real https links.
+      watch: watch
+        .filter(
+          (w, i) => /^https:\/\//.test(w.url) && watch.findIndex((x) => x.app === w.app) === i,
+        )
+        .slice(0, 2),
+    });
+    if (!settings.readyPicture || !this.deps.banner) return { text };
+    const [poster, backdrop] = await Promise.all([
+      title.poster ? this.deps.art?.(title.poster, "poster").catch(() => undefined) : undefined,
+      details.backdrop
+        ? this.deps.art?.(details.backdrop, "backdrop").catch(() => undefined)
+        : undefined,
+    ]);
+    const seasons = row.seasons === "latest" || row.seasons === "all" ? undefined : row.seasons;
+    const runtime = details.runtime
+      ? `${Math.floor(details.runtime / 60) ? `${Math.floor(details.runtime / 60)}h ` : ""}${details.runtime % 60}m`
+      : undefined;
+    const input: ArrivalBanner = {
+      eyebrow: `New on ${await this.server()}`,
+      title: title.title,
+      ...(title.year ? { year: title.year } : {}),
+      meta: [
+        title.mediaType === "tv"
+          ? seasons?.length
+            ? `Season${seasons.length === 1 ? "" : "s"} ${seasons.join(", ")}`
+            : "TV show"
+          : undefined,
+        details.genres?.slice(0, 2).join(", ") || undefined,
+        title.mediaType === "movie" ? runtime : undefined,
+        details.certification,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      when: "Your request",
+      ...(poster ? { poster } : {}),
+      ...(backdrop ? { backdrop } : {}),
+    };
+    // Small enough for any carrier: drawn again at a lower quality until it is.
+    for (const quality of [82, 68, 52, 38]) {
+      const jpeg = await this.deps.banner(input, quality).catch(() => undefined);
+      if (!jpeg) break;
+      if (jpeg.length <= PICTURE_BYTES) return { text, picture: jpeg };
+    }
+    return { text };
   }
 
   private async tellHave(id: string) {
@@ -1637,9 +1856,17 @@ export class TextRequests {
       }
       changed = (await this.arrivals()) || changed;
       await this.expireQueue();
-      await this.db
-        .delete(t.textMessages)
+      const old = await this.db
+        .select({ id: t.textMessages.id })
+        .from(t.textMessages)
         .where(lt(t.textMessages.at, this.ago(LOG_DAYS * 86_400_000)));
+      if (old.length) {
+        const ids = old.map((m) => m.id);
+        await this.db
+          .delete(t.textMessagePictures)
+          .where(inArray(t.textMessagePictures.messageId, ids));
+        await this.db.delete(t.textMessages).where(inArray(t.textMessages.id, ids));
+      }
       if (changed) this.changed();
     });
   }
@@ -1666,14 +1893,36 @@ export class TextRequests {
       const seasons = row.seasons === "latest" ? undefined : (row.seasons ?? undefined);
       if (haveAlready(details, row.title.mediaType, seasons) !== "available") continue;
       await this.set(row.id, { state: "ready" });
-      if (settings.tellWhenReady)
-        await this.send(row.phone, await this.wordingFor(row, "ready"), {
+      if (settings.tellWhenReady) {
+        const { text, picture } = await this.arrival(row, details, settings);
+        await this.send(row.phone, text, {
           requestId: row.id,
           test: row.test,
+          long: true,
+          ...(picture ? { picture } : {}),
         });
+      }
       changed = true;
     }
     return changed;
+  }
+
+  /**
+   * What the arrival picture looks like with the owner's server name, for Settings: the same
+   * drawing, with a made-up title and no artwork.
+   */
+  async previewBanner(serverName?: string): Promise<Buffer | undefined> {
+    const name = serverName?.replace(/\s+/g, " ").trim().slice(0, 40) || (await this.server());
+    return this.deps.banner?.(
+      {
+        eyebrow: `New on ${name}`,
+        title: "Tracker",
+        year: 2024,
+        meta: "Season 3 · Drama",
+        when: "Your request",
+      },
+      82,
+    );
   }
 
   /** For tests and shutdown: whatever is being read has finished. */
@@ -1762,6 +2011,8 @@ export function haveAlready(
   seasons?: number[] | "all",
 ): "available" | "requested" | undefined {
   const known = (details.seasons ?? []).filter((s) => s.number > 0);
+  // The request app calls a show available only when every season it follows is there.
+  if (type === "tv" && details.status === "available") return "available";
   if (type === "movie" || !known.length) {
     if (details.status === "available") return "available";
     // A movie partly there is there (the other part is its 4K copy).

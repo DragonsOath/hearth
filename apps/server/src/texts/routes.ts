@@ -12,7 +12,7 @@ import type { TextRequests } from "./service";
  *   not Ember (agent/hearth-api.ts keeps these on its never-list: they hold other people's texts
  *   and phone numbers, and approving is the owner's alone).
  * - /api/text-relay: the Request line's phone, with its own key (auth/tokens.ts). That key opens
- *   these three routes and nothing else. It can hand over a text and fetch texts to send; it can
+ *   these four routes and nothing else. It can hand over a text and fetch texts to send; it can
  *   never approve anything or read the list.
  */
 
@@ -24,6 +24,8 @@ const settingsPatch = z
     answerHave: z.boolean().optional(),
     declineReply: z.boolean().optional(),
     tellWhenReady: z.boolean().optional(),
+    readyPicture: z.boolean().optional(),
+    serverName: z.string().max(60).optional(),
     ownerPhone: z.string().max(30).optional(),
     approveByText: z.boolean().optional(),
     wording: z
@@ -141,6 +143,32 @@ export function registerTextRequestRoutes(
     return reply.code(204).send();
   });
 
+  // "Check now": what has arrived, without waiting for the next look (every two minutes).
+  app.post("/api/text-requests/check", async (r) => {
+    owner(r);
+    await texts.tick();
+    return texts.view();
+  });
+  // The picture a text carried (the arrival banner), for the owner's own log.
+  app.get<Id>("/api/text-requests/messages/:id/picture", async (r, reply) => {
+    owner(r);
+    const p = await texts.picture(Number(r.params.id) || 0);
+    if (!p) return reply.code(404).send({ error: "not-found", message: "No picture." });
+    return reply.type(p.type).header("cache-control", "private, max-age=3600").send(p.bytes);
+  });
+  // What the arrival picture looks like with a server name (Settings shows it while typing).
+  app.get<{ Querystring: { name?: string } }>(
+    "/api/text-requests/preview/arrival",
+    async (r, reply) => {
+      owner(r);
+      const jpeg = await texts.previewBanner(String(r.query.name ?? "").slice(0, 60));
+      if (!jpeg)
+        return reply
+          .code(404)
+          .send({ error: "not-found", message: "Pictures cannot be drawn on this machine." });
+      return reply.type("image/jpeg").header("cache-control", "no-store").send(jpeg);
+    },
+  );
   app.post<Id>("/api/text-requests/:id/retry", async (r) => {
     owner(r);
     return texts.retry(r.params.id);
@@ -218,11 +246,24 @@ export function registerTextRequestRoutes(
   app.post<Id>("/api/text-relay/outbox/:id", async (r: FastifyRequest<Id>, reply: FastifyReply) => {
     phone(r);
     const body = z
-      .object({ ok: z.boolean(), error: z.string().max(300).optional() })
+      .object({
+        ok: z.boolean(),
+        error: z.string().max(300).optional(),
+        /** For a text with a picture: whether the picture went too. */
+        picture: z.boolean().optional(),
+      })
       .strict()
       .parse(r.body);
     const id = Number(r.params.id);
-    if (Number.isInteger(id) && id > 0) await texts.sent(id, body.ok, body.error);
+    if (Number.isInteger(id) && id > 0) await texts.sent(id, body.ok, body.error, body.picture);
     return reply.code(204).send();
+  });
+  // The picture for a text the phone is about to send. Never public: the phone fetches it with
+  // its key over the home network, and attaches it to the message itself.
+  app.get<Id>("/api/text-relay/outbox/:id/picture", async (r, reply) => {
+    phone(r);
+    const p = await texts.picture(Number(r.params.id) || 0, true);
+    if (!p) return reply.code(404).send({ error: "not-found", message: "No picture." });
+    return reply.type(p.type).header("cache-control", "no-store").send(p.bytes);
   });
 }

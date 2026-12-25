@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { TextRequest } from "@dragon-control/core";
-import { LOG_WORDS, STATE_WORDS, testOutcome } from "./RequestLine";
+import { LOG_WORDS, STATE_WORDS, replyPreview, testOutcome } from "./RequestLine";
 import { TextRequestCard, requestDetail, requestHeadline } from "./TextRequestCard";
 
 // The approval card: who asked for what in one sentence, the poster through Hearth, their own
@@ -136,5 +136,29 @@ describe("the Request line's words", () => {
     expect(testOutcome("ignored")).toMatch(/did not read that as a request/);
     expect(testOutcome("unknown")).toMatch(/not on your list/);
     expect(testOutcome("anything else")).toBe("Nothing happened.");
+  });
+});
+
+describe("the replies as Settings previews them", () => {
+  const on = { server: "Dragon's Vault", tellWhenReady: true };
+  it("promises a text when it lands only while that text is on", () => {
+    expect(replyPreview("approved", "", on)).toBe(
+      "Approved: Tracker (2024), season 3. I'll text you when it lands.",
+    );
+    expect(replyPreview("approved", "", { ...on, tellWhenReady: false })).toBe(
+      "Approved: Tracker (2024), season 3. It'll show up in Dragon's Vault when it's ready.",
+    );
+    // The owner's own words are shown as written, whatever the switch says.
+    expect(replyPreview("approved", "Yes, {name}!", { ...on, tellWhenReady: false })).toBe(
+      "Yes, Mary!",
+    );
+  });
+  it("shows the arrival text with the server's name and where the links go", () => {
+    expect(replyPreview("ready", "", on)).toBe(
+      "New on Dragon's Vault: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+    );
+    expect(replyPreview("ready", "{title} is here.", { ...on, server: "Plex" })).toMatch(
+      /^Tracker \(2024\), season 3 is here\.\nWatch the trailer: /,
+    );
   });
 });

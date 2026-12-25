@@ -17155,9 +17155,18 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
       (await send("POST", "/api/text-relay/outbox/1", { ok: true }, undefined, phone)).statusCode,
     ).toBe(204);
 
+    // A text's picture is the phone's to fetch too (none here: a plain "not found", not refused).
+    expect(
+      (await send("GET", "/api/text-relay/outbox/1/picture", undefined, undefined, phone))
+        .statusCode,
+    ).toBe(404);
+
     // Nothing else: not the list, not an approval, not Hearth's own pages, not the AI's door.
     for (const [method, url, body] of [
       ["GET", "/api/text-requests", undefined],
+      ["POST", "/api/text-requests/check", {}],
+      ["GET", "/api/text-requests/messages/1/picture", undefined],
+      ["GET", "/api/text-requests/preview/arrival", undefined],
       ["GET", "/api/text-requests/waiting", undefined],
       ["POST", "/api/text-requests/abc/decision", { decision: "approve" }],
       ["POST", "/api/text-requests/test", { from: "+15550102233", body: "can you get Dune" }],
@@ -17195,6 +17204,7 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
       ["POST", "/api/text-requests/phone", {}],
       ["POST", "/api/text-relay/incoming", { from: "+15550102233", body: "can you get Dune" }],
       ["GET", "/api/text-relay/outbox", undefined],
+      ["GET", "/api/text-relay/outbox/1/picture", undefined],
     ] as const) {
       const res = await send(method, url, body, undefined, ha);
       expect(res.statusCode, `${method} ${url}`).toBe(403);
@@ -17255,7 +17265,23 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
       (await call("PUT", "/api/text-requests/settings", { enabled: true, autoApprove: true }))
         .statusCode,
     ).toBe(400);
-    const saved = await call("PUT", "/api/text-requests/settings", { enabled: true, mode: "own" });
-    expect(saved.json<RequestLineView>().settings).toMatchObject({ enabled: true, mode: "own" });
+    const saved = await call("PUT", "/api/text-requests/settings", {
+      enabled: true,
+      mode: "own",
+      serverName: "Dragon's Vault",
+    });
+    expect(saved.json<RequestLineView>()).toMatchObject({
+      settings: { enabled: true, mode: "own", serverName: "Dragon's Vault", readyPicture: true },
+      serverName: "Dragon's Vault",
+    });
+    // What the arrival picture will look like, drawn by Hearth (a JPEG, small enough to text).
+    const picture = await call("GET", "/api/text-requests/preview/arrival?name=The%20Vault");
+    expect(picture.statusCode).toBe(200);
+    expect(picture.headers["content-type"]).toBe("image/jpeg");
+    expect(picture.rawPayload.subarray(0, 3).toString("hex")).toBe("ffd8ff");
+    expect(picture.rawPayload.length).toBeLessThan(280_000);
+    // "Check now" looks for arrivals at once and answers with the page.
+    const checked = await call("POST", "/api/text-requests/check", {});
+    expect(checked.json<RequestLineView>().settings.enabled).toBe(true);
   });
 });

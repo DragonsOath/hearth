@@ -3504,8 +3504,17 @@ app. The Request line lets them keep texting. Open **Settings**, then **Request 
    attention** goes in Notifications. The card shows the poster, the year, who asked and what
    they wrote, with **Approve** and **Decline**.
 5. **Approve** sends the request through your request app, exactly as its own Request button
-   would, and the person gets a text ("Approved: Dune (2021). It'll show up in Plex when it's
-   ready."). **Decline** requests nothing and sends a short, polite no.
+   would, and the person gets a text ("Approved: Dune (2021). I'll text you when it lands.").
+   **Decline** requests nothing and sends a short, polite no.
+6. When the title lands in your library, they get a second text, as a picture message: a banner
+   with the title on its own artwork, like the "new in your library" notice on Discord, and
+   under it "New on Dragon's Vault: Dune (2021), your request.", then "Watch the trailer:" with
+   the YouTube link and "Watch on Plex:" with a link that opens it, each on its own line. A link
+   is only added when there is a real one:
+   the title's own trailer, never a search, and a watch link that works away from home (Plex
+   through app.plex.tv; Jellyfin or Emby only when it has a public https address). If the phone
+   or the carrier cannot send a picture, the words and links go as an ordinary text, and **Every
+   text** says the picture did not go.
 
 A request that does not work (the request app is down or refuses, or nothing by that name
 exists) is never dropped quietly: it waits with the reason, and **Try again** or **Clear**.
@@ -3536,10 +3545,14 @@ day like any other.
   **Block this number**.
 - **Try it**: **Send a test text** pretends a text just arrived, so you can see what Ember makes
   of it. No text is ever sent for a test. Approving a test's card still makes the real request.
-- **What Ember texts back**: four switches (**Ask one question when it's unclear**, **Answer
-  what you already have**, **Text them when you decline**, **Text them when it arrives**) and
-  the words of each text, which you can rewrite. `{title}`, `{name}` and `{server}` are filled
-  in. **Save the words** keeps them.
+- **What Ember texts back**: five switches (**Ask one question when it's unclear**, **Answer
+  what you already have**, **Text them when you decline**, **Text them when it arrives**, **Send
+  a picture with it**) and the words of each text, which you can rewrite. `{title}`, `{name}` and
+  `{server}` are filled in. **What you call your media server** is the name your people know it
+  by ("Dragon's Vault"): it fills in `{server}` and goes on the picture; left empty, Hearth says
+  Plex or Jellyfin. Under each text is what they will get, and under the arrival text the picture
+  itself, both changing as you type. **Save the words** keeps them. With **Text them when it
+  arrives** off, Hearth's own approval text does not promise one.
 - **Approve from a message**: with the Hearth bot or your own Discord bot, each request can
   carry **Approve** and **Decline** buttons. Link your Discord account first (**Send the
   button**, press **This is me** in Discord, then **Yes, that's me** here), so nobody else in the
@@ -3548,7 +3561,8 @@ day like any other.
   YES or NO from your number answers the newest one, with a text back saying what was approved.
   A text's sender can be faked by someone determined, so this is off unless you turn it on.
 - **Requests** and **Every text**: what was asked and what happened, and every text read or
-  sent. A text that was not a request is counted without its words: Hearth does not keep those.
+  sent, with its picture. Hearth looks for arrivals every two minutes; **Check now** looks at
+  once. A text that was not a request is counted without its words: Hearth does not keep those.
 
 **Limits that are always on**: at most 6 texts are read from one number in ten minutes (30 a
 day, and 200 an hour from everyone together), at most 6 are sent to one number in an hour (20 a

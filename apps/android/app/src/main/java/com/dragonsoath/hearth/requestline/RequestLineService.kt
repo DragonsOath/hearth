@@ -14,13 +14,18 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.telephony.SmsManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.dragonsoath.hearth.MainActivity
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /**
@@ -28,7 +33,8 @@ import kotlin.concurrent.thread
  * quiet, always-visible notification, and one connection to the owner's Hearth that waits for
  * texts to send. Incoming texts are handed over by [SmsReceiver] and retried here if the network
  * was away. It sends only what Hearth asks it to, to the number Hearth names, and tells Hearth
- * what happened to each one.
+ * what happened to each one. A text with a picture goes as a picture message when the phone and
+ * the carrier can send one, and as its words alone when they cannot.
  *
  * When Hearth answers that this phone was disconnected, the line turns itself off and forgets
  * its key.
@@ -50,9 +56,23 @@ class RequestLineService : Service() {
                 SmsManager.RESULT_ERROR_NULL_PDU -> "The phone could not build the text."
                 else -> "The phone could not send it (code $resultCode)."
             }
-            report(id, ok, why)
+            // The words of a text whose picture could not go: Hearth is told that too.
+            report(id, ok, why, picture = if (withoutPicture.remove(id)) false else null)
         }
     }
+
+    /** Android's report on a picture message it was asked to send. */
+    private val mmsReport = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getLongExtra(EXTRA_ID, -1)
+            if (id > 0) pictureDone(id, sent = resultCode == Activity.RESULT_OK)
+        }
+    }
+
+    /** Picture messages handed to Android and not answered yet, and texts whose picture failed. */
+    private val pictures = ConcurrentHashMap<Long, Protocol.Outgoing>()
+    private val withoutPicture: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+    private val main = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,6 +81,9 @@ class RequestLineService : Service() {
         store = LineStore(this)
         ContextCompat.registerReceiver(
             this, sentReport, IntentFilter(ACTION_SENT), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this, mmsReport, IntentFilter(ACTION_MMS_SENT), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
 
@@ -86,6 +109,8 @@ class RequestLineService : Service() {
         running = false
         worker?.interrupt()
         try { unregisterReceiver(sentReport) } catch (_: Exception) {}
+        try { unregisterReceiver(mmsReport) } catch (_: Exception) {}
+        main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
@@ -128,8 +153,15 @@ class RequestLineService : Service() {
         if (!store.on) stopSelf()
     }
 
-    /** Sends one text Hearth asked for. A text Hearth hands over twice is sent once. */
+    /**
+     * Sends one text Hearth asked for. A text Hearth hands over twice is sent once. One with a
+     * picture is tried as a picture message first; if the phone or the carrier cannot send that,
+     * the words (with their links) go as an ordinary text instead, and Hearth is told the picture
+     * did not go.
+     */
     private fun send(m: Protocol.Outgoing) {
+        // A picture message still on its way: its answer is coming, nothing to say yet.
+        if (pictures.containsKey(m.id)) return
         if (store.alreadySent(m.id)) {
             // Its first report never reached Hearth: say again that it went, and send nothing.
             report(m.id, true, null)
@@ -141,9 +173,18 @@ class RequestLineService : Service() {
         }
         // Remembered before sending: a crash in between must never send the same text twice.
         store.rememberSent(m.id)
+        if (m.picture && sendPicture(m)) return
+        sendWords(m, pictureFailed = m.picture)
+    }
+
+    private fun smsManager(): SmsManager =
+        if (Build.VERSION.SDK_INT >= 31) getSystemService(SmsManager::class.java)
+        else @Suppress("DEPRECATION") SmsManager.getDefault()
+
+    private fun sendWords(m: Protocol.Outgoing, pictureFailed: Boolean) {
+        if (pictureFailed) withoutPicture.add(m.id)
         try {
-            val sms = if (Build.VERSION.SDK_INT >= 31) getSystemService(SmsManager::class.java)
-            else @Suppress("DEPRECATION") SmsManager.getDefault()
+            val sms = smsManager()
             val parts = sms.divideMessage(m.body)
             val done = PendingIntent.getBroadcast(
                 this,
@@ -162,10 +203,52 @@ class RequestLineService : Service() {
         }
     }
 
-    private fun report(id: Long, ok: Boolean, why: String?) {
+    /**
+     * Starts a picture message: the picture is fetched from Hearth with the key, written into one
+     * message file with the words, and handed to Android's messaging service. True when it was
+     * handed over (the answer comes later, to [mmsReport]); false when it could not even start,
+     * and the words should go on their own.
+     */
+    private fun sendPicture(m: Protocol.Outgoing): Boolean {
+        val file = File(File(cacheDir, "request-line").apply { mkdirs() }, "${m.id}.mms")
+        return try {
+            val (bytes, type) = client()?.picture(m.id) ?: return false
+            file.writeBytes(Mms.sendRequest(m.to, m.body, bytes, type, "hearth${m.id}"))
+            val uri = FileProvider.getUriForFile(this, "$packageName.requestline", file)
+            // Android's messaging service reads the file; nothing else is given the right to.
+            for (pkg in listOf("com.android.phone", "com.android.mms.service"))
+                try { grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            val done = PendingIntent.getBroadcast(
+                this,
+                (m.id % Int.MAX_VALUE).toInt(),
+                Intent(ACTION_MMS_SENT).setPackage(packageName).putExtra(EXTRA_ID, m.id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            pictures[m.id] = m
+            smsManager().sendMultimediaMessage(this, uri, null, null, done)
+            // A carrier that does not answer in time: the words go on their own. Shorter than the
+            // 90 seconds after which Hearth hands a text over again.
+            main.postDelayed({ pictureDone(m.id, sent = false) }, PICTURE_WAIT_MS)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "A picture message could not be started (${e.javaClass.simpleName}); sending the words")
+            pictures.remove(m.id)
+            file.delete()
+            false
+        }
+    }
+
+    /** A picture message went, or did not (the words go on their own then). Once per text. */
+    private fun pictureDone(id: Long, sent: Boolean) {
+        val m = pictures.remove(id) ?: return
+        File(File(cacheDir, "request-line"), "$id.mms").delete()
+        if (sent) report(id, true, null, picture = true) else sendWords(m, pictureFailed = true)
+    }
+
+    private fun report(id: Long, ok: Boolean, why: String?, picture: Boolean? = null) {
         val c = client() ?: return
         thread(isDaemon = true) {
-            try { c.sent(id, ok, why) } catch (_: Exception) { /* Hearth marks it failed after a while. */ }
+            try { c.sent(id, ok, why, picture) } catch (_: Exception) { /* Hearth marks it failed after a while. */ }
         }
     }
 
@@ -203,6 +286,8 @@ class RequestLineService : Service() {
         private const val CHANNEL = "request_line"
         private const val NOTIFICATION_ID = 7301
         private const val ACTION_SENT = "com.dragonsoath.hearth.REQUEST_LINE_SENT"
+        private const val ACTION_MMS_SENT = "com.dragonsoath.hearth.REQUEST_LINE_PICTURE_SENT"
+        private const val PICTURE_WAIT_MS = 75_000L
         private const val EXTRA_ID = "id"
 
         /** Starts the line's service if the line is on. Safe to call at any time. */

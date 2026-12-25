@@ -10,14 +10,18 @@ import org.json.JSONObject
  *
  * - POST /api/text-relay/incoming { from, body, ref } answers { ok, config }.
  * - GET /api/text-relay/outbox?wait=50 answers { config, messages: [{ id, to, body }] }.
- * - POST /api/text-relay/outbox/<id> { ok, error? } says what happened to one text.
+ * - GET /api/text-relay/outbox/<id>/picture answers the picture of a text that has one.
+ * - POST /api/text-relay/outbox/<id> { ok, error?, picture? } says what happened to one text.
  */
 object Protocol {
     /** A text waiting to be handed to Hearth (the network was away when it arrived). */
     data class Incoming(val from: String, val body: String, val ref: String)
 
-    /** A text Hearth asked this phone to send. */
-    data class Outgoing(val id: Long, val to: String, val body: String)
+    /**
+     * A text Hearth asked this phone to send. [picture]: it comes with a picture, fetched from
+     * /api/text-relay/outbox/<id>/picture and sent as a picture message when the phone can.
+     */
+    data class Outgoing(val id: Long, val to: String, val body: String, val picture: Boolean = false)
 
     /** The phone's key, as Hearth makes it. Anything else is not stored. */
     fun validKey(key: String): Boolean = Regex("^dcr_[A-Za-z0-9_-]{20,200}$").matches(key)
@@ -25,8 +29,12 @@ object Protocol {
     fun incomingBody(text: Incoming): String =
         JSONObject().put("from", text.from).put("body", text.body.take(2000)).put("ref", text.ref).toString()
 
-    fun sentBody(ok: Boolean, error: String?): String =
-        JSONObject().put("ok", ok).apply { if (!ok && error != null) put("error", error.take(200)) }.toString()
+    /** [picture]: for a text with a picture, whether the picture went too (null: it had none). */
+    fun sentBody(ok: Boolean, error: String?, picture: Boolean? = null): String =
+        JSONObject().put("ok", ok).apply {
+            if (!ok && error != null) put("error", error.take(200))
+            if (picture != null) put("picture", picture)
+        }.toString()
 
     private fun strings(a: JSONArray?): List<String> =
         if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotEmpty() } }
@@ -66,7 +74,9 @@ object Protocol {
             val id = m.optLong("id", -1)
             val to = m.optString("to")
             val body = m.optString("body")
-            if (id > 0 && Rules.isPersonNumber(to) && body.isNotBlank()) Outgoing(id, to, body) else null
+            if (id > 0 && Rules.isPersonNumber(to) && body.isNotBlank())
+                Outgoing(id, to, body, m.optBoolean("picture", false))
+            else null
         }
     } catch (_: Exception) {
         emptyList()

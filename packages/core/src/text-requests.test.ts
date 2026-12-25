@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   REQUEST_LINE_DEFAULTS,
+  TEXT_REQUEST_APPROVED_QUIET,
   TEXT_REQUEST_WORDING,
+  arrivalText,
   fillWording,
   isPersonNumber,
   normalizePhone,
@@ -50,12 +52,36 @@ describe("what a text says", () => {
   it("fills in the owner's wording and leaves unknown blanks as written", () => {
     const values = { title: "Dune (2021)", name: "Mary", server: "Plex" };
     expect(fillWording(TEXT_REQUEST_WORDING.approved, values)).toBe(
+      "Approved: Dune (2021). I'll text you when it lands.",
+    );
+    expect(fillWording(TEXT_REQUEST_APPROVED_QUIET, values)).toBe(
       "Approved: Dune (2021). It'll show up in Plex when it's ready.",
+    );
+    expect(fillWording(TEXT_REQUEST_WORDING.ready, { ...values, server: "Dragon's Vault" })).toBe(
+      "New on Dragon's Vault: Dune (2021), your request.",
     );
     expect(fillWording("Hi {name}, {title} is on {server}. {unknown}", values)).toBe(
       "Hi Mary, Dune (2021) is on Plex. {unknown}",
     );
     expect(fillWording("x".repeat(500), values)).toHaveLength(300);
+  });
+});
+
+describe("the text when a title lands", () => {
+  const sentence = "New on Dragon's Vault: Dune (2021), your request.";
+  it("adds the trailer and where to watch, each only when there is a link", () => {
+    expect(
+      arrivalText(sentence, {
+        trailer: "https://www.youtube.com/watch?v=abcdefghijk",
+        watch: [{ app: "Plex", url: "https://app.plex.tv/x" }],
+      }),
+    ).toBe(
+      "New on Dragon's Vault: Dune (2021), your request.\nWatch the trailer: https://www.youtube.com/watch?v=abcdefghijk\nWatch on Plex: https://app.plex.tv/x",
+    );
+    expect(
+      arrivalText(sentence, { watch: [{ app: "Jellyfin", url: "https://jf.example/x" }] }),
+    ).toBe(`${sentence}\nWatch on Jellyfin: https://jf.example/x`);
+    expect(arrivalText(sentence, {})).toBe(sentence);
   });
 });
 

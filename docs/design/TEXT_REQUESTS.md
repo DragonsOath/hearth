@@ -54,13 +54,21 @@ Nothing here is a second system. It reuses:
 - `RequestLineService` (a foreground service of type `remoteMessaging`, with one quiet
   notification) holds a long poll to Hearth for texts to send, sends each once with
   `SmsManager`, and reports what the phone said happened. It carries on after a restart.
+- A text marked `picture` (the arrival text) goes as a picture message. The phone fetches the
+  picture from Hearth with its key, `Mms.sendRequest` writes one MMS message (an `M-Send.req`
+  with the JPEG and the words, by the OMA encoding; Android has no public writer for it), and
+  `SmsManager.sendMultimediaMessage` sends it from a file only Android's messaging service is
+  allowed to read. If that cannot start, the carrier refuses it, or no answer comes in 75
+  seconds, the same words go as an ordinary text and Hearth is told `picture: false`. Hearth is
+  never opened to the internet to host the picture.
 - Permissions are the minimum: the two for texts, the foreground service, the notification, and
   starting after boot. No contacts, no call log, no reading of stored messages. The app is
   sideloaded, so Play's SMS policy does not apply; the trade-off is that the one Hearth app now
   lists text permissions (asked for only when the Request line is turned on).
 
-The relay key (`dcr_...`, kind `relay`) opens three routes and nothing else:
-`POST /api/text-relay/incoming`, `GET /api/text-relay/outbox`, `POST /api/text-relay/outbox/:id`.
+The relay key (`dcr_...`, kind `relay`) opens four routes and nothing else:
+`POST /api/text-relay/incoming`, `GET /api/text-relay/outbox`, `POST /api/text-relay/outbox/:id`
+and `GET /api/text-relay/outbox/:id/picture` (the picture of a text still waiting to be sent).
 It cannot read the list, approve, or reach any other page. Like every access key it works on
 the home network or Tailscale only. One phone at a time; **Disconnect** ends the key at once.
 
@@ -85,6 +93,28 @@ A request that does not work at any point (the request app is down or refuses, n
 that) is never dropped quietly. It waits on the owner with the reason, they are told like any
 other, and they can try again or clear it. The requester is not texted about Hearth's own
 trouble, and never told "approved" unless the request app really took it.
+
+## When it lands
+
+Approving answers "Approved: {title}. I'll text you when it lands." (the owner's own wording if
+they wrote one; with the arrival text off, Hearth's wording does not promise it).
+
+Every two minutes (`tick`), and on **Check now**, each requested title is looked up in the
+request app. Once it is available the request becomes `ready` and, once, the arrival text goes:
+
+- The sentence is the `ready` wording ("New on {server}: {title}, your request."). `{server}`
+  is the owner's own name for their media server (`serverName` in the settings, "Dragon's
+  Vault"), else the apps' names ("Plex or Jellyfin").
+- "Watch the trailer: ..." is the title's own YouTube trailer from the request app's TMDB data
+  (`trailerOf`), never a search. "Watch on Plex: ..." is `watchUrl` from Curator's Watch it: the
+  item on app.plex.tv, which works for the people the library is shared with. A Jellyfin or
+  Emby link is added only when that server has a public https address; a home address is never
+  put in a text. A link that cannot be made is left out.
+- The picture is `makeBanner` (media/banner.ts), the same drawing as the Discord "new in your
+  library" banner: the title on its backdrop with its poster, "New on {server}" above and "Your
+  request" in the pill. It is made as a JPEG and drawn again at a lower quality until it is
+  under 280 KB, which carriers accept. If it cannot be drawn, the words go alone. It is kept
+  beside the text in `text_message_pictures` and removed with it.
 
 ## Safety
 

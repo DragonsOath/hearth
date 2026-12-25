@@ -23,17 +23,27 @@ export interface TextRequestWording {
   available: string;
   /** The title was already requested and is on its way. */
   requested: string;
-  /** Later, when a requested title arrives (only when `tellWhenReady` is on). */
+  /**
+   * Later, when a requested title arrives (only when `tellWhenReady` is on). Hearth adds the
+   * trailer and the watch link after it, each only when a working link can be made.
+   */
   ready: string;
 }
 
 export const TEXT_REQUEST_WORDING: TextRequestWording = {
-  approved: "Approved: {title}. It'll show up in {server} when it's ready.",
+  approved: "Approved: {title}. I'll text you when it lands.",
   declined: "Sorry, {title} isn't going to be added right now.",
   available: "Good news: {title} is already on {server}.",
   requested: "{title} is already on its way. It'll show up in {server} when it's ready.",
-  ready: "{title} is ready to watch on {server}.",
+  ready: "New on {server}: {title}, your request.",
 };
+
+/**
+ * What an approval says when the owner turned "Text them when it arrives" off and kept Hearth's
+ * own approval wording: Hearth never promises a text it will not send.
+ */
+export const TEXT_REQUEST_APPROVED_QUIET =
+  "Approved: {title}. It'll show up in {server} when it's ready.";
 
 export const TEXT_REQUEST_WORDING_NAMES: Record<keyof TextRequestWording, string> = {
   approved: "When you approve",
@@ -55,6 +65,13 @@ export interface RequestLineSettings {
   declineReply: boolean;
   /** A text when the requested title arrives in the library. */
   tellWhenReady: boolean;
+  /** That text goes as a picture message with the title's banner, when the phone can send one. */
+  readyPicture: boolean;
+  /**
+   * What the owner calls their media server ("Dragon's Vault"), for {server} in the texts and on
+   * the banner. Empty: the apps' own names ("Plex", "Plex or Jellyfin").
+   */
+  serverName: string;
   /** The owner's own mobile number, for approving by text (empty: none). */
   ownerPhone: string;
   /** The owner may approve by texting YES to the Request line from `ownerPhone`. */
@@ -69,6 +86,8 @@ export const REQUEST_LINE_DEFAULTS: RequestLineSettings = {
   answerHave: true,
   declineReply: true,
   tellWhenReady: true,
+  readyPicture: true,
+  serverName: "",
   ownerPhone: "",
   approveByText: false,
   wording: TEXT_REQUEST_WORDING,
@@ -182,6 +201,8 @@ export interface TextLogEntry {
   status: "read" | "ignored" | "limited" | "queued" | "sent" | "failed" | "test";
   error?: string;
   requestId?: string;
+  /** It carries a picture (the arrival banner), shown from /api/text-requests/messages/<id>/picture. */
+  picture?: boolean;
 }
 
 /** The phone the Request line runs on. */
@@ -199,8 +220,10 @@ export interface RequestLineView {
   phone?: RequestLinePhone;
   /** The request app requests go through; none: connect Seerr first. */
   requestApp?: { id: string; name: string };
-  /** What {server} becomes: "Plex", "Jellyfin", "Plex or Jellyfin", or "your library". */
+  /** What {server} becomes: the owner's own name for it, else `serverAuto`. */
   serverName: string;
+  /** The apps' own names: "Plex", "Jellyfin", "Plex or Jellyfin", or "the library". */
+  serverAuto: string;
   people: TextPerson[];
   /** Shared Vault people who are not on the list yet, to add with one tap. */
   suggestions: { vaultPersonId: string; name: string }[];
@@ -260,6 +283,23 @@ export function textRequestTitle(title: TextRequestTitle, seasons?: number[] | "
   const base = `${title.title}${title.year ? ` (${title.year})` : ""}`;
   if (title.mediaType !== "tv" || !seasons || seasons === "all" || !seasons.length) return base;
   return `${base}, season${seasons.length === 1 ? "" : "s"} ${seasons.join(", ")}`;
+}
+
+/**
+ * The whole arrival text: the owner's sentence, then the trailer and where to watch it, each only
+ * when there is a link, and each on a line of its own so a phone shows the links cleanly:
+ * "New on Dragon's Vault: Dune (2021), your request." / "Watch the trailer: https://..." /
+ * "Watch on Plex: https://..."
+ */
+export function arrivalText(
+  sentence: string,
+  links: { trailer?: string; watch?: { app: string; url: string }[] },
+): string {
+  return [
+    sentence.trim(),
+    ...(links.trailer ? [`Watch the trailer: ${links.trailer}`] : []),
+    ...(links.watch ?? []).map((w) => `Watch on ${w.app}: ${w.url}`),
+  ].join("\n");
 }
 
 /** A wording with its blanks filled in. Unknown blanks are left as written. */

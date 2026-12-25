@@ -157,6 +157,23 @@ export function useRetryTextRequest() {
   });
 }
 
+/** "Check now": looks for requested titles that have arrived, without waiting for the next look. */
+export function useCheckArrivals() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: () => api<RequestLineView>("POST", "/api/text-requests/check", {}),
+    onSuccess: refresh,
+  });
+}
+
+/** The picture a text carried (the arrival banner), from the owner's own log. */
+export const textPicture = (messageId: number) =>
+  `/api/text-requests/messages/${messageId}/picture`;
+
+/** What the arrival picture will look like with this name for the media server. */
+export const arrivalPreview = (serverName: string) =>
+  `/api/text-requests/preview/arrival?name=${encodeURIComponent(serverName)}`;
+
 /** Makes this phone the Request line: its key, shown to the app once and never kept by the page. */
 export function useConnectPhone() {
   const refresh = useRefresh();

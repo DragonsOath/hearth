@@ -469,6 +469,7 @@ test("settings is split into tabs, each with its own link, and nothing is lost",
   await expect(tabs).toHaveText([
     "General",
     "PCs and devices",
+    "Request line",
     "Ember",
     "Security",
     "Backups",

@@ -54,11 +54,12 @@ export const ROUTE_SCOPES: Record<string, Scope> = {
   "POST /api/work": "work",
   "POST /api/work/:id": "work",
   "GET /api/work": "read",
-  // The Request line's phone (texts/routes.ts): hand over a text, fetch texts to send, say they
-  // were sent. Its key opens nothing else, and no other key opens these.
+  // The Request line's phone (texts/routes.ts): hand over a text, fetch texts to send (and a
+  // text's picture), say they were sent. Its key opens nothing else, and no other key opens these.
   "POST /api/text-relay/incoming": "texts",
   "GET /api/text-relay/outbox": "texts",
   "POST /api/text-relay/outbox/:id": "texts",
+  "GET /api/text-relay/outbox/:id/picture": "texts",
   "POST /api/mcp": "agent",
   "GET /api/mcp": "agent",
   "DELETE /api/mcp": "agent",
@@ -158,7 +159,7 @@ export class AccessKeys {
 
   /**
    * The key the Request line's phone uses (docs/design/TEXT_REQUESTS.md). One phone at a time:
-   * making a new one ends the old one. It reaches the three text-relay routes and nothing else.
+   * making a new one ends the old one. It reaches the four text-relay routes and nothing else.
    */
   async issueRelayKey(name: string): Promise<{ key: string; id: string }> {
     const key = `dcr_${randomToken(32)}`;

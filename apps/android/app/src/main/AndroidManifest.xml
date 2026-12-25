@@ -57,6 +57,17 @@
             android:name=".requestline.RequestLineService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <!-- A picture message is handed to Android's messaging service as a file: this lets that
+             service, and nothing else, read that one file. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.requestline"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/request_line_files" />
+        </provider>
         <!-- Only Android itself may deliver a text here (BROADCAST_SMS is the system's own). -->
         <receiver
             android:name=".requestline.SmsReceiver"

@@ -20,6 +20,7 @@ import {
   choose,
   haveAlready,
   questionFor,
+  type ArrivalBanner,
   type OwnerNotice,
   type TitleDetails,
   type TitleHit,
@@ -36,6 +37,10 @@ const SAM = "+15550104455";
 const STRANGER = "+15550109999";
 const OWNER = "+15550100001";
 const SEERR = { id: "seerr", name: "Seerr", localUrl: "http://10.0.0.5:5055" };
+const PLEX_LINK =
+  "https://app.plex.tv/desktop/#!/server/abc123/details?key=%2Flibrary%2Fmetadata%2F42";
+/** The stand-in's own trailer for Harbor Lights. */
+const TRAILER = "https://www.youtube.com/watch?v=harborTrl01";
 /** The stand-in's titles. */
 const HARBOR = 9101; // Harbor Lights (2019), a movie nobody requested
 const SIGNAL = 9102; // Signal Hill (2018), a show with seasons 1 to 3
@@ -58,6 +63,10 @@ async function line(
     enabled?: boolean;
     /** The request app is not answering right now. */
     down?: () => boolean;
+    /** Where the title can be watched (default: one Plex link). */
+    watch?: { app: string; url: string }[];
+    /** How big the drawn banner is at a quality; undefined: it cannot be drawn here. */
+    banner?: (quality: number) => number | undefined;
   } = {},
 ) {
   const handle = openDatabase(":memory:");
@@ -93,6 +102,8 @@ async function line(
     });
     return { ok: r.ok, status: r.status, data: await r.json() };
   };
+  /** Every banner that was drawn: what was on it. */
+  const banners: ArrivalBanner[] = [];
   const notices: OwnerNotice[] = [];
   const claims: unknown[][] = [];
   let now = new Date("2026-12-24T18:00:00Z");
@@ -107,6 +118,13 @@ async function line(
     details: async (_id, type, tmdbId) =>
       (await readSeerrView(read, "title", { type, id: String(tmdbId) })) as unknown as TitleDetails,
     serverName: async () => "Plex",
+    watch: async () => opts.watch ?? [{ app: "Plex", url: PLEX_LINK }],
+    art: async (file, shape) => Buffer.from(`${shape}:${file}`),
+    banner: async (input, quality) => {
+      banners.push(input);
+      const size = opts.banner ? opts.banner(quality) : 90_000;
+      return size === undefined ? undefined : Buffer.alloc(size, 7);
+    },
     phone: async () => undefined,
     notify: async (n) => void notices.push(n),
     quiet: async () => opts.quiet?.() ?? false,
@@ -137,6 +155,7 @@ async function line(
     jobs,
     texts,
     notices,
+    banners,
     claims,
     settle,
     out,
@@ -188,7 +207,7 @@ describe("a text from someone on the list", () => {
     expect(await l.out()).toEqual([
       {
         to: MARY,
-        body: "Approved: Harbor Lights (2019). It'll show up in Plex when it's ready.",
+        body: "Approved: Harbor Lights (2019). I'll text you when it lands.",
         status: "queued",
       },
     ]);
@@ -208,7 +227,7 @@ describe("a text from someone on the list", () => {
     await l.settle();
     expect(l.posted).toEqual([{ mediaType: "tv", mediaId: SIGNAL, is4k: false, seasons: [3] }]);
     expect((await l.out())[0]!.body).toBe(
-      "Approved: Signal Hill (2018), season 3. It'll show up in Plex when it's ready.",
+      "Approved: Signal Hill (2018), season 3. I'll text you when it lands.",
     );
   });
 
@@ -279,7 +298,7 @@ describe("a text from someone on the list", () => {
     await l.settle();
     expect((await l.requests())[0]).toMatchObject({ state: "requested", decidedVia: "hearth" });
     expect((await l.out()).map((m) => m.body)).toEqual([
-      "Approved: Harbor Lights (2019). It'll show up in Plex when it's ready.",
+      "Approved: Harbor Lights (2019). I'll text you when it lands.",
     ]);
     // Deciding twice does nothing more.
     await expect(l.texts.decide(req!.id, "approve", "hearth", "x")).rejects.toThrow(
@@ -421,8 +440,9 @@ describe("what Hearth already has", () => {
     expect(await l.texts.waiting()).toEqual([]);
   });
 
-  it("texts the requester when the title arrives", async () => {
+  it("texts the requester when the title lands: the trailer, where to watch, and the banner", async () => {
     const l = await line();
+    await l.texts.saveSettings({ serverName: "  Dragon's Vault " });
     await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
     const [req] = await l.requests();
     await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
@@ -432,10 +452,140 @@ describe("what Hearth already has", () => {
     l.media.control({ have: { tmdbId: HARBOR, on: true } });
     await l.texts.tick();
     expect((await l.requests())[0]!.state).toBe("ready");
-    expect((await l.out()).at(-1)!.body).toBe("Harbor Lights (2019) is ready to watch on Plex.");
+    expect((await l.out()).at(-1)!.body).toBe(
+      `New on Dragon's Vault: Harbor Lights (2019), your request.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+    );
+    // The same banner Discord gets, with the owner's own name for the server on it.
+    expect(l.banners).toHaveLength(1);
+    expect(l.banners[0]).toMatchObject({
+      eyebrow: "New on Dragon's Vault",
+      title: "Harbor Lights",
+      year: 2019,
+      when: "Your request",
+    });
+    expect(l.banners[0]!.meta).toBe("Drama · 1h 52m · PG-13");
+    expect(l.banners[0]!.poster?.toString()).toBe(`poster:/poster${HARBOR}.jpg`);
+    expect(l.banners[0]!.backdrop?.toString()).toBe(`backdrop:/backdrop${HARBOR}.jpg`);
     // Once: another look sends nothing more.
     await l.texts.tick();
     expect(await l.out()).toHaveLength(2);
+
+    // The phone is told the text has a picture, and fetches it only while the text waits.
+    const { messages } = await l.texts.outbox();
+    const arrival = messages.find((m) => m.body.startsWith("New on"))!;
+    expect(arrival.picture).toBe(true);
+    expect(messages.find((m) => m.body.startsWith("Approved"))!.picture).toBeUndefined();
+    const picture = await l.texts.picture(arrival.id, true);
+    expect(picture).toMatchObject({ type: "image/jpeg" });
+    expect(picture!.bytes.length).toBe(90_000);
+    // The picture could not go, so the words went alone: sent, and the log says so.
+    await l.texts.sent(arrival.id, true, undefined, false);
+    const logged = (await l.texts.view()).log.find((m) => m.id === arrival.id)!;
+    expect(logged).toMatchObject({
+      status: "sent",
+      picture: true,
+      error: "The phone could not send the picture, so the text went on its own.",
+    });
+    expect(await l.texts.picture(arrival.id, true)).toBeUndefined();
+    // The owner still sees it in their own log.
+    expect(await l.texts.picture(arrival.id)).toBeDefined();
+  });
+
+  it("leaves out a link it cannot make, and never sends a broken or private one", async () => {
+    const l = await line({
+      watch: [
+        { app: "Jellyfin", url: "http://192.168.1.20:8096/web/#/details?id=9" },
+        { app: "Plex", url: PLEX_LINK },
+        { app: "Plex", url: "https://app.plex.tv/desktop/#!/server/other/details?key=1" },
+      ],
+    });
+    // Signal Hill has no trailer in the stand-in.
+    await l.texts.incoming({ from: MARY, body: "can you get season 2 of Signal Hill" });
+    const [req] = await l.requests();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    l.media.control({ have: { tmdbId: SIGNAL, on: true } });
+    await l.texts.tick();
+    expect((await l.out()).at(-1)!.body).toBe(
+      `New on Plex: Signal Hill (2018), season 2, your request.\nWatch on Plex: ${PLEX_LINK}`,
+    );
+    expect(l.banners[0]!.meta).toBe("Season 2");
+
+    const none = await line({ watch: [] });
+    await none.texts.incoming({ from: MARY, body: "can you get season 2 of Signal Hill" });
+    const [r2] = await none.requests();
+    await none.texts.decide(r2!.id, "approve", "hearth", r2!.approval!.fingerprint);
+    await none.settle();
+    none.media.control({ have: { tmdbId: SIGNAL, on: true } });
+    await none.texts.tick();
+    expect((await none.out()).at(-1)!.body).toBe(
+      "New on Plex: Signal Hill (2018), season 2, your request.",
+    );
+  });
+
+  it("sends the words alone when the picture is off, cannot be drawn, or is too big", async () => {
+    const land = async (l: Awaited<ReturnType<typeof line>>) => {
+      await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+      const [req] = await l.requests();
+      await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+      await l.settle();
+      l.media.control({ have: { tmdbId: HARBOR, on: true } });
+      await l.texts.tick();
+      const { messages } = await l.texts.outbox();
+      return messages.find((m) => m.body.startsWith("New on"))!;
+    };
+    const off = await line();
+    await off.texts.saveSettings({ readyPicture: false });
+    expect((await land(off)).picture).toBeUndefined();
+    expect(off.banners).toEqual([]);
+
+    const cannot = await line({ banner: () => undefined });
+    expect((await land(cannot)).picture).toBeUndefined();
+
+    // Too big at first: drawn again smaller until a carrier would take it.
+    const shrinks = await line({ banner: (q) => (q > 60 ? 900_000 : 200_000) });
+    const m = await land(shrinks);
+    expect(m.picture).toBe(true);
+    expect((await shrinks.texts.picture(m.id))!.bytes.length).toBe(200_000);
+
+    const huge = await line({ banner: () => 900_000 });
+    expect((await land(huge)).picture).toBeUndefined();
+  });
+
+  it("does not promise a text it will not send", async () => {
+    const l = await line();
+    await l.texts.saveSettings({ tellWhenReady: false });
+    await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+    const [req] = await l.requests();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    expect((await l.out()).map((m) => m.body)).toEqual([
+      "Approved: Harbor Lights (2019). It'll show up in Plex when it's ready.",
+    ]);
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.tick();
+    expect((await l.requests())[0]!.state).toBe("ready");
+    expect(await l.out()).toHaveLength(1);
+
+    // The owner's own words are sent as they wrote them, whatever the switch says.
+    const own = await line();
+    await own.texts.saveSettings({
+      tellWhenReady: false,
+      wording: { approved: "Yes! {title} is coming." } as never,
+    });
+    await own.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+    const [r2] = await own.requests();
+    await own.texts.decide(r2!.id, "approve", "hearth", r2!.approval!.fingerprint);
+    await own.settle();
+    expect((await own.out())[0]!.body).toBe("Yes! Harbor Lights (2019) is coming.");
+  });
+
+  it("shows what the picture will look like, with the name being typed", async () => {
+    const l = await line();
+    expect((await l.texts.previewBanner("The Vault"))!.length).toBe(90_000);
+    expect(l.banners[0]).toMatchObject({ eyebrow: "New on The Vault", when: "Your request" });
+    await l.texts.previewBanner();
+    expect(l.banners[1]!.eyebrow).toBe("New on Plex");
   });
 });
 
@@ -1021,7 +1171,7 @@ describe("settings and people", () => {
     // An emptied wording goes back to Hearth's own, never to a blank text.
     expect(
       (await texts.saveSettings({ wording: { approved: " " } as never })).wording.approved,
-    ).toBe("Approved: {title}. It'll show up in {server} when it's ready.");
+    ).toBe("Approved: {title}. I'll text you when it lands.");
     await expect(texts.saveSettings({ ownerPhone: "12" })).rejects.toThrow(/mobile number/);
   });
 
@@ -1120,6 +1270,8 @@ describe("what counts as already there", () => {
     expect(haveAlready(s, "tv", [3])).toBeUndefined();
     expect(haveAlready(s, "tv", "all")).toBeUndefined();
     expect(haveAlready(show(["available", "available"]), "tv", "all")).toBe("available");
+    // A show the request app calls available is, whatever it lists per season.
+    expect(haveAlready({ ...s, status: "available" }, "tv", [3])).toBe("available");
   });
   it("reads a movie from its own status", () => {
     expect(haveAlready({ title: "x", status: "available" }, "movie")).toBe("available");

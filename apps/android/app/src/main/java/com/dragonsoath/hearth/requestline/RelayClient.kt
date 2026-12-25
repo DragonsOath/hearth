@@ -51,6 +51,34 @@ class RelayClient(private val origin: String, private val key: String) {
 
     /** Says what happened to a text Hearth asked this phone to send. */
     @Throws(IOException::class)
-    fun sent(id: Long, ok: Boolean, error: String?): Answer =
-        call("POST", "/api/text-relay/outbox/$id", Protocol.sentBody(ok, error), 20_000)
+    fun sent(id: Long, ok: Boolean, error: String?, picture: Boolean? = null): Answer =
+        call("POST", "/api/text-relay/outbox/$id", Protocol.sentBody(ok, error, picture), 20_000)
+
+    /**
+     * The picture that goes with a text: its bytes and kind, or null when there is none (or it is
+     * larger than a picture message can be). Fetched from Hearth with the key, never from anywhere
+     * else.
+     */
+    @Throws(IOException::class)
+    fun picture(id: Long): Pair<ByteArray, String>? {
+        val c = URL(origin.trimEnd('/') + "/api/text-relay/outbox/$id/picture").openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 10_000
+            c.readTimeout = 30_000
+            c.setRequestProperty("Authorization", "Bearer $key")
+            c.setRequestProperty("Accept", "image/*")
+            if (c.responseCode != 200) return null
+            val type = c.contentType ?: "image/jpeg"
+            if (!type.startsWith("image/")) return null
+            val bytes = c.inputStream.use { it.readBytes() }
+            return if (bytes.isEmpty() || bytes.size > MAX_PICTURE) null else bytes to type
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    companion object {
+        /** Carriers refuse large picture messages; Hearth makes its pictures smaller than this. */
+        const val MAX_PICTURE = 300_000
+    }
 }

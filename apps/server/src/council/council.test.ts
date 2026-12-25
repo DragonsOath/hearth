@@ -1228,6 +1228,65 @@ describe("the seat that knows the owner", () => {
     expect(rounds(w.calls, "TELL THE COUNCIL")).toHaveLength(1);
   });
 
+  it("answers the owner before the Council starts, from its own chat, without starting a round", async () => {
+    const w = await world();
+    w.answer((t) => {
+      const turn = turnOf(t.prompt);
+      if (turn.startsWith("ANSWER THE OWNER") && t.seat === "claude")
+        return ok("ROWAN-ANSWER: you ran a bakery for six years.", "rowan-copy");
+      if (turn.startsWith("TELL THE COUNCIL"))
+        return ok("ABOUT-THE-OWNER: six years running a bakery.", "rowan-copy");
+      return ok(scripted(t, { agree: true }), t.seat === "claude" ? "rowan-copy" : null);
+    });
+    const c = w.council.create({ ...garden, maxRounds: 2, seats: withRowan });
+    // Not addressed to anyone and not a question: kept, and nobody is started for it.
+    w.council.post(c.id, "Thanks for joining.");
+    await w.council.idle();
+    expect(w.calls).toHaveLength(0);
+    // The owner asks Rowan by name, before pressing Start (12-24).
+    w.council.post(c.id, "@Rowan give the rest of the agents everything you know about me");
+    await w.council.idle();
+    expect(w.calls.map((t) => [t.seat, turnOf(t.prompt)])).toEqual([
+      ["claude", "ANSWER THE OWNER"],
+    ]);
+    // It answers from a copy of the chat it knows the owner from, and keeps that copy.
+    expect(w.calls[0]).toMatchObject({ fork: past.id, resume: null, persist: true });
+    expect(w.calls[0]!.prompt).toContain("You know the owner.");
+    expect(w.calls[0]!.prompt).toContain("everything you know about me");
+    let view = await w.council.view(c.id);
+    expect(view.messages.at(-1)).toMatchObject({ author: "claude", kind: "answer" });
+    // Nothing else moved: still not started, no round, nothing running.
+    expect(view).toMatchObject({ phase: "draft", round: 0, running: false });
+    expect(view.seats.claude!.session).toBe("rowan-copy");
+
+    // A question for everyone is answered by every seat, still without starting.
+    const before = w.calls.length;
+    w.council.post(c.id, "Can you all see this?");
+    await w.council.idle();
+    expect(
+      w.calls
+        .slice(before)
+        .map((t) => t.seat)
+        .sort(),
+    ).toEqual(["chatgpt", "claude", "claude-code", "codex"]);
+    view = await w.council.view(c.id);
+    expect(view).toMatchObject({ phase: "draft", round: 0, running: false });
+
+    // Start: round 1 holds what was said before it, and Rowan continues its copy.
+    w.council.start(c.id);
+    await w.council.idle();
+    const briefing = rounds(w.calls, "TELL THE COUNCIL");
+    expect(briefing).toHaveLength(1);
+    expect(briefing[0]).toMatchObject({ resume: "rowan-copy" });
+    expect(briefing[0]!.fork).toBeUndefined();
+    const first = rounds(w.calls, "ROUND 1");
+    expect(first).toHaveLength(4);
+    for (const t of first.filter((x) => x.seat !== "claude")) {
+      expect(t.prompt).toContain("everything you know about me");
+      expect(t.prompt).toContain("ROWAN-ANSWER: you ran a bakery for six years.");
+    }
+  });
+
   it("is one seat at most, and only a seat resumed from a past chat", async () => {
     const w = await world();
     expect(() =>

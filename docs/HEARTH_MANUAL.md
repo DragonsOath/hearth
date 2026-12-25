@@ -632,7 +632,8 @@ bottom.
 - **Talking.** Type at any time. Agents see your message on their next turn. When nothing is
   running, the agents you name answer right away (there is an **@** button for each seat, with
   the name you gave it; **@Codex** and **@Codex 2** still work too); a question with no name is
-  answered by all of them.
+  answered by all of them. This works before **Start the discussion** too: they answer without
+  starting, and what was said goes into the discussion when you start it.
 - **Stop** ends every agent at once. **Continue** picks up where it was. "Who is thinking" shows
   by each seat and under the conversation.
 - The Council's folder is a War Room project with the Council's title, so you can open the same

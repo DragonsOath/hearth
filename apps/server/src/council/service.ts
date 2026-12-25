@@ -450,14 +450,19 @@ export class Council {
     this.live.get(id)?.ctl.abort();
   }
 
-  /** The owner speaks. Agents see it on their next turn; when nothing is running, the ones addressed answer now. */
+  /**
+   * The owner speaks. Agents see it on their next turn; when nothing is running, the ones addressed
+   * answer now. That includes before the Council starts (12-24, the owner asked a seat about
+   * himself before pressing Start and heard nothing): the seats answer, the phase stays "draft",
+   * no round starts, and the message is in the transcript of round 1 when Start is pressed.
+   */
   post(id: string, text: unknown): CouncilMessage {
     const c = this.need(id);
     const body = clean(text, COUNCIL_TEXT_MAX.message);
     if (!body) throw new CouncilError("Type a message first.");
     const m = this.store.say(id, { author: "owner", kind: "owner", body, round: 0 });
     this.changed(id);
-    if (!this.live.has(id) && c.phase !== "draft") {
+    if (!this.live.has(id)) {
       const named = addressedSeats(body, councilLineup(c.seats), councilNames(c.seats));
       if (named.length || body.includes("?")) this.answer(id, named);
     }

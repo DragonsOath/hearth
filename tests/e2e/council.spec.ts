@@ -705,6 +705,22 @@ test("Start a project on a phone: a team (Council), no PC to pick, and its room 
   ))
     expect(box.left >= 0 && box.right <= 390).toBe(true);
   await fits();
+  // Before Start the team already answers, and the box says so (12-24).
+  const hint = room.getByTestId("council-draft-hint");
+  await expect(hint).toHaveText(
+    "Ask the team anything now. Press Start the discussion when you want them to plan.",
+  );
+  await expect(hint).toBeInViewport();
+  await room.getByTestId("council-input").fill("@Kindle can you see this before we start?");
+  await room.getByTestId("council-send").click();
+  await expect(
+    room.locator("[data-testid=council-message][data-author=chatgpt][data-kind=answer]"),
+  ).toContainText("Kindle here: yes, that works.");
+  await expect(room.locator("[data-testid=council-message][data-kind=answer]")).toHaveCount(1);
+  // Answering did not start it.
+  await expect(room).toHaveAttribute("data-running", "false");
+  await expect(room.getByTestId("council-phase")).toHaveText("Not started");
+  await fits();
   const begin = room.getByTestId("council-begin");
   await begin.scrollIntoViewIfNeeded();
   await expect(begin).toBeInViewport();
@@ -717,6 +733,7 @@ test("Start a project on a phone: a team (Council), no PC to pick, and its room 
     ).toHaveCount(1);
   await fits();
   await expect(room.getByTestId("council-input")).toBeInViewport();
+  await expect(hint).toHaveCount(0);
   await shot("phone-start-4-talking");
 });
 

@@ -947,6 +947,16 @@ export function CouncilRoomPage() {
         </div>
 
         <form onSubmit={send} className="council-composer" data-testid="council-composer">
+          {/* Before Start the seats already answer (12-24): say so, so a question asked now is
+              not met with silence the owner cannot explain. */}
+          {room.phase === "draft" && (
+            <p
+              className="mb-2 px-1 text-[0.78rem] leading-snug text-faint"
+              data-testid="council-draft-hint"
+            >
+              Ask the team anything now. Press Start the discussion when you want them to plan.
+            </p>
+          )}
           <div className="mb-2 flex gap-2 overflow-x-auto pb-0.5">
             {lineup.map((s) => (
               <button

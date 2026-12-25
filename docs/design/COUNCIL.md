@@ -26,7 +26,11 @@ single agent multiple agents and then if you want multiple agents how many of wh
   rounds, and it starts at once.
 - From Home and the War Room the Council is made but **not started**: its room opens with the
   team listed and one **Start the discussion** button, so nothing runs (and no usage is spent)
-  until the owner presses it. Each seat can still be switched to a past chat there.
+  until the owner presses it. Each seat can still be switched to a past chat there. The team
+  answers before Start too (12-24): a seat the owner names, or every seat for a question, replies
+  in the room without starting a round, and the message box says "Ask the team anything now.
+  Press Start the discussion when you want them to plan." What was said is in round 1's
+  transcript.
 - **Finding it again.** Council is in the sidebar. The War Room's **Open** menu lists Councils
   first (the four used last, then **All Councils**): that menu is where the War Room's projects
   are listed, and a Council's room is not a tab there, so it is the one place a team would
@@ -195,7 +199,7 @@ it answers; a new seat leaves no chat behind (`--no-session-persistence`, `--eph
 
 Every agent is given the whole task, the owner's background and the transcript on every turn.
 The owner can post at any time: agents see it on their next turn, and when nothing is running the
-agents they name answer at once. Stop ends every running agent together; Continue picks the same
+agents they name answer at once, before Start as well as after. Stop ends every running agent together; Continue picks the same
 phase up again. A Council found running when Hearth starts is marked interrupted, never resumed
 by itself.
 

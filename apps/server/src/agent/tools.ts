@@ -161,11 +161,12 @@ const JOB_STEP = z.object({
     "hearth-api-call",
     "browser-change",
     "free-memory",
+    "request-line",
   ]),
   serviceId: z
     .string()
     .describe(
-      'The service the step acts on; "this-host" for compose-install (a new app), file-manage, storage-raid, storage-drive and free-memory; "hearth" for hearth-api-call (a change to Hearth itself: params method, path, body, why).',
+      'The service the step acts on; "this-host" for compose-install (a new app), file-manage, storage-raid, storage-drive and free-memory; "hearth" for hearth-api-call (a change to Hearth itself: params method, path, body, why) and for request-line (the Request line: who can ask by text, its switches and words).',
     ),
   params: z
     .object({
@@ -1237,7 +1238,14 @@ const JOB_STEP = z.object({
         .max(500)
         .optional()
         .describe(
-          "For free-memory: app closes one app on this machine (params.app, params.pids from GET /api/machine/memory), voice frees Hearth's voice memory.",
+          "For free-memory: app closes one app on this machine (params.app, params.pids from GET /api/machine/memory), voice frees Hearth's voice memory. For request-line (read GET /api/request-line with hearth_api first; one step per change, all in ONE plan): add-person (params.name, params.phone: ask the owner for the number, never guess one), remove-person (params.name or params.phone), or set (params.settings).",
+        ),
+      phone: z
+        .string()
+        .max(40)
+        .optional()
+        .describe(
+          "For request-line add-person and remove-person: the person's mobile number, as the owner gave it.",
         ),
       staged: z
         .string()
@@ -1309,7 +1317,7 @@ const JOB_STEP = z.object({
         .max(4000)
         .optional()
         .describe(
-          "For app-jellyfin-control set-settings: JSON of setting ids and values as the Jellyfin panel Settings tab lists them (ServerName, PreferredMetadataLanguage, MetadataCountryCode, EnableGroupingMoviesIntoCollections, DisplaySpecialsWithinSeasons, MinResumePct, MaxResumePct, RemoteClientBitrateLimit, HardwareAccelerationType, EnableHardwareEncoding, AllowHevcEncoding, EnableTonemapping, EncoderPreset, EnableThrottling, ActivityLogRetentionDays, LogFileRetentionDays). Networking stays in Jellyfin.",
+          "For app-jellyfin-control set-settings: JSON of setting ids and values as the Jellyfin panel Settings tab lists them (ServerName, PreferredMetadataLanguage, MetadataCountryCode, EnableGroupingMoviesIntoCollections, DisplaySpecialsWithinSeasons, MinResumePct, MaxResumePct, RemoteClientBitrateLimit, HardwareAccelerationType, EnableHardwareEncoding, AllowHevcEncoding, EnableTonemapping, EncoderPreset, EnableThrottling, ActivityLogRetentionDays, LogFileRetentionDays). Networking stays in Jellyfin. For request-line set: JSON of the Request line settings to change, any of enabled, mode (line or own), askQuestions, answerHave, declineReply, tellWhenReady, readyPicture, serverName, ownerPhone, approveByText, and wording {approved, declined, available, requested, ready, bannerTop, bannerLabel, haveTop, haveLabel} (GET /api/request-line shows them as they are; {title}, {name} and {server} are filled in for each text).",
         ),
       folderId: z
         .string()
@@ -1559,7 +1567,7 @@ const JOB_STEP = z.object({
         .max(120)
         .optional()
         .describe(
-          "For storage-raid create: the new array's name (letters, digits, dashes). For app-immich-control album-create: the album's name. For app-jellyfin-control add-library: the new library's name. For app-adguard-control filter-add: the list's name. For app-uptimekuma-control add: the new monitor's name.",
+          "For storage-raid create: the new array's name (letters, digits, dashes). For app-immich-control album-create: the album's name. For app-jellyfin-control add-library: the new library's name. For app-adguard-control filter-add: the list's name. For app-uptimekuma-control add: the new monitor's name. For request-line add-person: the name the owner calls them; remove-person: their name on the list.",
         ),
       mkfs: z
         .enum(["ext4", "none"])
@@ -4295,7 +4303,7 @@ export function registerTools(
     "hearth_api",
     {
       description:
-        "Use Hearth itself, the way the owner does on the screen, through Hearth's own API (in this process, as Ember). Reads: anything (GET), for example /api/projects, /api/projects/<id>, /api/todos, /api/watches, /api/services, /api/memory/projects, /api/desk. Changes (POST, PATCH, PUT, DELETE) only to the owner's own Hearth content: projects (POST /api/projects {name, summary?, phase?}; PATCH /api/projects/<id> to rename, change the summary or phase, or mark it done; tasks with POST /api/projects/<id>/tasks {title} and PATCH /api/projects/<id>/tasks/<taskId> {status}), to-dos, release watches, the Lair's panels and layouts (/api/desk), workspaces, findings and memory. Do them when the owner asks (\"make a project for the NAS move\"), then say what you did; remove something only when the owner asked for that item to go. Anything else in Hearth (settings such as the AI's name or theme, services, notifications, panels' settings) changes only through a plan the owner approves: propose_job with one hearth-api-call step (serviceId \"hearth\", params method, path, body as JSON text, why); the owner sees each field's before and after. For example: stop watching a system POST /api/services/<id>/remove (its history stays), bring it back POST /api/services/<id>/restore, add one POST /api/services. When the owner asks for such a change, propose the plan straight away: its Approve button is the confirmation, so never ask in chat whether to propose it. Never available, even as a plan: sign-in, the vault, credentials, access keys, your own permissions (agents, Full access, autonomy, automatic repairs, host administration), approving plans, Hearth updates, pairing PCs or devices, backups. Read the item first (GET) when changing one. A 400 answer says which field is wrong: fix it and try again.",
+        "Use Hearth itself, the way the owner does on the screen, through Hearth's own API (in this process, as Ember). Reads: anything (GET), for example /api/projects, /api/projects/<id>, /api/todos, /api/watches, /api/services, /api/memory/projects, /api/desk. Changes (POST, PATCH, PUT, DELETE) only to the owner's own Hearth content: projects (POST /api/projects {name, summary?, phase?}; PATCH /api/projects/<id> to rename, change the summary or phase, or mark it done; tasks with POST /api/projects/<id>/tasks {title} and PATCH /api/projects/<id>/tasks/<taskId> {status}), to-dos, release watches, the Lair's panels and layouts (/api/desk), workspaces, findings and memory. Do them when the owner asks (\"make a project for the NAS move\"), then say what you did; remove something only when the owner asked for that item to go. Anything else in Hearth (settings such as the AI's name or theme, services, notifications, panels' settings) changes only through a plan the owner approves: propose_job with one hearth-api-call step (serviceId \"hearth\", params method, path, body as JSON text, why); the owner sees each field's before and after. For example: stop watching a system POST /api/services/<id>/remove (its history stays), bring it back POST /api/services/<id>/restore, add one POST /api/services. When the owner asks for such a change, propose the plan straight away: its Approve button is the confirmation, so never ask in chat whether to propose it. The Request line (family texting requests) is set up from GET /api/request-line (what is ready and missing, who can ask, its settings; never the texts) and request-line plan steps, not hearth-api-call; answering a text request and connecting its phone are the owner's alone (give them the phone steps that read returns). Never available, even as a plan: sign-in, the vault, credentials, access keys, your own permissions (agents, Full access, autonomy, automatic repairs, host administration), approving plans, Hearth updates, pairing PCs or devices, backups. Read the item first (GET) when changing one. A 400 answer says which field is wrong: fix it and try again.",
       inputSchema: {
         method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
         path: z

@@ -130,7 +130,7 @@ class RequestLineService : Service() {
             if (c == null || !store.on) break
             try {
                 if (!flush(this, store, c)) break
-                val answer = c.outbox(patience)
+                val answer = c.outbox(patience, paths(this))
                 patience = 50
                 if (answer.disconnected) {
                     turnOff()
@@ -167,13 +167,22 @@ class RequestLineService : Service() {
             report(m.id, true, null)
             return
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+        val canText =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        // Remembered before sending: a crash in between must never send the same text twice.
+        store.rememberSent(m.id)
+        // A picture goes as a picture message (the messaging app's Reply takes words only).
+        if (m.picture && canText && sendPicture(m)) return
+        // Words go back into the conversation they came from (the same chat, the same group),
+        // with the messaging app's own Reply. When that is not there any more: an ordinary text.
+        if (ChatListener.reply(this, m.thread, m.to, m.body)) {
+            report(m.id, true, null, picture = if (m.picture) false else null, via = "chat")
+            return
+        }
+        if (!canText) {
             report(m.id, false, "This phone no longer allows Hearth to send texts.")
             return
         }
-        // Remembered before sending: a crash in between must never send the same text twice.
-        store.rememberSent(m.id)
-        if (m.picture && sendPicture(m)) return
         sendWords(m, pictureFailed = m.picture)
     }
 
@@ -242,13 +251,13 @@ class RequestLineService : Service() {
     private fun pictureDone(id: Long, sent: Boolean) {
         val m = pictures.remove(id) ?: return
         File(File(cacheDir, "request-line"), "$id.mms").delete()
-        if (sent) report(id, true, null, picture = true) else sendWords(m, pictureFailed = true)
+        if (sent) report(id, true, null, picture = true, via = "mms") else sendWords(m, pictureFailed = true)
     }
 
-    private fun report(id: Long, ok: Boolean, why: String?, picture: Boolean? = null) {
+    private fun report(id: Long, ok: Boolean, why: String?, picture: Boolean? = null, via: String? = null) {
         val c = client() ?: return
         thread(isDaemon = true) {
-            try { c.sent(id, ok, why, picture) } catch (_: Exception) { /* Hearth marks it failed after a while. */ }
+            try { c.sent(id, ok, why, picture, via) } catch (_: Exception) { /* Hearth marks it failed after a while. */ }
         }
     }
 
@@ -311,6 +320,17 @@ class RequestLineService : Service() {
          * disconnected (the line is then off). A text stays waiting until Hearth has it.
          */
         @Throws(java.io.IOException::class)
+        /**
+         * How this phone is reading messages right now: "chat" (the messaging app's
+         * notifications: every kind of message) and "sms" (plain texts, the backup).
+         */
+        fun paths(context: Context): List<String> = buildList {
+            if (ChatListener.allowed(context)) add("chat")
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
+                PackageManager.PERMISSION_GRANTED
+            ) add("sms")
+        }
+
         fun flush(context: Context, store: LineStore, client: RelayClient): Boolean {
             for (text in store.queue()) {
                 val answer = client.incoming(text)

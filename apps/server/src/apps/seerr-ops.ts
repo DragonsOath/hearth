@@ -6,7 +6,7 @@ import {
   type CrucibleSetup,
 } from "@dragon-control/core";
 import { getSetting, setSetting } from "../store/settings";
-import { SEERR_REQUEST, type StepParams } from "@dragon-control/core";
+import { SEERR_REQUEST, tidyTitle, type StepParams } from "@dragon-control/core";
 import type { CredentialBroker } from "../credentials/broker";
 import type { DbHandle } from "../db/client";
 import type { PlannedStep, StepOutcome, StepRun } from "../jobs/operations";
@@ -332,7 +332,11 @@ export class SeerrOperations {
       );
     const t = r.data;
     const year = (t.releaseDate ?? t.firstAirDate)?.slice(0, 4);
-    return { info: t, name: `${t.title ?? t.name ?? `TMDB ${tmdbId}`}${year ? ` (${year})` : ""}` };
+    // A title listed all in capitals is shown the way people read it (as the Request line does).
+    return {
+      info: t,
+      name: `${tidyTitle(t.title ?? t.name ?? `TMDB ${tmdbId}`)}${year ? ` (${year})` : ""}`,
+    };
   }
 
   /** Seasons a show request would ask for: "all" or a list, never season 0 (specials) unless named. */

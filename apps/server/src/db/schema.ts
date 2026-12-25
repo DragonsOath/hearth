@@ -2255,6 +2255,15 @@ export const textRequests = sqliteTable(
     decidedVia: text("decided_via", { enum: ["hearth", "discord", "text"] }),
     /** When the owner was told about it (held through quiet hours, then sent). */
     announcedAt: text("announced_at"),
+    /** How the phone saw it: a plain text, or the messaging app's notification (a chat message). */
+    via: text("via", { enum: ["sms", "chat"] }),
+    /**
+     * The conversation it came from in the phone's messaging app, as the phone names it. Replies
+     * are handed back with it, so they go into the same chat or group. Means nothing to Hearth.
+     */
+    thread: text("thread"),
+    /** The group chat it was asked in, by the name the phone showed. */
+    groupName: text("group_name"),
     updatedAt: text("updated_at").notNull(),
   },
   (x) => [
@@ -2284,6 +2293,8 @@ export const textMessages = sqliteTable(
     /** The phone's own id for an incoming text, so one delivered twice is read once. */
     relayRef: text("relay_ref"),
     sentAt: text("sent_at"),
+    /** How it travelled: in "sms", "chat"; out "sms", "mms", "chat" (the messaging app's Reply). */
+    via: text("via"),
   },
   (x) => [
     index("text_messages_phone").on(x.phone, x.at),

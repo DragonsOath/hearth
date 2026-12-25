@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   REQUEST_LINE_DEFAULTS,
   TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURES,
   TEXT_REQUEST_PICTURE_WORDING,
   TEXT_REQUEST_WORDING,
   arrivalText,
   fillWording,
   serverNameHint,
+  tidyTitle,
   isPersonNumber,
   normalizePhone,
   samePhone,
@@ -105,7 +107,26 @@ describe("the server's name when none was typed", () => {
     );
   });
   it("has words for the picture that can be rewritten like the texts", () => {
-    expect(TEXT_REQUEST_PICTURE_WORDING).toEqual(["bannerTop", "bannerLabel"]);
+    expect(TEXT_REQUEST_PICTURE_WORDING).toEqual([
+      "bannerTop",
+      "bannerLabel",
+      "haveTop",
+      "haveLabel",
+    ]);
+    // Each text that goes with a picture, and that picture's two lines.
+    expect(TEXT_REQUEST_PICTURES).toEqual({
+      ready: { top: "bannerTop", label: "bannerLabel" },
+      available: { top: "haveTop", label: "haveLabel" },
+    });
+    expect(
+      fillWording(TEXT_REQUEST_WORDING.haveTop, {
+        title: "Dune",
+        name: "Mary",
+        server: "Sample Plex",
+      }),
+    ).toBe("Already on Sample Plex");
+    expect(TEXT_REQUEST_WORDING.haveLabel).toBe("Ready to watch");
+    expect(TEXT_REQUEST_WORDING.available).toBe("Good news: {title} is already on {server}.");
     expect(
       fillWording(TEXT_REQUEST_WORDING.bannerTop, {
         title: "Dune",
@@ -114,6 +135,32 @@ describe("the server's name when none was typed", () => {
       }),
     ).toBe("New on Sample Plex");
     expect(TEXT_REQUEST_WORDING.bannerLabel).toBe("Your request");
+  });
+});
+
+describe("a title as people read it", () => {
+  it("un-shouts a title listed all in capitals, and nothing else", () => {
+    expect(tidyTitle("THE FURTHER MIS-ADVENTURES OF CLIFF BOOTH")).toBe(
+      "The Further Mis-Adventures of Cliff Booth",
+    );
+    expect(tidyTitle("STAR WARS: A NEW HOPE")).toBe("Star Wars: A New Hope");
+    expect(tidyTitle("STAR WARS EPISODE IV: THE RETURN")).toBe("Star Wars Episode IV: The Return");
+    expect(tidyTitle("THE LORD OF THE RINGS")).toBe("The Lord of the Rings");
+    expect(tidyTitle("  LOVE   ON  THE (LONG) WAY HOME ")).toBe("Love on the (Long) Way Home");
+    // Left exactly as the request app has them.
+    for (const kept of [
+      "M3GAN",
+      "RRR",
+      "WALL·E",
+      "IT",
+      "F1",
+      "MIB II",
+      "TRON: Ares",
+      "The Adventures of Cliff Booth",
+      "se7en and the city of lost things",
+      "2001: A Space Odyssey",
+    ])
+      expect(tidyTitle(kept)).toBe(kept);
   });
 });
 

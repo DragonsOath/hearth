@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, request as api, test, type APIRequestContext } from "@playwright/test";
 
 // The Request line (docs/design/TEXT_REQUESTS.md), with test texts from Settings and the sample
 // Seerr (port 5055): a text becomes one approval on Home with the poster, approving it really
@@ -99,6 +99,15 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
         : poster("Harbor Lights", "#12314f", "#d98a3d"),
     }),
   );
+  // The owner once closed "Waiting for you" (as every Settings section could be): what waits on
+  // them is shown anyway.
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem("section-open:settings:request-line-waiting", "0");
+    } catch {
+      // No storage: nothing to set.
+    }
+  });
   try {
     await page.goto("/settings#request-line");
     const line = page.getByTestId("request-line");
@@ -128,6 +137,12 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     });
     const card = line.getByTestId("text-request-card").filter({ hasText: "Mary wants" });
     await expect(card).toContainText("Mary wants Harbor Lights (2019)");
+    // "Waiting for you" is open though the owner closed every section, and the page went to it.
+    await expect(line.locator("#request-line-waiting")).toBeInViewport({ timeout: 10_000 });
+    await expect(card).toBeInViewport();
+    await expect(
+      line.locator('[data-testid="section-toggle-settings:request-line-waiting"]'),
+    ).toHaveCount(0);
     await expect(card).toContainText("Can you get the movie Harbor Lights?");
     await expect(card).toContainText("Test");
     await expect(card.getByTestId("text-request-approve")).toBeEnabled();
@@ -247,7 +262,20 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     await expect(again.getByTestId("preview-ready")).toContainText(
       "New on Sample Plex: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
     );
-    const drawn = again.getByTestId("arrival-picture").locator("img");
+    const drawn = again.getByTestId("picture-ready").getByTestId("arrival-picture").locator("img");
+    // The answer for a title already in the library reads the same way, with its own picture.
+    await expect(again.getByTestId("preview-available")).toContainText(
+      "Good news: Tracker (2024), season 3 is already on Sample Plex.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+    );
+    const haveDrawn = again
+      .getByTestId("picture-available")
+      .getByTestId("arrival-picture")
+      .locator("img");
+    await expect(haveDrawn).toHaveAttribute(
+      "alt",
+      "The picture they get: Already on Sample Plex, the title, and Ready to watch.",
+    );
+    await expect(haveDrawn).toHaveAttribute("data-loaded", "true", { timeout: 20_000 });
     const settled = async () => {
       await expect(drawn).toHaveAttribute("data-loaded", "true", { timeout: 20_000 });
       await expect(drawn).toHaveCSS("opacity", "1");
@@ -259,6 +287,9 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     await drawn.scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
     await page.screenshot({ path: `${shots}/text-requests-arrival-settings.png` });
+    await haveDrawn.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${shots}/text-requests-have-settings.png` });
 
     // A name of the owner's own, and their own words on the picture: the previews follow.
     await name.fill("The Den");
@@ -343,6 +374,72 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${shots}/text-requests-arrival-log.png` });
     await testInfo.attach("arrival-banner", { body: bytes, contentType: "image/jpeg" });
+
+    // Now it is in the library: asked for again, Ember answers at once, like an arrival, with
+    // the trailer, the Plex link and the "already here" picture. Nothing waits for approval.
+    await page.getByTestId("test-from").selectOption({ label: "Mary" });
+    await page.getByTestId("test-body").fill("do you have Harbor Lights?");
+    await page.getByTestId("test-send").click();
+    await expect(page.getByTestId("test-result")).toBeVisible({ timeout: 20_000 });
+    await expect
+      .poll(
+        async () =>
+          (await view(request)).log.find(
+            (m) => m.direction === "out" && m.body.startsWith("Good news"),
+          )?.body,
+        { timeout: 20_000 },
+      )
+      .toBe(
+        "Good news: Harbor Lights (2019) is already on Sample Plex.\nWatch the trailer: https://www.youtube.com/watch?v=harborTrl01\nWatch on Plex: https://app.plex.tv/desktop/#!/server/sample-plex-machine/details?key=%2Flibrary%2Fmetadata%2F101",
+      );
+    const have = (await view(request)).log.find(
+      (m) => m.direction === "out" && m.body.startsWith("Good news"),
+    )!;
+    expect(have).toMatchObject({ status: "test", picture: true });
+    const haveJpeg = await (
+      await request.get(`/api/text-requests/messages/${have.id}/picture`)
+    ).body();
+    expect(haveJpeg.subarray(0, 3).toString("hex")).toBe("ffd8ff");
+    expect(haveJpeg.length).toBeLessThan(280_000);
+    expect(haveJpeg.equals(bytes)).toBe(false);
+    await page.goto("/settings#request-line");
+    const haveShown = page.getByTestId("text-log-picture").first();
+    await haveShown.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => haveShown.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth))
+      .toBe(1200);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${shots}/text-requests-have-log.png` });
+    await (
+      await import("node:fs/promises")
+    ).writeFile(`${shots}/text-requests-have-banner.jpg`, haveJpeg);
+
+    // The phone says how it reads messages, and the page says so in words. Plain texts only is
+    // shown as something to fix, since most messages today are chat messages.
+    const made = (await (
+      await request.post("/api/text-requests/phone", { data: { name: "Pixel 7" } })
+    ).json()) as { key: string };
+    const phone = await api.newContext({
+      baseURL: testInfo.project.use.baseURL,
+      extraHTTPHeaders: { authorization: `Bearer ${made.key}` },
+    });
+    try {
+      expect((await phone.get("/api/text-relay/outbox?paths=sms")).ok()).toBe(true);
+      await page.goto("/settings#request-line");
+      const reading = page.getByTestId("request-line-reading");
+      await expect(reading).toContainText("Reading plain texts only", { timeout: 20_000 });
+      expect((await phone.get("/api/text-relay/outbox?paths=chat,sms")).ok()).toBe(true);
+      await expect(reading).toContainText(
+        "Reading every message: chat messages (RCS), picture messages, group chats and plain texts.",
+        { timeout: 20_000 },
+      );
+      await reading.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `${shots}/text-requests-reading.png` });
+    } finally {
+      await phone.dispose();
+      await request.delete("/api/text-requests/phone");
+    }
     await (
       await import("node:fs/promises")
     ).writeFile(`${shots}/text-requests-arrival-banner.jpg`, bytes);

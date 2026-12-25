@@ -779,6 +779,60 @@ export function scriptedProvider(
             durationMs: Date.now() - started,
           };
         }
+        // Ember sets up the Request line (e2e, 12-25): asked to set up text requests for
+        // someone, it reads what is ready, proposes one plan (the person, then turning it on) and
+        // says what is left for the owner: the phone.
+        const texts = /set up text requests for ([A-Za-z]+)[ ,:]+([\d ()+.-]{7,})/i.exec(now);
+        if (texts) {
+          const person = texts[1]!;
+          const read = await tool("hearth_api", { method: "GET", path: "/api/request-line" });
+          let setup:
+            | {
+                on?: boolean;
+                missing?: string[];
+                phone?: { connected?: boolean; steps?: string[] };
+              }
+            | undefined;
+          try {
+            setup = (JSON.parse(read) as { answer?: typeof setup }).answer;
+          } catch {
+            setup = undefined;
+          }
+          if (!setup?.phone)
+            return { text: `${read} (test agent)`, durationMs: Date.now() - started };
+          const plan = await tool("propose_job", {
+            title: `Set up text requests for ${person}`,
+            reason: `You asked me to set up text requests for ${person}.`,
+            steps: [
+              {
+                kind: "request-line",
+                serviceId: "hearth",
+                params: { what: "add-person", name: person, phone: texts[2]!.trim() },
+              },
+              ...(setup.on
+                ? []
+                : [
+                    {
+                      kind: "request-line",
+                      serviceId: "hearth",
+                      params: { what: "set", settings: JSON.stringify({ enabled: true }) },
+                    },
+                  ]),
+            ],
+          });
+          const left = setup.phone.connected
+            ? "The phone is already connected, so that is everything."
+            : `One thing is left, and only you can do it, on the phone: ${(setup.phone.steps ?? [])
+                .slice(0, 4)
+                .map((s, i) => `${i + 1}. ${s}`)
+                .join(" ")}`;
+          return {
+            text: plan.includes('"jobId"')
+              ? `I've planned adding ${person} and turning the Request line on. Its approval card is just below. ${left} (test agent)`
+              : `${plan} (test agent)`,
+            durationMs: Date.now() - started,
+          };
+        }
         // The first administrative workflow (e2e): asked to turn on episode renaming, it reads
         // Sonarr's naming settings, then proposes the one change as a plan for approval.
         if (/turn on episode renaming/i.test(now || task.prompt)) {

@@ -171,14 +171,21 @@ export const textPicture = (messageId: number) =>
   `/api/text-requests/messages/${messageId}/picture`;
 
 /**
- * What the arrival picture will look like with what is being typed: the name for the media
- * server (empty: the server's own name) and the two lines of words on the picture.
+ * What a picture will look like with what is being typed: the name for the media server (empty:
+ * the server's own name) and the two lines of words on it. `kind`: the arrival picture, or the
+ * one for a title that was already in the library.
  */
-export const arrivalPreview = (typed: { name: string; top: string; label: string }) =>
+export const arrivalPreview = (typed: {
+  name: string;
+  top: string;
+  label: string;
+  kind?: "ready" | "available";
+}) =>
   `/api/text-requests/preview/arrival?${new URLSearchParams({
     name: typed.name.trim(),
     top: typed.top.trim(),
     label: typed.label.trim(),
+    ...(typed.kind === "available" ? { kind: "available" } : {}),
   }).toString()}`;
 
 /** Makes this phone the Request line: its key, shown to the app once and never kept by the page. */
@@ -229,6 +236,10 @@ export interface HearthAppRequestLine {
   /** Asks for the text permissions with its own explanation, then starts with this key. */
   requestLineStart(key: string): void;
   requestLineStop(): void;
+  /** Explains chat messages and opens Android's notification access page (newer apps only). */
+  requestLineChat?(): void;
+  /** Asks Android to let Hearth match a contact's name to their number (newer apps only). */
+  requestLineContacts?(): void;
 }
 
 export interface AppLineStatus {
@@ -240,6 +251,15 @@ export interface AppLineStatus {
   permission: boolean;
   /** The phone's own name ("Pixel 7"). */
   phone: string;
+  /**
+   * How this phone reads messages: `chat` is its messaging app's notifications (chat messages,
+   * picture messages and group chats too), `sms` plain texts. Undefined in an app from before
+   * chat messages.
+   */
+  chat?: boolean;
+  sms?: boolean;
+  /** Contacts may be read, to put a number to the name a notification shows. */
+  contacts?: boolean;
 }
 
 /** The app's Request line, when this page is open inside a version of the app that has it. */
@@ -264,6 +284,9 @@ export function appLineStatus(app: HearthAppRequestLine | undefined): AppLineSta
       on: s.on === true,
       permission: s.permission === true,
       phone: typeof s.phone === "string" && s.phone ? s.phone.slice(0, 60) : "Android phone",
+      ...(typeof s.chat === "boolean" ? { chat: s.chat } : {}),
+      ...(typeof s.sms === "boolean" ? { sms: s.sms } : {}),
+      ...(typeof s.contacts === "boolean" ? { contacts: s.contacts } : {}),
     };
   } catch {
     return undefined;

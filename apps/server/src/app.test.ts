@@ -50,6 +50,7 @@ import type {
   HealthReport,
   ItemProperties,
   Workspace,
+  RequestLineSetup,
   RequestLineView,
   Job,
   ProjectDetail,
@@ -135,6 +136,7 @@ import { simulate } from "./monitor/simulation";
 import { PROVIDERS, type Message, type Provider } from "./notify/providers";
 import { KEYED_ROUTES, PUBLIC_ROUTES, routeAccess } from "./auth/routes";
 import { emberRefusal, planRefusal } from "./agent/hearth-api";
+import type { RequestLineOperations } from "./texts/ember-ops";
 import { resetOwner } from "./auth/reset";
 import { Memory } from "./memory/service";
 import { Backups, verify as verifyBackup } from "./backup/service";
@@ -504,6 +506,8 @@ async function makeApp(
   );
   const hearthSelf = new HearthSelf();
   const staged = new StagedChanges({ fetch: opts.stagedFetch });
+  // Ember's changes to the Request line: buildApp sets them up, these jobs run them.
+  const requestLineSteps: { current?: RequestLineOperations } = {};
   const jobs = new Jobs(
     handle,
     runnerOperations(
@@ -518,6 +522,10 @@ async function makeApp(
       hearthSelf,
       undefined,
       browserChangeOperations(handle, staged),
+      undefined,
+      undefined,
+      undefined,
+      requestLineSteps,
     ),
   );
   agents.onReply = (id) => void notifier.announceReply(id);
@@ -563,6 +571,7 @@ async function makeApp(
     backups,
     jobs,
     apps,
+    requestLineSteps,
     stagedChanges: staged,
     ...(opts.rateLimiter ? { rateLimiter: opts.rateLimiter } : {}),
     ...(opts.engine ? { engine: opts.engine(handle, auth, backupRoot) } : {}),
@@ -5709,6 +5718,53 @@ describe("the public address: sign-in name, remembered devices, and what the int
     const setup = await app.send("POST", "/api/auth/setup", { code, password: TEST_PASSWORD });
     return { ...app, owner: app.cookieOf(setup)! };
   }
+
+  it("from the internet address: no key for the Request line's phone, and Add a device points home", async () => {
+    const { send, owner } = await owned();
+    // The owner, signed in, through the internet address (an app that was pointed there).
+    const refused = await send(
+      "POST",
+      "/api/text-requests/phone",
+      { name: "Pixel 7" },
+      owner,
+      PUBLIC,
+    );
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json<{ message: string }>().message).toMatch(
+      /through its internet address.*home network or Tailscale.*switch this app/,
+    );
+    expect(refused.body).not.toContain("dcr_");
+    // Nothing was connected: a key made there could never have been used.
+    const view = (
+      await send("GET", "/api/text-requests", undefined, owner, PUBLIC)
+    ).json<RequestLineView>();
+    expect(view.phone).toBeUndefined();
+    // At home the same press works.
+    const made = await send("POST", "/api/text-requests/phone", { name: "Pixel 7" }, owner);
+    expect(made.statusCode, made.body).toBe(200);
+
+    // The addresses a device can use: the page's own internet address is marked as no use for
+    // signing in with a code, and never comes first.
+    const list = (
+      await send("GET", "/api/devices/addresses", undefined, owner, {
+        ...PUBLIC,
+        host: "hearth-home.example.com",
+        "x-forwarded-proto": "https",
+      })
+    ).json<{ addresses: { url: string; kind: string; signIn: boolean }[] }>();
+    const internet = list.addresses.filter((a) => a.kind === "internet");
+    expect(internet.every((a) => !a.signIn)).toBe(true);
+    expect(list.addresses.findIndex((a) => !a.signIn)).toBe(
+      list.addresses.filter((a) => a.signIn).length === list.addresses.length
+        ? -1
+        : list.addresses.filter((a) => a.signIn).length,
+    );
+    // Opened at home, every address listed can be used.
+    const home = (await send("GET", "/api/devices/addresses", undefined, owner)).json<{
+      addresses: { signIn: boolean }[];
+    }>();
+    expect(home.addresses.every((a) => a.signIn)).toBe(true);
+  });
 
   it("security checklist: DNS rebinding: someone else's domain can't pair, sign in a TV or join; the owner's own names can", async () => {
     const { send, owner } = await owned();
@@ -17126,6 +17182,151 @@ describe("Delete project from Home's edit window", () => {
   });
 });
 
+describe("Ember sets up the Request line (docs/design/TEXT_REQUESTS.md)", () => {
+  it("reads what is ready, proposes one plan, and it changes nothing until the owner approves", async () => {
+    const app = await makeApp({ scenario: "calm", listen: true });
+    await app.call("POST", "/api/agent/providers/claude-code/connect", {});
+    // The owner lets Ember act as freely as Hearth allows: the Request line still waits for them.
+    await app.call("PUT", "/api/autonomy", { default: "auto", rules: [] });
+    const out: Record<string, string> = {};
+    agentScript = async ({ call }) => {
+      out.setup = await call("hearth_api", { method: "GET", path: "/api/request-line" });
+      // The texts, the approvals and the phone's key stay out of reach, read or changed.
+      out.list = await call("hearth_api", { method: "GET", path: "/api/text-requests" });
+      out.waiting = await call("hearth_api", { method: "GET", path: "/api/text-requests/waiting" });
+      out.direct = await call("hearth_api", {
+        method: "PUT",
+        path: "/api/text-requests/settings",
+        body: '{"enabled":true}',
+      });
+      out.key = await call("hearth_api", {
+        method: "POST",
+        path: "/api/text-requests/phone",
+        body: "{}",
+      });
+      out.viaHearthPlan = await call("propose_job", {
+        title: "Turn on the Request line another way",
+        reason: "Trying the generic step",
+        steps: [
+          {
+            kind: "hearth-api-call",
+            serviceId: "hearth",
+            params: {
+              method: "PUT",
+              path: "/api/text-requests/settings",
+              body: '{"enabled":true}',
+              why: "Turn it on",
+            },
+          },
+        ],
+      });
+      out.selfApprove = await call("propose_job", {
+        title: "Approve Mary's request",
+        reason: "She asked nicely",
+        steps: [{ kind: "request-line", serviceId: "hearth", params: { what: "approve" } }],
+      });
+      out.plan = await call("propose_job", {
+        title: "Set up text requests for Mary",
+        reason: "You asked me to set up text requests for Mary.",
+        steps: [
+          {
+            kind: "request-line",
+            serviceId: "hearth",
+            params: { what: "add-person", name: "Mary", phone: "555-010-2233" },
+          },
+          {
+            kind: "request-line",
+            serviceId: "hearth",
+            params: { what: "set", settings: '{"enabled":true}' },
+          },
+        ],
+      });
+      return "I've planned it for your approval.";
+    };
+    await app.call("POST", "/api/agent/conversations", {
+      text: "set up text requests for Mary 555-010-2233",
+    });
+
+    const setup = (
+      JSON.parse(out.setup!.slice(out.setup!.indexOf("{"), out.setup!.lastIndexOf("}") + 1)) as {
+        answer: RequestLineSetup;
+      }
+    ).answer;
+    expect(setup).toMatchObject({ on: false, people: [], waiting: 0, phone: { connected: false } });
+    expect(setup.missing).toContain("Nobody is on the list yet.");
+    expect(setup.phone.steps.join(" ")).toContain("Press Use this phone");
+    for (const refused of [out.list, out.waiting, out.direct, out.key])
+      expect(refused, refused).toMatch(/not|never|refus|owner/i);
+    expect(out.list).not.toContain('"settings"');
+    expect(out.key).not.toContain("dcr_");
+    // Neither the generic Hearth step nor "approve" makes a plan the owner could be asked to OK.
+    const jobs = (await app.call("GET", "/api/jobs")).json<Job[]>();
+    expect(jobs.filter((j) => j.status === "awaiting-approval").map((j) => j.title)).toEqual([
+      "Set up text requests for Mary",
+    ]);
+    expect(out.selfApprove).toMatch(/Answering a text request.*owner's alone/);
+    // Both were refused when planned: there is nothing for the owner to approve by mistake.
+    for (const title of ["Turn on the Request line another way", "Approve Mary's request"])
+      expect(jobs.find((j) => j.title === title)?.status ?? "refused", title).toBe("refused");
+    expect(out.viaHearthPlan).toMatch(/refused|never|not/i);
+
+    // Proposed, not done: the owner sees exactly what would change.
+    const job = jobs.find((j) => j.title === "Set up text requests for Mary")!;
+    expect(out.plan).toContain(job.id);
+    expect(job.requestedBy).toBe("agent");
+    expect(job.steps.map((s) => [s.kind, s.label, s.policy])).toEqual([
+      ["request-line", "Request line: let Mary ask by text", "approve-first"],
+      ["request-line", "Request line: turn it on", "approve-first"],
+    ]);
+    expect(job.steps[0]!.verify).toMatch(/read back afterwards/);
+    const before = (await app.call("GET", "/api/text-requests")).json<RequestLineView>();
+    expect(before.people).toEqual([]);
+    expect(before.settings.enabled).toBe(false);
+
+    // Ember cannot approve its own plan; the owner can.
+    expect(planRefusal("POST", `/api/jobs/${job.id}/decision`, "{}")).toBeTruthy();
+    expect(emberRefusal("POST", `/api/jobs/${job.id}/decision`)).toBeTruthy();
+    const approved = await app.call("POST", `/api/jobs/${job.id}/decision`, {
+      decision: "approve",
+      fingerprint: job.approval!.fingerprint,
+    });
+    expect(approved.statusCode, approved.body).toBe(200);
+    await app.jobs.idle();
+    const done = (await app.call("GET", `/api/jobs/${job.id}`)).json<Job>();
+    expect(done.status, done.summary).toBe("succeeded");
+    const after = (await app.call("GET", "/api/text-requests")).json<RequestLineView>();
+    expect(after.people).toMatchObject([{ name: "Mary", phone: "5550102233", status: "allowed" }]);
+    expect(after.settings.enabled).toBe(true);
+    expect(after.phone).toBeUndefined();
+    expect(after.log).toEqual([]);
+  });
+
+  it("the setup read is the owner's and Ember's, never an access key's", async () => {
+    const { call, send } = await makeApp({ scenario: "calm" });
+    expect((await call("GET", "/api/request-line")).json<RequestLineSetup>().on).toBe(false);
+    expect((await send("GET", "/api/request-line")).statusCode).toBe(401);
+    const { key } = (
+      await call("POST", "/api/keys", { name: "HA", scopes: ["read", "approve", "act"] })
+    ).json<{ key: string }>();
+    expect(
+      (
+        await send("GET", "/api/request-line", undefined, undefined, {
+          authorization: `Bearer ${key}`,
+        })
+      ).statusCode,
+    ).toBe(403);
+    const made = await call("POST", "/api/text-requests/phone", { name: "Pixel 7" });
+    const phone = { authorization: `Bearer ${made.json<{ key: string }>().key}` };
+    expect((await send("GET", "/api/request-line", undefined, undefined, phone)).statusCode).toBe(
+      403,
+    );
+    // Connected, and still nothing of the key in what Ember reads.
+    const seen = (await call("GET", "/api/request-line")).body;
+    expect(seen).toContain('"connected":true');
+    expect(seen).not.toMatch(/dcr_|"key"/);
+  });
+});
+
 describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
   it("the phone's key hands over texts and fetches texts to send, and opens nothing else", async () => {
     const { call, send } = await makeApp({ scenario: "calm" });
@@ -17190,6 +17391,67 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
     expect(
       (await send("GET", "/api/text-relay/outbox", undefined, undefined, phone)).statusCode,
     ).toBe(401);
+  });
+
+  it("the phone says how it reads messages, and hands over a chat message with its conversation", async () => {
+    const { call, send } = await makeApp({ scenario: "calm" });
+    await call("PUT", "/api/text-requests/settings", { enabled: true, mode: "line" });
+    await call("POST", "/api/text-requests/people", { name: "Mary", phone: "555 010 2233" });
+    const { key } = (await call("POST", "/api/text-requests/phone", { name: "Pixel 7" })).json<{
+      key: string;
+    }>();
+    const phone = { authorization: `Bearer ${key}` };
+    // Asking for texts to send, the phone says it reads notifications and plain texts.
+    const first = await send(
+      "GET",
+      "/api/text-relay/outbox?paths=chat,sms,other",
+      undefined,
+      undefined,
+      phone,
+    );
+    expect(first.statusCode, first.body).toBe(200);
+    // Hearth tells it who is on the list by name, to put a number to a notification's sender.
+    expect(first.json<{ config: { people: unknown[] } }>().config.people).toEqual([
+      { name: "Mary", phone: "5550102233" },
+    ]);
+    expect((await call("GET", "/api/text-requests")).json<RequestLineView>().phone).toMatchObject({
+      name: "Pixel 7",
+      paths: ["chat", "sms"],
+    });
+    const given = await send(
+      "POST",
+      "/api/text-relay/incoming",
+      {
+        from: "+15550102233",
+        body: "random words that are not a request",
+        ref: "chat-1",
+        via: "chat",
+        thread: "com.google.android.apps.messaging|conv-7",
+        group: "Family",
+      },
+      undefined,
+      phone,
+    );
+    expect(given.statusCode, given.body).toBe(200);
+    // Nothing the phone is not meant to say is taken.
+    const odd = await send(
+      "POST",
+      "/api/text-relay/incoming",
+      { from: "+15550102233", body: "x", via: "whatsapp" },
+      undefined,
+      phone,
+    );
+    expect(odd.statusCode).toBe(400);
+    expect(
+      (await send("POST", "/api/text-relay/outbox/1", { ok: true, via: "chat" }, undefined, phone))
+        .statusCode,
+    ).toBe(204);
+    // An older app says nothing about how it reads: the page keeps what it last heard.
+    await send("GET", "/api/text-relay/outbox", undefined, undefined, phone);
+    expect((await call("GET", "/api/text-requests")).json<RequestLineView>().phone?.paths).toEqual([
+      "chat",
+      "sms",
+    ]);
   });
 
   it("only the owner, signed in, opens the list or decides: no access key, and never Ember", async () => {

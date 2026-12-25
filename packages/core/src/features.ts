@@ -5906,6 +5906,8 @@ export const FEATURES: Feature[] = [
     where: { route: "/settings#devices", path: "Settings, PCs and devices" },
     labels: [
       "Add a device",
+      "Use the home address instead",
+      "Change address",
       "Add a PC",
       "Connect to my existing Hearth",
       "Set up a NAS",
@@ -6028,7 +6030,7 @@ export const FEATURES: Feature[] = [
     id: "text-requests",
     name: "Request line",
     summary:
-      "Friends and family text \"can you get this movie?\" like they always did, instead of using a request app. The Hearth app on an Android phone passes the text to Hearth, which works out the real title (plain rules first, Ember's AI with no tools for the unclear ones, and only for people on the owner's list) through the request app's own search, and the owner gets one approval with the poster, who asked and what they wrote. Approve sends the request through Seerr, Overseerr or Jellyseerr and texts the person back; Decline requests nothing. When the title lands they get a second text, as a picture message with its banner: New on (the media server's own name as the owner named it, or a name they type), the trailer on YouTube and a link to watch it on Plex. Every text and the words on the picture can be rewritten. A title already in the library is answered instead of asked about. Unknown numbers get no reply and wait once for Allow or Block. Nothing is ever requested without the owner's approval. Test texts from Settings show the whole flow without sending anything.",
+      "Friends and family text \"can you get this movie?\" like they always did, instead of using a request app. The Hearth app on an Android phone passes the message to Hearth (every kind: plain texts, chat messages (RCS), picture messages and group chats, read from the messaging app's notifications), which works out the real title (plain rules first, Ember's AI with no tools for the unclear ones, and only for people on the owner's list) through the request app's own search, and the owner gets one approval with the poster, who asked and what they wrote. Approve sends the request through Seerr, Overseerr or Jellyseerr and texts the person back; Decline requests nothing. When the title lands they get a second text, as a picture message with its banner: New on (the media server's own name as the owner named it, or a name they type), the trailer on YouTube and a link to watch it on Plex. Every text and the words on the picture can be rewritten. A title already in the library is answered instead of asked about, with the same picture, trailer and watch link as an arrival. Unknown numbers get no reply and wait once for Allow or Block. Nothing is ever requested without the owner's approval. Test texts from Settings show the whole flow without sending anything.",
     aliases: [
       "request line",
       "text requests",
@@ -6042,6 +6044,13 @@ export const FEATURES: Feature[] = [
       "unknown number asked for a movie",
       "approve from discord",
       "approve by text",
+      "rcs messages",
+      "chat messages are not caught",
+      "group chat requests",
+      "picture messages",
+      "ember set up text requests",
+      "set up text requests for someone",
+      "add someone to the request line",
       "text them when it lands",
       "new on my server text",
       "picture message when a request arrives",
@@ -6064,6 +6073,8 @@ export const FEATURES: Feature[] = [
       "Check now",
       "Let me approve by text",
       "Send the button",
+      "Turn on chat messages",
+      "Match names from my contacts",
     ],
     needs: [
       {
@@ -6071,11 +6082,21 @@ export const FEATURES: Feature[] = [
         why: "a request app (Seerr, Overseerr or Jellyseerr) for approved requests to go through",
       },
     ],
-    ownerOnly:
-      "Everything here is the owner's alone: approving or declining a request, the list of who can ask, the phone, and the texts themselves. Ember explains the Request line and opens it, and never reads its texts or numbers.",
+    ember: {
+      prepare: {
+        what: "Check what is ready and what is missing, who can ask and how it is set: hearth_api GET /api/request-line (it never shows a text, a request or the phone's key). Explain the phone step with the exact steps it returns",
+        tools: ["hearth_api"],
+        approval: "none",
+      },
+      execute: {
+        what: "Set it up and change it: one plan with a request-line step per change (serviceId \"hearth\"; params.what add-person with name and phone, remove-person, or set with settings JSON: on or off, the switches, the server name, the words and the picture lines, approving by text). Quiet hours are a hearth-api-call (PATCH /api/settings). The owner's alone, never Ember's: approving or declining a text request, allowing or blocking an unknown number, connecting the phone (Use this phone, on the phone itself), linking their Discord account, and reading the texts",
+        tools: ["hearth_api", "propose_job"],
+        approval: "plan",
+      },
+    },
     status: "preview",
     statusNote:
-      "The whole flow is built and tested with test texts against a stand-in Seerr: reading asks, the approval on Home, approving through Seerr, unknown numbers, replies, limits, and approving from a Discord button or by text. The Android side (the Hearth app passing texts on and sending replies) is built and its rules are unit tested, but it has not yet been run on a real phone, and no real text has been sent. The arrival text's picture message is written by Hearth's own MMS writer and has not been sent through a real carrier; when a picture cannot be sent the words and links go as an ordinary text. The phone must reach Hearth on the home network or Tailscale.",
+      "The whole flow is built and tested with test texts against a stand-in Seerr: reading asks, the approval on Home, approving through Seerr, unknown numbers, replies, limits, and approving from a Discord button or by text. The Android side (the Hearth app passing texts on and sending replies) is built and its rules are unit tested, and a first live test on a real phone showed plain texts arriving and chat messages (RCS) missing; reading the messaging app's notifications (chat messages, picture messages, group chats, with replies through the app's own Reply) is built and its rules are unit tested, but that part has not been run on a real phone yet. The arrival text's picture message is written by Hearth's own MMS writer and has not been sent through a real carrier; when a picture cannot be sent the words and links go as an ordinary text. The phone must reach Hearth on the home network or Tailscale.",
     evidence: [
       {
         file: "apps/server/src/texts/service.test.ts",
@@ -6084,6 +6105,18 @@ export const FEATURES: Feature[] = [
       {
         file: "apps/server/src/texts/service.test.ts",
         test: "shows up once, gets no reply and no AI, and waits for Allow or Block",
+      },
+      {
+        file: "apps/server/src/texts/ember-ops.test.ts",
+        test: "is one plan that waits for the owner, then adds the person and turns it on",
+      },
+      {
+        file: "apps/server/src/texts/ember-ops.test.ts",
+        test: "refuses, in words, to answer a request, touch the phone or its key, or link Discord",
+      },
+      {
+        file: "tests/e2e/request-line-ember.spec.ts",
+        test: "Ember sets up the Request line: one plan in the chat, approved by the owner, then the phone step",
       },
       {
         file: "apps/server/src/texts/service.test.ts",

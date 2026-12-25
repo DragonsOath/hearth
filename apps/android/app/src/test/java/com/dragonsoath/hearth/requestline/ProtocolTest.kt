@@ -57,7 +57,13 @@ class ProtocolTest {
 
     @Test fun handsATextOverInTheShapeHearthTakes() {
         val body = JSONObject(Protocol.incomingBody(Protocol.Incoming("+15550102233", "can you get Dune", "sms-1")))
-        assertEquals(setOf("from", "body", "ref"), body.keySet())
+        assertEquals(setOf("from", "body", "ref", "via"), body.keySet())
+        // A Hearth from before chat messages takes only the first three: the plain shape.
+        assertEquals(
+            setOf("from", "body", "ref"),
+            JSONObject(Protocol.incomingBody(Protocol.Incoming("+15550102233", "hi", "chat-1", "chat", "t", "g"), plain = true)).keySet(),
+        )
+        assertFalse(JSONObject(Protocol.sentBody(true, null, picture = true, via = "mms", plain = true)).has("via"))
         assertEquals("can you get Dune", body.getString("body"))
         assertEquals(2000, JSONObject(Protocol.incomingBody(Protocol.Incoming("1", "x".repeat(5000), "r"))).getString("body").length)
         assertEquals("""{"ok":true}""", Protocol.sentBody(true, "ignored when it worked"))
@@ -73,6 +79,41 @@ class ProtocolTest {
         assertTrue(JSONObject(Protocol.sentBody(true, null, picture = true)).getBoolean("picture"))
         assertFalse(JSONObject(Protocol.sentBody(true, null, picture = false)).getBoolean("picture"))
         assertFalse(JSONObject(Protocol.sentBody(true, null)).has("picture"))
+    }
+
+    @Test fun aChatMessageKeepsWhereItsReplyGoesWhileItWaits() {
+        val chat = Protocol.Incoming(
+            "+15550102233", "can you get Dune", "chat-1", via = "chat",
+            thread = "com.google.android.apps.messaging|conv-7", group = "Family",
+        )
+        val sms = Protocol.Incoming("+15550104455", "add Tracker", "sms-2")
+        val queue = Protocol.enqueue(Protocol.enqueue(null, chat), sms)
+        assertEquals(listOf(chat, sms), Protocol.queue(queue))
+        assertEquals(listOf(sms), Protocol.queue(Protocol.without(queue, "chat-1")))
+        val sent = JSONObject(Protocol.incomingBody(chat))
+        assertEquals("chat", sent.getString("via"))
+        assertEquals("Family", sent.getString("group"))
+        assertEquals("com.google.android.apps.messaging|conv-7", sent.getString("thread"))
+        // A plain text says how it was seen, and names no conversation.
+        val plain = JSONObject(Protocol.incomingBody(sms))
+        assertEquals("sms", plain.getString("via"))
+        assertFalse(plain.has("thread") || plain.has("group"))
+    }
+
+    @Test fun hearthSaysWhoIsOnTheListByNameAndWhereAReplyGoes() {
+        val answer = """{"config":{"enabled":true,"mode":"own","allowed":["+15550102233"],"blocked":[],
+            "hints":["get"],"people":[{"name":"Mary","phone":"+15550102233"},{"name":"","phone":"1"},
+            {"name":"Bank","phone":"72727"}]},
+            "messages":[{"id":5,"to":"+15550102233","body":"Approved","thread":"pkg|conv-7"},
+            {"id":6,"to":"+15550102233","body":"New on the server","picture":true}]}"""
+        val config = Protocol.config(answer)!!
+        assertEquals(listOf(Chat.Person("Mary", "+15550102233")), config.people)
+        // Kept between restarts with the rest.
+        assertEquals(config, Protocol.savedConfig(Protocol.configJson(config)))
+        val out = Protocol.outgoing(answer)
+        assertEquals(listOf("pkg|conv-7", null), out.map { it.thread })
+        assertEquals("chat", JSONObject(Protocol.sentBody(true, null, via = "chat")).getString("via"))
+        assertFalse(JSONObject(Protocol.sentBody(true, null)).has("via"))
     }
 
     @Test fun onlyHearthsOwnKeysAreKept() {

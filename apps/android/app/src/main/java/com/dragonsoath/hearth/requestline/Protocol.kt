@@ -8,33 +8,86 @@ import org.json.JSONObject
  * small lists the phone keeps between restarts. Plain JSON in and out, so it is unit tested
  * without a phone.
  *
- * - POST /api/text-relay/incoming { from, body, ref } answers { ok, config }.
- * - GET /api/text-relay/outbox?wait=50 answers { config, messages: [{ id, to, body }] }.
+ * - POST /api/text-relay/incoming { from, body, ref, via?, thread?, group? } answers { ok, config }.
+ * - GET /api/text-relay/outbox?wait=50&paths=chat,sms answers
+ *   { config, messages: [{ id, to, body, picture?, thread? }] }.
  * - GET /api/text-relay/outbox/<id>/picture answers the picture of a text that has one.
- * - POST /api/text-relay/outbox/<id> { ok, error?, picture? } says what happened to one text.
+ * - POST /api/text-relay/outbox/<id> { ok, error?, picture?, via? } says what happened to one text.
  */
 object Protocol {
-    /** A text waiting to be handed to Hearth (the network was away when it arrived). */
-    data class Incoming(val from: String, val body: String, val ref: String)
+    /**
+     * A message waiting to be handed to Hearth (the network was away when it arrived). [via]:
+     * "sms" from the text receiver, "chat" from the messaging app's notification. [thread]: the
+     * conversation a reply goes back into (a chat message only). [group]: the group chat's name.
+     */
+    data class Incoming(
+        val from: String,
+        val body: String,
+        val ref: String,
+        val via: String = "sms",
+        val thread: String? = null,
+        val group: String? = null,
+    )
 
     /**
      * A text Hearth asked this phone to send. [picture]: it comes with a picture, fetched from
      * /api/text-relay/outbox/<id>/picture and sent as a picture message when the phone can.
      */
-    data class Outgoing(val id: Long, val to: String, val body: String, val picture: Boolean = false)
+    data class Outgoing(
+        val id: Long,
+        val to: String,
+        val body: String,
+        val picture: Boolean = false,
+        /** The conversation the request came from: the reply goes back into it when it can. */
+        val thread: String? = null,
+    )
 
     /** The phone's key, as Hearth makes it. Anything else is not stored. */
     fun validKey(key: String): Boolean = Regex("^dcr_[A-Za-z0-9_-]{20,200}$").matches(key)
 
-    fun incomingBody(text: Incoming): String =
-        JSONObject().put("from", text.from).put("body", text.body.take(2000)).put("ref", text.ref).toString()
+    private fun incomingJson(text: Incoming): JSONObject =
+        JSONObject().put("from", text.from).put("body", text.body.take(2000)).put("ref", text.ref).apply {
+            put("via", text.via)
+            if (text.thread != null) put("thread", text.thread.take(300))
+            if (text.group != null) put("group", text.group.take(80))
+        }
 
-    /** [picture]: for a text with a picture, whether the picture went too (null: it had none). */
-    fun sentBody(ok: Boolean, error: String?, picture: Boolean? = null): String =
+    /**
+     * [plain]: only what a Hearth from before chat messages takes (it refuses anything more), for
+     * the one retry after such a Hearth answers "bad request".
+     */
+    fun incomingBody(text: Incoming, plain: Boolean = false): String =
+        if (plain) JSONObject().put("from", text.from).put("body", text.body.take(2000)).put("ref", text.ref).toString()
+        else incomingJson(text).toString()
+
+    /**
+     * [picture]: for a text with a picture, whether the picture went too (null: it had none).
+     * [via]: how it went: "chat" (the messaging app's own Reply, into the same conversation),
+     * "mms" (a picture message) or "sms".
+     */
+    fun sentBody(
+        ok: Boolean,
+        error: String?,
+        picture: Boolean? = null,
+        via: String? = null,
+        plain: Boolean = false,
+    ): String =
         JSONObject().put("ok", ok).apply {
             if (!ok && error != null) put("error", error.take(200))
             if (picture != null) put("picture", picture)
+            if (via != null && !plain) put("via", via)
         }.toString()
+
+    /** The people on Hearth's list, by name, for matching a notification's sender. */
+    fun people(answerOrConfig: JSONObject?): List<Chat.Person> {
+        val a = answerOrConfig?.optJSONArray("people") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("name")
+            val phone = o.optString("phone")
+            if (name.isBlank() || !Rules.isPersonNumber(phone)) null else Chat.Person(name, phone)
+        }
+    }
 
     private fun strings(a: JSONArray?): List<String> =
         if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotEmpty() } }
@@ -49,6 +102,7 @@ object Protocol {
             allowed = strings(c.optJSONArray("allowed")),
             blocked = strings(c.optJSONArray("blocked")),
             hints = strings(c.optJSONArray("hints")),
+            people = people(c),
         )
     } catch (_: Exception) {
         null
@@ -60,6 +114,7 @@ object Protocol {
         .put("allowed", JSONArray(c.allowed))
         .put("blocked", JSONArray(c.blocked))
         .put("hints", JSONArray(c.hints))
+        .put("people", JSONArray(c.people.map { JSONObject().put("name", it.name).put("phone", it.phone) }))
         .toString()
 
     /** A saved config; nothing saved (or nonsense) is "off", so nothing leaves the phone. */
@@ -75,7 +130,10 @@ object Protocol {
             val to = m.optString("to")
             val body = m.optString("body")
             if (id > 0 && Rules.isPersonNumber(to) && body.isNotBlank())
-                Outgoing(id, to, body, m.optBoolean("picture", false))
+                Outgoing(
+                    id, to, body, m.optBoolean("picture", false),
+                    m.optString("thread").takeIf { it.isNotBlank() },
+                )
             else null
         }
     } catch (_: Exception) {
@@ -87,7 +145,7 @@ object Protocol {
     /** Texts not handed over yet, oldest first. Past [cap], the oldest are dropped. */
     fun enqueue(queueJson: String?, text: Incoming, cap: Int = 50): String {
         val all = queue(queueJson).filter { it.ref != text.ref } + text
-        return JSONArray(all.takeLast(cap).map { JSONObject().put("from", it.from).put("body", it.body).put("ref", it.ref) }).toString()
+        return JSONArray(all.takeLast(cap).map(::incomingJson)).toString()
     }
 
     fun queue(queueJson: String?): List<Incoming> = try {
@@ -96,14 +154,20 @@ object Protocol {
             val o = a.optJSONObject(i) ?: return@mapNotNull null
             val from = o.optString("from")
             val ref = o.optString("ref")
-            if (from.isEmpty() || ref.isEmpty()) null else Incoming(from, o.optString("body"), ref)
+            if (from.isEmpty() || ref.isEmpty()) null
+            else Incoming(
+                from, o.optString("body"), ref,
+                via = if (o.optString("via") == "chat") "chat" else "sms",
+                thread = o.optString("thread").takeIf { it.isNotBlank() },
+                group = o.optString("group").takeIf { it.isNotBlank() },
+            )
         }
     } catch (_: Exception) {
         emptyList()
     }
 
     fun without(queueJson: String?, ref: String): String =
-        JSONArray(queue(queueJson).filter { it.ref != ref }.map { JSONObject().put("from", it.from).put("body", it.body).put("ref", it.ref) }).toString()
+        JSONArray(queue(queueJson).filter { it.ref != ref }.map(::incomingJson)).toString()
 
     /** Ids of texts this phone already sent, so one handed over twice is sent once. */
     fun remember(sentJson: String?, id: Long, cap: Int = 200): String =

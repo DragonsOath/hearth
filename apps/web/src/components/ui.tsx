@@ -111,6 +111,7 @@ export function Section({
   className,
   id,
   collapsible,
+  alwaysOpen,
 }: {
   title: string;
   action?: ReactNode;
@@ -123,9 +124,16 @@ export function Section({
    * under this key.
    */
   collapsible?: string;
+  /**
+   * Never folds, even on a page whose sections fold (Settings): for what waits on the owner,
+   * which must not sit hidden behind a closed title.
+   */
+  alwaysOpen?: boolean;
 }) {
   const fold = useContext(FoldContext);
-  const key = collapsible ?? (fold ? `settings:${id ?? title}` : undefined);
+  const key = alwaysOpen
+    ? undefined
+    : (collapsible ?? (fold ? `settings:${id ?? title}` : undefined));
   // This section's own choice, and when it was made (0: never on this browser).
   const [mine, setMine] = useState<{ open: boolean; at: number }>(() => {
     if (!key) return { open: true, at: 0 };

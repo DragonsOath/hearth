@@ -41,18 +41,35 @@ class RelayClient(private val origin: String, private val key: String) {
 
     /** Hands one incoming text to Hearth. */
     @Throws(IOException::class)
-    fun incoming(text: Protocol.Incoming): Answer =
-        call("POST", "/api/text-relay/incoming", Protocol.incomingBody(text), 20_000)
+    fun incoming(text: Protocol.Incoming): Answer {
+        val answer = call("POST", "/api/text-relay/incoming", Protocol.incomingBody(text), 20_000)
+        // A Hearth from before chat messages refuses what it does not know: said again plainly.
+        return if (answer.status == 400)
+            call("POST", "/api/text-relay/incoming", Protocol.incomingBody(text, plain = true), 20_000)
+        else answer
+    }
 
-    /** Asks for texts to send, waiting up to [waitSeconds] for one to appear. */
+    /**
+     * Asks for texts to send, waiting up to [waitSeconds] for one to appear. [paths]: how this
+     * phone is reading messages right now ("chat", "sms"), so Hearth's page can say so.
+     */
     @Throws(IOException::class)
-    fun outbox(waitSeconds: Int): Answer =
-        call("GET", "/api/text-relay/outbox?wait=$waitSeconds", null, (waitSeconds + 15) * 1000)
+    fun outbox(waitSeconds: Int, paths: List<String> = emptyList()): Answer = call(
+        "GET",
+        "/api/text-relay/outbox?wait=$waitSeconds" +
+            (if (paths.isEmpty()) "" else "&paths=" + paths.joinToString(",")),
+        null,
+        (waitSeconds + 15) * 1000,
+    )
 
     /** Says what happened to a text Hearth asked this phone to send. */
     @Throws(IOException::class)
-    fun sent(id: Long, ok: Boolean, error: String?, picture: Boolean? = null): Answer =
-        call("POST", "/api/text-relay/outbox/$id", Protocol.sentBody(ok, error, picture), 20_000)
+    fun sent(id: Long, ok: Boolean, error: String?, picture: Boolean? = null, via: String? = null): Answer {
+        val answer = call("POST", "/api/text-relay/outbox/$id", Protocol.sentBody(ok, error, picture, via), 20_000)
+        return if (answer.status == 400 && via != null)
+            call("POST", "/api/text-relay/outbox/$id", Protocol.sentBody(ok, error, picture, via, plain = true), 20_000)
+        else answer
+    }
 
     /**
      * The picture that goes with a text: its bytes and kind, or null when there is none (or it is

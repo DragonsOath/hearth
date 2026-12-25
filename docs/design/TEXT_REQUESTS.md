@@ -46,11 +46,38 @@ Nothing here is a second system. It reuses:
 - The page asks Hearth for a relay key (`POST /api/text-requests/phone`, owner only) and hands
   it to the app (`HearthApp.requestLineStart`). The app says in its own window what will happen,
   then asks Android for `RECEIVE_SMS` and `SEND_SMS`. Without both, nothing is kept or started.
-- `SmsReceiver` gets each incoming text. `Rules.shouldForward` decides **on the phone** whether
+- `SmsReceiver` (the backup way) gets each incoming plain text. `Rules.shouldForward` decides **on the phone** whether
   it leaves: never while off, never a short code or a named sender (banks, sign-in codes), never
   a blocked number. On a phone just for requests, every text from a person's number goes. On the
   owner's own phone, only a text with a request word in it from someone on the list, or a plain
   ask for something to watch from anyone else. Everything else never leaves the phone.
+- `ChatListener` (a `NotificationListenerService`) is the first way a message is seen, and the
+  only way for most: chat messages (RCS), picture messages (MMS) and group chats are never
+  broadcast as `SMS_RECEIVED`, so the messaging app's notification is the one place another app
+  can see them. It reads notifications from the default messaging app or a known one only
+  (`Chat.MESSAGING_APPS`), copies what one says into `Chat.Note` (`ChatReader`: the messaging
+  style's messages with sender and time, a group's title, folded lines, or plain title and
+  text), and `Chat.toForward` decides with the same `Rules.shouldForward`. The phone's own
+  messages, a stack's bare summary, anything still in progress, a picture with no words, and
+  history from before the line was on or older than fifteen minutes are left out.
+  - The sender is usually a contact's name. `Chat.numberOf` puts a number to it: the address
+    the app gave, a number shown as the name, the person on Hearth's list with that name
+    (`config.people`), then the phone's contacts (`READ_CONTACTS`, asked only when chat
+    messages are turned on). Nobody it can put a number to: the message stays on the phone.
+  - Once each: `Chat.Seen` (kept in `LineStore`) remembers who said what and when. A
+    notification posted again, a message both folded and on its own, and a text that
+    `SmsReceiver` saw too are passed on once (same number, same words, within two minutes).
+    Hearth checks the same thing for a message seen both ways.
+  - Each message goes with `via: "chat"`, a `thread` (the app's package and the conversation's
+    lasting id) and, in a group, `group`. Hearth keeps them on the request and hands `thread`
+    back with every reply.
+  - Replies: `ChatListener.reply` fires the notification's own Reply (`RemoteInput`) for that
+    conversation, so the answer lands in the same chat or group. No Reply to use (the app was
+    restarted, the notification's action is gone) or a picture to send: `SmsManager`, to that
+    person's number. The phone reports `via` (`chat`, `mms`, `sms`).
+  - Notification access is Android's own setting, turned on by the owner after a plain
+    explanation (`askForChatMessages`). The phone tells Hearth how it is reading (`paths` on
+    the outbox poll), and the page says so.
 - `RequestLineService` (a foreground service of type `remoteMessaging`, with one quiet
   notification) holds a long poll to Hearth for texts to send, sends each once with
   `SmsManager`, and reports what the phone said happened. It carries on after a restart.
@@ -70,7 +97,11 @@ The relay key (`dcr_...`, kind `relay`) opens four routes and nothing else:
 `POST /api/text-relay/incoming`, `GET /api/text-relay/outbox`, `POST /api/text-relay/outbox/:id`
 and `GET /api/text-relay/outbox/:id/picture` (the picture of a text still waiting to be sent).
 It cannot read the list, approve, or reach any other page. Like every access key it works on
-the home network or Tailscale only. One phone at a time; **Disconnect** ends the key at once.
+the home network or Tailscale only. So a key is never made for an app that reached Hearth
+through its internet address (`POST /api/text-requests/phone` answers 409 there, and the page
+offers **Use the home address instead** before the button is ever pressed): the app moves
+itself to the first home or Tailscale address that answers (`Addresses.kt`), signed in with a
+fresh one-time code. One phone at a time; **Disconnect** ends the key at once.
 
 ## Reading a text
 
@@ -122,6 +153,18 @@ request app. Once it is available the request becomes `ready` and, once, the arr
   under 280 KB, which carriers accept. If it cannot be drawn, the words go alone. It is kept
   beside the text in `text_message_pictures` and removed with it.
 
+### Already in the library
+
+The answer that a title is already in the library (`tellHave`, sent automatically or when the
+owner presses to tell them) is built by the same code as the arrival text (`withLinks`): the
+`available` wording ("Good news: {title} is already on {server}."), the title's own trailer, the
+watch link, and the banner, with its own two lines (`haveTop`, "Already on {server}", and
+`haveLabel`, "Ready to watch"). `{server}` names the server that has the title. The same switch
+(`readyPicture`) and the same fallback apply: no picture when it is off, cannot be drawn or is
+too large, and the phone sends the words alone when a picture message does not go. If the title
+cannot be read from the request app at that moment, the sentence goes on its own. "Already
+requested" stays one sentence: there is nothing to watch yet.
+
 ## Safety
 
 - **Never automatic.** The plan is made as the owner's own (`requestedBy: "you"`), which the
@@ -163,6 +206,32 @@ that waits (Approve, Approving, Approved), a drawn tick on success, a short shak
 message when a name or number is refused, a skeleton under the poster and the page while they
 load, shimmering words only while Ember reads a test text, and a decided card settling out. All
 of it stops under reduced motion.
+
+## Ember sets it up
+
+Hearth's rule is approval, not incapability: what the owner can do on the page, Ember does
+through a plan they approve (`texts/ember-ops.ts`).
+
+- **Reading.** `GET /api/request-line` (the owner and Ember; never an access key) answers what
+  is ready and missing, who can ask (names and their numbers, typed by the owner), Shared Vault
+  people who could be added (names only), the switches, the words, the server's name, whether a
+  phone is connected, the exact phone steps, and a count of requests waiting. It never carries a
+  text, a request, a number that is not on the list, or the phone's key. `/api/text-requests`
+  and `/api/text-relay` stay on Ember's never-list (`agent/hearth-api.ts`), read or changed,
+  directly or as a `hearth-api-call` plan.
+- **Changing.** The `request-line` plan step (serviceId `hearth`), one change per step:
+  `add-person` (name, phone), `remove-person` (name or phone) or `set` (a JSON of the page's
+  settings: `enabled`, `mode`, the switches, `serverName`, `ownerPhone`, `approveByText` and
+  `wording`). It is a guardrail action: it waits for the owner whatever Autonomy says. Planning
+  reads the Request line and shows each change's before and after, drops what is already so,
+  and refuses a bad number, an unknown setting or an unclear name before the owner is asked
+  anything. Running checks again, makes the change through the same service methods the page
+  uses, and reads it back.
+- **Never.** Asked to approve or decline a request, allow or block a number, connect the phone,
+  touch its key, link Discord or send a text, the step is refused in words that say whose it is.
+  Approving a text request is approving a plan, which Ember cannot do for any plan. The phone is
+  paired on the phone itself (Android asks its owner for the permissions), so Ember explains it
+  with `REQUEST_LINE_PHONE_STEPS`.
 
 ## Not built yet
 

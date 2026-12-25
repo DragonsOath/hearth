@@ -3521,7 +3521,12 @@ A request that does not work (the request app is down or refuses, or nothing by 
 exists) is never dropped quietly: it waits with the reason, and **Try again** or **Clear**.
 
 A title that is already in your library, or already requested, is not asked about: Ember just
-tells them so. Nothing is ever requested without your approval, whatever Autonomy is set to. The
+tells them so. One that is already in your library is answered like an arrival: "Good news: Dune
+(2021) is already on Sample Plex." (your server's own name), then "Watch the trailer:" and
+"Watch on Plex:" with their links, each on its own line and only when there is a real one, sent
+as a picture message with the title's banner ("Already on Sample Plex" above the title, "Ready
+to watch" under it). If the phone cannot send a picture, the words and links go on their own.
+Nothing is ever requested without your approval, whatever Autonomy is set to. The
 approval is one of Hearth's ordinary plans, so it is also on the Jobs page and expires after a
 day like any other.
 
@@ -3530,16 +3535,46 @@ day like any other.
 - **Request line**: the switch at the top. Off (the default), no text is read and none is sent.
   Under it, four lines say what is ready: your request app, the phone, who can ask, and Ember's
   AI. Without an AI only plain asks are caught, which still works.
-- **The phone**: texts reach Hearth through the Hearth app on an Android phone. In the app, open
-  this page and press **Use this phone**. The phone says what will happen and asks first, then
+- **The phone**: messages reach Hearth through the Hearth app on an Android phone. In the app,
+  open this page. Right above the button it asks whose phone this is: **Yes, it's my own phone**
+  (the default and the safer choice: only messages that mention getting, adding or a movie or
+  show, from people on your list, ever leave the phone; everything else stays private on it) or
+  **No, it's a spare just for requests** (a spare phone with its own number: every message to it
+  is read). Then press **Use this phone**. The phone says what will happen and asks first, then
   Android asks for two permissions: reading incoming texts, and sending texts. Hearth does not
-  read old messages or contacts. Choose **A phone just for requests** (a spare phone with its own
-  number: every text to it is read) or **My own phone** (only texts that mention getting, adding
-  or a movie or show, from people on your list, ever leave the phone; everything else stays
-  private on it). **Disconnect** ends the phone's access at once. The phone has to reach Hearth
-  on your home network or Tailscale. If Android says the setting is restricted (newer versions
-  can, for an app installed outside the Play Store), open the phone's Settings, Apps, Hearth, the
-  menu at the top, Allow restricted settings, then press **Use this phone** again.
+  read old messages. **Disconnect** ends the phone's access at once. The phone has to reach
+  Hearth on your home network or Tailscale. If the app is on your Hearth's internet address,
+  the page says so in place of the button and offers **Use the home address instead**: one tap
+  (and confirming it's you) moves the app to the home address and signs it in there.
+- **Every kind of message**: most texts today are chat messages (your messaging app says RCS or
+  Chat), and Android does not hand those, picture messages or group chats to other apps as
+  texts. It shows them only as the messaging app's notifications. So right after the two
+  permissions the phone asks **Catch chat messages too?**: press **Open the setting**, find
+  Hearth under Notification access and turn it on, then allow contacts when asked. With that,
+  the Request line catches every message that arrives in the phone's messaging app, however it
+  was sent: plain texts, picture messages with words in them, chat messages, group chats, and
+  messages from iPhones. The page says which it is reading ("Reading every message..." or
+  "Reading plain texts only"), and **Turn on chat messages** opens the setting again.
+  - Hearth reads notifications from your messaging app only (Google Messages, Samsung Messages,
+    or whichever is the phone's default), never another app's, and never dismisses or marks
+    anything as read.
+  - On your own phone, a message from someone not on your list, or one that is not a request,
+    never leaves the phone. That is decided on the phone itself.
+  - A notification shows a contact's name, not a number. Hearth matches it to the person on
+    your list with that name, or looks the name up in your contacts (**Match names from my
+    contacts**). Contacts are read on the phone and never leave it. A sender it cannot put a
+    number to is left alone.
+  - In a group chat, a request from someone on your list is a request, and Ember's answer goes
+    into that same group. The rest of the conversation stays on the phone. The approval card
+    says which group it was asked in.
+  - Replies go back into the same conversation, with the messaging app's own Reply. When that
+    is not available any more, and for the two picture messages, the phone sends an ordinary
+    text or picture message to that person instead.
+  - If Android says a setting is restricted (newer versions can, for an app installed outside
+    the Play Store), open the phone's Settings, Apps, Hearth, the menu (three dots) at the top,
+    Allow restricted settings, then try again. On a Samsung phone, if that menu is missing, Auto
+    Blocker is hiding it: open Settings, Security and privacy, Auto Blocker, turn it off, allow
+    the restricted setting, and turn Auto Blocker back on afterwards if you like.
 - **Who can ask**: names and mobile numbers. People from Shared Vault are offered with one tap.
   A number that is not on the list gets no reply and is never shown to an AI. If it plainly asks
   for a title, it shows up once as **Unknown number**: give it a name and press **Allow**, or
@@ -3550,9 +3585,12 @@ day like any other.
   what you already have**, **Text them when you decline**, **Text them when it arrives**, **Send
   a picture with it**) and the words of each text, which you can rewrite. `{title}`, `{name}` and
   `{server}` are filled in. Under each text is what they will get, changing as you type. **The
-  picture** has two lines of its own you can rewrite too (**On the picture, above the title**,
-  "New on {server}", and **On the picture, under the title**, "Your request"), with the picture
-  itself drawn below them. **Save the words** keeps them. With **Text them when it arrives**
+  pictures** are the two picture messages: **When it arrives** (**On the picture, above the
+  title**, "New on {server}", and **On the picture, under the title**, "Your request") and
+  **Already in your library** (**Already have it: above the title**, "Already on {server}", and
+  **Already have it: under the title**, "Ready to watch"). Each line can be rewritten, with the
+  picture itself drawn below. **Send a picture with it** switches both pictures on or off.
+  **Save the words** keeps them. With **Text them when it arrives**
   off, Hearth's own approval text does not promise one.
 - **What you call your media server**: what `{server}` becomes. Left empty, Hearth uses the name
   you gave the server itself when you set it up, read from it: Plex's friendly name, or
@@ -3571,6 +3609,30 @@ day like any other.
 - **Requests** and **Every text**: what was asked and what happened, and every text read or
   sent, with its picture. Hearth looks for arrivals every two minutes; **Check now** looks at
   once. A text that was not a request is counted without its words: Hearth does not keep those.
+
+**Asking Ember to set it up**
+
+You can ask Ember instead of opening the page, in the Lair, the War Room or a Council: "set up
+text requests for Mary, 555 010 2233", "take Sam off the Request line", "turn the Request line
+off", "change what it says when I approve", "call the server The Den in the texts", "what's
+still missing?". Ember checks what is ready, then proposes **one plan**: each change is a step
+that shows what it is now and what it would become ("Who can ask: not on the list, then Mary,
+(555) 010-2233"). Nothing changes until you press **Approve and run**, whatever Autonomy is set
+to, and each step is read back afterwards. She can add and remove people (and offer the ones in
+Shared Vault; she asks you for a number and never guesses one), turn the Request line on or off,
+change every switch, the server's name, the words of each text and the two lines on the picture,
+and set up approving by text. Quiet hours are Hearth's own setting, which she also changes
+through a plan.
+
+Three things stay yours alone, and Ember says so instead of trying:
+
+- **Answering a request.** Approve, Decline, Allow and Block are only ever pressed by you.
+- **The phone.** Use this phone and Android's two permissions happen on the phone itself, so
+  Ember gives you the exact steps and tells you when that is the only thing left. The phone's
+  key is never shown to an AI.
+- **The texts.** Ember sees who is on your list and how the Request line is set, never what
+  anyone texted, and never a number that is not on your list. Linking your Discord account is
+  also yours: you press the button in Discord.
 
 **Limits that are always on**: at most 6 texts are read from one number in ten minutes (30 a
 day, and 200 an hour from everyone together), at most 6 are sent to one number in an hour (20 a
@@ -3664,6 +3726,17 @@ for 90 days.
 - Storage, the War Room and the Lair can work on any PC from any device.
 - Phones and tablets: Settings, PCs and devices, **Add a device**, scan the QR code. The Android
   app installs Hearth as a home-screen app.
+- **Which address a device uses**: a device is signed in with a code only at home or over
+  Tailscale, never through an internet address. So the QR code always uses your Hearth's home
+  or Tailscale address, even when you opened Add a device at its internet address (the page
+  says so), and it carries the other home addresses too: the Hearth app uses the first one that
+  answers, the home network before Tailscale. If the app ends up on the internet address
+  anyway, it is not stuck: the sign-in page explains and offers **Use the home address
+  instead**, which moves the app there (the device has to be on your home Wi-Fi, or have
+  Tailscale on). **Change address** on the sign-in pages, and under PCs and devices inside the
+  app, opens the app's own connect screen with the address filled in, so the address can be
+  changed without clearing the app's data. If Hearth stops answering at the saved address, the
+  app shows that same screen with the reason.
 - **Away from home**: the simplest safe way is Tailscale. Install it on the Hearth machine and on
   the phone or tablet, sign both in to the same account, and open Hearth at the machine's
   Tailscale address (a 100.x.y.z address, or its Tailscale name) with the same port, for

@@ -4,6 +4,7 @@ import { Navigate, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { UNAUTHORIZED_EVENT } from "../../data/api";
 import { useAuthStatus } from "../../data/auth";
+import { hearthAppAddresses } from "../../data/devices";
 import { ErrorState, cx } from "../../components/ui";
 
 /** Quiet, centred frame for setup and sign-in: the wordmark, one panel, nothing else. */
@@ -43,8 +44,31 @@ export function AuthFrame({
           <h1 className="mb-6 font-display text-[2rem] leading-tight text-ink">{title}</h1>
           {children}
         </div>
+        <AppAddress />
       </div>
     </main>
+  );
+}
+
+/**
+ * Inside the Hearth app: which address it opens, and a way to change it. Without this, an app
+ * pointed at the wrong address (the internet one, or an old one) could only be fixed by clearing
+ * its data.
+ */
+function AppAddress() {
+  const app = hearthAppAddresses();
+  if (!app?.changeAddress) return null;
+  return (
+    <p className="mt-6 text-center text-[0.8rem] text-faint" data-testid="app-address">
+      This app opens Hearth at {app.address() || "an address it has not saved"}.{" "}
+      <button
+        type="button"
+        className="min-h-11 text-gold underline underline-offset-2"
+        onClick={() => app.changeAddress?.()}
+      >
+        Change address
+      </button>
+    </p>
   );
 }
 

@@ -8,7 +8,7 @@ import { WebSocketServer } from "ws";
 import { z } from "zod";
 import { isColor } from "@dragon-control/core";
 import { ForbiddenAuthError, type Auth, type Session } from "../auth/service";
-import { isFullSession, originOf, SESSION_COOKIE, signInContext } from "../auth/routes";
+import { isFullSession, originOf, SESSION_COOKIE, signInContext, viaPublic } from "../auth/routes";
 import { reachableAddresses } from "./addresses";
 import { openToNetwork } from "./network";
 import { findHearths, type FoundHearth } from "./discover";
@@ -95,8 +95,9 @@ export function registerPcs(app: FastifyInstance, deps: PcsDeps): ConnectedKit {
     if (!auth.recentlyVerified(session))
       throw new ForbiddenAuthError(`Confirm it's you first, then ${what}.`);
   };
+  // Opened from the internet, this page's own address is no use for signing a device in.
   const addresses = (request: FastifyRequest) =>
-    reachableAddresses(deps.listen, originOf(request).origin);
+    reachableAddresses(deps.listen, originOf(request).origin, undefined, viaPublic(request));
   // Your Hearth's own icon, name and color (it is not in the PC list).
   const hubFile = path.join(deps.iconDir, "hub.json");
   const hubLook = (): { icon: string | null; color: string | null; name: string } => {

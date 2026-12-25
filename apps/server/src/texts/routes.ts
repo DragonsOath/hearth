@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { isFullSession } from "../auth/limited";
+import { viaPublic } from "../auth/routes";
+import { ConflictError } from "../store/errors";
 import type { AccessKeys } from "../auth/tokens";
 import { ForbiddenAuthError } from "../auth/service";
 import type { TextRequests } from "./service";
@@ -9,8 +11,10 @@ import type { TextRequests } from "./service";
  * The Request line's routes (docs/design/TEXT_REQUESTS.md), in two groups that never mix:
  *
  * - /api/text-requests: the owner, signed in. Not an access key, not a home tablet or a TV, and
- *   not Ember (agent/hearth-api.ts keeps these on its never-list: they hold other people's texts
- *   and phone numbers, and approving is the owner's alone).
+ *   not Ember (agent/hearth-api.ts keeps these on its never-list: they hold other people's texts,
+ *   and approving is the owner's alone). Ember sets the Request line up another way: it reads
+ *   GET /api/request-line (no texts, no key) and proposes request-line plan steps the owner
+ *   approves (texts/ember-ops.ts).
  * - /api/text-relay: the Request line's phone, with its own key (auth/tokens.ts). That key opens
  *   these four routes and nothing else. It can hand over a text and fetch texts to send; it can
  *   never approve anything or read the list.
@@ -37,6 +41,8 @@ const settingsPatch = z
         ready: z.string().max(400).optional(),
         bannerTop: z.string().max(400).optional(),
         bannerLabel: z.string().max(400).optional(),
+        haveTop: z.string().max(400).optional(),
+        haveLabel: z.string().max(400).optional(),
       })
       .strict()
       .optional(),
@@ -159,7 +165,7 @@ export function registerTextRequestRoutes(
     return reply.type(p.type).header("cache-control", "private, max-age=3600").send(p.bytes);
   });
   // What the arrival picture looks like with a server name (Settings shows it while typing).
-  app.get<{ Querystring: { name?: string; top?: string; label?: string } }>(
+  app.get<{ Querystring: { name?: string; top?: string; label?: string; kind?: string } }>(
     "/api/text-requests/preview/arrival",
     async (r, reply) => {
       owner(r);
@@ -168,6 +174,8 @@ export function registerTextRequestRoutes(
         ...(r.query.name !== undefined ? { name: String(r.query.name).slice(0, 60) } : {}),
         ...(words(r.query.top) ? { top: words(r.query.top)! } : {}),
         ...(words(r.query.label) ? { label: words(r.query.label)! } : {}),
+        // Which picture: the arrival one, or the one for a title already in the library.
+        kind: r.query.kind === "available" ? "available" : "ready",
       });
       if (!jpeg)
         return reply
@@ -185,6 +193,12 @@ export function registerTextRequestRoutes(
   // Hearth app asks for it from inside the owner's signed-in page (apps/android, RequestLine).
   app.post("/api/text-requests/phone", async (r) => {
     owner(r);
+    // The phone's key only works on the home network or Tailscale. Made from the internet
+    // address it could never be used, so the phone is told to switch first, not handed a key.
+    if (viaPublic(r))
+      throw new ConflictError(
+        "This phone is reaching Hearth through its internet address. The Request line only works on your home network or Tailscale, so switch this app to Hearth's home address first.",
+      );
     const { name } = z
       .object({ name: z.string().trim().max(60).optional() })
       .strict()
@@ -234,6 +248,12 @@ export function registerTextRequestRoutes(
         from: z.string().min(1).max(40),
         body: z.string().max(2000),
         ref: z.string().max(80).optional(),
+        /** How the phone saw it: a plain text, or its messaging app's notification. */
+        via: z.enum(["sms", "chat"]).optional(),
+        /** The conversation it came from, as the phone names it (handed back with replies). */
+        thread: z.string().max(300).optional(),
+        /** The group chat it was said in. */
+        group: z.string().max(80).optional(),
       })
       .strict()
       .parse(r.body);
@@ -242,14 +262,22 @@ export function registerTextRequestRoutes(
       from: body.from,
       body: body.body,
       ...(body.ref ? { ref: body.ref } : {}),
+      ...(body.via ? { via: body.via } : {}),
+      ...(body.thread ? { thread: body.thread } : {}),
+      ...(body.group ? { group: body.group } : {}),
     });
     return { ok: true, config: await texts.phoneConfig() };
   });
-  app.get<{ Querystring: { wait?: string } }>("/api/text-relay/outbox", async (r) => {
-    phone(r);
-    const wait = Math.min(50, Math.max(0, Number(r.query.wait) || 0));
-    return texts.outbox(wait * 1000);
-  });
+  app.get<{ Querystring: { wait?: string; paths?: string } }>(
+    "/api/text-relay/outbox",
+    async (r) => {
+      phone(r);
+      const wait = Math.min(50, Math.max(0, Number(r.query.wait) || 0));
+      // How the phone reads messages right now (its notifications, plain texts), for the page.
+      if (typeof r.query.paths === "string") texts.notePaths(r.query.paths.slice(0, 40).split(","));
+      return texts.outbox(wait * 1000);
+    },
+  );
   app.post<Id>("/api/text-relay/outbox/:id", async (r: FastifyRequest<Id>, reply: FastifyReply) => {
     phone(r);
     const body = z
@@ -258,11 +286,14 @@ export function registerTextRequestRoutes(
         error: z.string().max(300).optional(),
         /** For a text with a picture: whether the picture went too. */
         picture: z.boolean().optional(),
+        /** How it went: the messaging app's own Reply, a picture message, or a text. */
+        via: z.enum(["chat", "mms", "sms"]).optional(),
       })
       .strict()
       .parse(r.body);
     const id = Number(r.params.id);
-    if (Number.isInteger(id) && id > 0) await texts.sent(id, body.ok, body.error, body.picture);
+    if (Number.isInteger(id) && id > 0)
+      await texts.sent(id, body.ok, body.error, body.picture, body.via);
     return reply.code(204).send();
   });
   // The picture for a text the phone is about to send. Never public: the phone fetches it with

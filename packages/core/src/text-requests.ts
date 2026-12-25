@@ -19,7 +19,10 @@ export interface TextRequestWording {
   approved: string;
   /** After the owner declined (only when `declineReply` is on). */
   declined: string;
-  /** The title is already in the library. */
+  /**
+   * The title is already in the library. Like the arrival text, Hearth adds the trailer and the
+   * watch link after it, and sends it with a picture when the phone can.
+   */
   available: string;
   /** The title was already requested and is on its way. */
   requested: string;
@@ -32,6 +35,10 @@ export interface TextRequestWording {
   bannerTop: string;
   /** On the arrival picture, the pill under the title. */
   bannerLabel: string;
+  /** On the "already in your library" picture, the small line above the title. */
+  haveTop: string;
+  /** On the "already in your library" picture, the pill under the title. */
+  haveLabel: string;
 }
 
 export const TEXT_REQUEST_WORDING: TextRequestWording = {
@@ -42,6 +49,8 @@ export const TEXT_REQUEST_WORDING: TextRequestWording = {
   ready: "New on {server}: {title}, your request.",
   bannerTop: "New on {server}",
   bannerLabel: "Your request",
+  haveTop: "Already on {server}",
+  haveLabel: "Ready to watch",
 };
 
 /**
@@ -59,12 +68,29 @@ export const TEXT_REQUEST_WORDING_NAMES: Record<keyof TextRequestWording, string
   ready: "When it arrives",
   bannerTop: "On the picture, above the title",
   bannerLabel: "On the picture, under the title",
+  haveTop: "Already have it: above the title",
+  haveLabel: "Already have it: under the title",
 };
 
-/** The two wordings that go on the arrival picture, not in a text. */
+/**
+ * The two texts that go with a picture when the phone can send one (the arrival text, and the
+ * answer that a title is already in the library), and the two lines on each picture.
+ */
+export const TEXT_REQUEST_PICTURES = {
+  ready: { top: "bannerTop", label: "bannerLabel" },
+  available: { top: "haveTop", label: "haveLabel" },
+} as const satisfies Record<
+  string,
+  { top: keyof TextRequestWording; label: keyof TextRequestWording }
+>;
+export type TextRequestPicture = keyof typeof TEXT_REQUEST_PICTURES;
+
+/** The wordings that go on a picture, not in a text. */
 export const TEXT_REQUEST_PICTURE_WORDING: readonly (keyof TextRequestWording)[] = [
   "bannerTop",
   "bannerLabel",
+  "haveTop",
+  "haveLabel",
 ];
 
 export interface RequestLineSettings {
@@ -79,7 +105,10 @@ export interface RequestLineSettings {
   declineReply: boolean;
   /** A text when the requested title arrives in the library. */
   tellWhenReady: boolean;
-  /** That text goes as a picture message with the title's banner, when the phone can send one. */
+  /**
+   * That text, and the answer that a title is already in the library, go as picture messages
+   * with the title's banner, when the phone can send one.
+   */
   readyPicture: boolean;
   /**
    * The owner's own name for their media server, for {server} in the texts and on the picture.
@@ -95,7 +124,7 @@ export interface RequestLineSettings {
 
 export const REQUEST_LINE_DEFAULTS: RequestLineSettings = {
   enabled: false,
-  mode: "line",
+  mode: "own",
   askQuestions: true,
   answerHave: true,
   declineReply: true,
@@ -190,6 +219,10 @@ export interface TextRequest {
   told?: boolean;
   /** The question Ember texted the requester. */
   question?: string;
+  /** It arrived as a chat message (the messaging app's notification), not a plain text. */
+  via?: "sms" | "chat";
+  /** The group chat it was asked in. Ember answers in that group. */
+  group?: string;
   /** Why it ended the way it did, in plain words. */
   note?: string;
   /** A test text from Settings: no text was or will be sent for it. */
@@ -227,6 +260,12 @@ export interface RequestLinePhone {
   lastSeenAt?: string;
   /** It asked Hearth for texts to send within the last two minutes. */
   online: boolean;
+  /**
+   * How the phone is reading messages, as it last said: "chat" (the messaging app's
+   * notifications: chat messages, picture messages and group chats too) and "sms" (plain texts
+   * only). Missing: an older Hearth app, which reads plain texts only.
+   */
+  paths?: ("chat" | "sms")[];
 }
 
 export interface RequestLineView {
@@ -292,6 +331,38 @@ export function showPhone(phone: string): string {
   return n;
 }
 
+const SMALL_WORDS = new Set(
+  "a an and as at but by for from in nor of on or the to vs with".split(" "),
+);
+
+/**
+ * A title as people read it. The request app's own title is kept exactly, except one that is
+ * written all in capitals ("THE LONG WAY HOME", as some unreleased titles are listed): that is
+ * set in title case, so a card and a text never shout. A short name ("M3GAN", "RRR", "WALL·E")
+ * and anything with a lower-case letter are left as they are.
+ */
+export function tidyTitle(title: string): string {
+  const t = title.replace(/\s+/g, " ").trim();
+  const words = t.split(" ");
+  const letters = t.replace(/[^\p{L}]/gu, "");
+  if (words.length < 3 || letters.length < 8 || t !== t.toUpperCase() || t === t.toLowerCase())
+    return t;
+  return words
+    .map((w, i) => {
+      // Roman numerals stay as they are: "STAR WARS EPISODE IV".
+      if (/^(?=[IVX]+[:.,]?$)(X{0,2})(IX|IV|V?I{0,3})[:.,]?$/.test(w)) return w;
+      const lower = w.toLowerCase();
+      // Small words stay small, except first and after a colon.
+      if (i > 0 && SMALL_WORDS.has(lower) && !/[:.!?]$/.test(words[i - 1]!)) return lower;
+      // Each part of a hyphenated word starts with a capital: "Mis-Adventures".
+      return lower.replace(
+        /(^|[-(["“])(\p{L})/gu,
+        (_m, before: string, c: string) => `${before}${c.toUpperCase()}`,
+      );
+    })
+    .join(" ");
+}
+
 /** A title with what was asked of it: "Tracker (2024), season 3". */
 export function textRequestTitle(title: TextRequestTitle, seasons?: number[] | "all"): string {
   const base = `${title.title}${title.year ? ` (${title.year})` : ""}`;
@@ -340,6 +411,41 @@ export function serverNameHint(d: ServerNameDetected): string {
   return `No Plex, Jellyfin or Emby is connected yet, so texts say ${d.name}. Type a name to use that instead.`;
 }
 
+/**
+ * How the phone is reading messages, in plain words, for the page. `paths` is what the phone
+ * said: "chat" is its messaging app's notifications, which carry every kind of message (chat
+ * messages, picture messages, group chats, plain texts); "sms" is plain texts only.
+ */
+export function readingWords(paths: readonly string[] | undefined): {
+  /** Every kind of message is caught. */
+  all: boolean;
+  text: string;
+} {
+  if (!paths)
+    return {
+      all: false,
+      text: "Reading plain texts only. Update the Hearth app on the phone to catch chat messages (RCS), picture messages and group chats too.",
+    };
+  const chat = paths.includes("chat");
+  const sms = paths.includes("sms");
+  if (chat)
+    return {
+      all: true,
+      text: sms
+        ? "Reading every message: chat messages (RCS), picture messages, group chats and plain texts."
+        : "Reading every message through the messaging app's notifications: chat messages (RCS), picture messages, group chats and plain texts.",
+    };
+  if (sms)
+    return {
+      all: false,
+      text: "Reading plain texts only. Most messages today are chat messages (RCS), which this phone is not passing on yet: turn on chat messages on the phone.",
+    };
+  return {
+    all: false,
+    text: "Not reading any messages: the phone has no permission to. Press Use this phone on it again.",
+  };
+}
+
 /** A wording with its blanks filled in. Unknown blanks are left as written. */
 export function fillWording(
   template: string,
@@ -381,3 +487,75 @@ export const REQUEST_HINT_WORDS = [
   "emby",
   "watch",
 ] as const;
+
+/**
+ * Connecting the phone, in exact steps. It happens on the phone itself (Android asks its owner
+ * for the two text permissions), so nobody and nothing can do it from somewhere else.
+ */
+export const REQUEST_LINE_PHONE_STEPS: readonly string[] = [
+  "Install the Hearth app on the Android phone that will take the texts (Settings, PCs and devices has the QR code that signs it in).",
+  "In the app on that phone, open Settings, then Request line.",
+  "Press Use this phone. The phone says what will happen and asks first.",
+  "Allow the two permissions Android asks for: reading incoming texts, and sending texts.",
+  "Then say yes to chat messages: most texts today are chat messages (RCS), which, like picture messages and group chats, Android shows to other apps only as the messaging app's notifications. Press Open the setting, find Hearth under Notification access and turn it on, then allow contacts when asked (so a contact's name can be matched to their number; contacts never leave the phone). Hearth reads only the messaging app's notifications.",
+  "Say whose phone it is, right above the button: your own everyday phone (the default, and the safer choice: only texts that look like a request from people on your list leave it) or a spare just for requests (every text to it is read).",
+  "The phone has to reach Hearth on the home network or Tailscale. If Android says the setting is restricted, open the phone's Settings, Apps, Hearth, the menu (three dots) at the top, Allow restricted settings, then press Use this phone again. On a Samsung phone, if that menu is missing, Auto Blocker is hiding it: Settings, Security and privacy, Auto Blocker, turn it off, allow the restricted setting, then turn it back on if you like.",
+];
+
+/** The Request line's switches and names, as Settings words them (for a plan's before and after). */
+export const REQUEST_LINE_SETTING_NAMES = {
+  enabled: "Request line",
+  mode: "Which phone",
+  askQuestions: "Ask one question when it's unclear",
+  answerHave: "Answer what you already have",
+  declineReply: "Text them when you decline",
+  tellWhenReady: "Text them when it arrives",
+  readyPicture: "Send a picture with it",
+  serverName: "What you call your media server",
+  ownerPhone: "Your own mobile number",
+  approveByText: "Let me approve by text",
+} as const satisfies Partial<Record<keyof RequestLineSettings, string>>;
+
+/**
+ * The Request line as Ember may see it, to set it up and explain it (GET /api/request-line):
+ * what is ready, what is missing, who can ask and how it is set. Never a text's words, a
+ * request, or the phone's key.
+ */
+export interface RequestLineSetup {
+  on: boolean;
+  mode: RequestLineMode;
+  /** One plain sentence each: what is ready. */
+  ready: string[];
+  /** One plain sentence each: what still has to happen before texts become requests. */
+  missing: string[];
+  phone: {
+    connected: boolean;
+    name?: string;
+    online?: boolean;
+    /** Which messages the phone is passing on, in plain words (chat messages need a setting). */
+    reading?: string;
+    steps: readonly string[];
+  };
+  /** Who can ask, with their numbers as the owner typed them. */
+  people: { name: string; phone: string }[];
+  /** Numbers the owner blocked (a count only). */
+  blocked: number;
+  /** Shared Vault people who are not on the list yet (their numbers come from the owner). */
+  couldAdd: string[];
+  /** Requests waiting on the owner (a count only: they answer them, nobody else). */
+  waiting: number;
+  settings: Omit<RequestLineSettings, "enabled" | "mode" | "wording">;
+  wording: TextRequestWording;
+  server: { name: string; detected: ServerNameDetected };
+  approveFromAMessage: {
+    /** A bot destination exists where "Needs your attention" goes. */
+    discordBot: boolean;
+    /** The owner linked their Discord account (they do that themselves, in Discord). */
+    discordLinked: boolean;
+    byText: boolean;
+  };
+  /** Hearth's quiet hours hold the owner's notices until morning (a Hearth setting). */
+  quietHours: boolean;
+  /** How Ember changes it, and what stays the owner's alone. */
+  rules: string[];
+}

@@ -72,6 +72,8 @@ async function line(
     servers?: MediaServerName[];
     /** This Hearth's own name, when the owner gave it one. */
     homeName?: string;
+    /** What the request app's search lists, in place of the stand-in's own answer. */
+    search?: TitleHit[];
     /** How big the drawn banner is at a quality; undefined: it cannot be drawn here. */
     banner?: (quality: number) => number | undefined;
   } = {},
@@ -121,7 +123,9 @@ async function line(
     aiReady: async () => Boolean(opts.ask),
     requestApp: async () => ({ id: SEERR.id, name: SEERR.name }),
     search: async (_id, query) =>
-      ((await readSeerrView(read, "search", { query })) as { results?: TitleHit[] }).results ?? [],
+      opts.search ??
+      ((await readSeerrView(read, "search", { query })) as { results?: TitleHit[] }).results ??
+      [],
     details: async (_id, type, tmdbId) =>
       (await readSeerrView(read, "title", { type, id: String(tmdbId) })) as unknown as TitleDetails,
     servers: async () => opts.servers ?? [{ serviceId: "plex1", app: "plex" }],
@@ -143,7 +147,9 @@ async function line(
   });
   jobs.onChange = () => void texts.jobsChanged();
   jobs.onFinished = () => void texts.jobsChanged();
-  await texts.saveSettings({ enabled: opts.enabled ?? true });
+  // These tests are a phone just for requests unless one says otherwise (the default is the
+  // owner's own phone, which passes on only texts that look like a request).
+  await texts.saveSettings({ enabled: opts.enabled ?? true, mode: "line" });
   await texts.addPerson({ name: "Mary", phone: "(555) 010-2233" });
   await texts.addPerson({ name: "Sam", phone: SAM });
   const settle = async () => {
@@ -396,6 +402,58 @@ describe("a request that does not work", () => {
   });
 });
 
+describe("the title on the card, in the texts and in the plan", () => {
+  it("is the request app's own title, never the words that were texted", async () => {
+    // The search lists it shouted and with extra words; the title itself is "Harbor Lights".
+    const l = await line({
+      search: [
+        {
+          tmdbId: HARBOR,
+          mediaType: "movie",
+          title: "THE FURTHER MIS-ADVENTURES OF HARBOR LIGHTS",
+          year: 2019,
+          status: "not requested",
+        },
+      ],
+    });
+    await l.texts.incoming({
+      from: MARY,
+      body: "CAN YOU GET THE FURTHER MIS-ADVENTURES OF HARBOR LIGHTS",
+    });
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ state: "pending", title: { title: "Harbor Lights", year: 2019 } });
+    // The plan the owner approves, and its one step, name it the same way.
+    const [job] = await l.jobs.list();
+    expect(job!.title).toBe("Mary wants Harbor Lights (2019)");
+    expect(job!.steps[0]!.label).toBe("Request Harbor Lights (2019) in Seerr");
+    expect(l.notices[0]!.message.title).toContain("Harbor Lights (2019)");
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    expect((await l.out())[0]!.body).toBe(
+      "Approved: Harbor Lights (2019). I'll text you when it lands.",
+    );
+    // What they typed appears only where it is quoted to the owner as what they wrote.
+    expect(JSON.stringify([await l.out(), job])).not.toMatch(/MIS-ADVENTURES/i);
+    expect(l.notices[0]!.message.title).not.toMatch(/MIS-ADVENTURES/i);
+  });
+
+  it("sets a title listed all in capitals the way people read it", () => {
+    const hit = (title: string): TitleHit => ({
+      tmdbId: 1,
+      mediaType: "movie",
+      title,
+      status: "not requested",
+    });
+    expect(
+      choose([hit("THE FURTHER MIS-ADVENTURES OF CLIFF BOOTH")], { query: "cliff booth" })
+        .options[0]!.title,
+    ).toBe("The Further Mis-Adventures of Cliff Booth");
+    // Titles that are written that way on purpose stay exactly as they are.
+    for (const title of ["M3GAN", "RRR", "WALL·E", "TRON: Ares", "Se7en", "IT"])
+      expect(choose([hit(title)], { query: title }).options[0]!.title).toBe(title);
+  });
+});
+
 describe("what Hearth already has", () => {
   it("says so instead of asking, when it is already in the library", async () => {
     const l = await line();
@@ -403,12 +461,104 @@ describe("what Hearth already has", () => {
     const r = await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
     expect(r.outcome).toBe("have");
     expect((await l.requests())[0]).toMatchObject({ state: "have", have: "available", told: true });
+    // Like the arrival text: the sentence, the title's own trailer, and where to watch it.
     expect(await l.out()).toEqual([
-      { to: MARY, body: "Good news: Harbor Lights (2019) is already on Plex.", status: "queued" },
+      {
+        to: MARY,
+        body: `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+        status: "queued",
+      },
     ]);
     // Nothing to approve, so nothing waits and nobody is pinged.
     expect(await l.texts.waiting()).toEqual([]);
     expect(l.notices).toEqual([]);
+  });
+
+  it("sends the already-here answer with its own picture, the server's name and the owner's words", async () => {
+    const servers: MediaServerName[] = [
+      { serviceId: "plex1", app: "plex", name: "Sample Plex" },
+      { serviceId: "jf1", app: "jellyfin", name: "homeserver" },
+    ];
+    const l = await line({ servers });
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    expect((await l.out())[0]!.body.split("\n")[0]).toBe(
+      "Good news: Harbor Lights (2019) is already on Sample Plex.",
+    );
+    // The same drawing as the arrival picture, with its own two lines.
+    expect(l.banners).toHaveLength(1);
+    expect(l.banners[0]).toMatchObject({
+      eyebrow: "Already on Sample Plex",
+      title: "Harbor Lights",
+      year: 2019,
+      when: "Ready to watch",
+      meta: "Drama · 1h 52m · PG-13",
+    });
+    expect(l.banners[0]!.backdrop?.toString()).toBe(`backdrop:/backdrop${HARBOR}.jpg`);
+    // The phone is told it has a picture; if the picture cannot go, the words went alone.
+    const { messages } = await l.texts.outbox();
+    expect(messages[0]).toMatchObject({ picture: true });
+    expect((await l.texts.picture(messages[0]!.id, true))!.bytes.length).toBe(90_000);
+    await l.texts.sent(messages[0]!.id, true, undefined, false);
+    expect((await l.texts.view()).log[0]).toMatchObject({
+      status: "sent",
+      picture: true,
+      error: "The phone could not send the picture, so the text went on its own.",
+    });
+
+    // It is on Jellyfin only: Jellyfin's name. The owner's own words go on the picture.
+    const own = await line({
+      servers,
+      watch: [
+        { app: "Jellyfin", serviceId: "jf1", url: "https://watch.example/web/#/details?id=9" },
+      ],
+    });
+    await own.texts.saveSettings({
+      wording: {
+        available: "{name}, {title} is here already.",
+        haveTop: "Waiting for you on {server}",
+        haveLabel: "Press play",
+      } as never,
+    });
+    own.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await own.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    expect((await own.out())[0]!.body).toBe(
+      `Mary, Harbor Lights (2019) is here already.\nWatch the trailer: ${TRAILER}\nWatch on Jellyfin: https://watch.example/web/#/details?id=9`,
+    );
+    expect(own.banners[0]).toMatchObject({
+      eyebrow: "Waiting for you on homeserver",
+      when: "Press play",
+    });
+    // The arrival picture keeps its own words.
+    expect((await own.texts.settings()).wording).toMatchObject({
+      bannerTop: "New on {server}",
+      bannerLabel: "Your request",
+    });
+  });
+
+  it("sends the already-here answer as words alone when the picture is off or no link can be made", async () => {
+    const off = await line({ watch: [] });
+    await off.texts.saveSettings({ readyPicture: false });
+    off.media.control({ have: { tmdbId: SIGNAL, on: true } });
+    await off.texts.incoming({ from: MARY, body: "do you have Signal Hill?" });
+    // Signal Hill has no trailer in the stand-in, and no server gave a link: just the sentence.
+    expect((await off.out())[0]!.body).toBe("Good news: Signal Hill (2018) is already on Plex.");
+    expect(off.banners).toEqual([]);
+    expect((await off.texts.outbox()).messages[0]!.picture).toBeUndefined();
+
+    // The request app stops answering between the search and the reply: the sentence still goes.
+    let down = false;
+    const flaky = await line({ down: () => down });
+    flaky.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await flaky.texts.saveSettings({ answerHave: false });
+    await flaky.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    const [req] = await flaky.requests();
+    down = true;
+    await flaky.texts.tell(req!.id, true);
+    expect((await flaky.out())[0]!.body).toBe(
+      "Good news: Harbor Lights (2019) is already on Plex.",
+    );
+    expect(flaky.banners).toEqual([]);
   });
 
   it("says it is on its way when it was already requested", async () => {
@@ -443,7 +593,7 @@ describe("what Hearth already has", () => {
     expect(l.notices[0]!.message.lines[0]).toMatch(/already in your library/);
     await l.texts.tell(waiting!.id, true);
     expect((await l.out()).map((m) => m.body)).toEqual([
-      "Good news: Harbor Lights (2019) is already on Plex.",
+      `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
     ]);
     expect(await l.texts.waiting()).toEqual([]);
   });
@@ -600,6 +750,11 @@ describe("what Hearth already has", () => {
     expect(l.banners[2]!.eyebrow).toBe("New on The Den");
     await l.texts.previewBanner({ top: "Fresh on {server}", label: "For {name}" });
     expect(l.banners[3]).toMatchObject({ eyebrow: "Fresh on The Den", when: "For Mary" });
+    // The picture for a title already in the library has its own two lines.
+    await l.texts.previewBanner({ kind: "available" });
+    expect(l.banners[4]).toMatchObject({ eyebrow: "Already on The Den", when: "Ready to watch" });
+    await l.texts.previewBanner({ kind: "available", top: "Here on {server}", label: " " });
+    expect(l.banners[5]).toMatchObject({ eyebrow: "Here on The Den", when: "Ready to watch" });
   });
 
   it("calls the server what its owner named it, the one the title landed on", async () => {
@@ -1199,6 +1354,187 @@ describe("test mode", () => {
   });
 });
 
+describe("chat messages, picture messages and group chats (the messaging app's notifications)", () => {
+  const CHAT = "com.google.android.apps.messaging|conv-7";
+  const GROUP = "com.google.android.apps.messaging|conv-family";
+
+  it("reads a chat message like any text, and hands its replies back with the conversation", async () => {
+    const l = await line();
+    const r = await l.texts.incoming({
+      from: MARY,
+      body: "Can you get Harbor Lights?",
+      ref: "chat-1",
+      via: "chat",
+      thread: CHAT,
+    });
+    expect(r.outcome).toBe("pending");
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ from: "Mary", state: "pending", via: "chat" });
+    expect(req!.group).toBeUndefined();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    // The reply names the conversation, so the phone answers in the same chat.
+    const { messages } = await l.texts.outbox();
+    expect(messages).toEqual([
+      {
+        id: expect.any(Number),
+        to: MARY,
+        body: "Approved: Harbor Lights (2019). I'll text you when it lands.",
+        thread: CHAT,
+      },
+    ]);
+    // The phone says it went with the messaging app's own Reply.
+    await l.texts.sent(messages[0]!.id, true, undefined, undefined, "chat");
+    const rows = await l.handle.db.select().from(t.textMessages);
+    expect(rows.find((m) => m.direction === "out")).toMatchObject({ status: "sent", via: "chat" });
+    expect(rows.find((m) => m.direction === "in")).toMatchObject({
+      via: "chat",
+      relayRef: "chat-1",
+    });
+    // The arrival text goes back there too, with its picture for the phone to send.
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.tick();
+    const arrival = (await l.texts.outbox()).messages.at(-1)!;
+    expect(arrival).toMatchObject({ thread: CHAT, picture: true });
+  });
+
+  it("treats a request in a group chat as a request, and answers in that group", async () => {
+    const l = await line();
+    await l.texts.incoming({
+      from: MARY,
+      body: "can you get the movie Harbor Lights",
+      ref: "chat-g1",
+      via: "chat",
+      thread: GROUP,
+      group: "  Family   chat ",
+    });
+    const [req] = await l.requests();
+    expect(req).toMatchObject({
+      from: "Mary",
+      state: "pending",
+      via: "chat",
+      group: "Family chat",
+    });
+    await l.texts.decide(req!.id, "decline", "hearth");
+    await l.settle();
+    expect((await l.texts.outbox()).messages).toMatchObject([{ to: MARY, thread: GROUP }]);
+    // An unknown number asking in a group waits like any other, and remembers where it asked.
+    await l.texts.incoming({
+      from: STRANGER,
+      body: "can you get the show Signal Hill",
+      ref: "chat-g2",
+      via: "chat",
+      thread: GROUP,
+      group: "Family chat",
+    });
+    const unknown = (await l.requests()).find((x) => x.state === "unknown")!;
+    expect(unknown).toMatchObject({ via: "chat", group: "Family chat" });
+  });
+
+  it("reads a message once when the phone saw it both ways", async () => {
+    const l = await line();
+    // The notification first, then the same text from the text receiver a moment later.
+    await l.texts.incoming({
+      from: MARY,
+      body: "Can you get  Harbor Lights?",
+      ref: "chat-1",
+      via: "chat",
+      thread: CHAT,
+    });
+    const twin = await l.texts.incoming({
+      from: "15550102233",
+      body: "can you get harbor lights?",
+      ref: "sms-1",
+      via: "sms",
+    });
+    expect(twin.outcome).toBe("duplicate");
+    expect(await l.requests()).toHaveLength(1);
+    // The other way round.
+    const m = await line();
+    await m.texts.incoming({
+      from: SAM,
+      body: "can you get Harbor Lights",
+      ref: "sms-9",
+      via: "sms",
+    });
+    expect(
+      (
+        await m.texts.incoming({
+          from: SAM,
+          body: "can you get Harbor Lights",
+          ref: "chat-9",
+          via: "chat",
+          thread: CHAT,
+        })
+      ).outcome,
+    ).toBe("duplicate");
+    // The same words again, seen the same way, are a second message; and so are they later.
+    const again = await m.texts.incoming({
+      from: SAM,
+      body: "can you get Harbor Lights",
+      ref: "sms-10",
+      via: "sms",
+    });
+    expect(again.outcome).not.toBe("duplicate");
+    m.later(5);
+    const later = await m.texts.incoming({
+      from: SAM,
+      body: "can you get Harbor Lights",
+      ref: "chat-11",
+      via: "chat",
+      thread: CHAT,
+    });
+    expect(later.outcome).not.toBe("duplicate");
+  });
+
+  it("follows an answer to Ember's question into the chat it was given in", async () => {
+    const l = await line({
+      search: [
+        {
+          tmdbId: HARBOR,
+          mediaType: "movie",
+          title: "Harbor Lights",
+          year: 2019,
+          status: "not requested",
+        },
+        {
+          tmdbId: SIGNAL,
+          mediaType: "tv",
+          title: "Harbor Lights",
+          year: 2018,
+          status: "not requested",
+        },
+      ],
+    });
+    await l.texts.incoming({
+      from: MARY,
+      body: "can you get Harbor Lights",
+      ref: "sms-1",
+      via: "sms",
+    });
+    expect((await l.requests())[0]!.state).toBe("asking");
+    // The question went as a plain text; she answers in the chat.
+    expect((await l.texts.outbox()).messages[0]!.thread).toBeUndefined();
+    await l.texts.incoming({ from: MARY, body: "1", ref: "chat-2", via: "chat", thread: CHAT });
+    const [req] = await l.requests();
+    expect(req!.state).toBe("pending");
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    expect((await l.texts.outbox()).messages.at(-1)).toMatchObject({ thread: CHAT });
+  });
+
+  it("tells the phone who is on the list by name, and shows how the phone is reading", async () => {
+    const l = await line();
+    const config = await l.texts.phoneConfig();
+    expect(config.people).toEqual([
+      { name: "Mary", phone: "5550102233" },
+      { name: "Sam", phone: SAM },
+    ]);
+    // Nothing said yet (an older app): the page says nothing about how.
+    expect((await l.texts.view()).phone?.paths).toBeUndefined();
+  });
+});
+
 describe("the phone", () => {
   it("is handed each text once, and says what happened to it", async () => {
     const l = await line();
@@ -1209,7 +1545,8 @@ describe("the phone", () => {
       {
         id: expect.any(Number),
         to: MARY,
-        body: "Good news: Harbor Lights (2019) is already on Plex.",
+        body: `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+        picture: true,
       },
     ]);
     // Asked again before it answered: not handed over twice.
@@ -1286,7 +1623,8 @@ describe("settings and people", () => {
       phone: async () => undefined,
     });
     const s = await texts.settings();
-    expect(s).toMatchObject({ enabled: false, approveByText: false, mode: "line" });
+    // Off, and set for the owner's own phone: the safer choice until they say it is a spare.
+    expect(s).toMatchObject({ enabled: false, approveByText: false, mode: "own" });
     const next = await texts.saveSettings({
       wording: { approved: "  On it: {title}!  " } as never,
     });

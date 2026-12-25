@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -22,6 +23,7 @@ import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -35,12 +37,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.dragonsoath.hearth.requestline.ChatListener
 import com.dragonsoath.hearth.requestline.LineStore
 import com.dragonsoath.hearth.requestline.Protocol
 import com.dragonsoath.hearth.requestline.RequestLineService
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
+import kotlin.concurrent.thread
+import org.json.JSONArray
 
 /**
  * Hearth for Android: your Hearth, full screen, on a phone or tablet. The first time, it asks
@@ -56,11 +61,11 @@ class MainActivity : ComponentActivity() {
 
     private val scan = registerForActivityResult(ScanContract()) { result ->
         val text = result.contents ?: return@registerForActivityResult
-        val pair = parsePairLink(text)
+        val pair = Addresses.parsePairLink(text)
         if (pair == null) {
             showConnect("That QR code is not from Hearth. Open Add a device on your Hearth and scan its code.")
         } else {
-            connect(pair.first, pair.second)
+            connect(pair.origin, pair.code, pair.others)
         }
     }
 
@@ -83,6 +88,8 @@ class MainActivity : ComponentActivity() {
                 LineStore(this).start(key)
                 RequestLineService.ensure(this)
                 Toast.makeText(this, "Request line is on.", Toast.LENGTH_LONG).show()
+                // Most messages today are chat messages, which only show up as notifications.
+                if (!ChatListener.allowed(this)) askForChatMessages()
             } else {
                 Toast.makeText(
                     this,
@@ -90,6 +97,16 @@ class MainActivity : ComponentActivity() {
                     Toast.LENGTH_LONG,
                 ).show()
             }
+        }
+
+    private val contactsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            Toast.makeText(
+                this,
+                if (granted) "Hearth can now match a contact's name to their number."
+                else "Without contacts, only people whose name on your Hearth list matches the name in your messaging app are recognized.",
+                Toast.LENGTH_LONG,
+            ).show()
         }
 
     private val pickFiles =
@@ -126,7 +143,12 @@ class MainActivity : ComponentActivity() {
 
     /* ---------- connecting the first time ---------- */
 
+    /**
+     * The connect screen. With a Hearth already saved it is "change the address": the saved one
+     * is filled in, nothing is forgotten, and Back to Hearth returns to it.
+     */
     private fun showConnect(problem: String?) {
+        val current = prefs.getString("hearth", null)
         web?.destroy()
         web = null
         val pad = dp(24)
@@ -153,9 +175,10 @@ class MainActivity : ComponentActivity() {
             )
             if (problem != null) col.addView(text(problem, 14f, BAD, dp(12)))
             val address = field("Your Hearth's address, like http://192.168.1.10:7600")
+            if (current != null) address.setText(current)
             col.addView(address)
             col.addView(button("Connect", primary = true) {
-                val origin = originOf(address.text.toString())
+                val origin = Addresses.origin(address.text.toString())
                 if (origin == null) showConnect("Type your Hearth's address.")
                 else {
                     prefs.edit().putString("hearth", origin).apply()
@@ -187,32 +210,53 @@ class MainActivity : ComponentActivity() {
         }.also { it.layoutParams = margins(top = dp(24)) })
         col.addView(text("Or type them in", 15f, MUTED, dp(28)))
         val address = field("Your Hearth's address, like http://192.168.1.10:7600")
-        val code = field("Code, like ABCD-EFGH").apply {
+        if (current != null) address.setText(current)
+        val code = field(
+            if (current != null) "Code from Add a device (leave empty to just change the address)"
+            else "Code, like ABCD-EFGH",
+        ).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
         }
         col.addView(address)
         col.addView(code)
+        col.addView(
+            text(
+                "Use your Hearth's home address (like http://192.168.1.10:7600) or its Tailscale " +
+                    "address. Signing a device in with a code, and the Request line, do not work " +
+                    "through an internet address.",
+                13f, MUTED, dp(8),
+            ),
+        )
         col.addView(button("Connect", primary = false) {
-            val origin = originOf(address.text.toString())
-            if (origin == null || code.text.isBlank()) showConnect("Type both your Hearth's address and the code.")
-            else connect(origin, code.text.toString().trim())
+            val origin = Addresses.origin(address.text.toString())
+            when {
+                origin == null -> showConnect("Type your Hearth's address.")
+                // Only the address changes: nothing is forgotten, and Hearth asks you to sign in there.
+                current != null && code.text.isBlank() -> {
+                    prefs.edit().putString("hearth", origin).apply()
+                    openHearth(origin, startPath())
+                }
+                code.text.isBlank() -> showConnect("Type both your Hearth's address and the code.")
+                else -> connect(origin, code.text.toString().trim(), emptyList())
+            }
         }.also { it.layoutParams = margins(top = dp(12)) })
+        val homes = Addresses.split(prefs.getString("homes", null))
+        if (current != null && homes.any { it != current }) {
+            col.addView(button("Use the home address instead", primary = false) {
+                useHome(null)
+            }.also { it.layoutParams = margins(top = dp(12)) })
+        }
+        if (current != null) {
+            col.addView(button("Back to Hearth", primary = false) {
+                openHearth(current, startPath())
+            }.also { it.layoutParams = margins(top = dp(12)) })
+        }
         setContentView(ScrollView(this).apply {
             setBackgroundColor(BG)
             addView(col)
         })
     }
 
-    /** What was typed as an address, as an origin (http:// added when left out). */
-    private fun originOf(typed: String): String? {
-        val a = typed.trim().let { if (it.startsWith("http")) it else "http://$it" }
-        return try {
-            val u = Uri.parse(a)
-            if (u.authority.isNullOrBlank() || a == "http://") null else "${u.scheme}://${u.authority}"
-        } catch (_: Exception) {
-            null
-        }
-    }
 
     /** A TV (Android TV, Google TV): driven with a remote, opens the TV screens. */
     private fun isTv(): Boolean =
@@ -221,20 +265,77 @@ class MainActivity : ComponentActivity() {
 
     private fun startPath() = if (isTv()) "/tv" else "/"
 
-    /** A QR code's link: your Hearth's address and the one-time code. */
-    private fun parsePairLink(text: String): Pair<String, String>? = try {
-        val u = Uri.parse(text.trim())
-        val code = u.getQueryParameter("code")
-        if ((u.scheme == "http" || u.scheme == "https") && u.path == "/pair" && !code.isNullOrBlank())
-            "${u.scheme}://${u.authority}" to code
-        else null
-    } catch (_: Exception) {
-        null
+    /** Whether a Hearth answers at an address right now (its public "am I up" page). */
+    private fun answers(origin: String): Boolean {
+        val c = java.net.URL(origin.trimEnd('/') + "/api/health").openConnection() as java.net.HttpURLConnection
+        return try {
+            c.connectTimeout = 2500
+            c.readTimeout = 2500
+            c.instanceFollowRedirects = false
+            c.responseCode == 200
+        } finally {
+            c.disconnect()
+        }
     }
 
-    private fun connect(origin: String, code: String) {
-        prefs.edit().putString("hearth", origin).apply()
-        openHearth(origin, "/pair?code=" + Uri.encode(code))
+    /**
+     * Signs this device in with a code. A device can only be signed in at home or over Tailscale,
+     * so of the addresses the QR code gave, the first home or Tailscale one that answers is used
+     * (the home network first), whatever address the code was shown at. The others are kept, for
+     * "Use the home address instead" later.
+     */
+    private fun connect(origin: String, code: String, others: List<String>) {
+        val all = Addresses.inOrder(listOf(origin) + others)
+        val homes = Addresses.homeOnes(all)
+        if (homes.isNotEmpty()) prefs.edit().putString("homes", Addresses.join(homes)).apply()
+        fun open(at: String) {
+            prefs.edit().putString("hearth", at).apply()
+            openHearth(at, "/pair?code=" + Uri.encode(code))
+        }
+        // Nothing to choose between: open it as given.
+        if (homes.isEmpty() || (homes.size == 1 && homes[0] == origin)) return open(origin)
+        Toast.makeText(this, "Finding your Hearth…", Toast.LENGTH_SHORT).show()
+        thread(isDaemon = true, name = "hearth-find") {
+            val found = Addresses.firstReachable(homes, ::answers)
+            runOnUiThread {
+                if (found != null) open(found)
+                else if (Addresses.kind(origin) != "internet") open(origin)
+                else showConnect(
+                    "Your Hearth did not answer at its home address. Connect this device to your " +
+                        "home Wi-Fi, or turn Tailscale on, then scan the code again.",
+                )
+            }
+        }
+    }
+
+    /**
+     * "Use the home address instead": moves this app from an internet address to the first home
+     * or Tailscale address that answers, without forgetting anything. With [code] (made by the
+     * page the owner is signed in on) the device is signed in there straight away; without one,
+     * Hearth asks for the sign-in at the new address.
+     */
+    private fun useHome(code: String?) {
+        val homes = Addresses.split(prefs.getString("homes", null))
+        if (homes.isEmpty()) {
+            showConnect("This app does not know your Hearth's home address yet. Type it below.")
+            return
+        }
+        Toast.makeText(this, "Finding your Hearth at home…", Toast.LENGTH_SHORT).show()
+        thread(isDaemon = true, name = "hearth-find") {
+            val found = Addresses.firstReachable(homes, ::answers)
+            runOnUiThread {
+                if (found == null) {
+                    Toast.makeText(
+                        this,
+                        "Your Hearth did not answer at its home address. Connect to your home Wi-Fi, or turn Tailscale on, then try again.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    prefs.edit().putString("hearth", found).apply()
+                    openHearth(found, if (code.isNullOrBlank()) startPath() else "/pair?code=" + Uri.encode(code))
+                }
+            }
+        }
     }
 
     /* ---------- your Hearth ---------- */
@@ -273,6 +374,15 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 CookieManager.getInstance().flush()
+            }
+
+            // Hearth did not answer at the saved address (it changed, or the phone is away from
+            // home): the connect screen, with the address filled in to change. Nothing is cleared.
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (!request.isForMainFrame || web !== view) return
+                runOnUiThread {
+                    showConnect("Hearth did not answer at $origin. Check the address, or that this device is on your home network or Tailscale.")
+                }
             }
         }
         w.webChromeClient = object : WebChromeClient() {
@@ -352,6 +462,46 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun address(): String = prefs.getString("hearth", null) ?: ""
 
+        /** Whether that address is "home", "tailscale" or "internet". */
+        @JavascriptInterface
+        fun addressKind(): String = Addresses.kind(prefs.getString("hearth", null) ?: "")
+
+        /** The home and Tailscale addresses this app knows for its Hearth, as a JSON list. */
+        @JavascriptInterface
+        fun homeAddresses(): String =
+            JSONArray(Addresses.split(prefs.getString("homes", null))).toString()
+
+        /**
+         * The page (signed in) tells the app its Hearth's home and Tailscale addresses, so the
+         * app can switch to one later. Internet addresses are not kept.
+         */
+        @JavascriptInterface
+        fun rememberHomes(json: String) {
+            val list = try {
+                val a = JSONArray(json)
+                (0 until a.length()).map { a.optString(it) }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val homes = Addresses.homeOnes(list)
+            if (homes.isNotEmpty()) prefs.edit().putString("homes", Addresses.join(homes)).apply()
+        }
+
+        /**
+         * "Use the home address instead": switches to the first home or Tailscale address that
+         * answers. [code] is a one-time code from Add a device (empty: sign in there yourself).
+         */
+        @JavascriptInterface
+        fun useHome(code: String) {
+            runOnUiThread { this@MainActivity.useHome(code.trim().ifEmpty { null }) }
+        }
+
+        /** Change this app's Hearth address, without forgetting the sign-in or the Request line. */
+        @JavascriptInterface
+        fun changeAddress() {
+            runOnUiThread { showConnect(null) }
+        }
+
         /* ---------- The Request line (Hearth: Settings, Request line) ---------- */
 
         /** Whether this phone can text, whether the Request line is on, and the phone's name. */
@@ -360,6 +510,11 @@ class MainActivity : ComponentActivity() {
             .put("supported", packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && !isTv())
             .put("on", LineStore(this@MainActivity).on)
             .put("permission", canText())
+            // How messages are read: "chat" (the messaging app's notifications: chat messages,
+            // picture messages and group chats too) and "sms" (plain texts, the backup).
+            .put("chat", ChatListener.allowed(this@MainActivity))
+            .put("sms", canText())
+            .put("contacts", canReadContacts())
             .put("phone", listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }
                 .joinToString(" ").replaceFirstChar { it.uppercase() }.take(60))
             .toString()
@@ -379,6 +534,18 @@ class MainActivity : ComponentActivity() {
         fun requestLineStop() {
             runOnUiThread { RequestLineService.stop(this@MainActivity) }
         }
+
+        /** "Turn on chat messages": explains, then opens Android's notification access page. */
+        @JavascriptInterface
+        fun requestLineChat() {
+            runOnUiThread { askForChatMessages() }
+        }
+
+        /** Lets Hearth match a contact's name to their number (asked only from the page). */
+        @JavascriptInterface
+        fun requestLineContacts() {
+            runOnUiThread { contactsPermission.launch(Manifest.permission.READ_CONTACTS) }
+        }
     }
 
     /* ---------- the Request line ---------- */
@@ -387,6 +554,65 @@ class MainActivity : ComponentActivity() {
         listOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS).all {
             ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
         }
+
+    private fun canReadContacts(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Chat messages (RCS), picture messages and group chats never reach an app as "a text
+     * arrived": Android shows them to another app only as the messaging app's notification. This
+     * says so in plain words, then opens Android's own page where the owner allows it.
+     */
+    private fun askForChatMessages() {
+        AlertDialog.Builder(this)
+            .setTitle("Catch chat messages too?")
+            .setMessage(
+                "Most texts today are chat messages (your messaging app shows \"RCS\" or \"Chat\"). " +
+                    "Android does not hand those, picture messages or group chats to other apps as " +
+                    "texts. The only way to catch them is to let Hearth read notifications.\n\n" +
+                    "Hearth looks only at notifications from your messaging app, and only for " +
+                    "people's requests. On your own phone, a message from someone not on your list, " +
+                    "or one that is not a request, never leaves this phone. Nothing is dismissed or " +
+                    "marked as read.\n\n" +
+                    "Next: find Hearth in the list and turn it on. If Android says the setting is " +
+                    "restricted, open Settings, Apps, Hearth, the menu (three dots), Allow restricted " +
+                    "settings, then come back here.\n\n" +
+                    "Afterwards Hearth asks to read your contacts, only to match a name in a " +
+                    "notification to that person's number. Contacts never leave this phone.",
+            )
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Open the setting") { _, _ ->
+                try {
+                    startActivity(ChatListener.settingsIntent(this))
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this,
+                            "Open Settings, Notifications, Notification access, and turn Hearth on.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                awaitingChatAccess = true
+            }
+            .show()
+    }
+
+    /** Back from Android's notification access page: contacts are asked for once it is on. */
+    private var awaitingChatAccess = false
+
+    override fun onResume() {
+        super.onResume()
+        if (!awaitingChatAccess) return
+        awaitingChatAccess = false
+        if (ChatListener.allowed(this)) {
+            Toast.makeText(this, "Chat messages are on.", Toast.LENGTH_LONG).show()
+            if (!canReadContacts()) contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
 
     private fun askToStartLine(key: String) {
         val hearth = prefs.getString("hearth", null) ?: return
@@ -397,7 +623,8 @@ class MainActivity : ComponentActivity() {
                     "is sent to your Hearth at $hearth, and Hearth can send short replies from this " +
                     "phone's number.\n\n" +
                     "Android will now ask for two permissions: reading incoming texts, and sending " +
-                    "texts. Hearth does not read your old messages or your contacts.\n\n" +
+                    "texts. Hearth does not read your old messages. After that it asks about chat " +
+                    "messages, which need one more setting.\n\n" +
                     "You can turn it off any time in Hearth: Settings, Request line.",
             )
             .setNegativeButton("Not now", null)

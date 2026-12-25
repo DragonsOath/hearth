@@ -1,14 +1,16 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ArrowDownLeft, ArrowUpRight, Smartphone, Trash2 } from "lucide-react";
 import {
   TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURES,
   TEXT_REQUEST_PICTURE_WORDING,
   TEXT_REQUEST_WAITING,
   TEXT_REQUEST_WORDING,
   TEXT_REQUEST_WORDING_NAMES,
   arrivalText,
   fillWording,
+  readingWords,
   serverNameHint,
   isPersonNumber,
   showPhone,
@@ -17,6 +19,7 @@ import {
   type TextLogEntry,
   type TextRequest,
   type TextRequestState,
+  type TextRequestPicture,
   type TextRequestWording,
 } from "@dragon-control/core";
 import {
@@ -36,7 +39,11 @@ import {
   useTestText,
   type SettingsPatch,
 } from "../../data/textRequests";
+import { ApiError } from "../../data/api";
+import { useAuthStatus } from "../../data/auth";
+import { hearthAppAddresses, signInAddresses, useDeviceCode } from "../../data/devices";
 import { shortAgo } from "../../lib/format";
+import { ConfirmIdentity } from "../../pages/auth/ConfirmIdentity";
 import { Button, Panel, Section, Segmented, Skeleton, Switch, Tag, cx } from "../ui";
 import { TextRequestCard } from "./TextRequestCard";
 
@@ -148,7 +155,94 @@ function Swap({ children, at }: { children: ReactNode; at: string }) {
 
 /* ---------- the phone ---------- */
 
+/**
+ * The app reaches Hearth through its internet address, where the Request line cannot run (the
+ * phone's key only works at home or over Tailscale). One tap moves the app to the home address
+ * and signs it in there with a fresh one-time code; then "Use this phone" works.
+ */
+function UseHomeAddress({ phone }: { phone: string }) {
+  const where = hearthAppAddresses();
+  const code = useDeviceCode();
+  const [confirming, setConfirming] = useState(false);
+  const [none, setNone] = useState(false);
+  const go = () =>
+    code.mutate("device", {
+      onSuccess: (d) => {
+        const homes = signInAddresses(d.addresses).map((a) => a.url);
+        if (!homes.length) return setNone(true);
+        where?.rememberHomes?.(JSON.stringify(homes));
+        where?.useHome?.(d.code);
+      },
+      onError: (e) => {
+        if (e instanceof ApiError && e.status === 403) setConfirming(true);
+      },
+    });
+  return (
+    <div className="mt-4 border-t border-line pt-4" data-testid="request-line-internet">
+      <p className="mb-1 text-[0.86rem] text-ink">This app is on your Hearth's internet address</p>
+      <p className="mb-3 text-[0.82rem] leading-relaxed text-muted">
+        The Request line only works on your home network or over Tailscale, where {phone} reaches
+        Hearth directly{where?.address() ? ` (it is using ${where.address()} now)` : ""}. Switch
+        this app to Hearth's home address, then press Use this phone there. {phone} has to be on
+        your home Wi-Fi, or have Tailscale on.
+      </p>
+      {confirming ? (
+        <div className="max-w-md">
+          <ConfirmIdentity
+            reason="Confirm it's you to move this app to the home address."
+            onConfirmed={() => {
+              setConfirming(false);
+              go();
+            }}
+          />
+        </div>
+      ) : where?.useHome ? (
+        <Button tone="primary" disabled={code.isPending} onClick={go}>
+          <Swap at={code.isPending ? "b" : "a"}>
+            {code.isPending ? "Finding the home address" : "Use the home address instead"}
+          </Swap>
+        </Button>
+      ) : (
+        <p className="text-[0.82rem] leading-relaxed text-muted">
+          Update the Hearth app on this phone, or disconnect it (Settings, PCs and devices) and
+          connect again with your Hearth's home address, like http://192.168.1.10:7600.
+        </p>
+      )}
+      {none && (
+        <p role="alert" className="mt-2 text-[0.8rem] text-bad">
+          Hearth is not open to your home network, so there is no home address to switch to. Open
+          Hearth on its own PC, go to Settings, PCs and devices, and open it to your home network.
+        </p>
+      )}
+      {code.error &&
+        !confirming &&
+        !(code.error instanceof ApiError && code.error.status === 403) && (
+          <p role="alert" className="mt-2 text-[0.8rem] text-bad">
+            {code.error.message}
+          </p>
+        )}
+      {where?.changeAddress && (
+        <p className="mt-3 text-[0.78rem] text-faint">
+          Or{" "}
+          <button
+            type="button"
+            className="min-h-11 text-gold underline underline-offset-2"
+            onClick={() => where.changeAddress?.()}
+          >
+            type the address yourself
+          </button>
+          .
+        </p>
+      )}
+    </div>
+  );
+}
+
 function PhoneSection({ view }: { view: RequestLineView }) {
+  const auth = useAuthStatus();
+  // On the internet address the phone's key could never be used: say so before, not after.
+  const onInternet =
+    auth.data?.viaInternet === true || hearthAppAddresses()?.addressKind?.() === "internet";
   const save = useSaveRequestLine();
   const connect = useConnectPhone();
   const disconnect = useDisconnectPhone();
@@ -201,6 +295,15 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                       ? `Last heard from ${shortAgo(view.phone.lastSeenAt)} ago. Texts wait until it is back.`
                       : "Waiting to hear from it for the first time."}
                 </p>
+                <p
+                  className={cx(
+                    "mt-1 text-[0.8rem] leading-relaxed",
+                    readingWords(view.phone.paths).all ? "text-faint" : "text-warn",
+                  )}
+                  data-testid="request-line-reading"
+                >
+                  {readingWords(view.phone.paths).text}
+                </p>
               </>
             ) : (
               <>
@@ -226,18 +329,103 @@ function PhoneSection({ view }: { view: RequestLineView }) {
           )}
         </div>
 
+        {app && status?.on && status.chat === false && app.requestLineChat && (
+          <div className="mt-4 border-t border-line pt-4" data-testid="request-line-chat-off">
+            <p className="mb-1 text-[0.86rem] text-ink">Chat messages are not being caught yet</p>
+            <p className="mb-3 text-[0.82rem] leading-relaxed text-muted">
+              Most texts today are chat messages (your messaging app says RCS or Chat). Android
+              shows those, picture messages and group chats to other apps only as notifications, so{" "}
+              {status.phone} needs one more setting: notification access for Hearth. It looks only
+              at your messaging app's notifications. On your own phone, a message from someone not
+              on your list, or one that is not a request, never leaves the phone.
+            </p>
+            <Button tone="primary" onClick={() => app.requestLineChat?.()}>
+              Turn on chat messages
+            </Button>
+            <p className="mt-3 text-[0.78rem] leading-relaxed text-faint">
+              If Android says the setting is restricted: the phone's Settings, Apps, Hearth, the
+              menu (three dots), Allow restricted settings. On a Samsung phone with no such menu,
+              turn Auto Blocker off first (Settings, Security and privacy, Auto Blocker).
+            </p>
+          </div>
+        )}
+        {app &&
+          status?.on &&
+          status.chat &&
+          status.contacts === false &&
+          app.requestLineContacts && (
+            <div className="mt-4 border-t border-line pt-4" data-testid="request-line-contacts-off">
+              <p className="mb-3 text-[0.82rem] leading-relaxed text-muted">
+                A notification shows a contact's name, not their number. Without your contacts,
+                Hearth recognizes only people whose name on your list matches the name in your
+                messaging app. Contacts are read on the phone and never leave it.
+              </p>
+              <Button tone="outline" onClick={() => app.requestLineContacts?.()}>
+                Match names from my contacts
+              </Button>
+            </div>
+          )}
+
         {app && status ? (
           status.supported ? (
-            !status.on && (
+            !status.on &&
+            (onInternet ? (
+              <UseHomeAddress phone={status.phone} />
+            ) : (
               <div className="mt-4 border-t border-line pt-4">
                 <p className="mb-3 text-[0.84rem] leading-relaxed text-muted">
                   You are in the Hearth app on {status.phone}. Using this phone asks for two
-                  permissions: reading incoming texts, and sending the replies. Nothing else on the
-                  phone is touched.
+                  permissions: reading incoming texts, and sending the replies. Then it asks about
+                  chat messages (RCS), picture messages and group chats, which Android only shows as
+                  your messaging app's notifications: one more setting, explained on the phone.
                 </p>
+                {/* Asked here, at the moment it matters: a spare phone has every text read. */}
+                <p className="mb-2 text-[0.84rem] text-ink" id="request-line-which-phone">
+                  Before you turn it on: is {status.phone} your own everyday phone?
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="request-line-which-phone"
+                  className="mb-3 grid gap-2 sm:grid-cols-2"
+                  data-testid="request-line-which-phone"
+                >
+                  {(
+                    [
+                      [
+                        "own",
+                        "Yes, it's my own phone",
+                        "Only texts that look like a request, from people on your list, ever leave it.",
+                      ],
+                      [
+                        "line",
+                        "No, it's a spare just for requests",
+                        "Every text to its number is read as a possible request.",
+                      ],
+                    ] as const
+                  ).map(([value, label, what]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={mode === value}
+                      disabled={save.isPending}
+                      onClick={() => mode !== value && save.mutate({ mode: value })}
+                      className={cx(
+                        "min-h-11 rounded-xl border px-3 py-2 text-left transition-colors",
+                        mode === value
+                          ? "border-gold bg-gold/10 text-ink"
+                          : "border-line text-muted hover:text-ink",
+                      )}
+                      data-testid={`request-line-which-${value}`}
+                    >
+                      <span className="block text-[0.86rem]">{label}</span>
+                      <span className="mt-0.5 block text-[0.76rem] text-faint">{what}</span>
+                    </button>
+                  ))}
+                </div>
                 <Button
                   tone="primary"
-                  disabled={connect.isPending}
+                  disabled={connect.isPending || save.isPending}
                   onClick={() =>
                     connect.mutate(status.phone, {
                       // The key goes straight to the app and is not kept by this page.
@@ -247,7 +435,11 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                   data-testid="request-line-use-this-phone"
                 >
                   <Swap at={connect.isPending ? "b" : "a"}>
-                    {connect.isPending ? "Connecting" : "Use this phone"}
+                    {connect.isPending
+                      ? "Connecting"
+                      : mode === "own"
+                        ? "Use this phone, my own"
+                        : "Use this phone, a spare"}
                   </Swap>
                 </Button>
                 {connect.error && (
@@ -258,10 +450,13 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                 <p className="mt-3 text-[0.78rem] leading-relaxed text-faint">
                   If Android says the setting is restricted (newer versions can, for an app
                   installed outside the Play Store): open the phone's Settings, Apps, Hearth, the
-                  menu at the top, Allow restricted settings. Then press Use this phone again.
+                  menu (three dots) at the top, Allow restricted settings. Then press Use this phone
+                  again. On a Samsung phone, if that menu is not there, Auto Blocker is hiding it:
+                  open Settings, Security and privacy, Auto Blocker, turn it off, allow the
+                  restricted setting, and turn Auto Blocker back on afterwards if you like.
                 </p>
               </div>
-            )
+            ))
           ) : (
             <p className="mt-4 border-t border-line pt-4 text-[0.84rem] text-muted">
               This device cannot send or receive texts, so it cannot be the Request line. Use an
@@ -483,7 +678,8 @@ export function replyPreview(
     name: "Mary",
     server: o.server,
   });
-  return key === "ready" ? arrivalText(text, SAMPLE_LINKS) : text;
+  // The two texts about a title that is in the library get the links added.
+  return key === "ready" || key === "available" ? arrivalText(text, SAMPLE_LINKS) : text;
 }
 
 /** The arrival picture as it will look with what is being typed, drawn by Hearth. */
@@ -536,7 +732,7 @@ function RepliesSection({ view }: { view: RequestLineView }) {
   const textKeys = (Object.keys(TEXT_REQUEST_WORDING) as (keyof TextRequestWording)[]).filter(
     (k) => !TEXT_REQUEST_PICTURE_WORDING.includes(k),
   );
-  const onPicture = (k: "bannerTop" | "bannerLabel") =>
+  const onPicture = (k: keyof TextRequestWording) =>
     fillWording(wording[k].trim() || TEXT_REQUEST_WORDING[k], {
       title: "Tracker (2024), season 3",
       name: "Mary",
@@ -598,7 +794,7 @@ function RepliesSection({ view }: { view: RequestLineView }) {
         </Row>
         <Row
           label="Send a picture with it"
-          hint="The arrival text goes as a picture message with the title's banner, like the Discord notice. If the phone cannot send a picture, the words and links go on their own."
+          hint="The arrival text, and the answer that a title is already in your library, go as picture messages with the title's banner, like the Discord notice. If the phone cannot send a picture, the words and links go on their own."
         >
           <Switch
             label="Send a picture with it"
@@ -665,7 +861,7 @@ function RepliesSection({ view }: { view: RequestLineView }) {
               {replyPreview(k, wording[k], { server: serverShown, tellWhenReady: s.tellWhenReady })}
               ”
             </p>
-            {k === "ready" && (
+            {(k === "ready" || k === "available") && (
               <p className="mt-1 text-[0.78rem] text-faint">
                 The trailer and the watch link are added for you, each only when there is a real
                 link to give.
@@ -677,36 +873,53 @@ function RepliesSection({ view }: { view: RequestLineView }) {
 
       {s.readyPicture && (
         <>
-          <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">The picture</h3>
+          <h3 className="mb-1 mt-6 text-[0.95rem] text-ink">The pictures</h3>
           <p className="mb-3 text-[0.8rem] leading-relaxed text-faint">
-            What goes with the arrival text: the title on its own artwork, with these two lines.
-            This is how it looks with a made-up title.
+            What goes with the arrival text, and with the answer that a title is already in your
+            library: the title on its own artwork, with two lines you can rewrite. This is how each
+            looks with a made-up title.
           </p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {TEXT_REQUEST_PICTURE_WORDING.map((k) => (
-              <div key={k}>
-                <label htmlFor={`${ids}-${k}`} className="mb-1 block text-[0.8rem] text-muted">
-                  {TEXT_REQUEST_WORDING_NAMES[k]}
-                </label>
-                <input
-                  id={`${ids}-${k}`}
-                  value={wording[k]}
-                  onChange={(e) => setWording({ ...wording, [k]: e.target.value })}
-                  maxLength={60}
-                  className={input}
-                  data-testid={`wording-${k}`}
-                />
-              </div>
-            ))}
-          </div>
-          <ArrivalPicture
-            src={arrivalPreview({
-              name: server,
-              top: wording.bannerTop,
-              label: wording.bannerLabel,
+          <div className="grid gap-6 lg:grid-cols-2">
+            {(Object.keys(TEXT_REQUEST_PICTURES) as TextRequestPicture[]).map((kind) => {
+              const lines = TEXT_REQUEST_PICTURES[kind];
+              return (
+                <div key={kind} data-testid={`picture-${kind}`}>
+                  <p className="mb-2 text-[0.84rem] text-ink">
+                    {kind === "ready" ? "When it arrives" : "Already in your library"}
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {[lines.top, lines.label].map((k) => (
+                      <div key={k}>
+                        <label
+                          htmlFor={`${ids}-${k}`}
+                          className="mb-1 block text-[0.8rem] text-muted"
+                        >
+                          {TEXT_REQUEST_WORDING_NAMES[k]}
+                        </label>
+                        <input
+                          id={`${ids}-${k}`}
+                          value={wording[k]}
+                          onChange={(e) => setWording({ ...wording, [k]: e.target.value })}
+                          maxLength={60}
+                          className={input}
+                          data-testid={`wording-${k}`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <ArrivalPicture
+                    src={arrivalPreview({
+                      name: server,
+                      top: wording[lines.top],
+                      label: wording[lines.label],
+                      kind,
+                    })}
+                    alt={`The picture they get: ${onPicture(lines.top)}, the title, and ${onPicture(lines.label)}.`}
+                  />
+                </div>
+              );
             })}
-            alt={`The picture they get: ${onPicture("bannerTop")}, the title, and ${onPicture("bannerLabel")}.`}
-          />
+          </div>
         </>
       )}
       <div className="mt-4 flex items-center justify-end gap-3" aria-live="polite">
@@ -1163,6 +1376,37 @@ function History({ view }: { view: RequestLineView }) {
 
 /* ---------- the page ---------- */
 
+/**
+ * What waits on the owner, always open (it never folds like the page's other sections). When a
+ * new one arrives while the page is open (a test text, or a real one), the page moves to it, so
+ * "the approval is waiting" never points at something out of sight.
+ */
+function WaitingForYou({ waiting }: { waiting: TextRequest[] }) {
+  const ids = waiting.map((r) => r.id).join(" ");
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const now = new Set(ids ? ids.split(" ") : []);
+    const before = seen.current;
+    seen.current = now;
+    // The first look: nothing arrived while the owner was watching.
+    if (!before || ![...now].some((id) => !before.has(id))) return;
+    const el = document.getElementById("request-line-waiting");
+    if (!el) return;
+    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+  }, [ids]);
+  if (!waiting.length) return null;
+  return (
+    <Section title="Waiting for you" id="request-line-waiting" alwaysOpen>
+      <ul className="space-y-2" data-testid="request-line-waiting-list">
+        {waiting.map((r) => (
+          <TextRequestCard key={r.id} request={r} />
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 export function RequestLine() {
   const { data: view, isPending, error, refetch } = useRequestLine();
   const save = useSaveRequestLine();
@@ -1243,15 +1487,7 @@ export function RequestLine() {
         </ul>
       </Section>
 
-      {waiting.length > 0 && (
-        <Section title="Waiting for you" id="request-line-waiting">
-          <ul className="space-y-2">
-            {waiting.map((r) => (
-              <TextRequestCard key={r.id} request={r} />
-            ))}
-          </ul>
-        </Section>
-      )}
+      <WaitingForYou waiting={waiting} />
 
       <PhoneSection view={view} />
       <PeopleSection view={view} />

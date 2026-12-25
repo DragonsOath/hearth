@@ -5,6 +5,7 @@ import {
   REQUEST_HINT_WORDS,
   REQUEST_LINE_DEFAULTS,
   TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURES,
   TEXT_REQUEST_WORDING,
   arrivalText,
   fillWording,
@@ -13,10 +14,12 @@ import {
   samePhone,
   showPhone,
   textRequestTitle,
+  tidyTitle,
   type Job,
   type RequestLineSettings,
   type RequestLineView,
   type ServerNameDetected,
+  type TextRequestPicture,
   type TextLogEntry,
   type TextPerson,
   type TextRequest,
@@ -447,6 +450,8 @@ export class TextRequests {
       ...(row.have ? { have: row.have } : {}),
       ...(row.state === "have" ? { told: row.told } : {}),
       ...(row.question ? { question: row.question } : {}),
+      ...(row.via ? { via: row.via } : {}),
+      ...(row.groupName ? { group: row.groupName } : {}),
       ...(row.note ? { note: row.note } : {}),
       test: row.test,
       ...(row.decidedVia ? { decidedVia: row.decidedVia } : {}),
@@ -515,6 +520,7 @@ export class TextRequests {
                 phone.lastUsedAt &&
                 Date.parse(phone.lastUsedAt) > this.now().getTime() - 2 * 60_000,
               ),
+              ...(this.phonePaths ? { paths: this.phonePaths } : {}),
             },
           }
         : {}),
@@ -572,6 +578,11 @@ export class TextRequests {
       ],
       blocked: people.filter((p) => p.status === "blocked").map((p) => p.phone),
       hints: [...REQUEST_HINT_WORDS],
+      // By name too: the messaging app's notification shows a contact's name, not a number,
+      // and the phone puts the number to it. The names never leave the owner's own phone.
+      people: people
+        .filter((p) => p.status === "allowed")
+        .map((p) => ({ name: p.name, phone: p.phone })),
     };
   }
 
@@ -586,7 +597,8 @@ export class TextRequests {
   async outbox(waitMs = 0): Promise<{
     config: Awaited<ReturnType<TextRequests["phoneConfig"]>>;
     /** `picture`: fetch it from /api/text-relay/outbox/<id>/picture and send a picture message. */
-    messages: { id: number; to: string; body: string; picture?: boolean }[];
+    /** `thread`: the conversation the request came from; the reply goes back into it. */
+    messages: { id: number; to: string; body: string; picture?: boolean; thread?: string }[];
   }> {
     const due = async () => {
       await this.expireQueue();
@@ -597,7 +609,25 @@ export class TextRequests {
         .orderBy(t.textMessages.id)
         .limit(10);
       const now = this.now().getTime();
-      const out: { id: number; to: string; body: string; picture?: boolean }[] = [];
+      const out: {
+        id: number;
+        to: string;
+        body: string;
+        picture?: boolean;
+        thread?: string;
+      }[] = [];
+      // Each reply goes back to the conversation its request came from (a chat, a group).
+      const asked = rows.map((r) => r.requestId).filter((id): id is string => Boolean(id));
+      const threads = new Map(
+        asked.length
+          ? (
+              await this.db
+                .select({ id: t.textRequests.id, thread: t.textRequests.thread })
+                .from(t.textRequests)
+                .where(inArray(t.textRequests.id, asked))
+            ).map((r) => [r.id, r.thread] as const)
+          : [],
+      );
       const withPicture = new Set(
         rows.length
           ? (
@@ -631,6 +661,7 @@ export class TextRequests {
           to: r.phone,
           body: r.body,
           ...(withPicture.has(r.id) ? { picture: true } : {}),
+          ...(r.requestId && threads.get(r.requestId) ? { thread: threads.get(r.requestId)! } : {}),
         });
       }
       return out;
@@ -652,7 +683,14 @@ export class TextRequests {
   }
 
   /** The phone says what happened to a text it was handed. */
-  async sent(id: number, ok: boolean, error?: string, pictureSent?: boolean): Promise<void> {
+  async sent(
+    id: number,
+    ok: boolean,
+    error?: string,
+    pictureSent?: boolean,
+    /** How it went: the messaging app's own Reply ("chat"), a picture message, or a text. */
+    via?: "chat" | "mms" | "sms",
+  ): Promise<void> {
     const row = await this.db
       .select()
       .from(t.textMessages)
@@ -667,6 +705,7 @@ export class TextRequests {
           ? {
               status: "sent",
               sentAt: this.at(),
+              ...(via ? { via } : {}),
               // Sent, with something worth knowing: the picture did not go, so the words went alone.
               error:
                 pictureSent === false
@@ -811,8 +850,39 @@ export class TextRequests {
   /* ---------- a text arrives ---------- */
 
   /** A text from the phone. */
-  incoming(msg: { from: string; body: string; ref?: string }): Promise<IncomingResult> {
-    return this.serial(() => this.read({ ...msg, test: false }));
+  /**
+   * A message from the phone. `via`: how the phone saw it (a plain text, or the messaging app's
+   * notification). `thread`: the conversation it came from, as the phone names it, handed back
+   * with every reply. `group`: the group chat it was said in.
+   */
+  incoming(msg: {
+    from: string;
+    body: string;
+    ref?: string;
+    via?: "sms" | "chat";
+    thread?: string;
+    group?: string;
+  }): Promise<IncomingResult> {
+    return this.serial(async () => {
+      const result = await this.read({ ...msg, test: false });
+      // How it was seen is kept with its line in the log (which the phone's own id finds).
+      if (msg.ref && msg.via && result.outcome !== "duplicate")
+        await this.db
+          .update(t.textMessages)
+          .set({ via: msg.via })
+          .where(eq(t.textMessages.relayRef, msg.ref.slice(0, 80)));
+      return result;
+    });
+  }
+
+  /** How the phone reads messages, as it said when it last asked for texts to send. */
+  private phonePaths?: ("chat" | "sms")[];
+
+  notePaths(paths: string[]) {
+    const clean = (["chat", "sms"] as const).filter((p) => paths.includes(p));
+    if (clean.join() === this.phonePaths?.join()) return;
+    this.phonePaths = clean;
+    this.changed();
   }
 
   /**
@@ -827,8 +897,17 @@ export class TextRequests {
     from: string;
     body: string;
     ref?: string;
+    via?: "sms" | "chat";
+    thread?: string;
+    group?: string;
     test: boolean;
   }): Promise<IncomingResult> {
+    // Where it came from on the phone: kept with the request, so the replies go back there.
+    const where = {
+      ...(msg.via ? { via: msg.via } : {}),
+      ...(msg.thread ? { thread: msg.thread.slice(0, 300) } : {}),
+      ...(msg.group ? { groupName: msg.group.replace(/\s+/g, " ").trim().slice(0, 80) } : {}),
+    };
     const settings = await this.settings();
     if (!settings.enabled && !msg.test) return { outcome: "off" };
     if (!isPersonNumber(msg.from)) return { outcome: "not-a-person" };
@@ -843,6 +922,24 @@ export class TextRequests {
         .where(eq(t.textMessages.relayRef, ref))
         .get();
       if (seen) return { outcome: "duplicate" };
+    }
+    // The phone sees a message two ways (its messaging app's notification, and as a plain text)
+    // and passes it on once. If both got through anyway, the one seen the other way within two
+    // minutes is the same message. (The same words sent twice the same way are two messages.)
+    if (!msg.test && msg.via) {
+      const twin = (
+        await this.db
+          .select({
+            phone: t.textMessages.phone,
+            body: t.textMessages.body,
+            via: t.textMessages.via,
+          })
+          .from(t.textMessages)
+          .where(and(eq(t.textMessages.direction, "in"), gte(t.textMessages.at, this.ago(120_000))))
+      ).some(
+        (m) => (m.via ?? "sms") !== msg.via && samePhone(m.phone, phone) && sameWords(m.body, body),
+      );
+      if (twin) return { outcome: "duplicate" };
     }
     if (!msg.test && (await this.overLimit(phone))) return { outcome: "limited" };
 
@@ -863,7 +960,7 @@ export class TextRequests {
       await this.logIn(phone, "ignored", ref ? { ref } : {});
       return { outcome: "blocked" };
     }
-    if (!person && !isOwner) return this.stranger(phone, body, settings, msg.test, ref);
+    if (!person && !isOwner) return this.stranger(phone, body, settings, msg.test, ref, where);
 
     if (person)
       await this.db
@@ -881,6 +978,8 @@ export class TextRequests {
         .orderBy(desc(t.textRequests.at))
     ).find((r) => samePhone(r.phone, phone) && r.test === msg.test);
     if (open) {
+      // They answered somewhere else (another chat): the replies follow them there.
+      if (Object.keys(where).length) await this.set(open.id, where);
       await this.logIn(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });
       const r = await this.answer(open, body, settings);
       this.changed();
@@ -903,6 +1002,7 @@ export class TextRequests {
       state: "asking",
       seasons: ask.seasons ?? null,
       test: msg.test,
+      ...where,
       updatedAt: this.at(),
     });
     await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
@@ -983,6 +1083,8 @@ export class TextRequests {
     settings: RequestLineSettings,
     test: boolean,
     ref?: string,
+    /** Where it came from on the phone (a chat, a group), so a later reply goes back there. */
+    where: { via?: "sms" | "chat"; thread?: string; groupName?: string } = {},
   ): Promise<IncomingResult> {
     const ask = parseAsk(body);
     const ok = ask && (ask.confidence === "strong" || settings.mode === "line");
@@ -1014,6 +1116,7 @@ export class TextRequests {
       seasons: ask.seasons ?? null,
       serviceId: app?.id ?? null,
       test,
+      ...where,
       updatedAt: this.at(),
     });
     await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
@@ -1181,8 +1284,11 @@ export class TextRequests {
       });
       return { outcome: "failed", requestId: id };
     }
+    // The title is the request app's own, read from the title itself: never the words that were
+    // texted, and never the way a search happened to list it.
     const full: TextRequestTitle = {
       ...title,
+      title: tidyTitle(details.title || title.title),
       ...(title.year === undefined && details.year ? { year: details.year } : {}),
       ...(title.poster === undefined && details.poster ? { poster: details.poster } : {}),
     };
@@ -1320,15 +1426,18 @@ export class TextRequests {
   }
 
   /**
-   * The arrival text, as it would go now: the owner's sentence, the title's own trailer, and
-   * where to watch it, each link only when one can be made. With the banner when it can be
-   * drawn (the same drawing as the Discord "new in your library" banner).
+   * A text about a title that is in the library, as it would go now: the arrival text (`ready`),
+   * or the answer that it was there already (`available`). The owner's sentence, the title's own
+   * trailer, and where to watch it, each link only when one can be made. With the banner when it
+   * can be drawn (the same drawing as the Discord "new in your library" banner).
    */
-  private async arrival(
+  private async withLinks(
     row: RequestRow,
     details: TitleDetails,
     settings: RequestLineSettings,
+    kind: TextRequestPicture,
   ): Promise<{ text: string; picture?: Buffer }> {
+    const words = TEXT_REQUEST_PICTURES[kind];
     const title = row.title!;
     const watch = await (
       this.deps.watch?.(title.mediaType, title.title, title.year) ?? Promise.resolve([])
@@ -1341,7 +1450,7 @@ export class TextRequests {
     const links = watch.flatMap((w) =>
       w.url?.startsWith("https://") ? [{ app: w.app, url: w.url }] : [],
     );
-    const text = arrivalText(await this.wordingFor(row, "ready", landed), {
+    const text = arrivalText(await this.wordingFor(row, kind, landed), {
       ...(details.trailer &&
       /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
         ? { trailer: details.trailer }
@@ -1360,7 +1469,7 @@ export class TextRequests {
       ? `${Math.floor(details.runtime / 60) ? `${Math.floor(details.runtime / 60)}h ` : ""}${details.runtime % 60}m`
       : undefined;
     const input: ArrivalBanner = {
-      eyebrow: (await this.wordingFor(row, "bannerTop", landed)).slice(0, 60),
+      eyebrow: (await this.wordingFor(row, words.top, landed)).slice(0, 60),
       title: title.title,
       ...(title.year ? { year: title.year } : {}),
       meta: [
@@ -1375,7 +1484,7 @@ export class TextRequests {
       ]
         .filter(Boolean)
         .join(" · "),
-      when: (await this.wordingFor(row, "bannerLabel", landed)).slice(0, 40),
+      when: (await this.wordingFor(row, words.label, landed)).slice(0, 40),
       ...(poster ? { poster } : {}),
       ...(backdrop ? { backdrop } : {}),
     };
@@ -1391,11 +1500,33 @@ export class TextRequests {
   private async tellHave(id: string) {
     const row = await this.row(id);
     if (row.state !== "have" || row.told) return;
-    await this.send(
-      row.phone,
-      await this.wordingFor(row, row.have === "available" ? "available" : "requested"),
-      { requestId: id, test: row.test },
-    );
+    // Already in the library: the same kind of text as an arrival, with the trailer, where to
+    // watch it and the picture. If the title cannot be read just now, the sentence goes alone.
+    const details =
+      row.have === "available" && row.title && row.serviceId
+        ? await this.deps
+            .details(row.serviceId, row.title.mediaType, row.title.tmdbId)
+            .catch(() => undefined)
+        : undefined;
+    if (details) {
+      const { text, picture } = await this.withLinks(
+        row,
+        details,
+        await this.settings(),
+        "available",
+      );
+      await this.send(row.phone, text, {
+        requestId: id,
+        test: row.test,
+        long: true,
+        ...(picture ? { picture } : {}),
+      });
+    } else
+      await this.send(
+        row.phone,
+        await this.wordingFor(row, row.have === "available" ? "available" : "requested"),
+        { requestId: id, test: row.test },
+      );
     await this.set(id, { told: true });
   }
 
@@ -1954,7 +2085,7 @@ export class TextRequests {
       if (haveAlready(details, row.title.mediaType, seasons) !== "available") continue;
       await this.set(row.id, { state: "ready" });
       if (settings.tellWhenReady) {
-        const { text, picture } = await this.arrival(row, details, settings);
+        const { text, picture } = await this.withLinks(row, details, settings, "ready");
         await this.send(row.phone, text, {
           requestId: row.id,
           test: row.test,
@@ -1972,8 +2103,9 @@ export class TextRequests {
    * drawing, with a made-up title and no artwork.
    */
   async previewBanner(
-    typed: { name?: string; top?: string; label?: string } = {},
+    typed: { name?: string; top?: string; label?: string; kind?: TextRequestPicture } = {},
   ): Promise<Buffer | undefined> {
+    const words = TEXT_REQUEST_PICTURES[typed.kind ?? "ready"];
     const clean = (v?: string) => v?.replace(/\s+/g, " ").trim().slice(0, 240) ?? "";
     const s = await this.settings();
     const values = {
@@ -1987,11 +2119,11 @@ export class TextRequests {
     };
     return this.deps.banner?.(
       {
-        eyebrow: fillWording(clean(typed.top) || s.wording.bannerTop, values).slice(0, 60),
+        eyebrow: fillWording(clean(typed.top) || s.wording[words.top], values).slice(0, 60),
         title: "Tracker",
         year: 2024,
         meta: "Season 3 · Drama",
-        when: fillWording(clean(typed.label) || s.wording.bannerLabel, values).slice(0, 40),
+        when: fillWording(clean(typed.label) || s.wording[words.label], values).slice(0, 40),
       },
       82,
     );
@@ -2023,7 +2155,7 @@ export function choose(
     .map((h): TextRequestTitle => ({
       mediaType: h.mediaType as "movie" | "tv",
       tmdbId: h.tmdbId,
-      title: h.title,
+      title: tidyTitle(h.title),
       ...(h.year ? { year: h.year } : {}),
       ...(h.poster ? { poster: h.poster } : {}),
     }));
@@ -2068,6 +2200,10 @@ export function questionFor(options: TextRequestTitle[], seasons?: Ask["seasons"
     .map((_, i) => i + 1)
     .join(options.length === 2 ? " or " : ", ")}.`;
 }
+
+/** The same message, however each way of seeing it wrote the spaces and capitals. */
+const sameWords = (a: string, b: string) =>
+  a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
 const IN_LIBRARY = new Set(["available", "partly available"]);
 const ON_ITS_WAY = new Set(["requested", "processing"]);

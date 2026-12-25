@@ -265,15 +265,20 @@ export class Backups {
     const at = now.toISOString();
     const status = await this.status();
     const last = status.recent[0];
+    // One failed backup can be a moment's trouble (the disk busy, the folder briefly away); Hearth
+    // tries again an hour later. Only a second failure in a row is a problem worth telling you.
+    const previous = status.recent[1];
 
     const localKey = "backup:local";
     const localOpen = await openIncidentFor(db, localKey);
-    if (last && !last.ok) {
+    if (last && !last.ok && previous && !previous.ok) {
       const lastOkAge = status.lastOk
         ? (now.getTime() - new Date(status.lastOk.at).getTime()) / 3_600_000
         : Infinity;
       if (!localOpen) {
         await raise(db, {
+          // Only after two backups in a row failed (see above).
+          confirm: "checked",
           key: localKey,
           at,
           since: last.at,
@@ -305,8 +310,16 @@ export class Backups {
     // even when the backup itself worked.
     const copyKey = "backup:copy";
     const copyOpen = await openIncidentFor(db, copyKey);
-    if (last?.ok && last.copied === false && !copyOpen) {
+    if (
+      last?.ok &&
+      last.copied === false &&
+      previous?.ok &&
+      previous.copied === false &&
+      !copyOpen
+    ) {
       await raise(db, {
+        // Only after two backups in a row were not copied (see above).
+        confirm: "checked",
         key: copyKey,
         at,
         since: last.at,
@@ -338,6 +351,8 @@ export class Backups {
       if (!offOpen) {
         const days = Math.floor(hours / 24);
         await raise(db, {
+          // No confirmed off-machine copy for this many hours: a fact, not a reading.
+          confirm: "checked",
           key: offKey,
           at,
           since: at,

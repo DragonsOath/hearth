@@ -70,6 +70,8 @@ export interface SettingValues {
    * same (same title). Cleared when it recovers, so a later, new problem is raised as usual.
    */
   incident_mutes: Record<string, { title: string; at: string }>;
+  /** Problems seen once and not yet confirmed by a second reading (monitor/engine.ts raise). */
+  incident_suspects: Record<string, { at: string; title: string }>;
   /** When downloads started or stopped needing attention, newest first. */
   download_health_log: import("./../apps/download-health").HealthRecord[];
   /** Torrent protection results, per torrent app (protection/service.ts). */

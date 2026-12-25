@@ -281,6 +281,14 @@ export async function noteCheck(db: Db, incidentId: string, at: string, text: st
   else await addTimeline(db, incidentId, at, "check", text);
 }
 
+/** A problem seen once that has gone again: nothing to confirm any more. */
+export async function forgetSuspect(db: Db, key: string) {
+  const suspects = await getSetting(db, "incident_suspects");
+  if (!suspects?.[key]) return;
+  const { [key]: _gone, ...rest } = suspects;
+  await setSetting(db, "incident_suspects", rest);
+}
+
 async function unmute(db: Db, key: string) {
   const mutes = await getSetting(db, "incident_mutes");
   if (!mutes?.[key]) return;
@@ -322,6 +330,15 @@ export async function dismissIncident(db: Db, id: string, at: string) {
   return row;
 }
 
+/**
+ * How an alarm is confirmed before anyone is told (12-21: "false alarms, nip it in the bud").
+ * Every caller must say. "checked" means the caller already saw it more than once (failed checks
+ * in a row, two failed backups, a recheck) or it is a slow fact, not a reading (a disk 90% full,
+ * no backup for days). `{ within }` means Hearth notes the first reading quietly and opens the
+ * incident only if a later reading, within that time, sees it again.
+ */
+export type Confirmation = "checked" | { within: number };
+
 /** Opens an incident for a confirmed problem, or notes it on the one already open. */
 export async function raise(
   db: Db,
@@ -339,12 +356,32 @@ export async function raise(
     /** Why nothing automatic will happen; service incidents get theirs from the responder. */
     escalateText?: string;
     problem?: ProblemCode;
+    /** How this alarm is confirmed: required, so no alarm fires on one bad reading by accident. */
+    confirm: Confirmation;
   },
 ) {
   const existing = await openIncidentFor(db, p.key);
   if (existing) {
     await noteCheck(db, existing.id, p.at, p.confirmText);
     return existing.id;
+  }
+  if (p.confirm !== "checked") {
+    const suspects = (await getSetting(db, "incident_suspects")) ?? {};
+    const first = suspects[p.key];
+    const fresh = first && Date.parse(p.at) - Date.parse(first.at) <= p.confirm.within;
+    // Seen once (or the earlier sighting is too old to count): noted quietly, checked again.
+    if (!fresh || Date.parse(p.at) <= Date.parse(first.at)) {
+      if (!fresh)
+        await setSetting(db, "incident_suspects", {
+          ...suspects,
+          [p.key]: { at: p.at, title: p.title },
+        });
+      return undefined;
+    }
+    // Seen again: confirmed, dated from the first sighting.
+    const { [p.key]: _seen, ...rest } = suspects;
+    await setSetting(db, "incident_suspects", rest);
+    p = { ...p, since: first.at < p.since ? first.at : p.since };
   }
   // Dismissed by the owner while it reads the same: not opened again.
   const mute = (await getSetting(db, "incident_mutes"))?.[p.key];
@@ -384,6 +421,7 @@ export async function settle(
   event: string,
 ) {
   await unmute(db, key);
+  await forgetSuspect(db, key);
   const open = await openIncidentFor(db, key);
   if (!open) return;
   await addTimeline(db, open.id, at, "check", checkText);
@@ -588,6 +626,8 @@ export async function runChecks(
         if (transition === "confirmed" || !open) {
           const existed = Boolean(open);
           const id = await raise(db, {
+            // Already seen on the owner's number of failed checks in a row.
+            confirm: "checked",
             key,
             at,
             since,
@@ -683,6 +723,8 @@ async function checkVolumes(db: Db, at: string) {
     if (pct >= 90) {
       if (!open) {
         const id = await raise(db, {
+          // A size read wrong once (a drive still mounting) is not a full disk: the next pass must agree.
+          confirm: { within: 30 * 60_000 },
           key,
           at,
           since: at,
@@ -726,6 +768,8 @@ export async function refreshDiskHealth(handle: DbHandle, probes: MonitorProbes)
       const key = `disk:${d.id}`;
       if (d.health === "warning" || d.health === "failing") {
         await raise(db, {
+          // One drive health reading can be wrong: a second one (every 30 minutes) must agree.
+          confirm: { within: 75 * 60_000 },
           key,
           at,
           since: at,
@@ -734,7 +778,7 @@ export async function refreshDiskHealth(handle: DbHandle, probes: MonitorProbes)
           severity: d.health === "failing" ? "critical" : "warning",
           hostId: host.id,
           detectedText: `Drive health changed to ${d.health}.`,
-          confirmText: "Confirmed on the next health reading.",
+          confirmText: "Confirmed on a second health reading.",
           escalateText: "Drive problems need you. Hearth does not change anything on the drive.",
         });
       } else if (d.health === "healthy") {

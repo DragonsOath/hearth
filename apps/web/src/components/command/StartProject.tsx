@@ -13,6 +13,7 @@ import { useEmberLink } from "../../pages/WarRoom";
 import { Button, cx } from "../ui";
 import { PcChip, type Zone } from "./zones";
 import { usePhone } from "../../lib/media";
+import { councilHref } from "../council/links";
 import { AgentsChoice, Reveal, TeamSeats } from "../council/TeamPicker";
 import { SwapText, shake } from "../council/parts";
 import {
@@ -109,7 +110,7 @@ export function StartProject({ onClose }: { onClose: () => void }) {
         const c = await createCouncil.mutateAsync(
           councilFromProject({ name, about, draft, color }),
         );
-        navigate(`/council/${encodeURIComponent(c.id)}`);
+        navigate(councilHref(c.id));
       } else if (zone === "lair") {
         const p = await createLair.mutateAsync({
           name: title,

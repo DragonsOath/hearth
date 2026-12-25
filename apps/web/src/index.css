@@ -972,3 +972,15 @@ html[data-theme="hearth"] .stroke-bg {
     animation: none;
   }
 }
+
+/* ---------- The Council in the War Room's frame (pages/CouncilWarRoom.tsx) ---------- */
+.council-war .council-war-icon {
+  display: inline;
+  width: 0.95em;
+  height: 0.95em;
+  vertical-align: -0.12em;
+}
+/* Room to read under the War Room's top bar; the message box sticks to the column's foot. */
+.council-war-main {
+  scrollbar-gutter: stable;
+}

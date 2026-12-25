@@ -37,6 +37,7 @@ import { PastChatPicker } from "../components/council/PastChatPicker";
 import { TeamSeats } from "../components/council/TeamPicker";
 import { draftProblem, newTeamDraft, seatChoices } from "../components/council/team";
 import { runLine } from "../components/council/runLine";
+import { councilHref } from "../components/council/links";
 import {
   AgentBadge,
   AgentNameField,
@@ -129,7 +130,7 @@ export function CouncilPage() {
           {councils.map((c, i) => (
             <li key={c.id} className="council-reveal" style={{ ["--i" as string]: Math.min(i, 8) }}>
               <Link
-                to={`/council/${c.id}`}
+                to={councilHref(c.id)}
                 className="block rounded-xl border border-line bg-panel p-4 transition-colors duration-150 hover:border-gold focus-visible:border-gold focus-visible:outline-none"
               >
                 <span className="flex items-start justify-between gap-3">
@@ -200,7 +201,7 @@ function NewCouncil({
         start: true,
       },
       {
-        onSuccess: (c) => void navigate(`/council/${c.id}`),
+        onSuccess: (c) => void navigate(councilHref(c.id)),
         onError: (err) => refuse(err.message),
       },
     );
@@ -872,7 +873,7 @@ export function CouncilRoomPage() {
                       "Remove this Council from Hearth? Its project folder and files stay.",
                     )
                   )
-                    remove.mutate(room.id, { onSuccess: () => void navigate("/council") });
+                    remove.mutate(room.id, { onSuccess: () => void navigate(councilHref()) });
                 }}
               >
                 <Trash2 aria-hidden strokeWidth={1.5} className="h-4 w-4" />
@@ -1211,7 +1212,7 @@ function DraftSeat({
 function BackToList() {
   return (
     <Link
-      to="/council"
+      to={councilHref()}
       className="mb-4 inline-flex min-h-11 items-center gap-1 text-[0.85rem] text-muted hover:text-gold"
     >
       <ChevronLeft aria-hidden strokeWidth={1.5} className="h-4 w-4" />

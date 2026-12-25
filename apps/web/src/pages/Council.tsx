@@ -1,15 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import {
-  ArrowDown,
-  ArrowUp,
-  ChevronLeft,
-  ExternalLink,
-  Play,
-  Plus,
-  Square,
-  Trash2,
-} from "lucide-react";
+import { ChevronLeft, ExternalLink, Play, Plus, Trash2 } from "lucide-react";
 import {
   COUNCIL_DEFAULT_ROUNDS,
   COUNCIL_MAX_ROUNDS,
@@ -36,8 +27,14 @@ import { DocumentsSection } from "../components/documents/DocumentsSection";
 import { PastChatPicker } from "../components/council/PastChatPicker";
 import { TeamSeats } from "../components/council/TeamPicker";
 import { draftProblem, newTeamDraft, seatChoices } from "../components/council/team";
-import { runLine } from "../components/council/runLine";
 import { councilHref } from "../components/council/links";
+import { stepsUsed } from "../components/council/plan";
+import { Composer, type Replying, type RoundPlayer } from "../components/council/Composer";
+import { RoundBlock } from "../components/council/RoundBlock";
+import { blocksOf, isCurrentRound, roundTitle, type Block } from "../components/council/rounds";
+import { answeredQuestions, isAnswered, openQuestions } from "../components/council/questions";
+import { RoomActionsProvider, messageAnchor, type RoomActions } from "../components/council/room";
+import { speaker, useVoice } from "../data/voice";
 import {
   AgentBadge,
   AgentNameField,
@@ -54,7 +51,6 @@ import {
   SuccessCheck,
   SwapText,
   Thinking,
-  speakerColor,
   useSeatProfiles,
   useShake,
   useSpeakerName,
@@ -70,7 +66,6 @@ import {
   type PlanStepInput,
 } from "../data/council";
 import { ago } from "../lib/format";
-import { isTouchOnly } from "../lib/media";
 
 /**
  * The Council (docs/design/COUNCIL.md): you and a team of AI agents on one task. Built for a phone
@@ -344,6 +339,34 @@ function PlanCard({ room }: { room: CouncilRoom }) {
   const lineup = councilLineup(room.seats);
   const owners = ownerChoices(useSeatProfiles());
   const name = useSpeakerName();
+  // Approving step by step (12-24): each step is kept (the default), skipped, or reworded here.
+  const [skipped, setSkipped] = useState<Set<number>>(() => new Set());
+  const [changed, setChanged] = useState<Record<number, string>>({});
+  const [changing, setChanging] = useState<number | null>(null);
+  const kept = room.steps.length - room.steps.filter((x) => skipped.has(x.n)).length;
+  const choose = (n: number, how: "keep" | "skip" | "change") => {
+    const next = new Set(skipped);
+    if (how === "skip") next.add(n);
+    else next.delete(n);
+    setSkipped(next);
+    setChanging(how === "change" ? n : changing === n ? null : changing);
+  };
+  const approve = () => {
+    const touched = skipped.size > 0 || Object.keys(changed).length > 0;
+    move.mutate(
+      touched
+        ? {
+            do: "approve",
+            steps: room.steps.map((x) => ({
+              owner: x.owner,
+              text: (changed[x.n] ?? x.text).trim() || x.text,
+              outside: x.outside,
+              ...(skipped.has(x.n) ? { skip: true } : {}),
+            })),
+          }
+        : { do: "approve" },
+    );
+  };
 
   if (editing)
     return (
@@ -491,7 +514,46 @@ function PlanCard({ room }: { room: CouncilRoom }) {
                 </span>
               )}
             </div>
-            <p className="mt-1.5 text-[0.93rem] leading-relaxed break-words text-ink">{s.text}</p>
+            {review && changing === s.n ? (
+              <label className="mt-2 block">
+                <span className="sr-only">New words for step {s.n}</span>
+                <textarea
+                  value={changed[s.n] ?? s.text}
+                  rows={2}
+                  maxLength={500}
+                  onChange={(e) => setChanged({ ...changed, [s.n]: e.target.value })}
+                  className={field}
+                  data-testid="council-step-change-text"
+                />
+              </label>
+            ) : (
+              <p
+                className={cx(
+                  "mt-1.5 text-[0.93rem] leading-relaxed break-words",
+                  (review && skipped.has(s.n)) || s.status === "skipped"
+                    ? "text-faint line-through decoration-faint/70"
+                    : "text-ink",
+                )}
+                data-testid="council-step-words"
+              >
+                {review ? (changed[s.n] ?? s.text) : s.text}
+              </p>
+            )}
+            {((review && skipped.has(s.n)) ||
+              (s.status === "skipped" && s.result === "You skipped this.")) && (
+              <p className="mt-1 text-[0.8rem] text-muted" data-testid="council-step-skipped">
+                Skipped by you. It will not be done.
+              </p>
+            )}
+            {review && !skipped.has(s.n) && <StepUses step={s} skipped={skipped} />}
+            {review && (
+              <StepChoice
+                n={s.n}
+                value={skipped.has(s.n) ? "skip" : changing === s.n ? "change" : "keep"}
+                onChange={(how) => choose(s.n, how)}
+                busy={busy}
+              />
+            )}
             {s.status === "yours" && (
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <Button
@@ -527,6 +589,7 @@ function PlanCard({ room }: { room: CouncilRoom }) {
                   What should change? The agents get one more round with your note.
                 </span>
                 <textarea
+                  placeholder="What should change? For example: drop step 10, no applications yet."
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   rows={3}
@@ -555,11 +618,19 @@ function PlanCard({ room }: { room: CouncilRoom }) {
             <div className="mt-4 flex flex-wrap gap-3">
               <Button
                 tone="primary"
-                disabled={busy}
-                onClick={() => move.mutate({ do: "approve" })}
+                disabled={busy || kept === 0}
+                onClick={approve}
                 data-testid="council-approve"
               >
-                <SwapText>{busy && did === "approve" ? "Approving" : "Approve plan"}</SwapText>
+                <SwapText>
+                  {busy && did === "approve"
+                    ? "Approving"
+                    : kept === room.steps.length
+                      ? kept === 1
+                        ? "Approve the step"
+                        : `Approve all ${kept} steps`
+                      : `Approve ${kept} ${kept === 1 ? "step" : "steps"}`}
+                </SwapText>
               </Button>
               <Button
                 disabled={busy}
@@ -580,6 +651,28 @@ function PlanCard({ room }: { room: CouncilRoom }) {
                 Send back
               </Button>
             </div>
+          )}
+          {/* What each button does, in plain words, readable on a phone too. */}
+          {!sending && (
+            <dl
+              className="mt-3 space-y-1.5 text-[0.8rem] leading-snug text-muted"
+              data-testid="council-plan-help"
+            >
+              {[
+                [
+                  "Approve",
+                  "Start the work on the steps you kept, one at a time. Steps marked “Asks you first” still ask before acting.",
+                ],
+                ["Change", "Fix a step’s wording yourself."],
+                ["Edit", "Add, remove or reassign steps."],
+                ["Send back", "The agents discuss once more with your note and bring a new plan."],
+              ].map(([term, what]) => (
+                <div key={term} className="flex gap-2">
+                  <dt className="w-20 shrink-0 font-medium text-ink">{term}</dt>
+                  <dd className="min-w-0">{what}</dd>
+                </div>
+              ))}
+            </dl>
           )}
           {move.isError && (
             <p role="alert" className="mt-3 text-[0.88rem] text-bad">
@@ -650,6 +743,67 @@ function OutsideAction({ a, roomId }: { a: CouncilOutsideAction; roomId: string 
   );
 }
 
+/** Approve, Skip or Change for one step of a plan waiting for the owner. */
+function StepChoice({
+  n,
+  value,
+  onChange,
+  busy,
+}: {
+  n: number;
+  value: "keep" | "skip" | "change";
+  onChange: (v: "keep" | "skip" | "change") => void;
+  busy: boolean;
+}) {
+  const options = [
+    { v: "keep" as const, label: "Approve", hint: "Do this step." },
+    { v: "skip" as const, label: "Skip", hint: "Leave this step out. It is never run." },
+    { v: "change" as const, label: "Change", hint: "Fix a step's wording yourself." },
+  ];
+  return (
+    <div
+      role="radiogroup"
+      aria-label={`Step ${n}`}
+      className="mt-2 inline-flex rounded-lg border border-line-strong p-0.5"
+      data-testid="council-step-choice"
+    >
+      {options.map((o) => (
+        <button
+          key={o.v}
+          type="button"
+          role="radio"
+          aria-checked={value === o.v}
+          disabled={busy}
+          title={o.hint}
+          onClick={() => onChange(o.v)}
+          className={cx(
+            "min-h-9 rounded-md px-3 text-[0.8rem] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-gold",
+            value === o.v
+              ? o.v === "skip"
+                ? "bg-raised text-ink"
+                : "bg-gold/15 text-gold"
+              : "text-muted hover:text-ink",
+          )}
+          data-testid={`council-step-${o.v}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A quiet note on a step that uses one he skipped: it does not stop him. */
+function StepUses({ step, skipped }: { step: CouncilStep; skipped: Set<number> }) {
+  const gone = stepsUsed(step.text).filter((n) => n !== step.n && skipped.has(n));
+  if (!gone.length) return null;
+  return (
+    <p className="mt-1 text-[0.8rem] text-amber" data-testid="council-step-uses">
+      Uses step {gone.join(" and ")}, which you skipped.
+    </p>
+  );
+}
+
 /** A heading between parts of the transcript: each round, the plan, each step. */
 function dividerFor(m: CouncilMessage, prev: CouncilMessage | undefined): string | null {
   if (m.kind === "briefing") return "Before the plans: what the team should know about you";
@@ -698,6 +852,20 @@ export function CouncilRoomPage() {
   // reading further up, and the page moved under him). Kept from his own scrolling.
   const pinned = useRef(true);
   const [unread, setUnread] = useState(0);
+  const [replying, setReplying] = useState<Replying | null>(null);
+  const [player, setPlayer] = useState<(RoundPlayer & { key: string; reading: number }) | null>(
+    null,
+  );
+  const playRun = useRef(0);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const voiceReady = Boolean(useVoice().data?.configured);
+  // Leaving the room stops a round being read.
+  useEffect(
+    () => () => {
+      if (playRun.current) speaker.stop();
+    },
+    [],
+  );
   const loaders = useMemo(
     () => ({ claude: loadPastChats("claude"), codex: loadPastChats("codex") }),
     [],
@@ -737,6 +905,27 @@ export function CouncilRoomPage() {
     setUnread(0);
   }
 
+  function stopPlayer() {
+    playRun.current++;
+    speaker.stop();
+    setPlayer(null);
+  }
+  /** Reply to a message, or to one question in it: the quote goes above the box. */
+  function reply(m: CouncilMessage, quote?: string) {
+    setReplying({ message: m, ...(quote ? { quote } : {}) });
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  /** To the message a reply quotes, opening its round if it is folded, and marking it a moment. */
+  function jump(mid: number) {
+    const el = document.getElementById(messageAnchor(mid));
+    if (!el) return;
+    el.closest("details")?.setAttribute("open", "");
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("council-flash");
+    void el.offsetWidth;
+    el.classList.add("council-flash");
+  }
+
   if (q.isError)
     return (
       <>
@@ -762,15 +951,18 @@ export function CouncilRoomPage() {
 
   // Before it starts, Start sits with the team (below), where the seats can still be changed.
   const canRun = ["rounds", "synthesis", "doing"].includes(room.phase);
-  const send = (e: FormEvent) => {
-    e.preventDefault();
+  const send = () => {
     const body = text.trim();
     if (!body || move.isPending) return;
+    const replyTo = replying
+      ? { id: replying.message.id, ...(replying.quote ? { quote: replying.quote } : {}) }
+      : undefined;
     move.mutate(
-      { do: "message", text: body },
+      { do: "message", text: body, ...(replyTo ? { replyTo } : {}) },
       {
         onSuccess: () => {
           setText("");
+          setReplying(null);
           // His own message: he wants to see it, and the answers.
           requestAnimationFrame(() => toBottom());
         },
@@ -784,335 +976,317 @@ export function CouncilRoomPage() {
   const draft = room.phase === "draft" && !room.running;
 
   const pickingSeat = lineup.find((s) => s.id === picking);
+  const blocks = blocksOf(room.messages);
+  const rounds = blocks.filter((b) => b.type === "round");
+  const lastRound = rounds.at(-1);
+  // The newest round is open; a round just starting (nobody done yet) is shown on its own.
+  const startingRound =
+    room.phase === "rounds" &&
+    room.round > 0 &&
+    !rounds.some((b) => isCurrentRound(b, room)) &&
+    room.thinking.length > 0;
+  const newestRound = startingRound ? undefined : lastRound?.key;
+  const inRound = room.phase === "rounds";
+  const roundThinking = inRound
+    ? room.thinking.filter(
+        (t) => t.what !== "answering you" && t.what !== "telling the others about you",
+      )
+    : [];
+  const otherThinking = room.thinking.filter((t) => !roundThinking.includes(t));
+  const questions = openQuestions(room.messages);
+  const answered = answeredQuestions(room.messages);
+  const actions: RoomActions = {
+    reply,
+    answered: (mid, quote) => isAnswered(answered, mid, quote),
+    jump,
+    messages: room.messages,
+    reading: player?.reading,
+  };
+  async function playRound(b: Extract<Block, { type: "round" }>) {
+    const mine = ++playRun.current;
+    for (const [i, m] of b.messages.entries()) {
+      if (playRun.current !== mine) return;
+      const who = lineup.find((p) => p.id === m.author)?.name ?? "An agent";
+      setPlayer({
+        key: b.key,
+        title: roundTitle(b),
+        who,
+        at: i + 1,
+        of: b.messages.length,
+        reading: m.id,
+      });
+      document.getElementById(messageAnchor(m.id))?.scrollIntoView({ block: "nearest" });
+      await speaker.say(`${who} says. ${m.body}`, undefined, `council:${m.id}`);
+    }
+    if (playRun.current === mine) setPlayer(null);
+  }
   return (
     <SeatsProvider seats={room.seats}>
-      <div data-testid="council-room" data-phase={room.phase} data-running={room.running}>
-        <BackToList />
-        <header className="mb-5">
-          <h1 className="font-display text-[1.9rem] leading-tight break-words text-ink sm:text-[2.4rem]">
-            {room.title}
-          </h1>
-          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span
-              className="rounded-full border border-gold/40 px-3 py-1 text-[0.8rem] text-gold"
-              data-testid="council-phase"
-            >
-              {COUNCIL_PHASE_NAMES[room.phase]}
-            </span>
-            {room.round > 0 && room.phase !== "doing" && room.phase !== "done" && (
-              <span className="text-[0.82rem] text-muted" data-testid="council-round">
-                Round {room.round} of {room.maxRounds}
-              </span>
-            )}
-          </div>
-          <ul
-            className="mt-4 flex flex-wrap gap-x-4 gap-y-2"
-            aria-label="The seats"
-            data-testid="council-seats"
-          >
-            {lineup.map((s) => {
-              const thinking = room.thinking.some((t) => t.seat === s.id);
-              const off = sittingOut.includes(s);
-              return (
-                <li
-                  key={s.id}
-                  className="flex items-center gap-2 text-[0.82rem]"
-                  data-testid="council-seat"
-                  data-seat={s.id}
-                >
-                  <SeatAvatar who={s.id} size="sm" thinking={thinking} off={off} />
-                  <span className={off ? "text-faint line-through" : "text-ink"}>{s.name}</span>
-                  <AgentBadge program={s.agent} />
-                  {s.knowsMe && <KnowsYouMark />}
-                </li>
-              );
-            })}
-          </ul>
-          {sittingOut.map((s) => (
-            <div
-              key={s.id}
-              className="mt-3 rounded-lg border border-warn/40 bg-panel p-3 text-[0.85rem] leading-relaxed text-ink"
-              data-testid="council-sitting-out"
-            >
-              <p>
-                <span className="font-medium">{s.name}</span> is sitting out:{" "}
-                {room.seats[s.id]?.problem ?? healthOf(room.health, s.id)?.reason}
-              </p>
-              {room.seats[s.id]?.problem && !room.running && (
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <Button onClick={() => setPicking(s.id)}>Pick another chat</Button>
-                  <Button onClick={() => move.mutate({ do: "seat", seat: s.id, mode: "new" })}>
-                    Start it new
-                  </Button>
-                </div>
-              )}
-            </div>
-          ))}
-          <details className="mt-4 rounded-lg border border-line bg-panel">
-            <summary className="flex min-h-11 cursor-pointer items-center px-3.5 text-[0.88rem] text-muted">
-              Task and background
-            </summary>
-            <div className="space-y-3 px-3.5 pb-3.5 text-[0.9rem] leading-relaxed text-ink">
-              <p className="break-words whitespace-pre-wrap" data-testid="council-task-text">
-                {room.task}
-              </p>
-              {room.background && (
-                <p className="break-words whitespace-pre-wrap text-muted">{room.background}</p>
-              )}
-              {room.folder && (
-                <p className="text-[0.8rem] break-all text-faint">
-                  The work happens in {room.folder}
-                </p>
-              )}
-              <Button
-                tone="quiet"
-                className="px-0"
-                disabled={remove.isPending}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Remove this Council from Hearth? Its project folder and files stay.",
-                    )
-                  )
-                    remove.mutate(room.id, { onSuccess: () => void navigate(councilHref()) });
-                }}
+      <RoomActionsProvider value={actions}>
+        <div data-testid="council-room" data-phase={room.phase} data-running={room.running}>
+          <BackToList />
+          <header className="mb-5">
+            <h1 className="font-display text-[1.9rem] leading-tight break-words text-ink sm:text-[2.4rem]">
+              {room.title}
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span
+                className="rounded-full border border-gold/40 px-3 py-1 text-[0.8rem] text-gold"
+                data-testid="council-phase"
               >
-                <Trash2 aria-hidden strokeWidth={1.5} className="h-4 w-4" />
-                Remove this Council
-              </Button>
+                {COUNCIL_PHASE_NAMES[room.phase]}
+              </span>
+              {room.round > 0 && room.phase !== "doing" && room.phase !== "done" && (
+                <span className="text-[0.82rem] text-muted" data-testid="council-round">
+                  Round {room.round} of {room.maxRounds}
+                </span>
+              )}
             </div>
-          </details>
-          {/* The owner's files, for every seat: dropped in here, or picked. */}
-          <DocumentsSection
-            room={{ kind: "council", id: room.id }}
-            hasChatSeats={lineup.some((s) => s.kind === "chat")}
-            className="mt-3"
-          />
-        </header>
-
-        <div className="space-y-5" data-testid="council-transcript">
-          {room.messages.length === 0 && !room.running && !draft && (
-            <p className="py-6 text-center text-[0.9rem] text-muted">
-              Nothing has been said yet. Press Continue and the agents each write their own plan.
-            </p>
-          )}
-          {draft && (
-            <Card testId="council-draft" className="border-gold/40">
-              <h2 className="font-display text-[1.25rem] text-ink">The team</h2>
-              <p className="mt-0.5 text-[0.85rem] leading-relaxed text-muted">
-                Nothing has been said yet. Press Start and the agents each write their own plan.
-                Give each a name and a picture, and let any of them join from a chat you already
-                had.
-              </p>
-              <ul className="mt-3 space-y-2">
-                {lineup.map((seat, i) => (
-                  <DraftSeat
-                    key={seat.id}
-                    seat={seat}
-                    index={i}
-                    off={sittingOut.includes(seat)}
-                    source={room.seats[seat.id]?.source?.title}
-                    others={lineup.filter((x) => x.id !== seat.id)}
-                    busy={move.isPending}
-                    onChange={(change) => move.mutate({ do: "seat", seat: seat.id, ...change })}
-                    onResume={() => setPicking(seat.id)}
-                  />
-                ))}
-              </ul>
-              <div className="mt-4">
-                <Button
-                  tone="primary"
-                  disabled={move.isPending}
-                  onClick={() => move.mutate({ do: "start" })}
-                  data-testid="council-begin"
-                >
-                  <Play aria-hidden strokeWidth={1.75} className="h-4 w-4" />
-                  <SwapText>
-                    {move.isPending && move.variables?.do === "start"
-                      ? "Starting"
-                      : "Start the discussion"}
-                  </SwapText>
-                </Button>
+            <ul
+              className="mt-4 flex flex-wrap gap-x-4 gap-y-2"
+              aria-label="The seats"
+              data-testid="council-seats"
+            >
+              {lineup.map((s) => {
+                const thinking = room.thinking.some((t) => t.seat === s.id);
+                const off = sittingOut.includes(s);
+                return (
+                  <li
+                    key={s.id}
+                    className="flex items-center gap-2 text-[0.82rem]"
+                    data-testid="council-seat"
+                    data-seat={s.id}
+                  >
+                    <SeatAvatar who={s.id} size="sm" thinking={thinking} off={off} />
+                    <span className={off ? "text-faint line-through" : "text-ink"}>{s.name}</span>
+                    <AgentBadge program={s.agent} />
+                    {s.knowsMe && <KnowsYouMark />}
+                  </li>
+                );
+              })}
+            </ul>
+            {sittingOut.map((s) => (
+              <div
+                key={s.id}
+                className="mt-3 rounded-lg border border-warn/40 bg-panel p-3 text-[0.85rem] leading-relaxed text-ink"
+                data-testid="council-sitting-out"
+              >
+                <p>
+                  <span className="font-medium">{s.name}</span> is sitting out:{" "}
+                  {room.seats[s.id]?.problem ?? healthOf(room.health, s.id)?.reason}
+                </p>
+                {room.seats[s.id]?.problem && !room.running && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button onClick={() => setPicking(s.id)}>Pick another chat</Button>
+                    <Button onClick={() => move.mutate({ do: "seat", seat: s.id, mode: "new" })}>
+                      Start it new
+                    </Button>
+                  </div>
+                )}
               </div>
-              {move.isError &&
-                (move.variables?.do === "seat" || move.variables?.do === "start") && (
-                  <p role="alert" className="mt-3 text-[0.88rem] text-bad">
-                    {move.error.message}
+            ))}
+            <details className="mt-4 rounded-lg border border-line bg-panel">
+              <summary className="flex min-h-11 cursor-pointer items-center px-3.5 text-[0.88rem] text-muted">
+                Task and background
+              </summary>
+              <div className="space-y-3 px-3.5 pb-3.5 text-[0.9rem] leading-relaxed text-ink">
+                <p className="break-words whitespace-pre-wrap" data-testid="council-task-text">
+                  {room.task}
+                </p>
+                {room.background && (
+                  <p className="break-words whitespace-pre-wrap text-muted">{room.background}</p>
+                )}
+                {room.folder && (
+                  <p className="text-[0.8rem] break-all text-faint">
+                    The work happens in {room.folder}
                   </p>
                 )}
-            </Card>
-          )}
-          {room.messages.map((m, i) => {
-            const divider = dividerFor(m, room.messages[i - 1]);
-            return (
-              <div key={m.id} className="space-y-5">
-                {divider && (
-                  <h2
-                    className="flex items-center gap-3 pt-2 text-[0.75rem] tracking-[0.12em] text-faint uppercase"
-                    data-testid="council-divider"
-                  >
-                    <span className="h-px flex-1 bg-line" />
-                    {divider}
-                    <span className="h-px flex-1 bg-line" />
-                  </h2>
-                )}
-                <Message m={m} />
+                <Button
+                  tone="quiet"
+                  className="px-0"
+                  disabled={remove.isPending}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Remove this Council from Hearth? Its project folder and files stay.",
+                      )
+                    )
+                      remove.mutate(room.id, { onSuccess: () => void navigate(councilHref()) });
+                  }}
+                >
+                  <Trash2 aria-hidden strokeWidth={1.5} className="h-4 w-4" />
+                  Remove this Council
+                </Button>
               </div>
-            );
-          })}
-          {room.steps.length > 0 && <PlanCard room={room} />}
-          {room.thinking.map((t) => (
-            <Thinking key={t.seat} who={t.seat} what={t.what} />
-          ))}
-          {room.stopped && (
-            <p
-              className="rounded-lg border border-amber/40 bg-panel p-3 text-[0.88rem] leading-relaxed text-ink"
-              role="status"
-              data-testid="council-stopped"
-            >
-              {room.stopped}
-            </p>
-          )}
-          <div ref={end} />
-        </div>
+            </details>
+            {/* The owner's files, for every seat: dropped in here, or picked. */}
+            <DocumentsSection
+              room={{ kind: "council", id: room.id }}
+              hasChatSeats={lineup.some((s) => s.kind === "chat")}
+              className="mt-3"
+            />
+          </header>
 
-        <form onSubmit={send} className="council-composer" data-testid="council-composer">
-          {unread > 0 && (
-            <div className="pointer-events-none absolute inset-x-0 -top-14 flex justify-center">
-              <button
-                type="button"
-                onClick={() => toBottom(true)}
-                className="council-reveal pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-gold/60 bg-panel px-4 text-[0.85rem] text-gold shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-colors duration-150 hover:bg-gold/15 focus-visible:outline-2 focus-visible:outline-gold"
-                data-testid="council-new-messages"
-              >
-                <ArrowDown aria-hidden strokeWidth={2} className="h-4 w-4" />
-                {unread === 1 ? "1 new message" : `${unread} new messages`}
-              </button>
-            </div>
-          )}
-          {/* Before Start the seats already answer (12-24): say so, so a question asked now is
-              not met with silence the owner cannot explain. */}
-          {/* Stop is always in reach while anything runs (12-24: in the header it scrolled away, and
-              the owner thought the agents would talk forever), with where they are, so it is
-              plain that it ends. */}
-          {(room.running || canRun) && (
-            <div className="mb-2 flex items-center gap-2" data-testid="council-runbar">
-              <p
-                role="status"
-                className={cx(
-                  "min-w-0 flex-1 px-1 text-[0.82rem] leading-snug",
-                  room.running ? "council-shimmer" : "text-muted",
-                )}
-                data-testid="council-running"
-              >
-                {room.running ? runLine(room) : "Stopped. Press Continue to pick it up."}
+          <div className="space-y-5" data-testid="council-transcript">
+            {room.messages.length === 0 && !room.running && !draft && (
+              <p className="py-6 text-center text-[0.9rem] text-muted">
+                Nothing has been said yet. Press Continue and the agents each write their own plan.
               </p>
-              <button
-                type="button"
-                disabled={move.isPending}
-                onClick={() => move.mutate({ do: room.running ? "stop" : "start" })}
-                aria-label={room.running ? "Stop" : "Continue"}
-                data-testid={room.running ? "council-stop" : "council-continue"}
-                className={cx(
-                  "inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-4 text-[0.85rem] font-medium transition-colors duration-150 disabled:opacity-40",
-                  room.running
-                    ? "border-bad/60 text-bad hover:bg-bad/10"
-                    : "border-gold/60 text-gold hover:bg-gold/10",
-                )}
-              >
-                <span className="council-icon-swap" aria-hidden>
-                  <Square
-                    data-shown={room.running ? "true" : "false"}
-                    strokeWidth={1.75}
-                    className="h-4 w-4"
-                  />
-                  <Play
-                    data-shown={room.running ? "false" : "true"}
-                    strokeWidth={1.75}
-                    className="h-4 w-4"
-                  />
-                </span>
-                <SwapText>{room.running ? "Stop" : "Continue"}</SwapText>
-              </button>
-            </div>
-          )}
-          {room.phase === "draft" && !room.running && (
-            <p
-              className="mb-2 px-1 text-[0.78rem] leading-snug text-faint"
-              data-testid="council-draft-hint"
-            >
-              Ask the team anything now. Press Start the discussion when you want them to plan.
-            </p>
-          )}
-          <div className="mb-2 flex gap-2 overflow-x-auto pb-0.5">
-            {lineup.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setText((v) => `@${s.name} ${v}`)}
-                className="min-h-9 shrink-0 rounded-full border border-line-strong px-3 text-[0.78rem] text-muted transition-colors duration-150 hover:text-ink"
-                style={{
-                  borderColor: `color-mix(in srgb, ${speakerColor(s.id)} 40%, transparent)`,
+            )}
+            {draft && (
+              <Card testId="council-draft" className="border-gold/40">
+                <h2 className="font-display text-[1.25rem] text-ink">The team</h2>
+                <p className="mt-0.5 text-[0.85rem] leading-relaxed text-muted">
+                  Nothing has been said yet. Press Start and the agents each write their own plan.
+                  Give each a name and a picture, and let any of them join from a chat you already
+                  had.
+                </p>
+                <ul className="mt-3 space-y-2">
+                  {lineup.map((seat, i) => (
+                    <DraftSeat
+                      key={seat.id}
+                      seat={seat}
+                      index={i}
+                      off={sittingOut.includes(seat)}
+                      source={room.seats[seat.id]?.source?.title}
+                      others={lineup.filter((x) => x.id !== seat.id)}
+                      busy={move.isPending}
+                      onChange={(change) => move.mutate({ do: "seat", seat: seat.id, ...change })}
+                      onResume={() => setPicking(seat.id)}
+                    />
+                  ))}
+                </ul>
+                <div className="mt-4">
+                  <Button
+                    tone="primary"
+                    disabled={move.isPending}
+                    onClick={() => move.mutate({ do: "start" })}
+                    data-testid="council-begin"
+                  >
+                    <Play aria-hidden strokeWidth={1.75} className="h-4 w-4" />
+                    <SwapText>
+                      {move.isPending && move.variables?.do === "start"
+                        ? "Starting"
+                        : "Start the discussion"}
+                    </SwapText>
+                  </Button>
+                </div>
+                {move.isError &&
+                  (move.variables?.do === "seat" || move.variables?.do === "start") && (
+                    <p role="alert" className="mt-3 text-[0.88rem] text-bad">
+                      {move.error.message}
+                    </p>
+                  )}
+              </Card>
+            )}
+            {blocks.map((b) => {
+              if (b.type === "message") {
+                const divider = dividerFor(b.message, undefined);
+                return (
+                  <div key={b.key} className="space-y-5">
+                    {divider && (
+                      <h2
+                        className="flex items-center gap-3 pt-2 text-[0.75rem] tracking-[0.12em] text-faint uppercase"
+                        data-testid="council-divider"
+                      >
+                        <span className="h-px flex-1 bg-line" />
+                        {divider}
+                        <span className="h-px flex-1 bg-line" />
+                      </h2>
+                    )}
+                    <Message m={b.message} />
+                  </div>
+                );
+              }
+              const current = isCurrentRound(b, room);
+              return (
+                <RoundBlock
+                  key={b.key}
+                  block={b}
+                  open={b.key === newestRound}
+                  thinking={
+                    current
+                      ? roundThinking.filter((t) => !b.messages.some((m) => m.author === t.seat))
+                      : []
+                  }
+                  canPlay={voiceReady}
+                  playing={player?.key === b.key}
+                  onPlay={() => void playRound(b)}
+                  onStop={stopPlayer}
+                />
+              );
+            })}
+            {/* A round just starting, before anyone has finished: its columns, each at work. */}
+            {startingRound && (
+              <RoundBlock
+                key={`starting-${room.round}`}
+                block={{
+                  type: "round",
+                  key: `starting-${room.round}`,
+                  round: room.round,
+                  kind: room.round === 1 ? "proposal" : "critique",
+                  messages: [],
                 }}
-                data-testid="council-call"
-              >
-                @{s.name}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-end gap-2">
-            <label className="min-w-0 flex-1">
-              <span className="sr-only">Message the Council</span>
-              <textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => {
-                  // The Lair's rule (CaveChat): with a keyboard, Enter sends and Shift+Enter is a
-                  // new line. A phone's on-screen keyboard (touch and no mouse): Enter is a new
-                  // line and the button sends. Never while a word is still being composed.
-                  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-                  if (isTouchOnly() && !e.metaKey && !e.ctrlKey) return;
-                  send(e);
-                }}
-                rows={text.length > 80 || text.includes("\n") ? 3 : 1}
-                maxLength={COUNCIL_TEXT_MAX.message}
-                placeholder={
-                  room.running ? "Say something: they see it next turn" : "Message the Council"
-                }
-                className={cx(field, "min-h-11 resize-none")}
-                data-testid="council-input"
+                open
+                thinking={roundThinking}
+                canPlay={false}
+                playing={false}
+                onPlay={() => undefined}
+                onStop={() => undefined}
               />
-            </label>
-            <button
-              type="submit"
-              disabled={!text.trim() || move.isPending}
-              aria-label="Send"
-              data-testid="council-send"
-              className="dc-primary flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-transform duration-100 active:scale-95 disabled:opacity-40"
-            >
-              <ArrowUp aria-hidden strokeWidth={2} className="h-5 w-5" />
-            </button>
+            )}
+            {room.steps.length > 0 && <PlanCard room={room} />}
+            {otherThinking.map((t) => (
+              <Thinking key={t.seat} who={t.seat} what={t.what} />
+            ))}
+            {room.stopped && (
+              <p
+                className="rounded-lg border border-amber/40 bg-panel p-3 text-[0.88rem] leading-relaxed text-ink"
+                role="status"
+                data-testid="council-stopped"
+              >
+                {room.stopped}
+              </p>
+            )}
+            <div ref={end} />
           </div>
-          {move.isError && move.variables?.do === "message" && (
-            <p role="alert" className="mt-2 text-[0.85rem] text-bad">
-              {move.error.message}
-            </p>
-          )}
-        </form>
 
-        {picking && (
-          <PastChatPicker
-            who={pickingSeat?.name ?? councilSeat(picking).name}
-            program={councilSeat(picking).cli === "codex" ? "Codex" : "Claude Code"}
-            load={loaders[councilSeat(picking).cli]}
-            onClose={() => setPicking(null)}
-            onPick={(chat) => {
-              move.mutate({ do: "seat", seat: picking, mode: "resume", session: chat.id });
-              setPicking(null);
-            }}
+          <Composer
+            room={room}
+            lineup={lineup}
+            text={text}
+            setText={setText}
+            replying={replying}
+            setReplying={setReplying}
+            questions={questions}
+            onAnswer={(oq) => reply(oq.message, oq.quote)}
+            sending={move.isPending}
+            error={move.isError && move.variables?.do === "message" ? move.error.message : null}
+            onSend={send}
+            onRun={() => move.mutate({ do: room.running ? "stop" : "start" })}
+            running={room.running}
+            canRun={canRun}
+            unread={unread}
+            onJump={() => toBottom(true)}
+            player={player}
+            onStopPlayer={stopPlayer}
+            inputRef={input}
           />
-        )}
-      </div>
+
+          {picking && (
+            <PastChatPicker
+              who={pickingSeat?.name ?? councilSeat(picking).name}
+              program={councilSeat(picking).cli === "codex" ? "Codex" : "Claude Code"}
+              load={loaders[councilSeat(picking).cli]}
+              onClose={() => setPicking(null)}
+              onPick={(chat) => {
+                move.mutate({ do: "seat", seat: picking, mode: "resume", session: chat.id });
+                setPicking(null);
+              }}
+            />
+          )}
+        </div>
+      </RoomActionsProvider>
     </SeatsProvider>
   );
 }

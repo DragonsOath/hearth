@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { CouncilMessage, CouncilSeats } from "@dragon-control/core";
 import { Message, isLong } from "./Message";
 import { SeatsProvider } from "./parts";
+import { RoomActionsProvider, type RoomActions } from "./room";
 
 // Who is talking has to be obvious on every message: the seat's picture, its name, a badge in
 // words for what it runs on, and a marker on the seat that knows the owner.
@@ -58,9 +59,10 @@ const html = (
     </QueryClientProvider>,
   );
 
-/** The words of a message's heading, without its markup. */
+/** The words of a message's heading, without its markup (and without the clock time). */
 const head = (markup: string) =>
   (/data-testid="council-message-head"[^>]*>(.*?)<\/p>/.exec(markup)?.[1] ?? "")
+    .replace(/<time[^>]*>.*?<\/time>/g, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&#x27;/g, "'")
     .replace(/\s+/g, " ")
@@ -158,6 +160,61 @@ describe("a message in the Council", () => {
       html(message({ author: "owner", kind: "owner", body: "Go on." }), seats, { voice: true }),
     ).not.toContain("play-message");
     expect(html(message({ author: "codex" }))).not.toContain("play-message");
+  });
+
+  it("in the room, a message can be replied to and copied, and each question answered", () => {
+    const asked = message({
+      id: 7,
+      author: "codex",
+      body: "Two things. How big is the garden? Do you want raised beds?",
+    });
+    const reply = message({
+      id: 8,
+      author: "owner",
+      kind: "owner",
+      body: "Raised.",
+      replyTo: { id: 7, quote: "Do you want raised beds?" },
+    });
+    const actions: RoomActions = {
+      reply: () => undefined,
+      answered: (id, q) => id === 7 && q === "Do you want raised beds?",
+      jump: () => undefined,
+      messages: [asked, reply],
+    };
+    const inRoom = (m: CouncilMessage) =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={client()}>
+          <SeatsProvider seats={seats}>
+            <RoomActionsProvider value={actions}>
+              <Message m={m} />
+            </RoomActionsProvider>
+          </SeatsProvider>
+        </QueryClientProvider>,
+      );
+    const markup = inRoom(asked);
+    expect(markup).toContain('aria-label="Reply to Cinder"');
+    expect(markup).toContain('data-testid="council-copy"');
+    // Each question by itself, the answered one marked.
+    expect(markup.match(/data-testid="council-question"/g)).toHaveLength(2);
+    expect(markup).toContain("Answer Cinder&#x27;s question: How big is the garden?");
+    expect(markup).toMatch(/data-answered="true"[^]*Do you want raised beds\?/);
+    // His reply carries the quote, which leads back to the original.
+    const mine = inRoom(reply);
+    expect(mine).toContain('data-testid="council-reply-quote"');
+    expect(mine).toContain("Cinder");
+    expect(mine).toContain("Do you want raised beds?");
+    // Outside the room (no actions), nothing to reply with.
+    expect(html(asked)).not.toContain("council-reply");
+    // More than three questions fold behind one line, to keep the message calm.
+    const many = message({
+      id: 9,
+      author: "codex",
+      body: "Is it sunny? Is it big? Is it wet? Is it flat?",
+    });
+    const folded = inRoom(many);
+    expect(folded).toContain('data-testid="council-questions-fold"');
+    expect(folded).toContain("4 questions for you");
+    expect(inRoom(asked)).not.toContain("council-questions-fold");
   });
 
   it("a Council kept before names existed still says who is talking", () => {

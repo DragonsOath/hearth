@@ -276,6 +276,34 @@ choice, and a refused form shakes with its message. Buttons are 44 pixels, the p
 column where there is little room, and Start stays in reach at the foot of the dialog. Under
 reduced motion the pickers are simply there.
 
+## The room, 12-24
+
+What the owner asked for after using it, and how it was done.
+
+- **In the War Room.** On a tablet or computer the Council opens at `/war-room/council(/:id)` in
+  the War Room's frame (`pages/CouncilWarRoom.tsx`): its dark room and top bar, Home and back to
+  the War Room. `/council` there goes on to it; on a phone `/war-room/council` goes to `/council`,
+  which keeps the phone layout (the War Room's page is for a tablet or computer). A Council is not
+  one of the War Room's project tabs: those are views of one engine project, in a toolbar that is
+  full. Not built: a tab for it.
+- **No doom scrolling.** Each round is one block (`components/council/rounds.ts`, `RoundBlock`):
+  columns of equal width on a tablet or computer, compact cards on a phone, the newest open and
+  older ones folded to one line. Chronological, so the newest round is at the foot by the message
+  box, not on top. The page does not move while he reads further up; "N new messages" goes down.
+- **Stop in reach.** Stop and Continue sit in the sticky message box with a line saying where
+  the team is (`runLine.ts`). Stop also ends agents answering him.
+- **Read aloud.** `PlayMessage` (the Lair's) on every agent message; Play round reads a round in
+  order with each name first, one voice for all (voice profiles are the owner's own characters).
+- **Replies.** An owner message can carry `replyTo` (a message id, and one quoted question):
+  checked on the server, stored in two nullable columns (migration 0088), shown to the agents as
+  "(Answering Ash's question: '...')", and it addresses the agent who wrote the message.
+  Questions are sentences ending in "?" (`questions.ts`).
+- **One step at a time.** In review each step is Approve, Skip or Change. Approve sends the plan
+  with `skip: true` on skipped steps; they are stored as `skipped` with "You skipped this." and
+  never run. Not built: sending one step back by itself.
+- **The same box as the Lair's.** `MicButton` and `sendsOnEnter` (`components/cave/MicButton.tsx`)
+  are shared by the Lair's chat box and the Council's; the paperclip adds files to Documents.
+
 ## Choices the owner may want to change
 
 - Claude Code has no shell in a Council (so it cannot run programs or tests there). It keeps

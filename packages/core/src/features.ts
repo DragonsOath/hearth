@@ -603,6 +603,10 @@ export const FEATURES: Feature[] = [
       "Who is on the team?",
       "Start with a team",
       "Start the discussion",
+      "Play round",
+      "Reply",
+      "Skip",
+      "Change",
       "Resume a past chat",
       "Approve plan",
       "Send back",
@@ -631,6 +635,10 @@ export const FEATURES: Feature[] = [
       {
         file: E2E("council.spec.ts"),
         test: "Start a project: when the agents' side of Hearth isn't answering, it says why and checks again",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "Council room: in the War Room's frame, rounds side by side, Stop in reach, replies, questions, read aloud, his picture, and step-by-step approval",
       },
       {
         file: E2E("council.spec.ts"),

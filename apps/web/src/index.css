@@ -984,3 +984,39 @@ html[data-theme="hearth"] .stroke-bg {
 .council-war-main {
   scrollbar-gutter: stable;
 }
+
+/* A message a reply's quote led to: a short glow, so the eye finds it (Council). */
+.council-flash {
+  animation: council-flash 1.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  border-radius: 0.9rem;
+}
+@keyframes council-flash {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-gold) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 14px transparent;
+  }
+}
+/* The answer Play round is reading. */
+.council-reading {
+  border-radius: 0.9rem;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-gold) 60%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .council-flash {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--color-gold);
+  }
+}
+
+/* A round's heading: its one-line summary while folded, its title while open (RoundBlock). */
+.council-round-open {
+  display: none;
+}
+.council-round[open] > summary .council-round-open {
+  display: inline;
+}
+.council-round[open] > summary .council-round-closed {
+  display: none;
+}

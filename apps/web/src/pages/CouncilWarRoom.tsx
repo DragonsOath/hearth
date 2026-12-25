@@ -86,7 +86,7 @@ function WarRoomFrame({
         </header>
         {/* The room's own words stay in Hearth's reading type; the frame is the War Room's. */}
         <main id="council-main" className="council-war-main min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-3xl px-4 pt-5 pb-6 font-sans text-[16px] sm:px-6">
+          <div className="mx-auto w-full max-w-5xl px-4 pt-5 pb-6 font-sans text-[16px] sm:px-6">
             {children}
           </div>
         </main>

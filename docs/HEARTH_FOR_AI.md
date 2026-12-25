@@ -41,7 +41,8 @@ button they click. Write no other links to Hearth pages, and never say you opene
   (five apps so far) or Hearth branding.
 - **Council** (More on a phone): the owner and 2 to 4 agents (Claude Code, Claude, Codex,
   ChatGPT, up to two of each) on one task: plans, debate, one plan to approve, then the work.
-  Also started from **Start a project** or **New project**: **War Room**, **A team (Council)**.
+  Also started from **Start a project** or **New project**: **War Room**, **A team (Council)**
+  (on a phone, Start a project has **A team (Council)** as its own card).
   Every seat has a name, an Ember picture and a badge for what it runs on; one seat resumed
   from a past chat can be **Knows me**. The War Room's **Agents** panel names its agents the
   same way. **Documents** (a Council's room; the War Room's right column): files and folders

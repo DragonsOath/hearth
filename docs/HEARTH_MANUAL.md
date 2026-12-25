@@ -561,8 +561,11 @@ bottom.
   - The War Room, **New project**, **A team (Council)**, **Start with a team**.
   - **Council**, **New Council** (below), which also asks for a background and starts at once.
   From Home and the War Room the room opens with **The team** listed and nothing running: press
-  **Start the discussion** when you are ready. Not on a phone, where there is no War Room; the
-  Council page itself works on a phone.
+  **Start the discussion** when you are ready. On a phone, where there is no War Room project,
+  Home's **Start a project** offers **A team (Council)** as its own card instead (no PC to pick:
+  the team works on the PC Hearth runs on), and the room works on a phone. When the part of
+  Hearth that runs Claude Code and Codex isn't answering, that card is greyed out with the reason
+  and **Check again** underneath; a team needs it as much as one agent does.
 - **Who is on the team?** Each kind of agent has a minus, a count and a plus: none, one or two of
   each, two to four seats in all (the line underneath says how full the team is). It starts as one
   of each. A second seat of a kind is a separate agent with its own conversation.

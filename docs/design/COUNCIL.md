@@ -32,7 +32,13 @@ single agent multiple agents and then if you want multiple agents how many of wh
   are listed, and a Council's room is not a tab there, so it is the one place a team would
   otherwise be missing from. A tab was not used because the toolbar is full and a Council is not
   a view of the open project. On Home, the card of a Council's own project opens its room.
-- No War Room on a phone, so no team from Home's dialog there. The Council page works on a phone.
+- On a phone (12-24, the owner starts teams from his phone): Home's dialog has **A team
+  (Council)** as its own card next to the Lair, and picking it opens the seat pickers at once. One
+  agent stays off a phone, since the War Room's page is for a tablet or computer, and there is no
+  PC to pick, since a team works on the PC Hearth runs on.
+- A team needs the War Room's engine as much as one agent does: the Council's routes are only
+  there with it, and its seats are the engine's Claude Code and Codex. When the engine does not
+  answer, the card is greyed out and the dialog says why, with **Check again**.
 
 ## The team
 

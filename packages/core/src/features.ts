@@ -572,7 +572,7 @@ export const FEATURES: Feature[] = [
     id: "council",
     name: "The Council",
     summary:
-      "You and a team of two to four AI agents (Claude Code, Claude, Codex, ChatGPT; none, one or two of each) on one task: each proposes a plan, they debate with one devil's advocate per round, agree on one plan you approve, then carry it out in a project folder. Every seat has a name, one of Ember's pictures and a badge for what it runs on, shown on every message; one seat resumed from a past chat can be marked Knows me, and tells the others about you. Its room has a Documents section every seat can read. Started from the Council page, or from Home's Start a project or the War Room's New project by picking A team (Council).",
+      "You and a team of two to four AI agents (Claude Code, Claude, Codex, ChatGPT; none, one or two of each) on one task: each proposes a plan, they debate with one devil's advocate per round, agree on one plan you approve, then carry it out in a project folder. Every seat has a name, one of Ember's pictures and a badge for what it runs on, shown on every message; one seat resumed from a past chat can be marked Knows me, and tells the others about you. Its room has a Documents section every seat can read. Started from the Council page, or from Home's Start a project or the War Room's New project by picking A team (Council). On a phone, Start a project offers A team (Council) as its own card (no War Room project there).",
     aliases: [
       "council",
       "four agents",
@@ -623,6 +623,14 @@ export const FEATURES: Feature[] = [
       {
         file: E2E("council.spec.ts"),
         test: "Start a project: War Room, a team of chosen seats, and the Council's room opens",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "Start a project on a phone: a team (Council), no PC to pick, and its room fits",
+      },
+      {
+        file: E2E("council.spec.ts"),
+        test: "Start a project: when the agents' side of Hearth isn't answering, it says why and checks again",
       },
       {
         file: E2E("council.spec.ts"),

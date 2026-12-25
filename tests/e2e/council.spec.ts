@@ -495,11 +495,8 @@ test("Start a project: War Room, a team of chosen seats, and the Council's room 
   await expect(dialog.getByTestId("start-zone-lair")).toHaveAttribute("aria-checked", "true");
   // The Lair has one worker, Ember: nothing is asked about agents.
   await expect(dialog.getByTestId("start-agents")).toBeHidden();
-  if (phone) {
-    // No War Room on a phone, so no team from here either (the Council's own page still works).
-    await expect(dialog.getByTestId("start-zone-war-room")).toHaveCount(0);
-    return;
-  }
+  // A phone has its own test below: a team, and no War Room project.
+  if (phone) return;
 
   // Picking the War Room brings its own question: one agent, as before, or a team.
   await dialog.getByTestId("start-zone-war-room").click();
@@ -636,6 +633,120 @@ test("Start a project: War Room, a team of chosen seats, and the Council's room 
     room.locator("[data-testid=council-message][data-author=claude-code-2][data-kind=answer]"),
   ).toContainText("Cinder here: yes, that works.");
   await expect(room.locator("[data-testid=council-message][data-kind=answer]")).toHaveCount(1);
+});
+
+test("Start a project on a phone: a team (Council), no PC to pick, and its room fits", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "mobile", "The phone's own way to start a team.");
+  // The owner's phone, held upright.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const title = `Plan the street party ${Date.now() % 100000}`;
+  const shot = async (name: string) => {
+    if (!SHOTS) return;
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${SHOTS}/${name}.png` });
+  };
+  const fits = async () =>
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  await page.goto("/");
+  await page.getByTestId("hub-start-project").click();
+  const dialog = page.getByTestId("start-project");
+  await expect(dialog.getByTestId("start-zone-lair")).toHaveAttribute("aria-checked", "true");
+  // No War Room project on a phone (its page is for a tablet or computer), but a team is offered.
+  await expect(dialog.getByTestId("start-zone-war-room")).toHaveCount(0);
+  const teamCard = dialog.getByTestId("start-zone-team");
+  await expect(teamCard).toContainText("A team (Council)");
+  await expect(teamCard).toBeEnabled();
+  await expect(dialog.getByTestId("start-engine-down")).toHaveCount(0);
+  await shot("phone-start-1-choices");
+
+  // Picking it opens the seat pickers at once: there is no "one agent" to choose on a phone.
+  await teamCard.click();
+  await expect(teamCard).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByTestId("start-agents")).toHaveCount(0);
+  const seats = dialog.getByTestId("team-seats");
+  await expect(seats).toBeVisible();
+  for (const kind of ["claude-code", "claude", "codex", "chatgpt"])
+    await expect(seats.getByTestId(`team-count-${kind}`)).toHaveText("1");
+  // A team works on the PC Hearth runs on: there is no PC to choose.
+  await expect(dialog.getByTestId("start-pc")).toHaveCount(0);
+  await expect(dialog.getByTestId("start-submit")).toHaveText("Start with a team");
+  // Every stepper is whole on the screen, and full-size for a thumb.
+  for (const kind of ["claude-code", "claude", "codex", "chatgpt"]) {
+    const more = seats.getByTestId(`team-more-${kind}`);
+    await more.scrollIntoViewIfNeeded();
+    const box = await more.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= 390 && box.height >= 44).toBe(true);
+  }
+  // Claude Code and ChatGPT: take Claude and Codex away.
+  await seats.getByTestId("team-less-claude").click();
+  await seats.getByTestId("team-less-codex").click();
+  await expect(seats.getByTestId("team-status")).toContainText("2 of 4 seats.");
+  await dialog.getByTestId("start-name").fill(title);
+  await dialog.getByTestId("start-about").fill("Who brings tables, and a flyer for the doors.");
+  await fits();
+  // Start stays in reach at the foot of the dialog, however tall the team makes it.
+  await expect(dialog.getByTestId("start-submit")).toBeInViewport();
+  await shot("phone-start-2-team");
+  await dialog.getByTestId("start-submit").click();
+
+  // The Council's room, not started, with both seats readable and Start in reach.
+  const room = page.getByTestId("council-room");
+  await expect(page).toHaveURL(/\/council\/[0-9a-f-]{36}$/);
+  await expect(room).toContainText(title);
+  await expect(room.getByTestId("council-phase")).toHaveText("Not started");
+  const seated = room.getByTestId("council-seat");
+  await expect(seated).toHaveCount(2);
+  for (const box of await seated.evaluateAll((els) =>
+    els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect),
+  ))
+    expect(box.left >= 0 && box.right <= 390).toBe(true);
+  await fits();
+  const begin = room.getByTestId("council-begin");
+  await begin.scrollIntoViewIfNeeded();
+  await expect(begin).toBeInViewport();
+  await shot("phone-start-3-room");
+  // A real tap: nothing (the message box above the tab bar) sits over the button.
+  await begin.click();
+  for (const seat of ["claude-code", "chatgpt"])
+    await expect(
+      room.locator(`[data-testid=council-message][data-author=${seat}][data-kind=proposal]`),
+    ).toHaveCount(1);
+  await fits();
+  await expect(room.getByTestId("council-input")).toBeInViewport();
+  await shot("phone-start-4-talking");
+});
+
+test("Start a project: when the agents' side of Hearth isn't answering, it says why and checks again", async ({
+  page,
+}, info) => {
+  const phone = info.project.name === "mobile";
+  // The War Room's engine (which a Council needs too) does not answer, for now.
+  await page.route("**/api/engine/health", (r) =>
+    r.fulfill({ status: 503, contentType: "application/json", body: "{}" }),
+  );
+  await page.goto("/");
+  await page.getByTestId("hub-start-project").click();
+  const dialog = page.getByTestId("start-project");
+  const card = dialog.getByTestId(phone ? "start-zone-team" : "start-zone-war-room");
+  await expect(card).toBeDisabled();
+  const why = dialog.getByTestId("start-engine-down");
+  await expect(why).toContainText(
+    phone ? "A team can't start right now" : "A War Room project or a team can't start right now",
+  );
+  await expect(why).toContainText("Hearth may be restarting, so try again in a minute.");
+  await expect(why).toContainText("A project in the Lair works now.");
+  // The Lair still works meanwhile.
+  await expect(dialog.getByTestId("start-zone-lair")).toBeEnabled();
+
+  // It answers again: Check again brings the card back.
+  await page.unroute("**/api/engine/health");
+  await why.getByTestId("start-engine-retry").click();
+  await expect(card).toBeEnabled();
+  await expect(why).toHaveCount(0);
 });
 
 test("War Room: New project offers a team, and the Open menu lists Councils", async ({

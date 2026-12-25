@@ -1,7 +1,8 @@
+import { useState } from "react";
 import type { CouncilMessage } from "@dragon-control/core";
 import { AgentBadge, KnowsYouMark } from "../agents/AgentLook";
 import { cx } from "../ui";
-import { SeatAvatar, speakerColor, useSeatProfile, useSpeakerName } from "./parts";
+import { SeatAvatar, SwapText, speakerColor, useSeatProfile, useSpeakerName } from "./parts";
 
 const KIND_NOTE: Partial<Record<CouncilMessage["kind"], string>> = {
   synthesis: "Drafted the plan",
@@ -15,9 +16,16 @@ const KIND_NOTE: Partial<Record<CouncilMessage["kind"], string>> = {
  * it runs on, and a marker on the seat that knows the owner. The owner's own messages sit on the
  * other side, in their own color.
  */
+/**
+ * A long message folds to its first lines with "Show more" (12-24: the owner could not keep up
+ * with long plans arriving). His own messages are never folded.
+ */
+export const isLong = (body: string) => body.length > 600 || body.split(/\n/).length > 9;
+
 export function Message({ m }: { m: CouncilMessage }) {
   const name = useSpeakerName();
   const seat = useSeatProfile(m.author);
+  const [open, setOpen] = useState(false);
   if (m.author === "system")
     return (
       <p
@@ -28,6 +36,7 @@ export function Message({ m }: { m: CouncilMessage }) {
       </p>
     );
   const mine = m.author === "owner";
+  const folds = !mine && isLong(m.body);
   const color = speakerColor(m.author);
   const note = m.devil
     ? "Devil's advocate"
@@ -80,7 +89,20 @@ export function Message({ m }: { m: CouncilMessage }) {
               : "var(--color-panel)",
           }}
         >
-          {m.body}
+          <div className={cx(folds && !open && "line-clamp-8")} data-testid="council-message-body">
+            {m.body}
+          </div>
+          {folds && (
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((o) => !o)}
+              className="mt-1 inline-flex min-h-9 items-center text-[0.82rem] text-gold underline decoration-gold/40 underline-offset-4 transition-colors duration-150 hover:decoration-gold focus-visible:outline-2 focus-visible:outline-gold"
+              data-testid="council-show-more"
+            >
+              <SwapText>{open ? "Show less" : "Show more"}</SwapText>
+            </button>
+          )}
         </div>
       </div>
     </article>

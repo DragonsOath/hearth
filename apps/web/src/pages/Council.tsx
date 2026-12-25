@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowUp, ChevronLeft, ExternalLink, Play, Plus, Square, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ExternalLink,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+} from "lucide-react";
 import {
   COUNCIL_DEFAULT_ROUNDS,
   COUNCIL_MAX_ROUNDS,
@@ -651,15 +660,23 @@ function dividerFor(m: CouncilMessage, prev: CouncilMessage | undefined): string
   return null;
 }
 
-function nearBottom(): boolean {
-  const main = document.getElementById("main");
-  const inMain =
-    main && main.scrollHeight > main.clientHeight + 4
-      ? main.scrollHeight - main.scrollTop - main.clientHeight < 320
-      : true;
-  const doc = document.documentElement;
-  return inMain && doc.scrollHeight - window.scrollY - window.innerHeight < 320;
+/**
+ * The element the room scrolls in: its own column in the War Room's look, the window or the app's
+ * main column elsewhere. Found each time, since the page can be shown in either.
+ */
+function scrollBoxOf(el: HTMLElement | null): HTMLElement {
+  for (let p = el?.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if ((o === "auto" || o === "scroll") && p.scrollHeight > p.clientHeight + 1) return p;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
 }
+const fromBottom = (el: HTMLElement | null) => {
+  const box = scrollBoxOf(el);
+  return box.scrollHeight - box.scrollTop - box.clientHeight;
+};
+/** "Reading the newest": this close to the bottom (pixels). Further up, nothing moves under you. */
+const PINNED_PX = 120;
 
 export function CouncilRoomPage() {
   const { id = "" } = useParams();
@@ -672,7 +689,13 @@ export function CouncilRoomPage() {
   const end = useRef<HTMLDivElement>(null);
   const room = q.data;
   const count = (room?.messages.length ?? 0) + (room?.thinking.length ?? 0);
+  const said = room?.messages.length ?? 0;
   const seen = useRef(0);
+  const heard = useRef(0);
+  // Whether the owner is reading the newest messages (12-24: messages arrived while he was still
+  // reading further up, and the page moved under him). Kept from his own scrolling.
+  const pinned = useRef(true);
+  const [unread, setUnread] = useState(0);
   const loaders = useMemo(
     () => ({ claude: loadPastChats("claude"), codex: loadPastChats("codex") }),
     [],
@@ -681,12 +704,36 @@ export function CouncilRoomPage() {
   useEffect(() => {
     document.title = room ? `${room.title} · Council · Hearth` : "Council · Hearth";
   }, [room]);
-  // New messages come into view when you were already reading the latest ones.
   useEffect(() => {
-    if (count > seen.current && seen.current > 0 && nearBottom())
-      end.current?.scrollIntoView({ block: "end" });
+    const scrolled = () => {
+      pinned.current = fromBottom(end.current) < PINNED_PX;
+      if (pinned.current) setUnread(0);
+    };
+    window.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", scrolled, { capture: true });
+  }, []);
+  // New messages come into view only when he was already reading the latest ones. Further up, the
+  // page stays still and a "New messages" chip offers the way down.
+  useEffect(() => {
+    if (count > seen.current && seen.current > 0 && pinned.current) toBottom();
     seen.current = count;
   }, [count]);
+  useEffect(() => {
+    if (said > heard.current && heard.current > 0 && !pinned.current)
+      setUnread((u) => u + (said - heard.current));
+    heard.current = said;
+  }, [said]);
+
+  /** To the newest message, past the message box (which sits over the end of the page). */
+  function toBottom(smooth = false) {
+    const box = scrollBoxOf(end.current);
+    const top = box.scrollHeight;
+    if (box === document.scrollingElement || box === document.documentElement)
+      window.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    else box.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    pinned.current = true;
+    setUnread(0);
+  }
 
   if (q.isError)
     return (
@@ -717,7 +764,16 @@ export function CouncilRoomPage() {
     e.preventDefault();
     const body = text.trim();
     if (!body || move.isPending) return;
-    move.mutate({ do: "message", text: body }, { onSuccess: () => setText("") });
+    move.mutate(
+      { do: "message", text: body },
+      {
+        onSuccess: () => {
+          setText("");
+          // His own message: he wants to see it, and the answers.
+          requestAnimationFrame(() => toBottom());
+        },
+      },
+    );
   };
   const lineup = councilProfiles(room.seats);
   const sittingOut = lineup.filter(
@@ -919,6 +975,19 @@ export function CouncilRoomPage() {
         </div>
 
         <form onSubmit={send} className="council-composer" data-testid="council-composer">
+          {unread > 0 && (
+            <div className="pointer-events-none absolute inset-x-0 -top-14 flex justify-center">
+              <button
+                type="button"
+                onClick={() => toBottom(true)}
+                className="council-reveal pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-gold/60 bg-panel px-4 text-[0.85rem] text-gold shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-colors duration-150 hover:bg-gold/15 focus-visible:outline-2 focus-visible:outline-gold"
+                data-testid="council-new-messages"
+              >
+                <ArrowDown aria-hidden strokeWidth={2} className="h-4 w-4" />
+                {unread === 1 ? "1 new message" : `${unread} new messages`}
+              </button>
+            </div>
+          )}
           {/* Before Start the seats already answer (12-24): say so, so a question asked now is
               not met with silence the owner cannot explain. */}
           {/* Stop is always in reach while anything runs (12-24: in the header it scrolled away, and

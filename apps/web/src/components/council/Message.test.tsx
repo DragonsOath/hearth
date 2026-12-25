@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { CouncilMessage, CouncilSeats } from "@dragon-control/core";
-import { Message } from "./Message";
+import { Message, isLong } from "./Message";
 import { SeatsProvider } from "./parts";
 
 // Who is talking has to be obvious on every message: the seat's picture, its name, a badge in
@@ -98,6 +98,25 @@ describe("a message in the Council", () => {
     const markup = html(message({ author: "system", kind: "note", body: "Round 2 is next." }));
     expect(markup).toContain('data-testid="council-note"');
     expect(markup).not.toContain("council-message-head");
+  });
+
+  it("a long message folds to its first lines with Show more; the owner's never fold", () => {
+    const long = Array.from({ length: 14 }, (_, i) => `${i + 1}. A step of the plan.`).join(
+      String.fromCharCode(10),
+    );
+    expect(isLong(long)).toBe(true);
+    expect(isLong("A short answer.")).toBe(false);
+    expect(isLong("x".repeat(601))).toBe(true);
+    const folded = html(message({ author: "codex", body: long }));
+    expect(folded).toContain("line-clamp-8");
+    expect(folded).toContain('data-testid="council-show-more"');
+    expect(folded).toContain("Show more");
+    // The whole text is still there for a screen reader and for copying.
+    expect(folded).toContain("14. A step of the plan.");
+    const short = html(message({ author: "codex", body: "Fine by me." }));
+    expect(short).not.toContain("council-show-more");
+    const mine = html(message({ author: "owner", kind: "owner", body: long }));
+    expect(mine).not.toContain("council-show-more");
   });
 
   it("a Council kept before names existed still says who is talking", () => {

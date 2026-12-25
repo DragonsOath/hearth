@@ -14,6 +14,7 @@ import {
   samePhone,
   showPhone,
   textRequestTitle,
+  tidyTitle,
   type Job,
   type RequestLineSettings,
   type RequestLineView,
@@ -1183,8 +1184,11 @@ export class TextRequests {
       });
       return { outcome: "failed", requestId: id };
     }
+    // The title is the request app's own, read from the title itself: never the words that were
+    // texted, and never the way a search happened to list it.
     const full: TextRequestTitle = {
       ...title,
+      title: tidyTitle(details.title || title.title),
       ...(title.year === undefined && details.year ? { year: details.year } : {}),
       ...(title.poster === undefined && details.poster ? { poster: details.poster } : {}),
     };
@@ -2051,7 +2055,7 @@ export function choose(
     .map((h): TextRequestTitle => ({
       mediaType: h.mediaType as "movie" | "tv",
       tmdbId: h.tmdbId,
-      title: h.title,
+      title: tidyTitle(h.title),
       ...(h.year ? { year: h.year } : {}),
       ...(h.poster ? { poster: h.poster } : {}),
     }));

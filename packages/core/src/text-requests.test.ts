@@ -8,6 +8,7 @@ import {
   arrivalText,
   fillWording,
   serverNameHint,
+  tidyTitle,
   isPersonNumber,
   normalizePhone,
   samePhone,
@@ -134,6 +135,32 @@ describe("the server's name when none was typed", () => {
       }),
     ).toBe("New on Sample Plex");
     expect(TEXT_REQUEST_WORDING.bannerLabel).toBe("Your request");
+  });
+});
+
+describe("a title as people read it", () => {
+  it("un-shouts a title listed all in capitals, and nothing else", () => {
+    expect(tidyTitle("THE FURTHER MIS-ADVENTURES OF CLIFF BOOTH")).toBe(
+      "The Further Mis-Adventures of Cliff Booth",
+    );
+    expect(tidyTitle("STAR WARS: A NEW HOPE")).toBe("Star Wars: A New Hope");
+    expect(tidyTitle("STAR WARS EPISODE IV: THE RETURN")).toBe("Star Wars Episode IV: The Return");
+    expect(tidyTitle("THE LORD OF THE RINGS")).toBe("The Lord of the Rings");
+    expect(tidyTitle("  LOVE   ON  THE (LONG) WAY HOME ")).toBe("Love on the (Long) Way Home");
+    // Left exactly as the request app has them.
+    for (const kept of [
+      "M3GAN",
+      "RRR",
+      "WALL·E",
+      "IT",
+      "F1",
+      "MIB II",
+      "TRON: Ares",
+      "The Adventures of Cliff Booth",
+      "se7en and the city of lost things",
+      "2001: A Space Odyssey",
+    ])
+      expect(tidyTitle(kept)).toBe(kept);
   });
 });
 

@@ -321,6 +321,38 @@ export function showPhone(phone: string): string {
   return n;
 }
 
+const SMALL_WORDS = new Set(
+  "a an and as at but by for from in nor of on or the to vs with".split(" "),
+);
+
+/**
+ * A title as people read it. The request app's own title is kept exactly, except one that is
+ * written all in capitals ("THE LONG WAY HOME", as some unreleased titles are listed): that is
+ * set in title case, so a card and a text never shout. A short name ("M3GAN", "RRR", "WALL·E")
+ * and anything with a lower-case letter are left as they are.
+ */
+export function tidyTitle(title: string): string {
+  const t = title.replace(/\s+/g, " ").trim();
+  const words = t.split(" ");
+  const letters = t.replace(/[^\p{L}]/gu, "");
+  if (words.length < 3 || letters.length < 8 || t !== t.toUpperCase() || t === t.toLowerCase())
+    return t;
+  return words
+    .map((w, i) => {
+      // Roman numerals stay as they are: "STAR WARS EPISODE IV".
+      if (/^(?=[IVX]+[:.,]?$)(X{0,2})(IX|IV|V?I{0,3})[:.,]?$/.test(w)) return w;
+      const lower = w.toLowerCase();
+      // Small words stay small, except first and after a colon.
+      if (i > 0 && SMALL_WORDS.has(lower) && !/[:.!?]$/.test(words[i - 1]!)) return lower;
+      // Each part of a hyphenated word starts with a capital: "Mis-Adventures".
+      return lower.replace(
+        /(^|[-(["“])(\p{L})/gu,
+        (_m, before: string, c: string) => `${before}${c.toUpperCase()}`,
+      );
+    })
+    .join(" ");
+}
+
 /** A title with what was asked of it: "Tracker (2024), season 3". */
 export function textRequestTitle(title: TextRequestTitle, seasons?: number[] | "all"): string {
   const base = `${title.title}${title.year ? ` (${title.year})` : ""}`;

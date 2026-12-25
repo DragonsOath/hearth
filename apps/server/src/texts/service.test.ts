@@ -72,6 +72,8 @@ async function line(
     servers?: MediaServerName[];
     /** This Hearth's own name, when the owner gave it one. */
     homeName?: string;
+    /** What the request app's search lists, in place of the stand-in's own answer. */
+    search?: TitleHit[];
     /** How big the drawn banner is at a quality; undefined: it cannot be drawn here. */
     banner?: (quality: number) => number | undefined;
   } = {},
@@ -121,7 +123,9 @@ async function line(
     aiReady: async () => Boolean(opts.ask),
     requestApp: async () => ({ id: SEERR.id, name: SEERR.name }),
     search: async (_id, query) =>
-      ((await readSeerrView(read, "search", { query })) as { results?: TitleHit[] }).results ?? [],
+      opts.search ??
+      ((await readSeerrView(read, "search", { query })) as { results?: TitleHit[] }).results ??
+      [],
     details: async (_id, type, tmdbId) =>
       (await readSeerrView(read, "title", { type, id: String(tmdbId) })) as unknown as TitleDetails,
     servers: async () => opts.servers ?? [{ serviceId: "plex1", app: "plex" }],
@@ -393,6 +397,58 @@ describe("a request that does not work", () => {
     await l.texts.tell(failed!.id, false);
     expect(await l.texts.waiting()).toEqual([]);
     expect((await l.requests())[0]!.state).toBe("dismissed");
+  });
+});
+
+describe("the title on the card, in the texts and in the plan", () => {
+  it("is the request app's own title, never the words that were texted", async () => {
+    // The search lists it shouted and with extra words; the title itself is "Harbor Lights".
+    const l = await line({
+      search: [
+        {
+          tmdbId: HARBOR,
+          mediaType: "movie",
+          title: "THE FURTHER MIS-ADVENTURES OF HARBOR LIGHTS",
+          year: 2019,
+          status: "not requested",
+        },
+      ],
+    });
+    await l.texts.incoming({
+      from: MARY,
+      body: "CAN YOU GET THE FURTHER MIS-ADVENTURES OF HARBOR LIGHTS",
+    });
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ state: "pending", title: { title: "Harbor Lights", year: 2019 } });
+    // The plan the owner approves, and its one step, name it the same way.
+    const [job] = await l.jobs.list();
+    expect(job!.title).toBe("Mary wants Harbor Lights (2019)");
+    expect(job!.steps[0]!.label).toBe("Request Harbor Lights (2019) in Seerr");
+    expect(l.notices[0]!.message.title).toContain("Harbor Lights (2019)");
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    expect((await l.out())[0]!.body).toBe(
+      "Approved: Harbor Lights (2019). I'll text you when it lands.",
+    );
+    // What they typed appears only where it is quoted to the owner as what they wrote.
+    expect(JSON.stringify([await l.out(), job])).not.toMatch(/MIS-ADVENTURES/i);
+    expect(l.notices[0]!.message.title).not.toMatch(/MIS-ADVENTURES/i);
+  });
+
+  it("sets a title listed all in capitals the way people read it", () => {
+    const hit = (title: string): TitleHit => ({
+      tmdbId: 1,
+      mediaType: "movie",
+      title,
+      status: "not requested",
+    });
+    expect(
+      choose([hit("THE FURTHER MIS-ADVENTURES OF CLIFF BOOTH")], { query: "cliff booth" })
+        .options[0]!.title,
+    ).toBe("The Further Mis-Adventures of Cliff Booth");
+    // Titles that are written that way on purpose stay exactly as they are.
+    for (const title of ["M3GAN", "RRR", "WALL·E", "TRON: Ares", "Se7en", "IT"])
+      expect(choose([hit(title)], { query: title }).options[0]!.title).toBe(title);
   });
 });
 

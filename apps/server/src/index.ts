@@ -389,6 +389,8 @@ async function main() {
   const driveSteps: { current?: import("./storage/drive-health").DriveHealthService } = {};
   // A Council's outside actions as plan steps: buildApp sets up the Council, the jobs share it.
   const councilSteps: { current?: import("./council/outside").CouncilOutsideOperations } = {};
+  // The Request line: buildApp sets it up; the bots' buttons and the timer below reach it here.
+  const textRequests: { current?: import("./texts/service").TextRequests } = {};
   const app = await buildApp({
     handle,
     config,
@@ -453,6 +455,7 @@ async function main() {
     homelabSteps,
     driveSteps,
     councilSteps,
+    textRequests,
     memoryOps,
     fileOps,
     raidOps,
@@ -584,16 +587,24 @@ async function main() {
       .tick()
       .catch((error: unknown) => app.log.error({ err: error }, "movie night reminders failed"));
   if (process.env.DC_MONITOR !== "off") mediaTimers.push(setInterval(nightsTick, 60_000));
+  // A button under one of the bots' messages: the Request line's own (Approve, Decline, This is
+  // me) go to it; every other button is a movie night's RSVP.
+  const onPress = (press: import("./notify/discord-bot").ButtonPress) =>
+    press.customId.startsWith("tr:")
+      ? (textRequests.current?.press(press) ??
+        Promise.resolve({ text: "The Request line is not running." }))
+      : nights.rsvp(press.customId, press.name);
   // Your Discord bot: kept connected so friends' RSVP buttons reach the movie night.
-  const bots = new DiscordGateway(
-    (press) => nights.rsvp(press.customId, press.name),
-    (msg) => app.log.info(msg),
-  );
+  const bots = new DiscordGateway(onPress, (msg) => app.log.info(msg));
   // The official Hearth bot: one socket to its relay, while one of its destinations is set up.
-  const hearthBot = new HearthBotLink(
-    (press) => nights.rsvp(press.customId, press.name),
-    (msg) => app.log.info(msg),
-  );
+  const hearthBot = new HearthBotLink(onPress, (msg) => app.log.info(msg));
+  // The Request line: every two minutes, held notices go out, unanswered questions are given up
+  // on, and requested titles are checked for having arrived.
+  const textsTick = () =>
+    void textRequests.current
+      ?.tick()
+      .catch((error: unknown) => app.log.error({ err: error }, "request line check failed"));
+  if (process.env.DC_MONITOR !== "off") mediaTimers.push(setInterval(textsTick, 2 * 60_000));
   const syncBots = () => {
     void notifier
       .botTokens()

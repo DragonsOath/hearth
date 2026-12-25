@@ -1296,6 +1296,8 @@ export class Agents {
     prompt: string,
     signal?: AbortSignal,
     video?: AgentContext["video"],
+    /** A light ask (reading one short text): think less, on every agent that can. */
+    light?: boolean,
   ): Promise<string> {
     const budget = this.cave ? await this.cave.usage.check() : { allowed: true };
     if (!budget.allowed)
@@ -1312,7 +1314,7 @@ export class Agents {
       {
         system,
         kind: "question",
-        limits: { maxTurns: video ? 4 : 2 },
+        limits: { maxTurns: video ? 4 : 2, ...(light ? { effort: "low" as const } : {}) },
         ...(signal ? { signal } : {}),
       },
     );

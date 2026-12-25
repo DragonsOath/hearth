@@ -196,6 +196,9 @@ import { readWatched } from "./apps/crucible-watched";
 import { registerEngine, type Engine } from "./engine/service";
 import { councilOutside, type CouncilOutsideOperations } from "./council/outside";
 import { registerCouncilRoutes } from "./council/routes";
+import { makeBanner } from "./media/banner";
+import { registerTextRequestRoutes } from "./texts/routes";
+import { TextRequests, type TitleDetails, type TitleHit, type TitlePlace } from "./texts/service";
 import { isRoomId } from "@dragon-control/core";
 import { RoomDocuments } from "./documents/store";
 import { registerDocumentRoutes } from "./documents/routes";
@@ -485,6 +488,11 @@ export interface AppDeps {
   driveSteps?: { current?: DriveHealthService };
   /** A Council's outside actions as plan steps: set here once the Council exists. */
   councilSteps?: { current?: CouncilOutsideOperations };
+  /**
+   * The Request line (texts/service.ts): set here once it exists, so the bots' button presses
+   * and the timers (index.ts) reach it.
+   */
+  textRequests?: { current?: TextRequests };
 }
 
 const autonomyLevel = z.enum(AUTONOMY_LEVELS as [string, ...string[]]);
@@ -884,6 +892,7 @@ export async function buildApp({
   homelabSteps = {} as { current?: HomelabBuilder },
   driveSteps = {} as { current?: DriveHealthService },
   councilSteps = {} as { current?: CouncilOutsideOperations },
+  textRequests = {} as { current?: TextRequests },
   torrentProtection = new TorrentProtection({
     handle,
     run: realRun,
@@ -1782,15 +1791,143 @@ export async function buildApp({
       links: [{ label: `Finding F-${f.number}`, ref: `finding:${f.id}` }],
     });
   };
+  // The Request line (docs/design/TEXT_REQUESTS.md): texts from friends and family become one
+  // approval each. It finds titles through the request app's own search, asks Ember's AI (no
+  // tools, lightly) only about texts from people the owner allowed, and its approval is one of
+  // Hearth's ordinary plans.
+  /** What each media server's owner named it, as the server says: kept a while (see `servers`). */
+  const mediaServerNames = new Map<string, { at: number; name?: string }>();
+  const texts = new TextRequests({
+    handle,
+    jobs,
+    ask: (system, prompt) => agents.suggest(system, prompt, undefined, undefined, true),
+    aiReady: async () => Boolean(await agents.operator()),
+    requestApp: async () => {
+      const found = (await db.select().from(tables.services)).filter(
+        (x) => appOf(x) === "seerr" && x.lifecycle !== "removed" && x.lifecycle !== "retired",
+      );
+      // A real, active request app before sample data or a paused one (as Curator chooses).
+      const rank = (x: (typeof found)[number]) =>
+        (x.checkTarget?.startsWith("demo:") ? 2 : 0) + (x.lifecycle === "active" ? 0 : 1);
+      const r = found.sort((a, b) => rank(a) - rank(b))[0];
+      return r ? { id: r.id, name: r.name } : undefined;
+    },
+    search: async (id, query) =>
+      ((await apps.seerrPanel(id, "search", { query })) as { results?: TitleHit[] }).results ?? [],
+    details: async (id, type, tmdbId) =>
+      (await apps.seerrPanel(id, "title", { type, id: String(tmdbId) })) as unknown as TitleDetails,
+    // Each media server with the name its owner gave it at setup, read from the server itself
+    // (Plex's friendly name, Jellyfin's or Emby's server name). Plex first; sample data last
+    // and never read. A name is kept half an hour; a server that did not answer is asked again
+    // after two minutes.
+    servers: async () => {
+      const order = ["plex", "jellyfin", "emby"] as const;
+      const rows = (await db.select().from(tables.services))
+        .filter((x) => x.lifecycle === "active")
+        .map((x) => ({ x, app: order.find((a) => a === appOf(x)) }))
+        .filter((r): r is typeof r & { app: (typeof order)[number] } => Boolean(r.app))
+        .sort(
+          (a, b) =>
+            Number(Boolean(a.x.checkTarget?.startsWith("demo:"))) -
+              Number(Boolean(b.x.checkTarget?.startsWith("demo:"))) ||
+            order.indexOf(a.app) - order.indexOf(b.app),
+        );
+      return Promise.all(
+        rows.map(async ({ x, app }) => {
+          if (x.checkTarget?.startsWith("demo:")) return { serviceId: x.id, app };
+          const kept = mediaServerNames.get(x.id);
+          if (kept && Date.now() - kept.at < (kept.name ? 30 : 2) * 60_000)
+            return { serviceId: x.id, app, ...(kept.name ? { name: kept.name } : {}) };
+          const name = await (
+            app === "plex"
+              ? homeRows.nameOf(x.id)
+              : apps
+                  .jellyfinGet<{ ServerName?: string }>(
+                    x.id,
+                    "/System/Info",
+                    "read the name this server was given",
+                  )
+                  .then((i) => i?.ServerName)
+          )
+            .then((n) => (typeof n === "string" ? n.replace(/\s+/g, " ").trim() : ""))
+            .catch(() => "");
+          mediaServerNames.set(x.id, { at: Date.now(), ...(name ? { name } : {}) });
+          return { serviceId: x.id, app, ...(name ? { name } : {}) };
+        }),
+      );
+    },
+    // This Hearth's own name, when the owner gave it one (not the name it starts with).
+    homeName: async () => {
+      const name = (await getSetting(db, "instance_name"))?.trim();
+      return name && name !== SETTING_DEFAULTS.instance_name ? name : undefined;
+    },
+    // Where the people a library is shared with can open a title: Plex through app.plex.tv, a
+    // Jellyfin or Emby only at a public https address (a home address is no use to them, and is
+    // never put in a text).
+    watch: async (type, title, year) => {
+      const kind = type === "tv" ? ("show" as const) : ("movie" as const);
+      const rows = await db.select().from(tables.services);
+      const out: TitlePlace[] = [];
+      for (const h of await recommendServers(kind, title)) {
+        if (!sameTitle(h.title, title) || !sameYear(h.year, year)) continue;
+        const sv = rows.find((x) => x.id === h.serviceId);
+        if (!sv) continue;
+        const app: WatchApp =
+          h.app === "plex" ? "plex" : appOf(sv) === "emby" ? "emby" : "jellyfin";
+        const name = app === "plex" ? "Plex" : app === "emby" ? "Emby" : "Jellyfin";
+        if (out.some((o) => o.app === name)) continue;
+        const machine =
+          app === "plex" ? await homeRows.machineOf(sv.id).catch(() => undefined) : undefined;
+        const base = sv.publicUrl && /^https:\/\//i.test(sv.publicUrl) ? sv.publicUrl : undefined;
+        const url = watchUrl(app, {
+          id: h.id,
+          ...(machine ? { machine } : {}),
+          ...(app !== "plex" && base ? { base } : {}),
+        });
+        out.push({ app: name, serviceId: sv.id, ...(url ? { url } : {}) });
+      }
+      return out;
+    },
+    // A title's poster or backdrop from TMDB's public image server, fetched by Hearth.
+    art: async (file, shape) => {
+      if (!/^\/[\w-]+\.(jpg|jpeg|png|webp)$/i.test(file)) return undefined;
+      const get = fakeApps?.fetch ?? (fetch as unknown as Fetch);
+      const res = await get(
+        `https://image.tmdb.org/t/p/${shape === "backdrop" ? "w1280" : "w500"}${file}`,
+        { method: "GET", headers: { Accept: "image/*" }, signal: AbortSignal.timeout(10_000) },
+      ).catch(() => undefined);
+      const type = res?.headers?.get?.("content-type") ?? "";
+      if (!res?.ok || !/^image\//.test(type)) return undefined;
+      return Buffer.from(await (res as unknown as Response).arrayBuffer());
+    },
+    // The same banner Discord's "new in your library" notice gets, as a small JPEG.
+    banner: (b, quality) => makeBanner({ ...b, foot: [] }, quality),
+    vaultPeople: async () =>
+      (await db.select().from(tables.vaultPeople))
+        .filter((p) => p.status !== "removed")
+        .map((p) => ({ id: p.id, name: p.name })),
+    phone: () => keys.relay(),
+    notify: (notice) => notifier.announceTextRequest(notice),
+    quiet: () => notifier.quietHours(),
+    botReady: () => notifier.needsYouBot(),
+    postClaim: (components) => notifier.postTextRequestClaim(components),
+    appUrl: () => getSetting(db, "app_url"),
+  });
+  textRequests.current = texts;
+  registerTextRequestRoutes(app, texts, keys);
+  app.addHook("onClose", async () => texts.stop());
   jobs.onFinished = (id) => {
     void agents.postJobResult(id).catch(() => undefined);
     // A plan linked to a finding: its result goes in the finding, then Hearth rechecks.
     void findings.jobFinished(id).catch(() => undefined);
+    // A text request follows its plan: the requester hears once the request app took it.
+    void texts.jobsChanged().catch(() => undefined);
   };
   jobs.onChange = () => {
     notifier.kick();
     // Items follow the plans made for them (waiting, running, failed).
     void todos.reconcile().catch(() => undefined);
+    void texts.jobsChanged().catch(() => undefined);
   };
   registerTodoRoutes(app, todos);
   registerFindingRoutes(app, handle, findings, todos);

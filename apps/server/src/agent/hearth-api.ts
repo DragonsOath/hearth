@@ -46,6 +46,10 @@ const NEVER = [
   /^\/api\/engine\/projects\/[^/]+\/resume-from$/,
   // A room's Documents (12-24): the owner's own files, given to that room's agents only.
   /^\/api\/documents(\/|$)/,
+  // The Request line (12-24): other people's texts and phone numbers, and approvals that are the
+  // owner's alone. A text is something a stranger may have written, so Ember never reads the list.
+  /^\/api\/text-requests(\/|$)/,
+  /^\/api\/text-relay(\/|$)/,
 ];
 
 /** The owner's own Hearth content: Ember may add to, change and remove it when asked. */

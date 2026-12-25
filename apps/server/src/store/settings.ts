@@ -40,6 +40,15 @@ export interface SettingValues {
   /** Ember Show & Tell: whether Ember opens and points at what it examines (checklist 45). */
   show_and_tell: Partial<import("@dragon-control/core").ShowSettings>;
   instance_name: string;
+  /** The Request line (texts/service.ts): its switches and the wording of its texts. */
+  text_requests: Partial<import("@dragon-control/core").RequestLineSettings>;
+  /** The Discord account that may approve text requests from a bot message, and a claim to it. */
+  text_requests_discord: {
+    approver?: { id: string; name: string };
+    claim?: { id: string; name: string; at: string };
+    /** The one-time word on the "This is me" button; a press with another word is ignored. */
+    nonce?: string;
+  };
   /** Drive Health: each drive's latest read-speed test (by driveKey). */
   /** smartd attribute log file -> the newest line Hearth has imported from it. */
   drive_attrlog_seen: Record<string, string>;

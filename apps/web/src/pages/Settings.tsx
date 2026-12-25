@@ -8,6 +8,7 @@ import { ThemePicker } from "../components/settings/ThemePicker";
 import { LayoutPicker } from "../components/settings/LayoutPicker";
 import { NameField } from "../components/settings/NameField";
 import { PlayersSettings } from "../components/settings/PlayersSettings";
+import { RequestLine } from "../components/texts/RequestLine";
 import { WebUiVia } from "../components/settings/WebUiVia";
 import { HomelabRules } from "../components/settings/HomelabRules";
 import { CaveSettings } from "./CaveSettings";
@@ -461,6 +462,7 @@ function YourSystems() {
 const TABS = [
   "general",
   "devices",
+  "request-line",
   "cave",
   "security",
   "backups",
@@ -567,6 +569,7 @@ export function SettingsPage() {
   const labels: Record<SettingsTab, string> = {
     general: "General",
     devices: "PCs and devices",
+    "request-line": "Request line",
     cave: "Ember",
     security: "Security",
     backups: "Backups",
@@ -666,6 +669,7 @@ export function SettingsPage() {
           key={hash || tab}
         >
           {tab === "devices" && <DevicesContent />}
+          {tab === "request-line" && <RequestLine />}
           {tab === "general" && (
             <>
               <Section title="General">

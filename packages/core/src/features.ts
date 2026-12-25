@@ -6024,6 +6024,85 @@ export const FEATURES: Feature[] = [
     status: "working",
     evidence: [{ file: WAR, test: "risky words wait for approval, then run" }],
   },
+  {
+    id: "text-requests",
+    name: "Request line",
+    summary:
+      "Friends and family text \"can you get this movie?\" like they always did, instead of using a request app. The Hearth app on an Android phone passes the text to Hearth, which works out the real title (plain rules first, Ember's AI with no tools for the unclear ones, and only for people on the owner's list) through the request app's own search, and the owner gets one approval with the poster, who asked and what they wrote. Approve sends the request through Seerr, Overseerr or Jellyseerr and texts the person back; Decline requests nothing. When the title lands they get a second text, as a picture message with its banner: New on (the media server's own name as the owner named it, or a name they type), the trailer on YouTube and a link to watch it on Plex. Every text and the words on the picture can be rewritten. A title already in the library is answered instead of asked about. Unknown numbers get no reply and wait once for Allow or Block. Nothing is ever requested without the owner's approval. Test texts from Settings show the whole flow without sending anything.",
+    aliases: [
+      "request line",
+      "text requests",
+      "requests by text",
+      "family texts me for movies",
+      "sms requests",
+      "approve a text request",
+      "people text me to add movies",
+      "request by text message",
+      "use my phone for requests",
+      "unknown number asked for a movie",
+      "approve from discord",
+      "approve by text",
+      "text them when it lands",
+      "new on my server text",
+      "picture message when a request arrives",
+    ],
+    where: { route: "/settings#request-line", path: "Settings, then Request line" },
+    labels: [
+      "Request line",
+      "A phone just for requests",
+      "My own phone",
+      "Use this phone",
+      "Who can ask",
+      "Send a test text",
+      "Approve",
+      "Decline",
+      "Allow",
+      "Block this number",
+      "Save the words",
+      "Send a picture with it",
+      "What you call your media server",
+      "Check now",
+      "Let me approve by text",
+      "Send the button",
+    ],
+    needs: [
+      {
+        anyApp: ["seerr"],
+        why: "a request app (Seerr, Overseerr or Jellyseerr) for approved requests to go through",
+      },
+    ],
+    ownerOnly:
+      "Everything here is the owner's alone: approving or declining a request, the list of who can ask, the phone, and the texts themselves. Ember explains the Request line and opens it, and never reads its texts or numbers.",
+    status: "preview",
+    statusNote:
+      "The whole flow is built and tested with test texts against a stand-in Seerr: reading asks, the approval on Home, approving through Seerr, unknown numbers, replies, limits, and approving from a Discord button or by text. The Android side (the Hearth app passing texts on and sending replies) is built and its rules are unit tested, but it has not yet been run on a real phone, and no real text has been sent. The arrival text's picture message is written by Hearth's own MMS writer and has not been sent through a real carrier; when a picture cannot be sent the words and links go as an ordinary text. The phone must reach Hearth on the home network or Tailscale.",
+    evidence: [
+      {
+        file: "apps/server/src/texts/service.test.ts",
+        test: "becomes one approval, and nothing is requested until the owner approves",
+      },
+      {
+        file: "apps/server/src/texts/service.test.ts",
+        test: "shows up once, gets no reply and no AI, and waits for Allow or Block",
+      },
+      {
+        file: "apps/server/src/texts/service.test.ts",
+        test: "texts the requester when the title lands: the trailer, where to watch, and the banner",
+      },
+      {
+        file: "apps/server/src/texts/parse.test.ts",
+        test: "reads the season someone asked for",
+      },
+      {
+        file: "apps/server/src/app.test.ts",
+        test: "the phone's key hands over texts and fetches texts to send, and opens nothing else",
+      },
+      {
+        file: E2E("text-requests.spec.ts"),
+        test: "Request line: a text becomes one approval, approving it asks Seerr, and an unknown number waits for Allow",
+      },
+    ],
+  },
 ];
 
 export function featureById(id: string): Feature | undefined {

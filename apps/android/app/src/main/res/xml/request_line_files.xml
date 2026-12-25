@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Where a picture message waits for the moment Android's messaging service reads it. Only that
+     one file is ever offered, to that service, and it is deleted once the message has gone. -->
+<paths>
+    <cache-path name="mms" path="request-line/" />
+</paths>

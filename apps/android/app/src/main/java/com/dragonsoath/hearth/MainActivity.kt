@@ -2,6 +2,7 @@ package com.dragonsoath.hearth
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -33,8 +35,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.dragonsoath.hearth.requestline.LineStore
+import com.dragonsoath.hearth.requestline.Protocol
+import com.dragonsoath.hearth.requestline.RequestLineService
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import org.json.JSONObject
 
 /**
  * Hearth for Android: your Hearth, full screen, on a phone or tablet. The first time, it asks
@@ -65,6 +71,27 @@ class MainActivity : ComponentActivity() {
             if (granted) ask.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else ask.deny()
         }
 
+    /** The Request line's key, between "Use this phone" and the answer to the permission ask. */
+    private var lineKey: String? = null
+
+    private val textPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+            val key = lineKey
+            lineKey = null
+            if (key == null) return@registerForActivityResult
+            if (canText()) {
+                LineStore(this).start(key)
+                RequestLineService.ensure(this)
+                Toast.makeText(this, "Request line is on.", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Without those two permissions this phone can't be the Request line. Nothing was turned on.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+
     private val pickFiles =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             filePick?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
@@ -83,6 +110,8 @@ class MainActivity : ComponentActivity() {
                 if (w != null && w.canGoBack()) w.goBack() else finish()
             }
         })
+        // The Request line carries on if it was on (it also starts itself after a restart).
+        RequestLineService.ensure(this)
         val saved = prefs.getString("hearth", null)
         // A TV opens Hearth's TV screens, which sign the TV in themselves (a code you approve on
         // your phone), so the first time it only needs your Hearth's address.
@@ -305,6 +334,8 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun disconnect() {
             runOnUiThread {
+                // The Request line belongs to this Hearth: it stops with the sign-in.
+                RequestLineService.stop(this@MainActivity)
                 prefs.edit().clear().apply()
                 CookieManager.getInstance().removeAllCookies(null)
                 WebStorage.getInstance().deleteAllData()
@@ -320,6 +351,68 @@ class MainActivity : ComponentActivity() {
         /** Your Hearth's real address (the page itself is opened through 127.0.0.1, see Forwarder). */
         @JavascriptInterface
         fun address(): String = prefs.getString("hearth", null) ?: ""
+
+        /* ---------- The Request line (Hearth: Settings, Request line) ---------- */
+
+        /** Whether this phone can text, whether the Request line is on, and the phone's name. */
+        @JavascriptInterface
+        fun requestLineStatus(): String = JSONObject()
+            .put("supported", packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && !isTv())
+            .put("on", LineStore(this@MainActivity).on)
+            .put("permission", canText())
+            .put("phone", listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }
+                .joinToString(" ").replaceFirstChar { it.uppercase() }.take(60))
+            .toString()
+
+        /**
+         * "Use this phone": says in the phone's own words what will happen and asks first, then
+         * asks Android for the two text permissions. Nothing is turned on, and the key is not
+         * kept, unless both answers are yes. A key that is not one of Hearth's is ignored.
+         */
+        @JavascriptInterface
+        fun requestLineStart(key: String) {
+            if (!Protocol.validKey(key)) return
+            runOnUiThread { askToStartLine(key) }
+        }
+
+        @JavascriptInterface
+        fun requestLineStop() {
+            runOnUiThread { RequestLineService.stop(this@MainActivity) }
+        }
+    }
+
+    /* ---------- the Request line ---------- */
+
+    private fun canText(): Boolean =
+        listOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS).all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun askToStartLine(key: String) {
+        val hearth = prefs.getString("hearth", null) ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Use this phone as the Request line?")
+            .setMessage(
+                "When someone on your list texts this phone asking for a movie or show, the text " +
+                    "is sent to your Hearth at $hearth, and Hearth can send short replies from this " +
+                    "phone's number.\n\n" +
+                    "Android will now ask for two permissions: reading incoming texts, and sending " +
+                    "texts. Hearth does not read your old messages or your contacts.\n\n" +
+                    "You can turn it off any time in Hearth: Settings, Request line.",
+            )
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Continue") { _, _ ->
+                lineKey = key
+                textPermissions.launch(
+                    buildList {
+                        add(Manifest.permission.RECEIVE_SMS)
+                        add(Manifest.permission.SEND_SMS)
+                        // The notification that shows the line is on (Android 13 and later ask).
+                        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                    }.toTypedArray(),
+                )
+            }
+            .show()
     }
 
     /* ---------- small helpers ---------- */

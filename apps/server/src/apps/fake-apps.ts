@@ -417,6 +417,19 @@ export function fakeApps(): FakeApps {
     }
     if (u.port === "5055" || u.port === "7878") return media.fetch(url, init);
     if (u.port === "8484") return zoneminder.fetch(url, init);
+    // The sizes the Request line's arrival banner is drawn from (a w500 poster, a w1280
+    // backdrop): a drawn picture in the title's own colors, so the banner looks like one.
+    const art = /^\/t\/p\/(w500|w1280)\/([\w-]+)\.jpg$/.exec(u.pathname);
+    if (u.hostname === "image.tmdb.org" && art) {
+      const svg = Buffer.from(standInArt(art[2]!, art[1] === "w1280"));
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "image/svg+xml" }),
+        json: async () => null,
+        arrayBuffer: async () => svg.buffer.slice(svg.byteOffset, svg.byteOffset + svg.byteLength),
+      } as unknown as Awaited<ReturnType<Fetch>>;
+    }
     // The movie database's public poster server: a 1x1 picture for any poster file.
     if (u.hostname === "image.tmdb.org" && /^\/t\/p\/w\d+\/[\w-]+\.jpg$/.test(u.pathname))
       return {
@@ -782,4 +795,17 @@ export function fakeApps(): FakeApps {
         jellyfin.arrive(typeof c.jellyfinArrival === "string" ? c.jellyfinArrival : undefined);
     },
   };
+}
+
+/** A drawn stand-in picture for a title's file name: a night harbor in colors of its own. */
+function standInArt(name: string, wide: boolean): string {
+  let h = 0;
+  for (const ch of name.replace(/^(poster|backdrop)/, "")) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  const [w, ht] = wide ? [1280, 720] : [500, 750];
+  const lights = Array.from({ length: wide ? 14 : 7 }, (_, i) => {
+    const x = Math.round(((i * 97 + h * 3) % 100) * (w / 100));
+    const y = Math.round(ht * 0.62 + ((i * 37 + h) % 40));
+    return `<circle cx="${x}" cy="${y}" r="${wide ? 7 : 6}" fill="hsl(${(h + 40) % 360},95%,75%)" opacity="0.9"/><rect x="${x - 2}" y="${y + 12}" width="4" height="${40 + ((i * 13) % 50)}" fill="hsl(${(h + 40) % 360},95%,75%)" opacity="0.25"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${ht}" viewBox="0 0 ${w} ${ht}"><defs><linearGradient id="sky" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="hsl(${(h + 200) % 360},60%,16%)"/><stop offset="0.55" stop-color="hsl(${(h + 250) % 360},50%,32%)"/><stop offset="1" stop-color="hsl(${(h + 20) % 360},80%,56%)"/></linearGradient></defs><rect width="${w}" height="${ht}" fill="url(#sky)"/><circle cx="${Math.round(w * 0.72)}" cy="${Math.round(ht * 0.3)}" r="${Math.round(ht * 0.11)}" fill="hsl(${(h + 40) % 360},90%,82%)" opacity="0.85"/><path d="M0 ${ht * 0.6} Q${w * 0.25} ${ht * 0.5} ${w * 0.5} ${ht * 0.6} T${w} ${ht * 0.56} V${ht} H0Z" fill="hsl(${(h + 210) % 360},55%,12%)"/>${lights}<path d="M0 ${ht * 0.8} Q${w * 0.3} ${ht * 0.75} ${w * 0.6} ${ht * 0.82} T${w} ${ht * 0.8} V${ht} H0Z" fill="hsl(${(h + 215) % 360},60%,8%)" opacity="0.85"/></svg>`;
 }

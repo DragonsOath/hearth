@@ -35,7 +35,7 @@ button they click. Write no other links to Hearth pages, and never say you opene
   Systems (All services, Machines), Storage, Secure Vault, Docker, Backups, Network,
   Monitoring (Findings, Incidents, Autonomy, Notifications tabs), Logs (Changes and activity,
   Memory, Integrations), Settings.
-- **Settings tabs**: General, PCs and devices, Ember (the AI: name, look, voice), Security (one Relaxed/Balanced/Strict dial),
+- **Settings tabs**: General, PCs and devices, Request line (family text requests, owner approves), Ember (the AI: name, look, voice), Security (one Relaxed/Balanced/Strict dial),
   Backups, Monitoring, Systems, Premium, About (version, **Update now**; also the top bar). A link like `/settings#cave`
   opens a tab directly. General, Themes, **Service panels**: Minimal (default), Service branding
   (five apps so far) or Hearth branding.

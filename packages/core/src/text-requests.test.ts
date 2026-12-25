@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import {
+  REQUEST_LINE_DEFAULTS,
+  TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_PICTURE_WORDING,
+  TEXT_REQUEST_WORDING,
+  arrivalText,
+  fillWording,
+  serverNameHint,
+  isPersonNumber,
+  normalizePhone,
+  samePhone,
+  showPhone,
+  textRequestTitle,
+} from "./text-requests";
+
+describe("phone numbers", () => {
+  it("compare the same however they are written", () => {
+    expect(normalizePhone("+1 (555) 010-2233")).toBe("+15550102233");
+    expect(normalizePhone("555.010.2233")).toBe("5550102233");
+    expect(samePhone("+1 (555) 010-2233", "5550102233")).toBe(true);
+    expect(samePhone("15550102233", "+15550102233")).toBe(true);
+    expect(samePhone("5550102233", "5550102234")).toBe(false);
+    // Short numbers only match exactly: a short code is never someone's last ten digits.
+    expect(samePhone("72645", "5550172645")).toBe(false);
+    expect(samePhone("", "")).toBe(false);
+  });
+
+  it("tell a person's number from a short code or a sender's name", () => {
+    expect(isPersonNumber("+15550102233")).toBe(true);
+    expect(isPersonNumber("555 010 2233")).toBe(true);
+    expect(isPersonNumber("72645")).toBe(false);
+    expect(isPersonNumber("VERIZON")).toBe(false);
+    expect(isPersonNumber("")).toBe(false);
+    expect(isPersonNumber("1234567890123456")).toBe(false);
+  });
+
+  it("are shown the way people read them", () => {
+    expect(showPhone("+15550102233")).toBe("+1 (555) 010-2233");
+    expect(showPhone("5550102233")).toBe("(555) 010-2233");
+    expect(showPhone("+447700900123")).toBe("+447700900123");
+  });
+});
+
+describe("what a text says", () => {
+  it("names the title, its year and the seasons asked for", () => {
+    const show = { mediaType: "tv" as const, tmdbId: 1, title: "Tracker", year: 2024 };
+    expect(textRequestTitle(show, [3])).toBe("Tracker (2024), season 3");
+    expect(textRequestTitle(show, [1, 2])).toBe("Tracker (2024), seasons 1, 2");
+    expect(textRequestTitle(show, "all")).toBe("Tracker (2024)");
+    expect(textRequestTitle({ mediaType: "movie", tmdbId: 2, title: "Dune" }, [1])).toBe("Dune");
+  });
+
+  it("fills in the owner's wording and leaves unknown blanks as written", () => {
+    const values = { title: "Dune (2021)", name: "Mary", server: "Plex" };
+    expect(fillWording(TEXT_REQUEST_WORDING.approved, values)).toBe(
+      "Approved: Dune (2021). I'll text you when it lands.",
+    );
+    expect(fillWording(TEXT_REQUEST_APPROVED_QUIET, values)).toBe(
+      "Approved: Dune (2021). It'll show up in Plex when it's ready.",
+    );
+    expect(fillWording(TEXT_REQUEST_WORDING.ready, { ...values, server: "The Den" })).toBe(
+      "New on The Den: Dune (2021), your request.",
+    );
+    expect(fillWording("Hi {name}, {title} is on {server}. {unknown}", values)).toBe(
+      "Hi Mary, Dune (2021) is on Plex. {unknown}",
+    );
+    expect(fillWording("x".repeat(500), values)).toHaveLength(300);
+  });
+});
+
+describe("the text when a title lands", () => {
+  const sentence = "New on The Den: Dune (2021), your request.";
+  it("adds the trailer and where to watch, each only when there is a link", () => {
+    expect(
+      arrivalText(sentence, {
+        trailer: "https://www.youtube.com/watch?v=abcdefghijk",
+        watch: [{ app: "Plex", url: "https://app.plex.tv/x" }],
+      }),
+    ).toBe(
+      "New on The Den: Dune (2021), your request.\nWatch the trailer: https://www.youtube.com/watch?v=abcdefghijk\nWatch on Plex: https://app.plex.tv/x",
+    );
+    expect(
+      arrivalText(sentence, { watch: [{ app: "Jellyfin", url: "https://jf.example/x" }] }),
+    ).toBe(`${sentence}\nWatch on Jellyfin: https://jf.example/x`);
+    expect(arrivalText(sentence, {})).toBe(sentence);
+  });
+});
+
+describe("the server's name when none was typed", () => {
+  it("says in plain words where the name comes from", () => {
+    expect(serverNameHint({ name: "Sample Plex", from: "plex" })).toBe(
+      "Using your Plex server's name: Sample Plex. Type another name to use that instead.",
+    );
+    expect(serverNameHint({ name: "homeserver", from: "jellyfin" })).toContain(
+      "Using your Jellyfin server's name: homeserver.",
+    );
+    expect(serverNameHint({ name: "Movies", from: "emby" })).toContain("your Emby server's name");
+    expect(serverNameHint({ name: "Lakehouse", from: "hearth" })).toContain(
+      "this Hearth's name is used: Lakehouse.",
+    );
+    expect(serverNameHint({ name: "Plex", from: "apps" })).toContain("so texts say Plex.");
+    expect(serverNameHint({ name: "the library", from: "none" })).toContain(
+      "No Plex, Jellyfin or Emby is connected yet",
+    );
+  });
+  it("has words for the picture that can be rewritten like the texts", () => {
+    expect(TEXT_REQUEST_PICTURE_WORDING).toEqual(["bannerTop", "bannerLabel"]);
+    expect(
+      fillWording(TEXT_REQUEST_WORDING.bannerTop, {
+        title: "Dune",
+        name: "Mary",
+        server: "Sample Plex",
+      }),
+    ).toBe("New on Sample Plex");
+    expect(TEXT_REQUEST_WORDING.bannerLabel).toBe("Your request");
+  });
+});
+
+describe("the Request line's defaults", () => {
+  it("start off, and never let a text approve anything", () => {
+    expect(REQUEST_LINE_DEFAULTS.enabled).toBe(false);
+    expect(REQUEST_LINE_DEFAULTS.approveByText).toBe(false);
+    expect(REQUEST_LINE_DEFAULTS.ownerPhone).toBe("");
+  });
+});

@@ -130,8 +130,11 @@ function roundRect(
   ctx.roundRect(x, y, w, h, r);
 }
 
-/** The banner as a PNG, or undefined when drawing is not available on this machine. */
-export async function makeBanner(b: BannerInput): Promise<Buffer | undefined> {
+/**
+ * The banner as a PNG, or undefined when drawing is not available on this machine. `jpeg` (a
+ * quality from 1 to 100) makes a JPEG instead: far smaller, for a picture message by text.
+ */
+export async function makeBanner(b: BannerInput, jpeg?: number): Promise<Buffer | undefined> {
   const c = await load();
   if (!c) return undefined;
   const cv = c.createCanvas(BANNER_W, BANNER_H);
@@ -284,5 +287,5 @@ export async function makeBanner(b: BannerInput): Promise<Buffer | undefined> {
       fx += ctx.measureText(t).width + 30;
     });
   }
-  return cv.encode("png");
+  return jpeg ? cv.encode("jpeg", jpeg) : cv.encode("png");
 }

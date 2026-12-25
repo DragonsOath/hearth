@@ -1530,6 +1530,83 @@ export class Notifier {
     };
   }
 
+  /** The private destinations "Needs your attention" goes to, set up and switched on. */
+  private async needsYouChannels(): Promise<ChannelRow[]> {
+    const route = await this.db
+      .select()
+      .from(t.notificationRoutes)
+      .where(eq(t.notificationRoutes.id, "needs-you"))
+      .get();
+    const out: ChannelRow[] = [];
+    for (const id of route?.channels ?? []) {
+      const row = await this.db
+        .select()
+        .from(t.notificationChannels)
+        .where(eq(t.notificationChannels.id, id))
+        .get();
+      // Never a friends and family destination: these name other people and their numbers.
+      if (sendable(row) && row.audience !== "public") out.push(row);
+    }
+    return out;
+  }
+
+  /** Whether one of them is a bot, whose messages can carry Approve and Decline buttons. */
+  async needsYouBot(): Promise<boolean> {
+    return (await this.needsYouChannels()).some(
+      (r) => kindOf(r) === "discord-bot" || kindOf(r) === "hearth-bot",
+    );
+  }
+
+  /**
+   * A text request that waits on the owner (texts/service.ts), on the "Needs your attention"
+   * destinations. A bot destination gets the card with its buttons; every other kind gets the
+   * plain message with a link into Hearth. Logged like any send.
+   */
+  async announceTextRequest(notice: {
+    message: Message;
+    rich?: { payload: Record<string, unknown>; components?: unknown[] };
+  }): Promise<void> {
+    for (const row of await this.needsYouChannels()) {
+      const kind = kindOf(row);
+      if ((kind === "discord-bot" || kind === "hearth-bot") && notice.rich) {
+        await this.sendMedia(
+          row.id,
+          {
+            payload: notice.rich.payload,
+            files: [],
+            ...(notice.rich.components ? { components: notice.rich.components } : {}),
+          },
+          notice.message,
+          { event: "text-request" },
+        );
+      } else await this.sendTo(row.id, notice.message, "text-request");
+    }
+  }
+
+  /**
+   * The "This is me" button that links the owner's Discord account to approving text requests,
+   * posted to the bot destinations only. Pressing it approves nothing: the owner then confirms
+   * the account in Hearth, signed in.
+   */
+  async postTextRequestClaim(components: unknown[]): Promise<void> {
+    const words =
+      "Approving text requests from Discord: if you are this Hearth's owner, press the button, then confirm it in Hearth (Settings, Request line).";
+    let sent = false;
+    for (const row of await this.needsYouChannels()) {
+      const kind = kindOf(row);
+      if (kind !== "discord-bot" && kind !== "hearth-bot") continue;
+      const r = await this.sendMedia(
+        row.id,
+        { payload: { content: words, allowed_mentions: { parse: [] } }, files: [], components },
+        { title: "Approving text requests from Discord", lines: [words], severity: "info" },
+        { event: "text-request-link" },
+      );
+      if (r.ok) sent = true;
+      else throw new Error(r.error);
+    }
+    if (!sent) throw new Error("No bot destination gets Needs your attention yet.");
+  }
+
   /** One message to one channel, logged (briefs and watches, notify/briefs.ts). */
   async sendTo(channelId: string, message: Message, event: string) {
     const row = await this.db

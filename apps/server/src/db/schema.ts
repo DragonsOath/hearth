@@ -491,7 +491,7 @@ export const apiTokens = sqliteTable("api_tokens", {
   /** sha256 of the key; the key itself is shown once. */
   tokenHash: text("token_hash").notNull(),
   scopes: text("scopes", { mode: "json" }).$type<string[]>().notNull(),
-  kind: text("kind", { enum: ["key", "agent"] }).notNull(),
+  kind: text("kind", { enum: ["key", "agent", "relay"] }).notNull(),
   createdAt: text("created_at").notNull(),
   lastUsedAt: text("last_used_at"),
   expiresAt: text("expires_at"),
@@ -2204,3 +2204,100 @@ export const councilMessages = sqliteTable(
   },
   (x) => [index("council_messages_council").on(x.councilId, x.id)],
 );
+
+/**
+ * Text requests (docs/design/TEXT_REQUESTS.md): the people whose texts the Request line reads.
+ * A number the owner blocked stays here so it is never asked about again.
+ */
+export const textPeople = sqliteTable(
+  "text_people",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    /** Digits, with a leading + when the owner typed a country code. */
+    phone: text("phone").notNull(),
+    status: text("status", { enum: ["allowed", "blocked"] }).notNull(),
+    /** The Shared Vault person this is (vault_people.id), when the owner picked one. */
+    vaultPersonId: text("vault_person_id"),
+    createdAt: text("created_at").notNull(),
+    lastTextAt: text("last_text_at"),
+  },
+  (x) => [uniqueIndex("text_people_phone").on(x.phone)],
+);
+
+/** One thing someone asked for by text, from the text to the request app's answer. */
+export const textRequests = sqliteTable(
+  "text_requests",
+  {
+    id: text("id").primaryKey(),
+    at: text("at").notNull(),
+    personId: text("person_id"),
+    phone: text("phone").notNull(),
+    /** Their words. Shown to the owner; never put in a plan or handed to an AI as a task. */
+    text: text("text").notNull(),
+    state: text("state").notNull(),
+    /** What Ember understood: { mediaType, tmdbId, title, year, poster }. */
+    title: text("title", { mode: "json" }).$type<import("@dragon-control/core").TextRequestTitle>(),
+    /** For a show: season numbers, "all", or "latest" until the show is known. */
+    seasons: text("seasons", { mode: "json" }).$type<number[] | "all" | "latest">(),
+    serviceId: text("service_id"),
+    /** The plan the owner approves (jobs.id). */
+    jobId: text("job_id"),
+    have: text("have", { enum: ["available", "requested"] }),
+    told: integer("told", { mode: "boolean" }).notNull().default(false),
+    /** The one question Ember texted, and the titles it was choosing between. */
+    question: text("question"),
+    candidates: text("candidates", { mode: "json" }).$type<
+      import("@dragon-control/core").TextRequestTitle[]
+    >(),
+    note: text("note"),
+    test: integer("test", { mode: "boolean" }).notNull().default(false),
+    decidedVia: text("decided_via", { enum: ["hearth", "discord", "text"] }),
+    /** When the owner was told about it (held through quiet hours, then sent). */
+    announcedAt: text("announced_at"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (x) => [
+    index("text_requests_state").on(x.state),
+    index("text_requests_job").on(x.jobId),
+    index("text_requests_phone").on(x.phone, x.at),
+  ],
+);
+
+/**
+ * Every text the Request line read or sent, newest last. Outgoing texts wait here ("queued")
+ * until the phone says it sent them. A text that was not a request is counted without its words.
+ */
+export const textMessages = sqliteTable(
+  "text_messages",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    at: text("at").notNull(),
+    direction: text("direction", { enum: ["in", "out"] }).notNull(),
+    phone: text("phone").notNull(),
+    body: text("body").notNull().default(""),
+    status: text("status", {
+      enum: ["read", "ignored", "limited", "queued", "sent", "failed", "test"],
+    }).notNull(),
+    error: text("error"),
+    requestId: text("request_id"),
+    /** The phone's own id for an incoming text, so one delivered twice is read once. */
+    relayRef: text("relay_ref"),
+    sentAt: text("sent_at"),
+  },
+  (x) => [
+    index("text_messages_phone").on(x.phone, x.at),
+    index("text_messages_status").on(x.direction, x.status),
+    index("text_messages_ref").on(x.relayRef),
+  ],
+);
+
+/**
+ * The picture a text carries (the arrival banner), kept apart from the log so listing texts
+ * never loads pictures. Base64 of a small JPEG; removed with its text.
+ */
+export const textMessagePictures = sqliteTable("text_message_pictures", {
+  messageId: integer("message_id").primaryKey(),
+  type: text("type").notNull(),
+  data: text("data").notNull(),
+});

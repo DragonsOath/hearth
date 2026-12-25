@@ -1,0 +1,2101 @@
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
+import {
+  JOB_DONE,
+  REQUEST_HINT_WORDS,
+  REQUEST_LINE_DEFAULTS,
+  TEXT_REQUEST_APPROVED_QUIET,
+  TEXT_REQUEST_WORDING,
+  arrivalText,
+  fillWording,
+  isPersonNumber,
+  normalizePhone,
+  samePhone,
+  showPhone,
+  textRequestTitle,
+  type Job,
+  type RequestLineSettings,
+  type RequestLineView,
+  type ServerNameDetected,
+  type TextLogEntry,
+  type TextPerson,
+  type TextRequest,
+  type TextRequestState,
+  type TextRequestTitle,
+  type TextRequestWording,
+} from "@dragon-control/core";
+import type { DbHandle } from "../db/client";
+import * as t from "../db/schema";
+import type { NewJob } from "../jobs/engine";
+import type { Message } from "../notify/providers";
+import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
+import { getSetting, setSetting } from "../store/settings";
+import {
+  AI_SYSTEM,
+  aiPrompt,
+  bareTitle,
+  parseAnswer,
+  parseAsk,
+  parseDecision,
+  plainTitle,
+  readAiAnswer,
+  type Ask,
+} from "./parse";
+
+/**
+ * Text requests (docs/design/TEXT_REQUESTS.md). A text arrives from the Request line's phone;
+ * Hearth decides whether it is a request, finds the real title through the request app's own
+ * search, and puts one approval in front of the owner. Only the owner's approval makes a request:
+ * the plan is one of Hearth's ordinary plans (an app-seerr-request step), waiting like any other.
+ *
+ * Three things are deliberately kept apart from the text itself, which a stranger may have
+ * written: it is never put in a plan's title or reason (an AI reading plans must not meet it), an
+ * AI only ever reads it with no tools and answers in a fixed shape, and strangers' texts are
+ * never given to an AI at all.
+ */
+
+type RequestRow = typeof t.textRequests.$inferSelect;
+type PersonRow = typeof t.textPeople.$inferSelect;
+
+/** A search hit from the request app (apps.seerrPanel "search"). */
+export interface TitleHit {
+  tmdbId: number;
+  mediaType?: string;
+  title: string;
+  year?: number;
+  poster?: string;
+  status: string;
+}
+
+/** One title as the request app has it now (apps.seerrPanel "title"). */
+export interface TitleDetails {
+  title: string;
+  year?: number;
+  poster?: string;
+  /** not requested, requested, processing, partly available, available, blocklisted, deleted. */
+  status: string;
+  seasons?: { number: number; status: string }[];
+  /** TMDB's backdrop file name, for the arrival banner. */
+  backdrop?: string;
+  /** The title's own YouTube trailer, when TMDB has one (never a search). */
+  trailer?: string;
+  genres?: string[];
+  /** Minutes. */
+  runtime?: number;
+  certification?: string;
+}
+
+/** One media server Hearth watches, and what its owner named it. */
+export interface MediaServerName {
+  serviceId: string;
+  app: "plex" | "jellyfin" | "emby";
+  /** As the server itself says; missing when it could not be read. */
+  name?: string;
+}
+
+/** A server that has a title. */
+export interface TitlePlace {
+  /** "Plex", "Jellyfin" or "Emby". */
+  app: string;
+  serviceId?: string;
+  /** Opens the title for the people the library is shared with; missing when no link works. */
+  url?: string;
+}
+
+const APP_NAMES = { plex: "Plex", jellyfin: "Jellyfin", emby: "Emby" } as const;
+
+/**
+ * What {server} is when the owner typed no name: the name they gave the media server itself
+ * (the one the title landed on, when that is known), else this Hearth's name, else the apps'
+ * names, else "the library".
+ */
+export function detectServerName(
+  servers: MediaServerName[],
+  homeName?: string,
+  landed: string[] = [],
+): ServerNameDetected {
+  const named = servers.filter((s) => s.name?.trim());
+  const pick =
+    landed.map((id) => named.find((s) => s.serviceId === id)).find((s) => s !== undefined) ??
+    named[0];
+  if (pick) return { name: pick.name!.trim().slice(0, 40), from: pick.app };
+  if (homeName?.trim()) return { name: homeName.trim().slice(0, 40), from: "hearth" };
+  const apps = [...new Set(servers.map((s) => APP_NAMES[s.app]))];
+  return apps.length
+    ? { name: apps.join(" or "), from: "apps" }
+    : { name: "the library", from: "none" };
+}
+
+/** What the arrival banner is drawn from (media/banner.ts draws it, as for Discord). */
+export interface ArrivalBanner {
+  /** "New on Sample Plex". */
+  eyebrow: string;
+  title: string;
+  year?: number;
+  /** "Movie · Drama · 1h 52m". */
+  meta: string;
+  /** In the pill: "Your request". */
+  when: string;
+  poster?: Buffer;
+  backdrop?: Buffer;
+}
+
+/** A message for the owner, with the Discord version when a bot can carry buttons. */
+export interface OwnerNotice {
+  message: Message;
+  /** For bot destinations: the embed, and the Approve and Decline buttons. */
+  rich?: { payload: Record<string, unknown>; components?: unknown[] };
+}
+
+export interface TextRequestsDeps {
+  handle: DbHandle;
+  /** Hearth's plans: the approval is one of them. */
+  jobs: {
+    create: (input: NewJob) => Promise<Job>;
+    decide: (id: string, decision: "approve" | "decline", fingerprint?: string) => Promise<Job>;
+    get: (id: string) => Promise<Job>;
+  };
+  /**
+   * Ember's AI with no tools, asked lightly (agents.suggest). Throws when no AI is connected or
+   * today's limit is reached; the plain rules are used then.
+   */
+  ask?: (system: string, prompt: string) => Promise<string>;
+  /** Whether an AI is connected at all (the settings page says so). */
+  aiReady?: () => Promise<boolean>;
+  /** The request app requests go through: the first connected Seerr, Overseerr or Jellyseerr. */
+  requestApp: () => Promise<{ id: string; name: string } | undefined>;
+  search: (serviceId: string, query: string) => Promise<TitleHit[]>;
+  details: (serviceId: string, type: "movie" | "tv", tmdbId: number) => Promise<TitleDetails>;
+  /**
+   * The media servers Hearth watches (Plex first), each with the name its owner gave it at setup
+   * when that can be read: Plex's friendly name, Jellyfin's or Emby's server name.
+   */
+  servers: () => Promise<MediaServerName[]>;
+  /** This Hearth's own name, when the owner gave it one. */
+  homeName?: () => Promise<string | undefined>;
+  /**
+   * The servers that have a title: which one, and a link the people it is shared with can open
+   * it by, only when one works from outside the home.
+   */
+  watch?: (type: "movie" | "tv", title: string, year?: number) => Promise<TitlePlace[]>;
+  /** One of the title's pictures (a TMDB file name), through Hearth. */
+  art?: (file: string, shape: "poster" | "backdrop") => Promise<Buffer | undefined>;
+  /** Draws the arrival banner as a JPEG at this quality; undefined when it cannot be drawn here. */
+  banner?: (input: ArrivalBanner, quality: number) => Promise<Buffer | undefined>;
+  /** Shared Vault's people, offered when adding someone (names only). */
+  vaultPeople?: () => Promise<{ id: string; name: string }[]>;
+  /** The phone the Request line runs on (its relay key). */
+  phone: () => Promise<
+    { id: string; name: string; createdAt: string; lastUsedAt?: string } | undefined
+  >;
+  /** Tells the owner on their "Needs your attention" channels. */
+  notify?: (notice: OwnerNotice) => Promise<void>;
+  /** Quiet hours are on now: notices wait until they end. */
+  quiet?: () => Promise<boolean>;
+  /** Whether a bot destination can carry Approve and Decline buttons. */
+  botReady?: () => Promise<boolean>;
+  /** Posts the "This is me" button for linking the owner's Discord account. */
+  postClaim?: (components: unknown[]) => Promise<void>;
+  appUrl?: () => Promise<string | undefined>;
+  ownerName?: () => Promise<string | undefined>;
+  now?: () => Date;
+}
+
+/* ---------- limits (docs/design/TEXT_REQUESTS.md, Safety) ---------- */
+
+/** Texts read from one number: this many in ten minutes, and in a day. The rest are dropped. */
+export const IN_PER_TEN_MINUTES = 6;
+export const IN_PER_DAY = 30;
+/** Texts sent to one number: this many in an hour, and in a day. */
+export const OUT_PER_HOUR = 6;
+export const OUT_PER_DAY = 20;
+/** Texts read from every number together in an hour: a flood from many numbers stops here. */
+export const IN_PER_HOUR_ALL = 200;
+/** Unknown numbers waiting for Allow or Block at once; more are dropped, never queued up. */
+export const UNKNOWN_AT_ONCE = 5;
+/** The log of texts is kept this long. */
+const LOG_DAYS = 90;
+/** A question nobody answered is given up on after this long. */
+const QUESTION_HOURS = 24;
+/** A text the phone never fetched is not sent late. */
+const QUEUE_HOURS = 6;
+/** How long Hearth keeps looking for a requested title to arrive. */
+const READY_DAYS = 45;
+const MAX_BODY = 500;
+/** A picture message is small: carriers refuse large ones. */
+const PICTURE_BYTES = 280_000;
+
+export type IncomingOutcome =
+  | "off"
+  | "not-a-person"
+  | "duplicate"
+  | "limited"
+  | "blocked"
+  | "ignored"
+  | "unknown"
+  | "decided"
+  | "asked"
+  | "pending"
+  | "have"
+  | "failed";
+
+export interface IncomingResult {
+  outcome: IncomingOutcome;
+  requestId?: string;
+}
+
+/** Discord's own formatting characters, so a text shows as it was written. */
+const plain = (s: string) => s.replace(/([\\*_~`|>@#[\]()])/g, "\\$1").slice(0, 300);
+
+export class TextRequests {
+  /** Called after any change, so open pages catch up. */
+  onChange: (() => void) | undefined;
+  private chain: Promise<unknown> = Promise.resolve();
+  private waiters = new Set<() => void>();
+  /** Texts handed to the phone and not confirmed yet: id to how often and when. */
+  private handed = new Map<number, { times: number; at: number }>();
+
+  constructor(private readonly deps: TextRequestsDeps) {}
+
+  private get db() {
+    return this.deps.handle.db;
+  }
+  private now() {
+    return (this.deps.now ?? (() => new Date()))();
+  }
+  private at() {
+    return this.now().toISOString();
+  }
+  private ago(ms: number) {
+    return new Date(this.now().getTime() - ms).toISOString();
+  }
+
+  /** One change at a time: two texts a second apart never read each other's half-made request. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private changed() {
+    this.onChange?.();
+  }
+
+  /* ---------- settings ---------- */
+
+  async settings(): Promise<RequestLineSettings> {
+    const saved = (await getSetting(this.db, "text_requests")) ?? {};
+    return {
+      ...REQUEST_LINE_DEFAULTS,
+      ...saved,
+      wording: { ...TEXT_REQUEST_WORDING, ...(saved.wording ?? {}) },
+    };
+  }
+
+  async saveSettings(patch: Partial<RequestLineSettings>): Promise<RequestLineSettings> {
+    const current = await this.settings();
+    const wording = { ...current.wording };
+    for (const key of Object.keys(TEXT_REQUEST_WORDING) as (keyof TextRequestWording)[]) {
+      const v = patch.wording?.[key];
+      if (v === undefined) continue;
+      const clean = v.replace(/\s+/g, " ").trim().slice(0, 240);
+      // An emptied wording goes back to Hearth's own, never to a blank text.
+      wording[key] = clean || TEXT_REQUEST_WORDING[key];
+    }
+    let ownerPhone = current.ownerPhone;
+    if (patch.ownerPhone !== undefined) {
+      ownerPhone = normalizePhone(patch.ownerPhone);
+      if (ownerPhone && !isPersonNumber(ownerPhone))
+        throw new InvalidRequestError("That doesn't look like a mobile number.");
+    }
+    const next: RequestLineSettings = {
+      ...current,
+      ...patch,
+      ownerPhone,
+      wording,
+      serverName:
+        patch.serverName !== undefined
+          ? patch.serverName.replace(/\s+/g, " ").trim().slice(0, 40)
+          : current.serverName,
+      mode: patch.mode === "own" || patch.mode === "line" ? patch.mode : current.mode,
+    };
+    // Approving by text needs a number to trust, and a line that is not the owner's own phone.
+    if (!next.ownerPhone || next.mode === "own") next.approveByText = false;
+    await setSetting(this.db, "text_requests", next);
+    this.wake();
+    this.changed();
+    return next;
+  }
+
+  /** {server} when the owner typed no name. `landed`: the servers a title just arrived on. */
+  private async detected(landed: string[] = []): Promise<ServerNameDetected> {
+    const [servers, home] = await Promise.all([
+      this.deps.servers().catch(() => [] as MediaServerName[]),
+      this.deps.homeName?.().catch(() => undefined),
+    ]);
+    return detectServerName(servers, home, landed);
+  }
+
+  /** What {server} becomes: the owner's own name for their media server, else the detected one. */
+  private async server(landed: string[] = []): Promise<string> {
+    const named = (await this.settings()).serverName;
+    return named || (await this.detected(landed)).name;
+  }
+
+  /* ---------- people ---------- */
+
+  private async people(): Promise<PersonRow[]> {
+    return this.db.select().from(t.textPeople);
+  }
+
+  private async personFor(phone: string): Promise<PersonRow | undefined> {
+    return (await this.people()).find((p) => samePhone(p.phone, phone));
+  }
+
+  private toPerson(p: PersonRow): TextPerson {
+    return {
+      id: p.id,
+      name: p.name,
+      phone: p.phone,
+      status: p.status,
+      ...(p.vaultPersonId ? { vaultPersonId: p.vaultPersonId } : {}),
+      createdAt: p.createdAt,
+      ...(p.lastTextAt ? { lastTextAt: p.lastTextAt } : {}),
+    };
+  }
+
+  addPerson(input: { name: string; phone: string; vaultPersonId?: string }): Promise<TextPerson> {
+    return this.serial(async () => {
+      const name = input.name.replace(/\s+/g, " ").trim().slice(0, 60);
+      if (!name) throw new InvalidRequestError("Give them a name.");
+      const phone = normalizePhone(input.phone);
+      if (!isPersonNumber(phone))
+        throw new InvalidRequestError(
+          "That doesn't look like a mobile number. Use the full number, like 555 010 2233.",
+        );
+      const existing = await this.personFor(phone);
+      if (existing?.status === "allowed")
+        throw new ConflictError(`${existing.name} already has that number.`);
+      const id = existing?.id ?? randomUUID();
+      if (existing)
+        await this.db
+          .update(t.textPeople)
+          .set({ name, status: "allowed", vaultPersonId: input.vaultPersonId ?? null })
+          .where(eq(t.textPeople.id, existing.id));
+      else
+        await this.db.insert(t.textPeople).values({
+          id,
+          name,
+          phone,
+          status: "allowed",
+          vaultPersonId: input.vaultPersonId ?? null,
+          createdAt: this.at(),
+        });
+      this.wake();
+      this.changed();
+      return this.toPerson(
+        (await this.db.select().from(t.textPeople).where(eq(t.textPeople.id, id)).get())!,
+      );
+    });
+  }
+
+  /** Takes someone off the list. Their past requests stay in the log under their number. */
+  removePerson(id: string): Promise<void> {
+    return this.serial(async () => {
+      const row = await this.db.select().from(t.textPeople).where(eq(t.textPeople.id, id)).get();
+      if (!row) throw new NotFoundError("Nobody by that id.");
+      await this.db.delete(t.textPeople).where(eq(t.textPeople.id, id));
+      this.wake();
+      this.changed();
+    });
+  }
+
+  /* ---------- reading the list ---------- */
+
+  private async job(id: string | null): Promise<Job | undefined> {
+    if (!id) return undefined;
+    return this.deps.jobs.get(id).catch(() => undefined);
+  }
+
+  private async toView(
+    row: RequestRow,
+    people: PersonRow[],
+    appName?: string,
+  ): Promise<TextRequest> {
+    const person = people.find((p) => p.id === row.personId);
+    const job = row.state === "pending" ? await this.job(row.jobId) : undefined;
+    const settings = await this.settings();
+    const from =
+      person?.name ??
+      (settings.ownerPhone && samePhone(settings.ownerPhone, row.phone)
+        ? "You"
+        : showPhone(row.phone));
+    return {
+      id: row.id,
+      at: row.at,
+      from,
+      phone: row.phone,
+      ...(row.personId ? { personId: row.personId } : {}),
+      text: row.text,
+      state: row.state as TextRequestState,
+      ...(row.title ? { title: row.title } : {}),
+      ...(row.seasons && row.seasons !== "latest" ? { seasons: row.seasons } : {}),
+      ...(row.serviceId ? { serviceId: row.serviceId } : {}),
+      ...(appName ? { serviceName: appName } : {}),
+      ...(row.jobId ? { jobId: row.jobId } : {}),
+      ...(job?.approval ? { approval: job.approval } : {}),
+      ...(row.have ? { have: row.have } : {}),
+      ...(row.state === "have" ? { told: row.told } : {}),
+      ...(row.question ? { question: row.question } : {}),
+      ...(row.note ? { note: row.note } : {}),
+      test: row.test,
+      ...(row.decidedVia ? { decidedVia: row.decidedVia } : {}),
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  /** What waits on the owner: a plan to approve, a number to allow, a title they already have. */
+  async waiting(): Promise<TextRequest[]> {
+    const rows = await this.db
+      .select()
+      .from(t.textRequests)
+      .where(inArray(t.textRequests.state, ["unknown", "pending", "have", "failed"]))
+      .orderBy(desc(t.textRequests.at));
+    const open = rows.filter((r) => r.state !== "have" || !r.told);
+    if (!open.length) return [];
+    const people = await this.people();
+    const app = await this.deps.requestApp().catch(() => undefined);
+    return Promise.all(open.map((r) => this.toView(r, people, app?.name)));
+  }
+
+  async view(): Promise<RequestLineView> {
+    const settings = await this.settings();
+    const people = await this.people();
+    const app = await this.deps.requestApp().catch(() => undefined);
+    const phone = await this.deps.phone();
+    const rows = await this.db
+      .select()
+      .from(t.textRequests)
+      .orderBy(desc(t.textRequests.at))
+      .limit(50);
+    const log = await this.db
+      .select()
+      .from(t.textMessages)
+      .orderBy(desc(t.textMessages.id))
+      .limit(60);
+    const pictures = new Set(
+      log.length
+        ? (
+            await this.db
+              .select({ id: t.textMessagePictures.messageId })
+              .from(t.textMessagePictures)
+              .where(
+                inArray(
+                  t.textMessagePictures.messageId,
+                  log.map((m) => m.id),
+                ),
+              )
+          ).map((p) => p.id)
+        : [],
+    );
+    const vault = (await this.deps.vaultPeople?.().catch(() => [])) ?? [];
+    const discord = (await getSetting(this.db, "text_requests_discord")) ?? {};
+    const claimFresh =
+      discord.claim && Date.parse(discord.claim.at) > this.now().getTime() - 15 * 60_000;
+    return {
+      settings,
+      ...(phone
+        ? {
+            phone: {
+              id: phone.id,
+              name: phone.name,
+              connectedAt: phone.createdAt,
+              ...(phone.lastUsedAt ? { lastSeenAt: phone.lastUsedAt } : {}),
+              online: Boolean(
+                phone.lastUsedAt &&
+                Date.parse(phone.lastUsedAt) > this.now().getTime() - 2 * 60_000,
+              ),
+            },
+          }
+        : {}),
+      ...(app ? { requestApp: app } : {}),
+      serverName: await this.server(),
+      serverDetected: await this.detected(),
+      people: people
+        .filter((p) => p.status === "allowed")
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((p) => this.toPerson(p)),
+      suggestions: vault
+        .filter((v) => !people.some((p) => p.vaultPersonId === v.id))
+        .map((v) => ({ vaultPersonId: v.id, name: v.name })),
+      requests: await Promise.all(rows.map((r) => this.toView(r, people, app?.name))),
+      log: log.map((m): TextLogEntry => {
+        const who = people.find((p) => samePhone(p.phone, m.phone));
+        return {
+          id: m.id,
+          at: m.at,
+          direction: m.direction,
+          phone: m.phone,
+          ...(who ? { name: who.name } : {}),
+          body: m.body,
+          status: m.status,
+          ...(m.error ? { error: m.error } : {}),
+          ...(m.requestId ? { requestId: m.requestId } : {}),
+          ...(pictures.has(m.id) ? { picture: true } : {}),
+        };
+      }),
+      ai: (await this.deps.aiReady?.().catch(() => false)) ?? false,
+      discord: {
+        available: (await this.deps.botReady?.().catch(() => false)) ?? false,
+        ...(discord.approver ? { approver: discord.approver } : {}),
+        ...(discord.claim && claimFresh ? { claim: discord.claim } : {}),
+      },
+    };
+  }
+
+  /* ---------- the phone ---------- */
+
+  /**
+   * What the phone needs to decide, on the phone, which texts leave it: nothing while the line is
+   * off; on a dedicated line everything from a person's number; on the owner's own phone only
+   * texts with a request word, so private conversations stay on the phone.
+   */
+  async phoneConfig() {
+    const s = await this.settings();
+    const people = await this.people();
+    return {
+      enabled: s.enabled,
+      mode: s.mode,
+      allowed: [
+        ...people.filter((p) => p.status === "allowed").map((p) => p.phone),
+        ...(s.ownerPhone && s.mode === "line" ? [s.ownerPhone] : []),
+      ],
+      blocked: people.filter((p) => p.status === "blocked").map((p) => p.phone),
+      hints: [...REQUEST_HINT_WORDS],
+    };
+  }
+
+  private wake() {
+    for (const w of [...this.waiters]) w();
+  }
+
+  /**
+   * Texts waiting to be sent, for the phone. Waits up to `waitMs` for one to appear, so an
+   * approval's text leaves within a moment without the phone asking every second.
+   */
+  async outbox(waitMs = 0): Promise<{
+    config: Awaited<ReturnType<TextRequests["phoneConfig"]>>;
+    /** `picture`: fetch it from /api/text-relay/outbox/<id>/picture and send a picture message. */
+    messages: { id: number; to: string; body: string; picture?: boolean }[];
+  }> {
+    const due = async () => {
+      await this.expireQueue();
+      const rows = await this.db
+        .select()
+        .from(t.textMessages)
+        .where(and(eq(t.textMessages.direction, "out"), eq(t.textMessages.status, "queued")))
+        .orderBy(t.textMessages.id)
+        .limit(10);
+      const now = this.now().getTime();
+      const out: { id: number; to: string; body: string; picture?: boolean }[] = [];
+      const withPicture = new Set(
+        rows.length
+          ? (
+              await this.db
+                .select({ id: t.textMessagePictures.messageId })
+                .from(t.textMessagePictures)
+                .where(
+                  inArray(
+                    t.textMessagePictures.messageId,
+                    rows.map((r) => r.id),
+                  ),
+                )
+            ).map((p) => p.id)
+          : [],
+      );
+      for (const r of rows) {
+        const h = this.handed.get(r.id);
+        // Handed over a moment ago: wait for the phone to say what happened before repeating it.
+        if (h && now - h.at < 90_000) continue;
+        if (h && h.times >= 3) {
+          await this.db
+            .update(t.textMessages)
+            .set({ status: "failed", error: "The phone took it three times and never confirmed." })
+            .where(eq(t.textMessages.id, r.id));
+          this.handed.delete(r.id);
+          continue;
+        }
+        this.handed.set(r.id, { times: (h?.times ?? 0) + 1, at: now });
+        out.push({
+          id: r.id,
+          to: r.phone,
+          body: r.body,
+          ...(withPicture.has(r.id) ? { picture: true } : {}),
+        });
+      }
+      return out;
+    };
+    let messages = await due();
+    if (!messages.length && waitMs > 0) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          this.waiters.delete(done);
+          resolve();
+        };
+        const timer = setTimeout(done, waitMs);
+        this.waiters.add(done);
+      });
+      messages = await due();
+    }
+    return { config: await this.phoneConfig(), messages };
+  }
+
+  /** The phone says what happened to a text it was handed. */
+  async sent(id: number, ok: boolean, error?: string, pictureSent?: boolean): Promise<void> {
+    const row = await this.db
+      .select()
+      .from(t.textMessages)
+      .where(and(eq(t.textMessages.id, id), eq(t.textMessages.direction, "out")))
+      .get();
+    if (!row || row.status !== "queued") return;
+    this.handed.delete(id);
+    await this.db
+      .update(t.textMessages)
+      .set(
+        ok
+          ? {
+              status: "sent",
+              sentAt: this.at(),
+              // Sent, with something worth knowing: the picture did not go, so the words went alone.
+              error:
+                pictureSent === false
+                  ? "The phone could not send the picture, so the text went on its own."
+                  : null,
+            }
+          : {
+              status: "failed",
+              error: (error ?? "The phone could not send it.").replace(/\s+/g, " ").slice(0, 200),
+            },
+      )
+      .where(eq(t.textMessages.id, id));
+    this.changed();
+  }
+
+  private async expireQueue() {
+    await this.db
+      .update(t.textMessages)
+      .set({ status: "failed", error: "The phone was not reachable in time, so it was not sent." })
+      .where(
+        and(
+          eq(t.textMessages.direction, "out"),
+          eq(t.textMessages.status, "queued"),
+          lt(t.textMessages.at, this.ago(QUEUE_HOURS * 3_600_000)),
+        ),
+      );
+  }
+
+  /**
+   * Queues one text for the phone and logs it. A test's texts are logged and never queued. A
+   * number that already got its share this hour gets no more: two machines answering each other
+   * stop here.
+   */
+  private async send(
+    phone: string,
+    body: string,
+    opts: {
+      requestId?: string;
+      test: boolean;
+      /** The arrival text carries links: it may run longer than an ordinary reply. */
+      long?: boolean;
+      /** A small JPEG to send with it as a picture message, when the phone can. */
+      picture?: Buffer;
+    },
+  ) {
+    // One line, except the arrival text, which keeps its links on lines of their own.
+    const text = (
+      opts.long
+        ? body
+            .split("\n")
+            .map((l) => l.replace(/\s+/g, " ").trim())
+            .filter(Boolean)
+            .join("\n")
+        : body.replace(/\s+/g, " ").trim()
+    ).slice(0, opts.long ? 700 : 320);
+    if (!text) return;
+    let status: "queued" | "test" | "failed" = opts.test ? "test" : "queued";
+    let error: string | undefined;
+    if (!opts.test) {
+      const recent = await this.db
+        .select({ at: t.textMessages.at })
+        .from(t.textMessages)
+        .where(
+          and(
+            eq(t.textMessages.direction, "out"),
+            eq(t.textMessages.phone, phone),
+            gte(t.textMessages.at, this.ago(86_400_000)),
+            inArray(t.textMessages.status, ["queued", "sent"]),
+          ),
+        );
+      const hour = this.ago(3_600_000);
+      if (
+        recent.filter((r) => r.at >= hour).length >= OUT_PER_HOUR ||
+        recent.length >= OUT_PER_DAY
+      ) {
+        status = "failed";
+        error = "Too many texts to this number for now, so this one was not sent.";
+      }
+    }
+    const [made] = await this.db
+      .insert(t.textMessages)
+      .values({
+        at: this.at(),
+        direction: "out",
+        phone,
+        body: text,
+        status,
+        error: error ?? null,
+        requestId: opts.requestId ?? null,
+      })
+      .returning({ id: t.textMessages.id });
+    if (made && opts.picture && status !== "failed")
+      await this.db.insert(t.textMessagePictures).values({
+        messageId: made.id,
+        type: "image/jpeg",
+        data: opts.picture.toString("base64"),
+      });
+    if (status === "queued") this.wake();
+  }
+
+  /**
+   * A text's picture. For the phone (`queued` only: it fetches it just before sending) and for
+   * the owner's own log.
+   */
+  async picture(
+    id: number,
+    forPhone = false,
+  ): Promise<{ type: string; bytes: Buffer } | undefined> {
+    if (forPhone) {
+      const row = await this.db
+        .select({ status: t.textMessages.status })
+        .from(t.textMessages)
+        .where(eq(t.textMessages.id, id))
+        .get();
+      if (row?.status !== "queued") return undefined;
+    }
+    const p = await this.db
+      .select()
+      .from(t.textMessagePictures)
+      .where(eq(t.textMessagePictures.messageId, id))
+      .get();
+    return p ? { type: p.type, bytes: Buffer.from(p.data, "base64") } : undefined;
+  }
+
+  private async logIn(
+    phone: string,
+    status: "read" | "ignored" | "limited",
+    opts: { body?: string; requestId?: string; ref?: string } = {},
+  ) {
+    await this.db.insert(t.textMessages).values({
+      at: this.at(),
+      direction: "in",
+      phone,
+      // Only a request's words are kept. Anything else is counted, not stored.
+      body: status === "read" ? (opts.body ?? "") : "",
+      status,
+      requestId: opts.requestId ?? null,
+      relayRef: opts.ref ?? null,
+    });
+  }
+
+  /* ---------- a text arrives ---------- */
+
+  /** A text from the phone. */
+  incoming(msg: { from: string; body: string; ref?: string }): Promise<IncomingResult> {
+    return this.serial(() => this.read({ ...msg, test: false }));
+  }
+
+  /**
+   * A test text from Settings: read exactly like a real one, but no text is ever sent for it (its
+   * replies are only shown in the log). Approving it still makes the real request.
+   */
+  simulate(msg: { from: string; body: string }): Promise<IncomingResult> {
+    return this.serial(() => this.read({ ...msg, test: true }));
+  }
+
+  private async read(msg: {
+    from: string;
+    body: string;
+    ref?: string;
+    test: boolean;
+  }): Promise<IncomingResult> {
+    const settings = await this.settings();
+    if (!settings.enabled && !msg.test) return { outcome: "off" };
+    if (!isPersonNumber(msg.from)) return { outcome: "not-a-person" };
+    const phone = normalizePhone(msg.from);
+    const body = msg.body.split("\0").join("").trim().slice(0, MAX_BODY);
+    if (!body) return { outcome: "ignored" };
+    const ref = msg.ref?.slice(0, 80);
+    if (ref) {
+      const seen = await this.db
+        .select({ id: t.textMessages.id })
+        .from(t.textMessages)
+        .where(eq(t.textMessages.relayRef, ref))
+        .get();
+      if (seen) return { outcome: "duplicate" };
+    }
+    if (!msg.test && (await this.overLimit(phone))) return { outcome: "limited" };
+
+    const isOwner = Boolean(settings.ownerPhone) && samePhone(phone, settings.ownerPhone);
+    // The owner answering "Reply YES to approve": only on a line that is not their own phone.
+    if (isOwner && settings.approveByText && settings.mode === "line") {
+      const decision = parseDecision(body);
+      if (decision) {
+        await this.logIn(phone, "read", { body, ...(ref ? { ref } : {}) });
+        await this.ownerReply(decision, phone, msg.test);
+        this.changed();
+        return { outcome: "decided" };
+      }
+    }
+
+    const person = await this.personFor(phone);
+    if (person?.status === "blocked") {
+      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      return { outcome: "blocked" };
+    }
+    if (!person && !isOwner) return this.stranger(phone, body, settings, msg.test, ref);
+
+    if (person)
+      await this.db
+        .update(t.textPeople)
+        .set({ lastTextAt: this.at() })
+        .where(eq(t.textPeople.id, person.id));
+
+    // The answer to Ember's question, when one is open for this number.
+    // (A carrier may hand the same number over with or without its country code.)
+    const open = (
+      await this.db
+        .select()
+        .from(t.textRequests)
+        .where(eq(t.textRequests.state, "asking"))
+        .orderBy(desc(t.textRequests.at))
+    ).find((r) => samePhone(r.phone, phone) && r.test === msg.test);
+    if (open) {
+      await this.logIn(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });
+      const r = await this.answer(open, body, settings);
+      this.changed();
+      return r;
+    }
+
+    const ask = await this.understand(body, settings);
+    if (!ask) {
+      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      this.changed();
+      return { outcome: "ignored" };
+    }
+    const id = randomUUID();
+    await this.db.insert(t.textRequests).values({
+      id,
+      at: this.at(),
+      personId: person?.id ?? null,
+      phone,
+      text: body,
+      state: "asking",
+      seasons: ask.seasons ?? null,
+      test: msg.test,
+      updatedAt: this.at(),
+    });
+    await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+    const r = await this.resolve(id, ask, settings);
+    this.changed();
+    return r;
+  }
+
+  /** Too many texts from one number: the rest are dropped, with one line in the log. */
+  private async overLimit(phone: string): Promise<boolean> {
+    // Every number together first: past this, texts are dropped without even a line each.
+    const hour = await this.db
+      .select({ id: t.textMessages.id })
+      .from(t.textMessages)
+      .where(and(eq(t.textMessages.direction, "in"), gte(t.textMessages.at, this.ago(3_600_000))));
+    if (hour.length >= IN_PER_HOUR_ALL) return true;
+    const day = await this.db
+      .select({ at: t.textMessages.at, status: t.textMessages.status })
+      .from(t.textMessages)
+      .where(
+        and(
+          eq(t.textMessages.direction, "in"),
+          eq(t.textMessages.phone, phone),
+          gte(t.textMessages.at, this.ago(86_400_000)),
+        ),
+      );
+    const ten = this.ago(600_000);
+    const counted = day.filter((m) => m.status !== "limited");
+    if (
+      counted.filter((m) => m.at >= ten).length < IN_PER_TEN_MINUTES &&
+      counted.length < IN_PER_DAY
+    )
+      return false;
+    // One line per ten minutes says it happened; a flood does not fill the log.
+    if (!day.some((m) => m.status === "limited" && m.at >= ten)) await this.logIn(phone, "limited");
+    return true;
+  }
+
+  /**
+   * Whether a text from someone on the list asks for a title. Plain asks are read by rule; the
+   * rest go to Ember's AI when one is connected, and only then.
+   */
+  private async understand(body: string, settings: RequestLineSettings): Promise<Ask | undefined> {
+    const ruled = parseAsk(body);
+    if (ruled?.confidence === "strong") return ruled;
+    const hinted = REQUEST_HINT_WORDS.some((w) => new RegExp(`\\b${w}\\b`, "i").test(body));
+    // Worth the AI's moment: a likely ask, anything on a line that is only for requests, or a
+    // text with a request word in it. Private chatter on the owner's own phone never gets here
+    // (the phone keeps it), and is not sent on if it does.
+    if (this.deps.ask && (ruled || settings.mode === "line" || hinted)) {
+      try {
+        const read = readAiAnswer(await this.deps.ask(AI_SYSTEM, aiPrompt(body)));
+        if (read === "no") return undefined;
+        if (read) return read;
+        // An answer in some other shape says nothing either way: the rules decide.
+      } catch {
+        // No AI today (not connected, or the daily limit): the rules decide alone.
+      }
+    }
+    if (ruled) return ruled;
+    // On a line that is only for requests, a short text may simply be the title. It counts only
+    // when exactly one real title is called that, so "running late" never becomes a request.
+    if (settings.mode !== "line") return undefined;
+    const bare = bareTitle(body);
+    const app = bare ? await this.deps.requestApp().catch(() => undefined) : undefined;
+    if (!bare || !app) return undefined;
+    const hits = await this.deps.search(app.id, bare.query).catch(() => []);
+    return choose(hits, bare).winner ? bare : undefined;
+  }
+
+  /**
+   * A text from a number nobody allowed. Read by rule only (never an AI), no reply, and shown to
+   * the owner once: "Unknown number asked for X. Allow?". Everything else from it is dropped.
+   */
+  private async stranger(
+    phone: string,
+    body: string,
+    settings: RequestLineSettings,
+    test: boolean,
+    ref?: string,
+  ): Promise<IncomingResult> {
+    const ask = parseAsk(body);
+    const ok = ask && (ask.confidence === "strong" || settings.mode === "line");
+    const waiting = await this.db
+      .select()
+      .from(t.textRequests)
+      .where(eq(t.textRequests.state, "unknown"));
+    if (
+      !ok ||
+      waiting.some((w) => samePhone(w.phone, phone)) ||
+      waiting.length >= UNKNOWN_AT_ONCE
+    ) {
+      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      return { outcome: "ignored" };
+    }
+    const id = randomUUID();
+    // One look in the request app, so the owner reads a real title and not a stranger's words.
+    const app = await this.deps.requestApp().catch(() => undefined);
+    const hits = app ? await this.deps.search(app.id, ask.query).catch(() => []) : [];
+    const pick = choose(hits, ask);
+    const title = pick.winner ?? pick.options[0];
+    await this.db.insert(t.textRequests).values({
+      id,
+      at: this.at(),
+      phone,
+      text: body,
+      state: "unknown",
+      title: title ?? null,
+      seasons: ask.seasons ?? null,
+      serviceId: app?.id ?? null,
+      test,
+      updatedAt: this.at(),
+    });
+    await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+    await this.announce(id);
+    this.changed();
+    return { outcome: "unknown", requestId: id };
+  }
+
+  private async row(id: string): Promise<RequestRow> {
+    const row = await this.db.select().from(t.textRequests).where(eq(t.textRequests.id, id)).get();
+    if (!row) throw new NotFoundError("That request is not here any more.");
+    return row;
+  }
+
+  private async set(id: string, values: Partial<RequestRow>) {
+    await this.db
+      .update(t.textRequests)
+      .set({ ...values, updatedAt: this.at() })
+      .where(eq(t.textRequests.id, id));
+    // A request that did not work is never dropped quietly: it waits on the owner with the
+    // reason, and they hear about it like any other.
+    if (values.state === "failed") await this.announce(id);
+  }
+
+  private async nameOf(row: RequestRow): Promise<string> {
+    if (row.personId) {
+      const p = await this.db
+        .select()
+        .from(t.textPeople)
+        .where(eq(t.textPeople.id, row.personId))
+        .get();
+      if (p) return p.name;
+    }
+    const s = await this.settings();
+    if (s.ownerPhone && samePhone(s.ownerPhone, row.phone)) return "You";
+    return showPhone(row.phone);
+  }
+
+  /** Finds the real title for an ask: one clear match goes on, several get one question. */
+  private async resolve(
+    id: string,
+    ask: Ask,
+    settings: RequestLineSettings,
+  ): Promise<IncomingResult> {
+    const row = await this.row(id);
+    const app = await this.deps.requestApp().catch(() => undefined);
+    if (!app) {
+      await this.set(id, {
+        state: "failed",
+        note: "No request app is connected. Connect Seerr, Overseerr or Jellyseerr first.",
+      });
+      return { outcome: "failed", requestId: id };
+    }
+    let hits: TitleHit[];
+    try {
+      hits = await this.deps.search(app.id, ask.query);
+    } catch {
+      await this.set(id, {
+        state: "failed",
+        serviceId: app.id,
+        note: `${app.name} did not answer, so the title could not be looked up.`,
+      });
+      return { outcome: "failed", requestId: id };
+    }
+    let pick = choose(hits, ask);
+    // "the Dune movie": nothing is called that, so it is read again as Dune, a movie.
+    if (!pick.winner && ask.alt) {
+      const second = choose(await this.deps.search(app.id, ask.alt.query).catch(() => []), {
+        query: ask.alt.query,
+        type: ask.alt.type,
+        ...(ask.year ? { year: ask.year } : {}),
+      });
+      if (second.winner || !pick.options.length) pick = second;
+    }
+    const mayAsk = settings.askQuestions && !row.question;
+    if (pick.winner) return this.found(id, pick.winner, ask.seasons, settings, app);
+    if (!pick.options.length) {
+      if (mayAsk) {
+        const question = `I couldn't find "${ask.query.slice(0, 60)}". What's the exact title?`;
+        await this.set(id, { state: "asking", serviceId: app.id, question, candidates: [] });
+        await this.send(row.phone, question, { requestId: id, test: row.test });
+        return { outcome: "asked", requestId: id };
+      }
+      await this.set(id, {
+        state: "failed",
+        serviceId: app.id,
+        note: `Nothing called "${ask.query.slice(0, 60)}" was found in ${app.name}.`,
+      });
+      await this.send(row.phone, "Sorry, I couldn't find that one.", {
+        requestId: id,
+        test: row.test,
+      });
+      return { outcome: "failed", requestId: id };
+    }
+    if (mayAsk) {
+      const options = pick.options.slice(0, 3);
+      const question = questionFor(options, ask.seasons);
+      await this.set(id, { state: "asking", serviceId: app.id, question, candidates: options });
+      await this.send(row.phone, question, { requestId: id, test: row.test });
+      return { outcome: "asked", requestId: id };
+    }
+    // No question allowed (or one was already asked): the closest match, and the owner is told
+    // it is a guess. They decide either way.
+    return this.found(id, pick.options[0]!, ask.seasons, settings, app, true);
+  }
+
+  /** What the requester answered to Ember's one question. */
+  private async answer(
+    row: RequestRow,
+    body: string,
+    settings: RequestLineSettings,
+  ): Promise<IncomingResult> {
+    const candidates = row.candidates ?? [];
+    const picked = parseAnswer(body, candidates);
+    if (picked === "none") {
+      await this.set(row.id, { state: "dismissed", note: "They said it was none of those." });
+      await this.send(row.phone, "No problem. Send the exact title whenever you like.", {
+        requestId: row.id,
+        test: row.test,
+      });
+      return { outcome: "ignored", requestId: row.id };
+    }
+    const app = await this.deps.requestApp().catch(() => undefined);
+    if (typeof picked === "number" && app)
+      return this.found(row.id, candidates[picked]!, row.seasons ?? undefined, settings, app);
+    // Anything else is read as the title itself. No second question follows.
+    const typed = parseAsk(body) ??
+      bareTitle(body) ?? { query: body.toLowerCase().slice(0, 60), confidence: "weak" as const };
+    const again = {
+      ...typed,
+      ...(typed.seasons === undefined && row.seasons ? { seasons: row.seasons } : {}),
+    };
+    // An answer that names nothing real ("the harbor one"): the first title Ember offered goes to
+    // the owner as a guess, which they can decline.
+    if (candidates.length && app) {
+      const hits = await this.deps.search(app.id, again.query).catch(() => []);
+      if (!choose(hits, again).winner)
+        return this.found(row.id, candidates[0]!, again.seasons, settings, app, true);
+    }
+    return this.resolve(row.id, again, settings);
+  }
+
+  /**
+   * A real title is known. Already in the library or already requested: say so, nothing to
+   * approve. Otherwise one plan, waiting for the owner like every plan in Hearth.
+   */
+  private async found(
+    id: string,
+    title: TextRequestTitle,
+    wanted: Ask["seasons"],
+    settings: RequestLineSettings,
+    app: { id: string; name: string },
+    guess = false,
+  ): Promise<IncomingResult> {
+    const row = await this.row(id);
+    let details: TitleDetails;
+    try {
+      details = await this.deps.details(app.id, title.mediaType, title.tmdbId);
+    } catch {
+      await this.set(id, {
+        state: "failed",
+        title,
+        serviceId: app.id,
+        note: `${app.name} did not answer, so ${title.title} could not be checked.`,
+      });
+      return { outcome: "failed", requestId: id };
+    }
+    const full: TextRequestTitle = {
+      ...title,
+      ...(title.year === undefined && details.year ? { year: details.year } : {}),
+      ...(title.poster === undefined && details.poster ? { poster: details.poster } : {}),
+    };
+    const numbers = (details.seasons ?? []).map((s) => s.number).filter((n) => n > 0);
+    let seasons: number[] | "all" | undefined;
+    let note: string | undefined = guess
+      ? "The text was unclear, so this is Ember's best guess."
+      : undefined;
+    if (full.mediaType === "tv") {
+      if (wanted === "latest") seasons = numbers.length ? [Math.max(...numbers)] : "all";
+      else if (Array.isArray(wanted)) {
+        const real = wanted.filter((n) => numbers.includes(n));
+        if (real.length) seasons = real;
+        else {
+          seasons = "all";
+          note = `They asked for season ${wanted.join(", ")}, which ${full.title} does not have, so this asks for all of it.`;
+        }
+      } else seasons = "all";
+    }
+    const base = { title: full, seasons: seasons ?? null, serviceId: app.id, note: note ?? null };
+    if (details.status === "blocklisted") {
+      await this.set(id, {
+        ...base,
+        state: "failed",
+        note: `${full.title} is blocklisted in ${app.name}, so it was not requested.`,
+      });
+      return { outcome: "failed", requestId: id };
+    }
+
+    const have = haveAlready(details, full.mediaType, seasons);
+    if (have) {
+      await this.set(id, { ...base, state: "have", have, told: false });
+      if (settings.answerHave) await this.tellHave(id);
+      else await this.announce(id);
+      return { outcome: "have", requestId: id };
+    }
+
+    // Someone already asked for the same thing and it still waits: one approval is enough.
+    const same = (
+      await this.db
+        .select()
+        .from(t.textRequests)
+        .where(inArray(t.textRequests.state, ["pending", "approved"]))
+    ).find(
+      (r) =>
+        r.id !== id &&
+        r.title?.tmdbId === full.tmdbId &&
+        r.title.mediaType === full.mediaType &&
+        r.test === row.test,
+    );
+    if (same) {
+      await this.set(id, {
+        ...base,
+        state: "dismissed",
+        note: `${await this.nameOf(same)} already asked for this, and it is waiting for you.`,
+      });
+      return { outcome: "have", requestId: id };
+    }
+
+    const name = await this.nameOf(row);
+    const what = textRequestTitle(full, seasons);
+    let job: Job;
+    try {
+      job = await this.deps.jobs.create({
+        // Never the text itself: only the name the owner gave and the title the request app has.
+        title: `${name} ${name === "You" ? "want" : "wants"} ${what}`.slice(0, 200),
+        reason: `A text request through the Request line${row.test ? " (a test text)" : ""}.`,
+        impact: `${app.name} is asked for ${what}. Approving sends the request; declining sends nothing.`,
+        steps: [
+          {
+            kind: "app-seerr-request",
+            serviceId: app.id,
+            params: {
+              mediaType: full.mediaType,
+              tmdbId: full.tmdbId,
+              ...(Array.isArray(seasons) ? { seasons: seasons.join(",") } : {}),
+            },
+          },
+        ],
+        // The owner's own plan: it always waits for their approval, whatever autonomy is set to.
+        requestedBy: "you",
+      });
+    } catch (error) {
+      await this.set(id, {
+        ...base,
+        state: "failed",
+        note: (error instanceof Error ? error.message : "The request could not be planned.").slice(
+          0,
+          300,
+        ),
+      });
+      return { outcome: "failed", requestId: id };
+    }
+    if (job.status !== "awaiting-approval") {
+      // Refused (the request app is paused, say), or, which the owner's own plans never do,
+      // started without waiting: either way this request does not follow it.
+      await this.set(id, {
+        ...base,
+        state: "failed",
+        jobId: job.id,
+        note:
+          job.status === "refused"
+            ? (job.summary ?? "The plan was not allowed.")
+            : "The plan did not wait for approval, so it was not followed.",
+      });
+      return { outcome: "failed", requestId: id };
+    }
+    await this.set(id, { ...base, state: "pending", jobId: job.id });
+    await this.announce(id);
+    return { outcome: "pending", requestId: id };
+  }
+
+  private async wordingFor(
+    row: RequestRow,
+    key: keyof TextRequestWording,
+    /** The servers the title landed on, for the arrival text and its picture. */
+    landed: string[] = [],
+  ): Promise<string> {
+    const s = await this.settings();
+    // Hearth's own approval wording promises a text when it lands: not said when that is off.
+    const template =
+      key === "approved" && !s.tellWhenReady && s.wording.approved === TEXT_REQUEST_WORDING.approved
+        ? TEXT_REQUEST_APPROVED_QUIET
+        : s.wording[key];
+    return fillWording(template, {
+      title: row.title
+        ? textRequestTitle(
+            row.title,
+            row.seasons === "latest" ? undefined : (row.seasons ?? undefined),
+          )
+        : "that",
+      name: await this.nameOf(row),
+      server: await this.server(landed),
+    });
+  }
+
+  /**
+   * The arrival text, as it would go now: the owner's sentence, the title's own trailer, and
+   * where to watch it, each link only when one can be made. With the banner when it can be
+   * drawn (the same drawing as the Discord "new in your library" banner).
+   */
+  private async arrival(
+    row: RequestRow,
+    details: TitleDetails,
+    settings: RequestLineSettings,
+  ): Promise<{ text: string; picture?: Buffer }> {
+    const title = row.title!;
+    const watch = await (
+      this.deps.watch?.(title.mediaType, title.title, title.year) ?? Promise.resolve([])
+    ).catch(() => []);
+    // The server it landed on names it: the one the watch link opens first.
+    const landed = [...watch.filter((w) => w.url), ...watch.filter((w) => !w.url)]
+      .map((w) => w.serviceId)
+      .filter((id): id is string => Boolean(id));
+    // Only real https links, one per app.
+    const links = watch.flatMap((w) =>
+      w.url?.startsWith("https://") ? [{ app: w.app, url: w.url }] : [],
+    );
+    const text = arrivalText(await this.wordingFor(row, "ready", landed), {
+      ...(details.trailer &&
+      /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
+        ? { trailer: details.trailer }
+        : {}),
+      watch: links.filter((w, i) => links.findIndex((x) => x.app === w.app) === i).slice(0, 2),
+    });
+    if (!settings.readyPicture || !this.deps.banner) return { text };
+    const [poster, backdrop] = await Promise.all([
+      title.poster ? this.deps.art?.(title.poster, "poster").catch(() => undefined) : undefined,
+      details.backdrop
+        ? this.deps.art?.(details.backdrop, "backdrop").catch(() => undefined)
+        : undefined,
+    ]);
+    const seasons = row.seasons === "latest" || row.seasons === "all" ? undefined : row.seasons;
+    const runtime = details.runtime
+      ? `${Math.floor(details.runtime / 60) ? `${Math.floor(details.runtime / 60)}h ` : ""}${details.runtime % 60}m`
+      : undefined;
+    const input: ArrivalBanner = {
+      eyebrow: (await this.wordingFor(row, "bannerTop", landed)).slice(0, 60),
+      title: title.title,
+      ...(title.year ? { year: title.year } : {}),
+      meta: [
+        title.mediaType === "tv"
+          ? seasons?.length
+            ? `Season${seasons.length === 1 ? "" : "s"} ${seasons.join(", ")}`
+            : "TV show"
+          : undefined,
+        details.genres?.slice(0, 2).join(", ") || undefined,
+        title.mediaType === "movie" ? runtime : undefined,
+        details.certification,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      when: (await this.wordingFor(row, "bannerLabel", landed)).slice(0, 40),
+      ...(poster ? { poster } : {}),
+      ...(backdrop ? { backdrop } : {}),
+    };
+    // Small enough for any carrier: drawn again at a lower quality until it is.
+    for (const quality of [82, 68, 52, 38]) {
+      const jpeg = await this.deps.banner(input, quality).catch(() => undefined);
+      if (!jpeg) break;
+      if (jpeg.length <= PICTURE_BYTES) return { text, picture: jpeg };
+    }
+    return { text };
+  }
+
+  private async tellHave(id: string) {
+    const row = await this.row(id);
+    if (row.state !== "have" || row.told) return;
+    await this.send(
+      row.phone,
+      await this.wordingFor(row, row.have === "available" ? "available" : "requested"),
+      { requestId: id, test: row.test },
+    );
+    await this.set(id, { told: true });
+  }
+
+  /* ---------- telling the owner ---------- */
+
+  /** Tells the owner about a request that waits on them. Held through quiet hours. */
+  private async announce(id: string): Promise<void> {
+    const row = await this.row(id);
+    if (row.announcedAt) return;
+    if (!["unknown", "pending", "have", "failed"].includes(row.state)) return;
+    if (await this.deps.quiet?.().catch(() => false)) return;
+    const settings = await this.settings();
+    const name = await this.nameOf(row);
+    const what = row.title
+      ? textRequestTitle(
+          row.title,
+          row.seasons === "latest" ? undefined : (row.seasons ?? undefined),
+        )
+      : "something";
+    const appUrl = await this.deps.appUrl?.().catch(() => undefined);
+    const link = appUrl ? `${appUrl.replace(/\/+$/, "")}/#needs-you` : undefined;
+    const testNote = row.test ? ["This was a test text from Settings."] : [];
+    let message: Message;
+    let buttons = false;
+    if (row.state === "failed") {
+      message = {
+        title: `${name} asked for ${what}, and it didn't work`,
+        lines: [
+          row.note ?? "The request could not be made.",
+          "Try again or clear it in Hearth.",
+          ...testNote,
+        ],
+        severity: "warning",
+        ...(link ? { link } : {}),
+      };
+    } else if (row.state === "unknown") {
+      message = {
+        title: `Unknown number asked for ${what}`,
+        lines: [
+          `${showPhone(row.phone)} is not on your Request line list. Allow or block it in Hearth.`,
+          ...testNote,
+        ],
+        severity: "info",
+        ...(link ? { link } : {}),
+      };
+    } else if (row.state === "have") {
+      message = {
+        title: `${name} asked for ${what}`,
+        lines: [
+          row.have === "available"
+            ? "It's already in your library. Tell them from Hearth."
+            : "It's already requested. Tell them from Hearth.",
+          ...testNote,
+        ],
+        severity: "info",
+        ...(link ? { link } : {}),
+      };
+    } else {
+      buttons = true;
+      message = {
+        title: `${name} ${name === "You" ? "want" : "wants"} ${what}`,
+        lines: [
+          ...(row.note ? [row.note] : []),
+          "Approve or decline it in Hearth. Nothing is requested until you approve.",
+          ...testNote,
+        ],
+        severity: "info",
+        ...(link ? { link } : {}),
+      };
+    }
+    const discord = (await getSetting(this.db, "text_requests_discord")) ?? {};
+    const rich: OwnerNotice["rich"] = {
+      payload: {
+        embeds: [
+          {
+            title: message.title.slice(0, 250),
+            description: [
+              row.title
+                ? `${row.title.mediaType === "tv" ? "TV show" : "Movie"}${row.title.year ? `, ${row.title.year}` : ""}`
+                : "",
+              `They texted: "${plain(row.text)}"`,
+              ...message.lines,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+            ...(row.title?.poster && /^\/[\w-]+\.(jpg|jpeg|png|webp)$/i.test(row.title.poster)
+              ? { thumbnail: { url: `https://image.tmdb.org/t/p/w342${row.title.poster}` } }
+              : {}),
+          },
+        ],
+        allowed_mentions: { parse: [] },
+      },
+      // Buttons only once the owner linked their Discord account: until then, anyone in the
+      // channel could press them, so there are none.
+      ...(buttons && discord.approver
+        ? {
+            components: [
+              {
+                type: 1,
+                components: [
+                  { type: 2, style: 3, label: "Approve", custom_id: `tr:a:${row.id}` },
+                  { type: 2, style: 4, label: "Decline", custom_id: `tr:d:${row.id}` },
+                ],
+              },
+            ],
+          }
+        : {}),
+    };
+    await this.deps.notify?.({ message, rich }).catch(() => undefined);
+    // By text too, when the owner turned that on: only for something they can answer YES to.
+    if (
+      row.state === "pending" &&
+      !row.test &&
+      settings.approveByText &&
+      settings.mode === "line" &&
+      settings.ownerPhone
+    )
+      await this.send(
+        settings.ownerPhone,
+        `${message.title}. Reply YES to approve or NO to decline.`,
+        { requestId: row.id, test: false },
+      );
+    await this.set(id, { announcedAt: this.at() });
+  }
+
+  /* ---------- the owner decides ---------- */
+
+  /**
+   * Approve or decline. From Hearth the page sends back the fingerprint of the plan it showed;
+   * from a Discord button or a text the plan is the one that message named (it never changes
+   * after it is made), so its current fingerprint is used.
+   */
+  decide(
+    id: string,
+    decision: "approve" | "decline",
+    via: "hearth" | "discord" | "text",
+    fingerprint?: string,
+  ): Promise<TextRequest> {
+    return this.serial(() => this.decideNow(id, decision, via, fingerprint));
+  }
+
+  private async decideNow(
+    id: string,
+    decision: "approve" | "decline",
+    via: "hearth" | "discord" | "text",
+    fingerprint?: string,
+  ): Promise<TextRequest> {
+    const row = await this.row(id);
+    if (row.state !== "pending" || !row.jobId)
+      throw new ConflictError(
+        row.state === "approved" || row.state === "requested" || row.state === "ready"
+          ? "This was already approved."
+          : row.state === "declined"
+            ? "This was already declined."
+            : "This request is not waiting for approval any more.",
+      );
+    const job = await this.deps.jobs.get(row.jobId);
+    if (job.status !== "awaiting-approval") {
+      await this.follow(row);
+      throw new ConflictError("This was already decided, so nothing more was done.");
+    }
+    if (via === "hearth" && decision === "approve" && !fingerprint)
+      throw new InvalidRequestError("Approving needs the fingerprint of the plan you saw.");
+    await this.set(id, { decidedVia: via });
+    try {
+      await this.deps.jobs.decide(
+        row.jobId,
+        decision,
+        decision === "approve" ? (fingerprint ?? job.approval?.fingerprint) : undefined,
+      );
+    } catch (error) {
+      await this.set(id, { decidedVia: null });
+      throw error;
+    }
+    await this.follow(await this.row(id));
+    this.changed();
+    const people = await this.people();
+    return this.toView(await this.row(id), people);
+  }
+
+  /**
+   * A request follows its plan, wherever the plan was decided (here, on the Jobs page, by a
+   * button or a text), and the requester is told once at each step that matters to them.
+   */
+  private async follow(row: RequestRow): Promise<void> {
+    if (!row.jobId || !["pending", "approved"].includes(row.state)) return;
+    const job = await this.job(row.jobId);
+    if (!job) return;
+    const settings = await this.settings();
+    if (row.state === "pending") {
+      if (job.status === "awaiting-approval") return;
+      if (job.status === "cancelled") {
+        await this.set(row.id, { state: "declined", decidedVia: row.decidedVia ?? "hearth" });
+        if (settings.declineReply)
+          await this.send(row.phone, await this.wordingFor(row, "declined"), {
+            requestId: row.id,
+            test: row.test,
+          });
+        return;
+      }
+      if (job.status === "expired") {
+        await this.set(row.id, {
+          state: "expired",
+          note: "Nobody approved it within a day, so nothing was requested.",
+        });
+        return;
+      }
+      if (job.status === "refused") {
+        await this.set(row.id, {
+          state: "failed",
+          note: job.summary ?? "The plan was not allowed.",
+        });
+        return;
+      }
+      await this.set(row.id, { state: "approved", decidedVia: row.decidedVia ?? "hearth" });
+      row = await this.row(row.id);
+    }
+    if (row.state !== "approved" || !JOB_DONE.includes(job.status)) return;
+    if (job.status === "succeeded") {
+      await this.set(row.id, { state: "requested" });
+      await this.send(row.phone, await this.wordingFor(row, "approved"), {
+        requestId: row.id,
+        test: row.test,
+      });
+      return;
+    }
+    await this.set(row.id, {
+      state: "failed",
+      note: (
+        job.steps.find((s) => s.result)?.result ??
+        job.summary ??
+        "The request app did not take it."
+      ).slice(0, 300),
+    });
+  }
+
+  /** Plans changed somewhere in Hearth: every open request catches up with its plan. */
+  jobsChanged(): Promise<void> {
+    return this.serial(async () => {
+      const open = await this.db
+        .select()
+        .from(t.textRequests)
+        .where(inArray(t.textRequests.state, ["pending", "approved"]));
+      if (!open.length) return;
+      for (const row of open) await this.follow(row);
+      this.changed();
+    });
+  }
+
+  /** The owner texted YES or NO from their own number: the newest waiting request, and only it. */
+  private async ownerReply(decision: "approve" | "decline", phone: string, test: boolean) {
+    const waiting = await this.db
+      .select()
+      .from(t.textRequests)
+      .where(and(eq(t.textRequests.state, "pending"), eq(t.textRequests.test, false)))
+      .orderBy(desc(t.textRequests.at));
+    const newest = waiting[0];
+    if (!newest) {
+      await this.send(phone, "Nothing is waiting for you right now.", { test });
+      return;
+    }
+    const what = newest.title
+      ? textRequestTitle(
+          newest.title,
+          newest.seasons === "latest" ? undefined : (newest.seasons ?? undefined),
+        )
+      : "it";
+    const name = await this.nameOf(newest);
+    try {
+      await this.decideNow(newest.id, decision, "text");
+    } catch (error) {
+      await this.send(
+        phone,
+        `That didn't work: ${error instanceof Error ? error.message : "try in Hearth."}`.slice(
+          0,
+          200,
+        ),
+        { test },
+      );
+      return;
+    }
+    const next = waiting[1];
+    const nextWords = next
+      ? ` Next: ${await this.nameOf(next)} wants ${next.title ? textRequestTitle(next.title, next.seasons === "latest" ? undefined : (next.seasons ?? undefined)) : "something"}. Reply YES or NO.`
+      : "";
+    await this.send(
+      phone,
+      `${decision === "approve" ? "Approved" : "Declined"}: ${what} for ${name}.${nextWords}`,
+      { requestId: newest.id, test },
+    );
+  }
+
+  /** Allow an unknown number: it joins the list under a name, and its request goes on. */
+  allow(id: string, name: string): Promise<TextRequest> {
+    return this.serial(async () => {
+      const row = await this.row(id);
+      if (row.state !== "unknown") throw new ConflictError("That number was already decided.");
+      const clean = name.replace(/\s+/g, " ").trim().slice(0, 60);
+      if (!clean) throw new InvalidRequestError("Give them a name.");
+      const existing = await this.personFor(row.phone);
+      const personId = existing?.id ?? randomUUID();
+      if (existing)
+        await this.db
+          .update(t.textPeople)
+          .set({ name: clean, status: "allowed" })
+          .where(eq(t.textPeople.id, existing.id));
+      else
+        await this.db.insert(t.textPeople).values({
+          id: personId,
+          name: clean,
+          phone: row.phone,
+          status: "allowed",
+          createdAt: this.at(),
+          lastTextAt: row.at,
+        });
+      await this.set(id, { personId, state: "asking", announcedAt: null });
+      const settings = await this.settings();
+      const ask = parseAsk(row.text) ?? {
+        query: row.title?.title ?? "",
+        confidence: "weak" as const,
+      };
+      // The title the owner saw on the card is the one that goes on, when there was one.
+      const app = await this.deps.requestApp().catch(() => undefined);
+      if (row.title && app) await this.found(id, row.title, ask.seasons, settings, app);
+      else await this.resolve(id, ask, settings);
+      this.wake();
+      this.changed();
+      return this.toView(await this.row(id), await this.people(), app?.name);
+    });
+  }
+
+  /** Block an unknown number: nothing from it is read or asked about again. */
+  block(id: string): Promise<void> {
+    return this.serial(async () => {
+      const row = await this.row(id);
+      if (row.state !== "unknown") throw new ConflictError("That number was already decided.");
+      const existing = await this.personFor(row.phone);
+      if (existing)
+        await this.db
+          .update(t.textPeople)
+          .set({ status: "blocked" })
+          .where(eq(t.textPeople.id, existing.id));
+      else
+        await this.db.insert(t.textPeople).values({
+          id: randomUUID(),
+          name: "Blocked number",
+          phone: row.phone,
+          status: "blocked",
+          createdAt: this.at(),
+        });
+      await this.set(id, { state: "dismissed", note: "You blocked this number." });
+      this.wake();
+      this.changed();
+    });
+  }
+
+  /**
+   * "Already in your library": the owner sends the answer themselves, or just clears it. A
+   * request that did not work is cleared the same way (there is nothing to tell).
+   */
+  tell(id: string, send: boolean): Promise<void> {
+    return this.serial(async () => {
+      const row = await this.row(id);
+      if (row.state === "failed") {
+        await this.set(id, { state: "dismissed" });
+        this.changed();
+        return;
+      }
+      if (row.state !== "have" || row.told) throw new ConflictError("That was already handled.");
+      if (send) await this.tellHave(id);
+      else await this.set(id, { told: true, note: "You cleared it without a text." });
+      this.changed();
+    });
+  }
+
+  /**
+   * Try a request that did not work once more (the request app was down, say): from the title
+   * Ember had found, or from the text again. It still ends in an approval, never a request.
+   */
+  retry(id: string): Promise<TextRequest> {
+    return this.serial(async () => {
+      const row = await this.row(id);
+      if (row.state !== "failed")
+        throw new ConflictError("That request is not waiting to be tried again.");
+      const settings = await this.settings();
+      const app = await this.deps.requestApp().catch(() => undefined);
+      await this.set(id, { state: "asking", note: null, jobId: null, announcedAt: null });
+      const seasons = row.seasons ?? undefined;
+      if (row.title && app) await this.found(id, row.title, seasons, settings, app);
+      else {
+        const ask = parseAsk(row.text) ??
+          bareTitle(row.text) ?? {
+            query: row.text.toLowerCase().slice(0, 60),
+            confidence: "weak" as const,
+          };
+        await this.resolve(
+          id,
+          { ...ask, ...(ask.seasons === undefined && seasons ? { seasons } : {}) },
+          settings,
+        );
+      }
+      this.changed();
+      return this.toView(await this.row(id), await this.people(), app?.name);
+    });
+  }
+
+  /* ---------- Discord buttons ---------- */
+
+  /** A press on one of the Request line's buttons: only the linked account may decide. */
+  async press(p: { customId: string; userId: string; name: string }): Promise<{ text: string }> {
+    const [, kind, arg] = /^tr:(a|d|me):(.+)$/.exec(p.customId) ?? [];
+    if (!kind || !arg) return { text: "Hearth doesn't know that button." };
+    const discord = (await getSetting(this.db, "text_requests_discord")) ?? {};
+    if (kind === "me") {
+      if (!discord.nonce || discord.nonce !== arg)
+        return { text: "That button is old. Start again from Hearth: Settings, Request line." };
+      await setSetting(this.db, "text_requests_discord", {
+        ...discord,
+        claim: { id: p.userId, name: p.name.slice(0, 60), at: this.at() },
+      });
+      this.changed();
+      return { text: "Got it. Now confirm it's you in Hearth: Settings, Request line." };
+    }
+    if (!discord.approver || discord.approver.id !== p.userId)
+      return {
+        text: "Only the owner can decide this. They can do it here once linked, or in Hearth.",
+      };
+    try {
+      const r = await this.decide(arg, kind === "a" ? "approve" : "decline", "discord");
+      const what = r.title ? textRequestTitle(r.title, r.seasons) : "it";
+      return { text: `${kind === "a" ? "Approved" : "Declined"}: ${what} for ${r.from}.` };
+    } catch (error) {
+      return { text: error instanceof Error ? error.message : "That didn't work. Try in Hearth." };
+    }
+  }
+
+  /** Step one of linking: a "This is me" button goes to the owner's bot destinations. */
+  async startDiscordLink(): Promise<void> {
+    if (!this.deps.postClaim || !(await this.deps.botReady?.()))
+      throw new ConflictError(
+        "Set up the Hearth bot or your own Discord bot under Notifications first, and send Needs your attention to it.",
+      );
+    const nonce = randomUUID().slice(0, 8);
+    const discord = (await getSetting(this.db, "text_requests_discord")) ?? {};
+    await setSetting(this.db, "text_requests_discord", { ...discord, nonce, claim: undefined });
+    await this.deps.postClaim([
+      {
+        type: 1,
+        components: [{ type: 2, style: 1, label: "This is me", custom_id: `tr:me:${nonce}` }],
+      },
+    ]);
+    this.changed();
+  }
+
+  /** Step two, in Hearth, signed in: the owner says the account that pressed is theirs. */
+  async confirmDiscordLink(userId: string): Promise<void> {
+    const discord = (await getSetting(this.db, "text_requests_discord")) ?? {};
+    if (!discord.claim || discord.claim.id !== userId)
+      throw new ConflictError("That press is not waiting any more. Send the button again.");
+    await setSetting(this.db, "text_requests_discord", {
+      approver: { id: discord.claim.id, name: discord.claim.name },
+    });
+    this.changed();
+  }
+
+  async unlinkDiscord(): Promise<void> {
+    await setSetting(this.db, "text_requests_discord", {});
+    this.changed();
+  }
+
+  /* ---------- on a timer ---------- */
+
+  /**
+   * Every few minutes: questions nobody answered are given up on, held notices go out once
+   * quiet hours end, and requested titles are checked for having arrived.
+   */
+  tick(): Promise<void> {
+    return this.serial(async () => {
+      let changed = false;
+      const stale = await this.db
+        .select()
+        .from(t.textRequests)
+        .where(
+          and(
+            eq(t.textRequests.state, "asking"),
+            lt(t.textRequests.updatedAt, this.ago(QUESTION_HOURS * 3_600_000)),
+          ),
+        );
+      for (const row of stale) {
+        await this.set(row.id, {
+          state: "expired",
+          note: row.question
+            ? "They never answered Ember's question."
+            : "It could not be finished in time.",
+        });
+        changed = true;
+      }
+      const held = await this.db
+        .select()
+        .from(t.textRequests)
+        .where(
+          and(
+            inArray(t.textRequests.state, ["unknown", "pending", "have", "failed"]),
+            isNull(t.textRequests.announcedAt),
+          ),
+        );
+      for (const row of held) {
+        if (row.state === "have" && row.told) continue;
+        await this.announce(row.id);
+      }
+      const open = await this.db
+        .select()
+        .from(t.textRequests)
+        .where(inArray(t.textRequests.state, ["pending", "approved"]));
+      for (const row of open) {
+        await this.follow(row);
+        changed = true;
+      }
+      changed = (await this.arrivals()) || changed;
+      await this.expireQueue();
+      const old = await this.db
+        .select({ id: t.textMessages.id })
+        .from(t.textMessages)
+        .where(lt(t.textMessages.at, this.ago(LOG_DAYS * 86_400_000)));
+      if (old.length) {
+        const ids = old.map((m) => m.id);
+        await this.db
+          .delete(t.textMessagePictures)
+          .where(inArray(t.textMessagePictures.messageId, ids));
+        await this.db.delete(t.textMessages).where(inArray(t.textMessages.id, ids));
+      }
+      if (changed) this.changed();
+    });
+  }
+
+  /** Requested titles that are in the library now: the requester hears, once. */
+  private async arrivals(): Promise<boolean> {
+    const settings = await this.settings();
+    const rows = await this.db
+      .select()
+      .from(t.textRequests)
+      .where(
+        and(
+          eq(t.textRequests.state, "requested"),
+          gte(t.textRequests.at, this.ago(READY_DAYS * 86_400_000)),
+        ),
+      );
+    let changed = false;
+    for (const row of rows) {
+      if (!row.title || !row.serviceId) continue;
+      const details = await this.deps
+        .details(row.serviceId, row.title.mediaType, row.title.tmdbId)
+        .catch(() => undefined);
+      if (!details) continue;
+      const seasons = row.seasons === "latest" ? undefined : (row.seasons ?? undefined);
+      if (haveAlready(details, row.title.mediaType, seasons) !== "available") continue;
+      await this.set(row.id, { state: "ready" });
+      if (settings.tellWhenReady) {
+        const { text, picture } = await this.arrival(row, details, settings);
+        await this.send(row.phone, text, {
+          requestId: row.id,
+          test: row.test,
+          long: true,
+          ...(picture ? { picture } : {}),
+        });
+      }
+      changed = true;
+    }
+    return changed;
+  }
+
+  /**
+   * What the arrival picture looks like with the owner's server name, for Settings: the same
+   * drawing, with a made-up title and no artwork.
+   */
+  async previewBanner(
+    typed: { name?: string; top?: string; label?: string } = {},
+  ): Promise<Buffer | undefined> {
+    const clean = (v?: string) => v?.replace(/\s+/g, " ").trim().slice(0, 240) ?? "";
+    const s = await this.settings();
+    const values = {
+      title: "Tracker (2024), season 3",
+      name: "Mary",
+      // The name being typed; an empty field shows the detected name, as it will be sent.
+      server:
+        typed.name === undefined
+          ? await this.server()
+          : clean(typed.name).slice(0, 40) || (await this.detected()).name,
+    };
+    return this.deps.banner?.(
+      {
+        eyebrow: fillWording(clean(typed.top) || s.wording.bannerTop, values).slice(0, 60),
+        title: "Tracker",
+        year: 2024,
+        meta: "Season 3 · Drama",
+        when: fillWording(clean(typed.label) || s.wording.bannerLabel, values).slice(0, 40),
+      },
+      82,
+    );
+  }
+
+  /** For tests and shutdown: whatever is being read has finished. */
+  idle(): Promise<void> {
+    return this.chain.then(() => undefined);
+  }
+
+  /** Lets a waiting phone go at once (Hearth is stopping). */
+  stop() {
+    this.wake();
+  }
+}
+
+/* ---------- pure helpers ---------- */
+
+/**
+ * Which search hit an ask means. One winner when exactly one title matches what was typed (after
+ * the kind and year they named narrowed it); otherwise the closest few, for one question.
+ */
+export function choose(
+  hits: TitleHit[],
+  ask: Pick<Ask, "query" | "type" | "year">,
+): { winner?: TextRequestTitle; options: TextRequestTitle[] } {
+  const titles = hits
+    .filter((h) => (h.mediaType === "movie" || h.mediaType === "tv") && h.title && h.tmdbId > 0)
+    .map((h): TextRequestTitle => ({
+      mediaType: h.mediaType as "movie" | "tv",
+      tmdbId: h.tmdbId,
+      title: h.title,
+      ...(h.year ? { year: h.year } : {}),
+      ...(h.poster ? { poster: h.poster } : {}),
+    }));
+  if (!titles.length) return { options: [] };
+  // What they named narrows the list, but never to nothing: a wrong year is not a wrong title.
+  const narrow = (list: TextRequestTitle[], keep: (x: TextRequestTitle) => boolean) => {
+    const kept = list.filter(keep);
+    return kept.length ? kept : list;
+  };
+  let pool = ask.type ? narrow(titles, (x) => x.mediaType === ask.type) : titles;
+  if (ask.year) pool = narrow(pool, (x) => x.year === ask.year);
+  const want = plainTitle(ask.query);
+  const exact = pool.filter((x) => plainTitle(x.title) === want);
+  if (exact.length === 1) return { winner: exact[0]!, options: exact };
+  if (exact.length > 1) return { options: exact.slice(0, 3) };
+  if (pool.length === 1) {
+    // The only result: taken when it holds every word they typed ("dune 2" finds "Dune: Part Two"
+    // only by search, and is then a guess worth a question, not a certainty).
+    const words = want.split(" ").filter(Boolean);
+    const have = plainTitle(pool[0]!.title).split(" ");
+    if (words.every((w) => have.includes(w))) return { winner: pool[0]!, options: pool };
+  }
+  return { options: pool.slice(0, 3) };
+}
+
+const kindWord = (x: TextRequestTitle) => (x.mediaType === "tv" ? "show" : "movie");
+
+/** The one short question: "Tracker, the 2024 show, season 3?" or a pick of two or three. */
+export function questionFor(options: TextRequestTitle[], seasons?: Ask["seasons"]): string {
+  const season = Array.isArray(seasons)
+    ? `, season${seasons.length === 1 ? "" : "s"} ${seasons.join(", ")}`
+    : seasons === "latest"
+      ? ", the newest season"
+      : "";
+  const label = (x: TextRequestTitle) =>
+    `${x.title}${x.year ? ` (${x.year} ${kindWord(x)})` : ` (${kindWord(x)})`}`;
+  if (options.length === 1) {
+    const x = options[0]!;
+    return `Did you mean ${x.title}, the ${x.year ? `${x.year} ` : ""}${kindWord(x)}${x.mediaType === "tv" ? season : ""}? Reply yes or no.`;
+  }
+  return `Which one? ${options.map((x, i) => `${i + 1}) ${label(x)}`).join(" ")}. Reply ${options
+    .map((_, i) => i + 1)
+    .join(options.length === 2 ? " or " : ", ")}.`;
+}
+
+const IN_LIBRARY = new Set(["available", "partly available"]);
+const ON_ITS_WAY = new Set(["requested", "processing"]);
+
+/**
+ * Whether the library already has what was asked for ("available"), or it is already requested
+ * ("requested"); nothing when a request is still worth making. For a show it is about the seasons
+ * asked for: one missing season is reason enough to ask.
+ */
+export function haveAlready(
+  details: TitleDetails,
+  type: "movie" | "tv",
+  seasons?: number[] | "all",
+): "available" | "requested" | undefined {
+  const known = (details.seasons ?? []).filter((s) => s.number > 0);
+  // The request app calls a show available only when every season it follows is there.
+  if (type === "tv" && details.status === "available") return "available";
+  if (type === "movie" || !known.length) {
+    if (details.status === "available") return "available";
+    // A movie partly there is there (the other part is its 4K copy).
+    if (type === "movie" && details.status === "partly available") return "available";
+    if (ON_ITS_WAY.has(details.status)) return "requested";
+    return undefined;
+  }
+  const wanted =
+    !seasons || seasons === "all" ? known : known.filter((s) => seasons.includes(s.number));
+  if (!wanted.length) return undefined;
+  if (wanted.every((s) => IN_LIBRARY.has(s.status))) return "available";
+  if (wanted.every((s) => IN_LIBRARY.has(s.status) || ON_ITS_WAY.has(s.status))) return "requested";
+  return undefined;
+}

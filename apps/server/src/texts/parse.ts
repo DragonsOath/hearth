@@ -367,8 +367,11 @@ export const AI_SYSTEM = [
 export const aiPrompt = (text: string) =>
   `The message, between the lines:\n-----\n${text.slice(0, 400).replace(/-----/g, "- - -")}\n-----`;
 
-/** Ember's AI answer as an ask, or nothing when it said no or answered some other way. */
-export function readAiAnswer(answer: string): Ask | undefined {
+/**
+ * Ember's AI answer: the ask it read, "no" when it clearly said this is not a request, or nothing
+ * when it answered some other way (then the plain rules decide, as if no AI had been asked).
+ */
+export function readAiAnswer(answer: string): Ask | "no" | undefined {
   const m = /\{[^{}]*\}/.exec(answer);
   if (!m) return undefined;
   let r: Record<string, unknown>;
@@ -377,6 +380,7 @@ export function readAiAnswer(answer: string): Ask | undefined {
   } catch {
     return undefined;
   }
+  if (r.request === false) return "no";
   if (r.request !== true || typeof r.title !== "string") return undefined;
   const query = cleanQuery(tidy(r.title)).slice(0, 80);
   if (!query || EMPTY_TITLES.has(query)) return undefined;

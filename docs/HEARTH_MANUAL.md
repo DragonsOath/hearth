@@ -103,6 +103,9 @@ Hearth is a homelab control center that lives on your PC (Linux or Windows). In 
 - **Movie nights**: invite friends to a movie from your library, with reminders and, with a
   Discord bot, **I'm in** and **Can't make it** buttons that keep the guest list.
 - **Release watch**: follows every movie requested in Seerr until it is in your library.
+- **Request line**: friends and family text "can you get this movie?" like they always did. The
+  Hearth app on an Android phone passes the text on, and you get one approval with **Approve**
+  and **Decline**. Nothing is requested until you approve.
 
 **Safety and keys**
 
@@ -3384,8 +3387,8 @@ list and the post update, and only they see the reply.
 
 ## 14. Settings
 
-Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **Monitoring**,
-**Systems**, **Premium**, **About**. A link like `/settings#cave` opens a tab.
+Tabs: **General**, **PCs and devices**, **Request line**, **Ember**, **Security**, **Backups**,
+**Monitoring**, **Systems**, **Premium**, **About**. A link like `/settings#cave` opens a tab.
 
 <!-- feature: settings-general -->
 
@@ -3480,6 +3483,73 @@ Tabs: **General**, **PCs and devices**, **Ember**, **Security**, **Backups**, **
 <!-- feature: updates -->
 
 - **About**: version, **Update now** (and every PC's version with **Update all my PCs**), and **Check for updates**: on, Hearth asks GitHub every few hours whether a newer Hearth is out; off, it never checks on its own, only when you press **Check now**. **Release channel**: **Stable** (the default) offers only releases marked stable, after they have run on the fast channel first; **Fast** offers every release as soon as it is out. Update now installs the version shown, and never moves Hearth to an older one. Before anything runs, Hearth downloads that release and checks it against GitHub's build attestation, which proves it was built by Hearth's own release process from Hearth's own code; a release that doesn't check out is not installed, and nothing changes. The installer that runs is the one inside that checked release. An update also moves Hearth's own copy of Node.js (when Hearth brought one) to the newest Node.js 24, checked against nodejs.org's checksums; a Node.js your system provides is left to your system's updates.
+
+<!-- feature: text-requests -->
+
+### Request line
+
+People on your media server text you "can you get this movie?" and will never open a request
+app. The Request line lets them keep texting. Open **Settings**, then **Request line**.
+
+**How it works**
+
+1. Someone on your list texts the phone the Request line runs on.
+2. Hearth reads the text. A plain ask ("can you get Dune", "do you have the new season of
+   Tracker?") is read by simple rules. Anything less clear goes to Ember's AI, which only reads
+   it: it has no tools, and only texts from people on your list are ever shown to it.
+3. Hearth finds the real title with your request app's own search (Seerr, Overseerr or
+   Jellyseerr). If two titles fit, Ember texts back one short question ("Which one? 1) Tracker
+   (2024 show) 2) Tracker (2011 movie). Reply 1 or 2.") and never a second one.
+4. You get one approval: on Home under **Requires your attention**, and wherever **Needs your
+   attention** goes in Notifications. The card shows the poster, the year, who asked and what
+   they wrote, with **Approve** and **Decline**.
+5. **Approve** sends the request through your request app, exactly as its own Request button
+   would, and the person gets a text ("Approved: Dune (2021). It'll show up in Plex when it's
+   ready."). **Decline** requests nothing and sends a short, polite no.
+
+A title that is already in your library, or already requested, is not asked about: Ember just
+tells them so. Nothing is ever requested without your approval, whatever Autonomy is set to. The
+approval is one of Hearth's ordinary plans, so it is also on the Jobs page and expires after a
+day like any other.
+
+**Setting it up**
+
+- **Request line**: the switch at the top. Off (the default), no text is read and none is sent.
+  Under it, four lines say what is ready: your request app, the phone, who can ask, and Ember's
+  AI. Without an AI only plain asks are caught, which still works.
+- **The phone**: texts reach Hearth through the Hearth app on an Android phone. In the app, open
+  this page and press **Use this phone**. The phone says what will happen and asks first, then
+  Android asks for two permissions: reading incoming texts, and sending texts. Hearth does not
+  read old messages or contacts. Choose **A phone just for requests** (a spare phone with its own
+  number: every text to it is read) or **My own phone** (only texts that mention getting, adding
+  or a movie or show, from people on your list, ever leave the phone; everything else stays
+  private on it). **Disconnect** ends the phone's access at once. The phone has to reach Hearth
+  on your home network or Tailscale.
+- **Who can ask**: names and mobile numbers. People from Shared Vault are offered with one tap.
+  A number that is not on the list gets no reply and is never shown to an AI. If it plainly asks
+  for a title, it shows up once as **Unknown number**: give it a name and press **Allow**, or
+  **Block this number**.
+- **Try it**: **Send a test text** pretends a text just arrived, so you can see what Ember makes
+  of it. No text is ever sent for a test. Approving a test's card still makes the real request.
+- **What Ember texts back**: four switches (**Ask one question when it's unclear**, **Answer
+  what you already have**, **Text them when you decline**, **Text them when it arrives**) and
+  the words of each text, which you can rewrite. `{title}`, `{name}` and `{server}` are filled
+  in. **Save the words** keeps them.
+- **Approve from a message**: with the Hearth bot or your own Discord bot, each request can
+  carry **Approve** and **Decline** buttons. Link your Discord account first (**Send the
+  button**, press **This is me** in Discord, then **Yes, that's me** here), so nobody else in the
+  channel can approve. **Reply YES by text**: with a phone just for requests, save **Your own
+  mobile number** and turn on **Let me approve by text**; the line texts you each request, and
+  YES or NO from your number answers the newest one, with a text back saying what was approved.
+  A text's sender can be faked by someone determined, so this is off unless you turn it on.
+- **Requests** and **Every text**: what was asked and what happened, and every text read or
+  sent. A text that was not a request is counted without its words: Hearth does not keep those.
+
+**Limits that are always on**: at most 6 texts are read from one number in ten minutes (30 a
+day, and 200 an hour from everyone together), at most 6 are sent to one number in an hour (20 a
+day), at most 5 unknown numbers wait at once, short codes and named senders (banks, sign-in
+codes) are never read, quiet hours hold the notice until morning, and the log of texts is kept
+for 90 days.
 
 ---
 

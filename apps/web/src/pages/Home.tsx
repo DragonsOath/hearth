@@ -50,6 +50,7 @@ import { attentionItems } from "../lib/attention";
 import { FindingCard, refLink } from "../components/findings/FindingCard";
 import { AddToTodo } from "../components/todos/AddToTodo";
 import { RemoveItem } from "../components/findings/RemoveItem";
+import { WaitingTextRequests } from "../components/texts/WaitingTextRequests";
 import { CoverageList } from "./Findings";
 import { SetupCheckSheet } from "../components/findings/SetupCheck";
 import { statusTag } from "./Incidents";
@@ -175,16 +176,19 @@ function attentionGroups(ws: Workspace, briefing: DashboardBriefing | undefined)
         incidents: critical,
         findings: a.findings.filter((f) => f.severity === "critical"),
         jobs: none,
+        texts: 0,
       },
       warnings: {
         incidents: rest.filter((i) => i.status !== "awaiting-approval"),
         findings: a.findings.filter((f) => f.severity !== "critical"),
         jobs: none,
+        texts: 0,
       },
       approvals: {
         incidents: rest.filter((i) => i.status === "awaiting-approval"),
         findings: [] as Finding[],
         jobs: a.jobs,
+        texts: a.texts,
       },
     },
     ideas: briefing?.worthKnowing ?? [],
@@ -199,7 +203,7 @@ type Items = Groups["groups"]["critical"];
 function groupCount(g: Groups, id: Group) {
   if (id === "ideas") return g.ideasTotal;
   const x = g.groups[id];
-  return x.incidents.length + x.findings.length + x.jobs.length;
+  return x.incidents.length + x.findings.length + x.jobs.length + x.texts;
 }
 
 function Pill({
@@ -314,6 +318,7 @@ function AlertBand({
 function AttentionList({ items, byIncident }: { items: Items; byIncident: Groups["byIncident"] }) {
   return (
     <ul className="space-y-2">
+      {items.texts > 0 && <WaitingTextRequests />}
       {items.jobs.map((job) => (
         <li
           key={job.id}
@@ -421,6 +426,7 @@ function AttentionSheet({
     ],
     findings: [...g.groups.critical.findings, ...g.groups.warnings.findings],
     jobs: g.jobs,
+    texts: g.texts,
   };
   const moreIdeas = g.ideasTotal - g.ideas.length;
   return (

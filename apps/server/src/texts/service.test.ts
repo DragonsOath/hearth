@@ -12,6 +12,7 @@ import { Jobs } from "../jobs/engine";
 import type { JobOperations } from "../jobs/operations";
 import { fakeMedia } from "../watches/fake-media";
 import {
+  IN_PER_HOUR_ALL,
   IN_PER_TEN_MINUTES,
   OUT_PER_HOUR,
   TextRequests,
@@ -499,6 +500,16 @@ describe("ordinary conversation", () => {
     });
   });
 
+  it("lets the rules decide when the AI answers in some other shape", async () => {
+    const l = await line({ ask: async () => "I think they would like a film, perhaps?" });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
+    // Ordinary conversation is still ordinary conversation.
+    expect((await l.texts.incoming({ from: SAM, body: "see you at the game" })).outcome).toBe(
+      "ignored",
+    );
+  });
+
   it("does not spend the AI on a plain ask, and falls back to the rules when the AI is down", async () => {
     let calls = 0;
     const l = await line({
@@ -644,6 +655,31 @@ describe("limits", () => {
     expect((await l.texts.incoming({ from: MARY, body: "can you get Signal Hill" })).outcome).toBe(
       "pending",
     );
+  });
+
+  it("stops reading altogether when texts flood in from many numbers", async () => {
+    const l = await line();
+    for (let i = 0; i < IN_PER_HOUR_ALL; i++)
+      await l.texts.incoming({ from: `+1555030${1000 + i}`, body: "hello there" });
+    expect(
+      (await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" })).outcome,
+    ).toBe("limited");
+    expect(await l.handle.db.select().from(t.textMessages)).toHaveLength(IN_PER_HOUR_ALL);
+    l.later(61);
+    expect(
+      (await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" })).outcome,
+    ).toBe("pending");
+  });
+
+  it("keeps the log of texts for ninety days", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "running late" });
+    l.later(89 * 24 * 60);
+    await l.texts.tick();
+    expect(await l.handle.db.select().from(t.textMessages)).toHaveLength(1);
+    l.later(2 * 24 * 60);
+    await l.texts.tick();
+    expect(await l.handle.db.select().from(t.textMessages)).toEqual([]);
   });
 
   it("stops texting a number that already got its share this hour", async () => {

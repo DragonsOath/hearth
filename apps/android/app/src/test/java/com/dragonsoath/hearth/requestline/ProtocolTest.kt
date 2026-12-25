@@ -1,0 +1,93 @@
+package com.dragonsoath.hearth.requestline
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What the phone and Hearth say to each other, in the shapes Hearth's routes use. */
+class ProtocolTest {
+    private val answer = """
+        {"ok":true,"config":{"enabled":true,"mode":"line","allowed":["+15550102233","5550104455"],
+        "blocked":["+15550109999"],"hints":["get","movie"]},
+        "messages":[{"id":7,"to":"+15550102233","body":"Approved: Dune (2021)."},
+                    {"id":0,"to":"+15550102233","body":"no id"},
+                    {"id":8,"to":"72645","body":"a short code"},
+                    {"id":9,"to":"+15550102233","body":"  "},
+                    "nonsense"]}
+    """.trimIndent()
+
+    @Test fun readsWhoMayTextFromHearthsAnswer() {
+        val c = Protocol.config(answer)!!
+        assertTrue(c.enabled)
+        assertEquals("line", c.mode)
+        assertEquals(listOf("+15550102233", "5550104455"), c.allowed)
+        assertEquals(listOf("+15550109999"), c.blocked)
+        assertEquals(listOf("get", "movie"), c.hints)
+    }
+
+    @Test fun anAnswerWithoutAConfigKeepsTheOldOne() {
+        assertNull(Protocol.config("""{"ok":true}"""))
+        assertNull(Protocol.config("not json"))
+    }
+
+    @Test fun nothingSavedMeansOff() {
+        assertFalse(Protocol.savedConfig(null).enabled)
+        assertFalse(Protocol.savedConfig("").enabled)
+        assertFalse(Protocol.savedConfig("{broken").enabled)
+        // An unknown mode is read as the careful one: the owner's own phone.
+        assertEquals("own", Protocol.config("""{"config":{"enabled":true,"mode":"everything"}}""")!!.mode)
+    }
+
+    @Test fun aSavedConfigComesBackAsItWas() {
+        val c = Protocol.config(answer)!!
+        assertEquals(c, Protocol.savedConfig(Protocol.configJson(c)))
+    }
+
+    @Test fun sendsOnlyTextsWithAnIdAPersonsNumberAndWords() {
+        assertEquals(
+            listOf(Protocol.Outgoing(7, "+15550102233", "Approved: Dune (2021).")),
+            Protocol.outgoing(answer),
+        )
+        assertEquals(emptyList<Protocol.Outgoing>(), Protocol.outgoing("not json"))
+        assertEquals(emptyList<Protocol.Outgoing>(), Protocol.outgoing("{}"))
+    }
+
+    @Test fun handsATextOverInTheShapeHearthTakes() {
+        val body = JSONObject(Protocol.incomingBody(Protocol.Incoming("+15550102233", "can you get Dune", "sms-1")))
+        assertEquals(setOf("from", "body", "ref"), body.keySet())
+        assertEquals("can you get Dune", body.getString("body"))
+        assertEquals(2000, JSONObject(Protocol.incomingBody(Protocol.Incoming("1", "x".repeat(5000), "r"))).getString("body").length)
+        assertEquals("""{"ok":true}""", Protocol.sentBody(true, "ignored when it worked"))
+        assertEquals("No signal", JSONObject(Protocol.sentBody(false, "No signal")).getString("error"))
+    }
+
+    @Test fun onlyHearthsOwnKeysAreKept() {
+        assertTrue(Protocol.validKey("dcr_" + "a".repeat(43)))
+        assertFalse(Protocol.validKey("dc_" + "a".repeat(43)))
+        assertFalse(Protocol.validKey("dcr_short"))
+        assertFalse(Protocol.validKey("dcr_" + "a".repeat(43) + " extra"))
+        assertFalse(Protocol.validKey(""))
+    }
+
+    @Test fun textsWaitInOrderAndTheOldestGoFirstWhenThereAreTooMany() {
+        var q: String? = null
+        for (i in 1..4) q = Protocol.enqueue(q, Protocol.Incoming("+15550102233", "text $i", "ref-$i"), cap = 3)
+        assertEquals(listOf("ref-2", "ref-3", "ref-4"), Protocol.queue(q).map { it.ref })
+        // The same text delivered twice waits once.
+        q = Protocol.enqueue(q, Protocol.Incoming("+15550102233", "text 3", "ref-3"), cap = 3)
+        assertEquals(listOf("ref-2", "ref-4", "ref-3"), Protocol.queue(q).map { it.ref })
+        q = Protocol.without(q, "ref-4")
+        assertEquals(listOf("ref-2", "ref-3"), Protocol.queue(q).map { it.ref })
+        assertEquals(emptyList<Protocol.Incoming>(), Protocol.queue("broken"))
+    }
+
+    @Test fun aTextIsRememberedAsSentSoItIsNeverSentTwice() {
+        var sent: String? = null
+        for (id in listOf(5L, 6L, 5L, 7L)) sent = Protocol.remember(sent, id, cap = 2)
+        assertEquals(listOf(6L, 7L), Protocol.sentIds(sent))
+        assertEquals(emptyList<Long>(), Protocol.sentIds("broken"))
+    }
+}

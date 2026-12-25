@@ -1,0 +1,237 @@
+import { useCallback } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  RequestLineSettings,
+  RequestLineView,
+  TextRequest,
+  TextRequestWording,
+} from "@dragon-control/core";
+import { api } from "./api";
+
+/**
+ * The Request line (Settings > Request line, and its approvals on Home): friends and family text
+ * what they want, and each ask waits here for the owner's Approve or Decline.
+ */
+
+const KEY = ["text-requests"];
+const WAITING = ["text-requests", "waiting"];
+
+export function useRequestLine() {
+  return useQuery({
+    queryKey: KEY,
+    queryFn: () => api<RequestLineView>("GET", "/api/text-requests"),
+    // A phone coming online, a text arriving, an approval's text leaving: kept fresh while open.
+    refetchInterval: 10_000,
+  });
+}
+
+/** What waits on the owner. Asked only when the workspace says something does. */
+export function useTextRequestsWaiting(enabled: boolean) {
+  return useQuery({
+    queryKey: WAITING,
+    queryFn: () => api<{ requests: TextRequest[] }>("GET", "/api/text-requests/waiting"),
+    enabled,
+    refetchInterval: 15_000,
+    select: (d) => d.requests,
+  });
+}
+
+/**
+ * Brings the list, the count in the top bar and the Jobs page up to date. The card calls it
+ * itself after an answer, a moment late, so "Approved" can be read before the card goes.
+ */
+export function useRefreshTextRequests() {
+  return useRefresh();
+}
+
+function useRefresh() {
+  const queryClient = useQueryClient();
+  // The same function every render, so an effect can depend on it.
+  return useCallback(
+    (view?: RequestLineView) => {
+      if (view && "settings" in view) queryClient.setQueryData(KEY, view);
+      else void queryClient.invalidateQueries({ queryKey: KEY });
+      void queryClient.invalidateQueries({ queryKey: WAITING });
+      // The count in the top bar, and the plans on the Jobs page, follow.
+      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    },
+    [queryClient],
+  );
+}
+
+export type SettingsPatch = Partial<Omit<RequestLineSettings, "wording">> & {
+  wording?: Partial<TextRequestWording>;
+};
+
+export function useSaveRequestLine() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (patch: SettingsPatch) =>
+      api<RequestLineView>("PUT", "/api/text-requests/settings", patch),
+    onSuccess: refresh,
+  });
+}
+
+export function useAddTextPerson() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (person: { name: string; phone: string; vaultPersonId?: string }) =>
+      api<RequestLineView>("POST", "/api/text-requests/people", person),
+    onSuccess: refresh,
+  });
+}
+
+export function useRemoveTextPerson() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<RequestLineView>("DELETE", `/api/text-requests/people/${encodeURIComponent(id)}`),
+    onSuccess: refresh,
+  });
+}
+
+/** Test mode: a text as if it had just arrived. Nothing is sent for it. */
+export function useTestText() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (text: { from: string; body: string }) =>
+      api<{ result: { outcome: string; requestId?: string }; view: RequestLineView }>(
+        "POST",
+        "/api/text-requests/test",
+        text,
+      ),
+    onSuccess: (r) => refresh(r.view),
+  });
+}
+
+export function useDecideTextRequest() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (v: { id: string; decision: "approve" | "decline"; fingerprint?: string }) =>
+      api<TextRequest>("POST", `/api/text-requests/${encodeURIComponent(v.id)}/decision`, {
+        decision: v.decision,
+        ...(v.fingerprint ? { fingerprint: v.fingerprint } : {}),
+      }),
+    onError: () => refresh(),
+  });
+}
+
+export function useAllowNumber() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (v: { id: string; name: string }) =>
+      api<TextRequest>("POST", `/api/text-requests/${encodeURIComponent(v.id)}/allow`, {
+        name: v.name,
+      }),
+    onError: () => refresh(),
+  });
+}
+
+export function useBlockNumber() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<void>("POST", `/api/text-requests/${encodeURIComponent(id)}/block`),
+    onError: () => refresh(),
+  });
+}
+
+/** "Already in your library": send the answer, or just clear it. */
+export function useTellRequester() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (v: { id: string; send: boolean }) =>
+      api<void>("POST", `/api/text-requests/${encodeURIComponent(v.id)}/tell`, { send: v.send }),
+    onError: () => refresh(),
+  });
+}
+
+/** Makes this phone the Request line: its key, shown to the app once and never kept by the page. */
+export function useConnectPhone() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (name: string) =>
+      api<{ key: string }>("POST", "/api/text-requests/phone", { name }),
+    onSuccess: () => refresh(),
+  });
+}
+
+export function useDisconnectPhone() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: () => api<RequestLineView>("DELETE", "/api/text-requests/phone"),
+    onSuccess: refresh,
+  });
+}
+
+export function useDiscordLink() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: (v: { step: "send" } | { step: "confirm"; userId: string } | { step: "unlink" }) =>
+      v.step === "send"
+        ? api<RequestLineView>("POST", "/api/text-requests/discord/link")
+        : v.step === "confirm"
+          ? api<RequestLineView>("POST", "/api/text-requests/discord/confirm", { userId: v.userId })
+          : api<RequestLineView>("DELETE", "/api/text-requests/discord"),
+    onSuccess: refresh,
+  });
+}
+
+/** A poster through Hearth (the browser never loads TMDB itself). */
+export function textRequestPoster(request: Pick<TextRequest, "serviceId" | "title">) {
+  const p = request.title?.poster;
+  return p && request.serviceId
+    ? `/api/services/${encodeURIComponent(request.serviceId)}/dashboard/poster?path=${encodeURIComponent(p)}`
+    : undefined;
+}
+
+/* ---------- the Hearth app on this phone ---------- */
+
+/** What the Hearth app for Android offers a page it shows (apps/android, RequestLineBridge). */
+export interface HearthAppRequestLine {
+  /** JSON: { supported, on, permission, phone }. */
+  requestLineStatus(): string;
+  /** Asks for the text permissions with its own explanation, then starts with this key. */
+  requestLineStart(key: string): void;
+  requestLineStop(): void;
+}
+
+export interface AppLineStatus {
+  /** This phone can send and receive texts. */
+  supported: boolean;
+  /** The Request line is running on this phone. */
+  on: boolean;
+  /** The text permissions are granted. */
+  permission: boolean;
+  /** The phone's own name ("Pixel 7"). */
+  phone: string;
+}
+
+/** The app's Request line, when this page is open inside a version of the app that has it. */
+export function hearthAppLine(win: unknown = window): HearthAppRequestLine | undefined {
+  const app = (win as { HearthApp?: Partial<HearthAppRequestLine> }).HearthApp;
+  return app && typeof app.requestLineStatus === "function" && typeof app.requestLineStart === "function"
+    ? (app as HearthAppRequestLine)
+    : undefined;
+}
+
+/** Inside a Hearth app from before the Request line: it has to be updated first. */
+export function inOlderHearthApp(win: unknown = window): boolean {
+  return Boolean((win as { HearthApp?: unknown }).HearthApp) && !hearthAppLine(win);
+}
+
+export function appLineStatus(app: HearthAppRequestLine | undefined): AppLineStatus | undefined {
+  if (!app) return undefined;
+  try {
+    const s = JSON.parse(app.requestLineStatus()) as Partial<AppLineStatus>;
+    return {
+      supported: s.supported === true,
+      on: s.on === true,
+      permission: s.permission === true,
+      phone: typeof s.phone === "string" && s.phone ? s.phone.slice(0, 60) : "Android phone",
+    };
+  } catch {
+    return undefined;
+  }
+}

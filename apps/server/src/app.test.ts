@@ -17224,6 +17224,10 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
 
   it("a test text from Settings shows up as waiting, with no text sent", async () => {
     const { call, workspace } = await makeApp({ scenario: "calm" });
+    // The owner hears where "Needs your attention" goes.
+    await call("PUT", "/api/notifications/channels/email", { values: EMAIL });
+    await call("PUT", "/api/notifications/routes/needs-you", { channels: ["email"] });
+    outbox.length = 0;
     await call("POST", "/api/text-requests/people", { name: "Mary", phone: "555 010 2233" });
     // An unknown number's plain ask: it waits for Allow or Block.
     const res = await call("POST", "/api/text-requests/test", {
@@ -17234,6 +17238,13 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
     const { result, view } = res.json<{ result: { outcome: string }; view: RequestLineView }>();
     expect(result.outcome).toBe("unknown");
     expect(view.requests[0]).toMatchObject({ state: "unknown", test: true });
+    // One notice, on the owner's channel, naming the number and never quoting the text.
+    const notices = outbox.filter((o) => o.message.title.startsWith("Unknown number asked for"));
+    expect(notices.map((o) => o.channel)).toEqual(["email"]);
+    expect(notices[0]!.message.lines.join(" ")).toMatch(
+      /\(555\) 010-9999 is not on your Request line list/,
+    );
+    expect(JSON.stringify(notices[0]!.message)).not.toContain("can you get");
     expect(view.log.every((m) => m.status !== "queued")).toBe(true);
     expect((await workspace()).textRequests).toEqual({ waiting: 1, jobIds: [] });
     const blocked = await call("POST", `/api/text-requests/${view.requests[0]!.id}/block`);

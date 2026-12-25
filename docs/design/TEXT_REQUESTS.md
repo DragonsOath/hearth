@@ -1,0 +1,130 @@
+# Text requests (the Request line)
+
+People on a shared media server text the owner "can you get this movie?". They will not open a
+request app, however nice it looks. So they keep texting, and Hearth turns each ask into one
+approval for the owner. Approving sends the request through the request app the owner already
+has (Seerr, Overseerr or Jellyseerr).
+
+The owner chose ordinary texts (12-24): free, and nothing new for family to install. The Hearth
+app on an Android phone passes texts on. That phone is either a spare one with its own number
+("a phone just for requests") or the owner's own.
+
+## How it fits together
+
+```
+friend's phone ──SMS──▶ Android phone (Hearth app) ──HTTPS, relay key──▶ Hearth
+                        ◀──SMS── sends what Hearth asks ◀──long poll────
+                                                          │
+                              rules, then Ember's AI (no tools) for unclear texts
+                              the request app's own search finds the real title
+                                                          │
+                              one plan (app-seerr-request) waits for the owner
+                              Home, Notifications, a Discord button, or a YES by text
+                                                          │
+                              approved: the request app is asked, the friend is texted
+```
+
+Nothing here is a second system. It reuses:
+
+- **Plans and approvals** (`jobs/engine.ts`). The approval is an ordinary plan with one
+  `app-seerr-request` step (`apps/seerr-ops.ts`), so it has a fingerprint, expires after a day,
+  shows on the Jobs page, is audited, and reads the request back from Seerr.
+- **"N things need you"** (`web/lib/attention.ts`). A text request counts once, as its own card.
+- **Seerr's search and title pages** (`apps/seerr-panel.ts`) for the real title, the poster,
+  the seasons, and what is already in the library or requested.
+- **Ember's no-tools ask** (`agents.suggest`, the one Curator uses), asked lightly.
+- **Notifications** (`notify/notifier.ts`): the "Needs your attention" destinations, quiet
+  hours, and the bots' buttons (the same press path as movie night RSVPs).
+- **Access keys** (`auth/tokens.ts`) for the phone, and the app's existing sign-in for making it.
+- **Shared Vault's people** are offered when adding someone; a number is kept beside them.
+
+## The phone
+
+`apps/android/app/.../requestline`. Off by default; none of it runs until the owner presses
+**Use this phone** on Settings, Request line, inside the app.
+
+- The page asks Hearth for a relay key (`POST /api/text-requests/phone`, owner only) and hands
+  it to the app (`HearthApp.requestLineStart`). The app says in its own window what will happen,
+  then asks Android for `RECEIVE_SMS` and `SEND_SMS`. Without both, nothing is kept or started.
+- `SmsReceiver` gets each incoming text. `Rules.shouldForward` decides **on the phone** whether
+  it leaves: never while off, never a short code or a named sender (banks, sign-in codes), never
+  a blocked number. On a phone just for requests, every text from a person's number goes. On the
+  owner's own phone, only a text with a request word in it from someone on the list, or a plain
+  ask for something to watch from anyone else. Everything else never leaves the phone.
+- `RequestLineService` (a foreground service of type `remoteMessaging`, with one quiet
+  notification) holds a long poll to Hearth for texts to send, sends each once with
+  `SmsManager`, and reports what the phone said happened. It carries on after a restart.
+- Permissions are the minimum: the two for texts, the foreground service, the notification, and
+  starting after boot. No contacts, no call log, no reading of stored messages. The app is
+  sideloaded, so Play's SMS policy does not apply; the trade-off is that the one Hearth app now
+  lists text permissions (asked for only when the Request line is turned on).
+
+The relay key (`dcr_...`, kind `relay`) opens three routes and nothing else:
+`POST /api/text-relay/incoming`, `GET /api/text-relay/outbox`, `POST /api/text-relay/outbox/:id`.
+It cannot read the list, approve, or reach any other page. Like every access key it works on
+the home network or Tailscale only. One phone at a time; **Disconnect** ends the key at once.
+
+## Reading a text
+
+`texts/parse.ts` (pure) and `texts/service.ts`.
+
+1. Plain asks are read by rule: the title, movie or show, the season ("the new season", "season
+   3", "seasons 1-3"), a year. A rule match that names something to watch is taken as it is.
+2. Anything less clear goes to Ember's AI when one is connected: one question, no tools, a fixed
+   JSON answer. Its clear "no" is final; an answer in any other shape counts as no answer and the
+   rules decide. Without an AI, plain asks still work.
+3. The title is looked up with the request app's search. Exactly one title called that is the
+   answer. Several get **one** short question by text; the reply picks one by number, year or
+   kind. There is never a second question: a still unclear answer becomes Ember's best guess,
+   marked as a guess on the card.
+4. Already in the library, or already requested: said instead of asked (automatically, or left
+   for the owner when that switch is off).
+5. Otherwise one plan waits for the owner.
+
+## Safety
+
+- **Never automatic.** The plan is made as the owner's own (`requestedBy: "you"`), which the
+  engine always holds for approval, whatever Autonomy says. A test proves it with a policy that
+  would allow it.
+- **A text is something a stranger wrote.** It is never put in a plan's title or reason (the
+  plan names the person as the owner named them, and the title as the request app has it). The
+  whole `/api/text-requests` tree is on Ember's never-list, and the workspace every page reads
+  carries only a count and plan ids. The AI that reads a text has no tools, is told the text is
+  data, and can only answer in a shape whose one effect is a search query.
+- **Strangers.** Read by rule only, never an AI, never a reply. One waits for Allow or Block at a
+  time per number, five in all; the rest are dropped.
+- **Limits.** Read from one number: 6 in ten minutes, 30 a day; from all numbers together: 200
+  an hour. Sent to one number: 6 an hour, 20 a day, so two machines answering each other stop. A
+  text the phone never fetched within six hours is not sent late. The log is kept 90 days.
+- **Every text is logged** (`text_messages`), in and out, with what happened. A text that was
+  not a request is counted without its words.
+- **No secrets in logs.** The phone logs that Hearth was unreachable, never a key, a number or a
+  text. Hearth logs nothing about a text's contents.
+- **Approving from Discord.** Buttons are only added once the owner linked one Discord account:
+  a "This is me" press there, then a yes in Hearth, signed in. Anyone else's press is refused.
+- **Approving by text.** Off by default, and only with a phone just for requests. YES or NO
+  from the owner's own number answers the newest waiting request and nothing else, and a text
+  comes back naming what was decided. A sender can be faked by someone determined, and the
+  phone is trusted to say who a text is from (whoever held its key could claim the owner's
+  number); the page says it is a convenience and not a lock, and the worst case is one request
+  from someone on the list being approved.
+
+## Test mode
+
+**Send a test text** runs a text through everything above. Its replies are logged as "Test, not
+sent" and never queued for the phone. Approving a test's card is a real approval and makes the
+real request, which the card says.
+
+## Motion
+
+From the high-craft palette, each tied to a change of state: text state swaps on every button
+that waits (Approve, Approving, Approved), a drawn tick on success, a short shake beside the
+message when a name or number is refused, a skeleton under the poster and the page while they
+load, shimmering words only while Ember reads a test text, and a decided card settling out. All
+of it stops under reduced motion.
+
+## Not built yet
+
+- Asking in the requester's name in Seerr (its `userId`), so Seerr's own notices reach them.
+- Requests for music and books (Lidarr, Chaptarr), which Curator already knows how to plan.
+- iPhone. There is no way for an app to read texts there.

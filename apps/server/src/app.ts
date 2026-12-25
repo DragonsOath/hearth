@@ -1801,14 +1801,12 @@ export async function buildApp({
     aiReady: async () => Boolean(await agents.operator()),
     requestApp: async () => {
       const found = (await db.select().from(tables.services)).filter(
-        (x) => appOf(x) === "seerr" && x.lifecycle === "active",
+        (x) => appOf(x) === "seerr" && x.lifecycle !== "removed" && x.lifecycle !== "retired",
       );
-      // A real request app before sample data: that's the one that can request.
-      const r = found.sort(
-        (a, b) =>
-          Number(Boolean(a.checkTarget?.startsWith("demo:"))) -
-          Number(Boolean(b.checkTarget?.startsWith("demo:"))),
-      )[0];
+      // A real, active request app before sample data or a paused one (as Curator chooses).
+      const rank = (x: (typeof found)[number]) =>
+        (x.checkTarget?.startsWith("demo:") ? 2 : 0) + (x.lifecycle === "active" ? 0 : 1);
+      const r = found.sort((a, b) => rank(a) - rank(b))[0];
       return r ? { id: r.id, name: r.name } : undefined;
     },
     search: async (id, query) =>

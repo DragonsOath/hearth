@@ -205,8 +205,9 @@ describe("Ember's AI answer", () => {
       },
     );
   });
-  it("is nothing when it said no, or said something else", () => {
-    expect(readAiAnswer('{"request": false}')).toBeUndefined();
+  it("is a clear no when it said so, and nothing at all when it said something else", () => {
+    expect(readAiAnswer('{"request": false}')).toBe("no");
+    expect(readAiAnswer('No. {"request": false, "title": null}')).toBe("no");
     expect(readAiAnswer("I think they want a movie.")).toBeUndefined();
     expect(readAiAnswer('{"request": true}')).toBeUndefined();
     expect(readAiAnswer('{"request": "true", "title": "Dune"}')).toBeUndefined();

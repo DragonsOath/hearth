@@ -129,8 +129,12 @@ export const IN_PER_DAY = 30;
 /** Texts sent to one number: this many in an hour, and in a day. */
 export const OUT_PER_HOUR = 6;
 export const OUT_PER_DAY = 20;
+/** Texts read from every number together in an hour: a flood from many numbers stops here. */
+export const IN_PER_HOUR_ALL = 200;
 /** Unknown numbers waiting for Allow or Block at once; more are dropped, never queued up. */
 export const UNKNOWN_AT_ONCE = 5;
+/** The log of texts is kept this long. */
+const LOG_DAYS = 90;
 /** A question nobody answered is given up on after this long. */
 const QUESTION_HOURS = 24;
 /** A text the phone never fetched is not sent late. */
@@ -707,6 +711,12 @@ export class TextRequests {
 
   /** Too many texts from one number: the rest are dropped, with one line in the log. */
   private async overLimit(phone: string): Promise<boolean> {
+    // Every number together first: past this, texts are dropped without even a line each.
+    const hour = await this.db
+      .select({ id: t.textMessages.id })
+      .from(t.textMessages)
+      .where(and(eq(t.textMessages.direction, "in"), gte(t.textMessages.at, this.ago(3_600_000))));
+    if (hour.length >= IN_PER_HOUR_ALL) return true;
     const day = await this.db
       .select({ at: t.textMessages.at, status: t.textMessages.status })
       .from(t.textMessages)
@@ -742,8 +752,10 @@ export class TextRequests {
     // (the phone keeps it), and is not sent on if it does.
     if (this.deps.ask && (ruled || settings.mode === "line" || hinted)) {
       try {
-        const answer = await this.deps.ask(AI_SYSTEM, aiPrompt(body));
-        return readAiAnswer(answer);
+        const read = readAiAnswer(await this.deps.ask(AI_SYSTEM, aiPrompt(body)));
+        if (read === "no") return undefined;
+        if (read) return read;
+        // An answer in some other shape says nothing either way: the rules decide.
       } catch {
         // No AI today (not connected, or the daily limit): the rules decide alone.
       }
@@ -1566,6 +1578,9 @@ export class TextRequests {
       }
       changed = (await this.arrivals()) || changed;
       await this.expireQueue();
+      await this.db
+        .delete(t.textMessages)
+        .where(lt(t.textMessages.at, this.ago(LOG_DAYS * 86_400_000)));
       if (changed) this.changed();
     });
   }

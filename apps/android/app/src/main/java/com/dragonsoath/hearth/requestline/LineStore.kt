@@ -5,8 +5,8 @@ import android.content.Context
 /**
  * What the Request line keeps on the phone: whether it is on, its key, what Hearth last said
  * about who may text, and two short lists (texts not handed over yet, texts already sent). In
- * the app's own private storage, which is not backed up (allowBackup is off) and which no other
- * app can read. The key is never logged.
+ * the app's own private storage, which no other app can read and which is neither backed up nor
+ * moved to a new phone (res/xml/no_backup.xml). The key is never logged.
  */
 class LineStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("request_line", Context.MODE_PRIVATE)

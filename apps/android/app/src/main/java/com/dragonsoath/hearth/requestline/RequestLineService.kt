@@ -177,7 +177,7 @@ class RequestLineService : Service() {
 
     private fun notification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
+        if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Request line", NotificationManager.IMPORTANCE_LOW).apply {
                     description = "Shown while this phone passes text requests to your Hearth."

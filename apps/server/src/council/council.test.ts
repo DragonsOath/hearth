@@ -315,6 +315,32 @@ describe("the Council's rounds", () => {
     expect(after.stopped).toBeUndefined();
   });
 
+  it("the stop button also ends agents answering the owner, before Start or after", async () => {
+    const w = await world();
+    let waiting = 0;
+    w.answer(
+      (t) =>
+        new Promise<ExecResult>((resolve) => {
+          waiting++;
+          t.signal.addEventListener("abort", () =>
+            resolve({ ...emptyResult(), errorKind: "cancelled", error: "stopped by the owner" }),
+          );
+        }),
+    );
+    const c = w.council.create(garden);
+    w.council.post(c.id, "Can everyone hear me?");
+    while (waiting < 4) await new Promise((r) => setTimeout(r, 5));
+    const mid = await w.council.view(c.id);
+    // Running, so the room shows Stop, and what they are doing.
+    expect(mid.running).toBe(true);
+    expect(mid.thinking.every((t) => t.what === "answering you")).toBe(true);
+    w.council.stop(c.id);
+    await w.council.idle();
+    const after = await w.council.view(c.id);
+    expect(after).toMatchObject({ running: false, phase: "draft", thinking: [] });
+    expect(after.messages.filter((m) => m.kind === "answer")).toHaveLength(0);
+  });
+
   it("a missing program is named, and the Council runs with the rest", async () => {
     const w = await world({ missing: ["codex", "chatgpt"] });
     w.answer((t) => scripted(t, { agree: true, plan: "1. [Claude Code] Write the list" }));

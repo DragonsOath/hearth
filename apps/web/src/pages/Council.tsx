@@ -27,6 +27,7 @@ import { DocumentsSection } from "../components/documents/DocumentsSection";
 import { PastChatPicker } from "../components/council/PastChatPicker";
 import { TeamSeats } from "../components/council/TeamPicker";
 import { draftProblem, newTeamDraft, seatChoices } from "../components/council/team";
+import { runLine } from "../components/council/runLine";
 import {
   AgentBadge,
   AgentNameField,
@@ -745,35 +746,6 @@ export function CouncilRoomPage() {
                 Round {room.round} of {room.maxRounds}
               </span>
             )}
-            {(room.running || canRun) && (
-              <button
-                type="button"
-                disabled={move.isPending}
-                onClick={() => move.mutate({ do: room.running ? "stop" : "start" })}
-                aria-label={room.running ? "Stop" : "Continue"}
-                data-testid={room.running ? "council-stop" : "council-continue"}
-                className={cx(
-                  "ml-auto inline-flex min-h-11 items-center gap-2 rounded-lg border px-4 text-[0.85rem] font-medium transition-colors duration-150 disabled:opacity-40",
-                  room.running
-                    ? "border-bad/60 text-bad hover:bg-bad/10"
-                    : "border-gold/60 text-gold hover:bg-gold/10",
-                )}
-              >
-                <span className="council-icon-swap" aria-hidden>
-                  <Square
-                    data-shown={room.running ? "true" : "false"}
-                    strokeWidth={1.75}
-                    className="h-4 w-4"
-                  />
-                  <Play
-                    data-shown={room.running ? "false" : "true"}
-                    strokeWidth={1.75}
-                    className="h-4 w-4"
-                  />
-                </span>
-                <SwapText>{room.running ? "Stop" : "Continue"}</SwapText>
-              </button>
-            )}
           </div>
           <ul
             className="mt-4 flex flex-wrap gap-x-4 gap-y-2"
@@ -949,7 +921,51 @@ export function CouncilRoomPage() {
         <form onSubmit={send} className="council-composer" data-testid="council-composer">
           {/* Before Start the seats already answer (12-24): say so, so a question asked now is
               not met with silence the owner cannot explain. */}
-          {room.phase === "draft" && (
+          {/* Stop is always in reach while anything runs (12-24: in the header it scrolled away, and
+              the owner thought the agents would talk forever), with where they are, so it is
+              plain that it ends. */}
+          {(room.running || canRun) && (
+            <div className="mb-2 flex items-center gap-2" data-testid="council-runbar">
+              <p
+                role="status"
+                className={cx(
+                  "min-w-0 flex-1 px-1 text-[0.82rem] leading-snug",
+                  room.running ? "council-shimmer" : "text-muted",
+                )}
+                data-testid="council-running"
+              >
+                {room.running ? runLine(room) : "Stopped. Press Continue to pick it up."}
+              </p>
+              <button
+                type="button"
+                disabled={move.isPending}
+                onClick={() => move.mutate({ do: room.running ? "stop" : "start" })}
+                aria-label={room.running ? "Stop" : "Continue"}
+                data-testid={room.running ? "council-stop" : "council-continue"}
+                className={cx(
+                  "inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-4 text-[0.85rem] font-medium transition-colors duration-150 disabled:opacity-40",
+                  room.running
+                    ? "border-bad/60 text-bad hover:bg-bad/10"
+                    : "border-gold/60 text-gold hover:bg-gold/10",
+                )}
+              >
+                <span className="council-icon-swap" aria-hidden>
+                  <Square
+                    data-shown={room.running ? "true" : "false"}
+                    strokeWidth={1.75}
+                    className="h-4 w-4"
+                  />
+                  <Play
+                    data-shown={room.running ? "false" : "true"}
+                    strokeWidth={1.75}
+                    className="h-4 w-4"
+                  />
+                </span>
+                <SwapText>{room.running ? "Stop" : "Continue"}</SwapText>
+              </button>
+            </div>
+          )}
+          {room.phase === "draft" && !room.running && (
             <p
               className="mb-2 px-1 text-[0.78rem] leading-snug text-faint"
               data-testid="council-draft-hint"

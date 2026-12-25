@@ -100,12 +100,14 @@ export interface PlanStepInput {
   owner: CouncilStepOwner;
   text: string;
   outside: boolean;
+  /** Left out when approving (12-24): it keeps its number and is never run. */
+  skip?: boolean;
 }
 
 export type CouncilMove =
   | { do: "start" }
   | { do: "stop" }
-  | { do: "message"; text: string }
+  | { do: "message"; text: string; replyTo?: { id: number; quote?: string } }
   | { do: "approve"; steps?: PlanStepInput[] }
   | { do: "edit"; steps: PlanStepInput[] }
   | { do: "send-back"; note: string }
@@ -134,7 +136,10 @@ export function useCouncilMove(id: string) {
         case "stop":
           return api<CouncilView>("POST", `${at}/stop`, {});
         case "message":
-          return api<CouncilView>("POST", `${at}/message`, { text: m.text });
+          return api<CouncilView>("POST", `${at}/message`, {
+            text: m.text,
+            ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+          });
         case "approve":
           return api<CouncilView>("POST", `${at}/plan/approve`, m.steps ? { steps: m.steps } : {});
         case "edit":

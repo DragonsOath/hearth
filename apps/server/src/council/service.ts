@@ -31,6 +31,7 @@ import {
   teamProblem,
   teamSeats,
   type CouncilMessage,
+  type CouncilReplyTo,
   type CouncilOutsideAction,
   type CouncilSeatHealth,
   type CouncilSeatId,
@@ -61,6 +62,7 @@ import {
   seatName,
   synthesisPrompt,
   visibleFor,
+  withReplies,
   workPrompt,
   writePrompt,
   type TurnContext,
@@ -450,18 +452,57 @@ export class Council {
     this.live.get(id)?.ctl.abort();
   }
 
-  /** The owner speaks. Agents see it on their next turn; when nothing is running, the ones addressed answer now. */
-  post(id: string, text: unknown): CouncilMessage {
+  /**
+   * The owner speaks. Agents see it on their next turn; when nothing is running, the ones addressed
+   * answer now. That includes before the Council starts (12-24, the owner asked a seat about
+   * himself before pressing Start and heard nothing): the seats answer, the phase stays "draft",
+   * no round starts, and the message is in the transcript of round 1 when Start is pressed.
+   */
+  post(id: string, text: unknown, reply?: unknown): CouncilMessage {
     const c = this.need(id);
     const body = clean(text, COUNCIL_TEXT_MAX.message);
     if (!body) throw new CouncilError("Type a message first.");
-    const m = this.store.say(id, { author: "owner", kind: "owner", body, round: 0 });
+    const replyTo = this.replyOf(id, reply);
+    const m = this.store.say(id, {
+      author: "owner",
+      kind: "owner",
+      body,
+      round: 0,
+      ...(replyTo ? { replyTo } : {}),
+    });
     this.changed(id);
-    if (!this.live.has(id) && c.phase !== "draft") {
-      const named = addressedSeats(body, councilLineup(c.seats), councilNames(c.seats));
+    if (!this.live.has(id)) {
+      const lineup = councilLineup(c.seats);
+      const named = addressedSeats(body, lineup, councilNames(c.seats));
+      // A reply is for the agent who wrote what it answers, as if he had named it.
+      const asked = replyTo
+        ? this.store.messages(id).find((x) => x.id === replyTo.id)?.author
+        : undefined;
+      if (asked && isCouncilSeatId(asked) && lineup.includes(asked) && !named.includes(asked))
+        named.push(asked);
       if (named.length || body.includes("?")) this.answer(id, named);
     }
     return m;
+  }
+
+  /**
+   * What an owner's reply answers, checked: an agent's message in this Council, and when he picked
+   * one question, words that are really in it. Nothing given is a plain message.
+   */
+  private replyOf(id: string, v: unknown): CouncilReplyTo | undefined {
+    if (v === undefined || v === null) return undefined;
+    const o = (typeof v === "object" ? v : {}) as Record<string, unknown>;
+    const n = Number(o.id);
+    const original = Number.isInteger(n)
+      ? this.store.messages(id).find((m) => m.id === n)
+      : undefined;
+    if (!original || original.author === "owner" || original.author === "system")
+      throw new CouncilError("That message is not one of the agents' messages in this Council.");
+    if (o.quote === undefined || o.quote === null || o.quote === "") return { id: n };
+    const quote = clean(o.quote, COUNCIL_TEXT_MAX.quote).replace(/\s+/g, " ");
+    if (!quote || !original.body.replace(/\s+/g, " ").includes(quote))
+      throw new CouncilError("That question is not in the message it quotes.");
+    return { id: n, quote };
   }
 
   /** Change one seat before the Council starts, or after its past chat could not be opened. */
@@ -509,22 +550,30 @@ export class Council {
     this.changed(id);
   }
 
-  private planFrom(v: unknown, lineup: readonly CouncilSeatId[]): CouncilStep[] {
+  private planFrom(
+    v: unknown,
+    lineup: readonly CouncilSeatId[],
+    o: { skips?: boolean } = {},
+  ): CouncilStep[] {
     if (!Array.isArray(v) || !v.length) throw new CouncilError("A plan needs at least one step.");
     if (v.length > COUNCIL_MAX_STEPS)
       throw new CouncilError(`A plan has at most ${COUNCIL_MAX_STEPS} steps.`);
-    return v.map((s: { owner?: unknown; text?: unknown; outside?: unknown }, i) => {
+    return v.map((s: { owner?: unknown; text?: unknown; outside?: unknown; skip?: unknown }, i) => {
       const owner = s?.owner;
       if (owner !== "you" && !(isCouncilSeatId(owner) && lineup.includes(owner)))
         throw new CouncilError(`Step ${i + 1} needs an owner from this Council.`);
       const text = clean(s?.text, 500);
       if (!text) throw new CouncilError(`Step ${i + 1} is empty.`);
+      // Approving step by step (12-24): a step he skipped keeps its number, stays in the plan
+      // for him to see, and is never run.
+      const skipped = o.skips === true && s?.skip === true;
       return {
         n: i + 1,
         owner: owner as CouncilStepOwner,
         text,
         outside: s?.outside === true,
-        status: "waiting" as const,
+        status: skipped ? ("skipped" as const) : ("waiting" as const),
+        ...(skipped ? { result: "You skipped this." } : {}),
       };
     });
   }
@@ -542,11 +591,22 @@ export class Council {
   approve(id: string, steps?: unknown): void {
     const c = this.need(id);
     if (c.phase !== "review") throw new CouncilError("There is no plan waiting for your approval.");
-    if (steps !== undefined)
-      this.store.update(id, { steps: this.planFrom(steps, councilLineup(c.seats)) });
-    if (!this.need(id).steps.length) throw new CouncilError("The plan has no steps to approve.");
+    const plan =
+      steps !== undefined
+        ? this.planFrom(steps, councilLineup(c.seats), { skips: true })
+        : this.need(id).steps;
+    if (!plan.length) throw new CouncilError("The plan has no steps to approve.");
+    const kept = plan.filter((s) => s.status !== "skipped").length;
+    if (!kept) throw new CouncilError("Keep at least one step to approve, or send the plan back.");
+    if (steps !== undefined) this.store.update(id, { steps: plan });
     this.store.update(id, { phase: "doing", stopped: null });
-    this.note(c, "You approved the plan. The work starts now, one step at a time.");
+    const left = plan.length - kept;
+    this.note(
+      c,
+      left
+        ? `You approved ${kept} of ${plan.length} steps and skipped ${left}. The work starts now, one step at a time.`
+        : "You approved the plan. The work starts now, one step at a time.",
+    );
     this.drive(id);
   }
 
@@ -692,10 +752,14 @@ export class Council {
               }
             : undefined;
         const all = this.store.messages(id);
-        const messages = visibleFor(seat, all, {
-          ...opts,
-          ...(own && state.seen !== undefined ? { since: state.seen } : {}),
-        });
+        const messages = withReplies(
+          visibleFor(seat, all, {
+            ...opts,
+            ...(own && state.seen !== undefined ? { since: state.seen } : {}),
+          }),
+          all,
+          c.seats,
+        );
         const prompt = build(
           {
             messages,

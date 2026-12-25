@@ -73,7 +73,7 @@ export function registerCouncilRoutes(
   );
   app.post<Id & Body>(
     "/api/council/:id/message",
-    act((id, b) => void council.post(id, b.text)),
+    act((id, b) => void council.post(id, b.text, b.replyTo)),
   );
   app.put<Id & Body>(
     "/api/council/:id/plan",

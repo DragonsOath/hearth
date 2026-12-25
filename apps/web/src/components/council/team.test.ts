@@ -18,6 +18,7 @@ import {
   setSeatName,
   setSeatPicture,
   startProblem,
+  startsTeam,
   stepDraft,
   stepHint,
   takenPictures,
@@ -198,6 +199,19 @@ describe("what the form sends", () => {
     );
     // One agent is a plain War Room project: the team's rules do not apply to it.
     expect(startProblem({ name: "Garden", agents: "one", draft: one })).toBeNull();
+  });
+
+  it("on a phone, the War Room's card is a team: one agent in a project folder is not offered", () => {
+    // A computer or tablet: the War Room asks one agent or a team, and one agent is where it starts.
+    expect(startsTeam({ zone: "war-room", agents: "one", phone: false })).toBe(false);
+    expect(startsTeam({ zone: "war-room", agents: "team", phone: false })).toBe(true);
+    // A phone: the War Room's page is for a tablet or computer, a Council's room is not.
+    expect(startsTeam({ zone: "war-room", agents: "one", phone: true })).toBe(true);
+    expect(startsTeam({ zone: "war-room", agents: "team", phone: true })).toBe(true);
+    // The Lair is never a team, on any screen.
+    for (const phone of [false, true])
+      for (const agents of ["one", "team"] as const)
+        expect(startsTeam({ zone: "lair", agents, phone })).toBe(false);
   });
 });
 

@@ -550,9 +550,22 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
 ### The Council
 
 **Council** (in the sidebar; under **More** on a phone) is a room where you and a team of two to
-four AI agents work on one task. It is made for a phone: one column, each agent's messages under
-its own picture, its name and a badge for what it runs on, and the message box always at the
-bottom.
+four AI agents work on one task. On a tablet or computer it opens inside the War Room's frame
+(its dark room and top bar, with **Home** and **War Room** to go back); on a phone it keeps the
+phone's own layout. Each agent's messages sit under its own picture, its name, a badge for what it
+runs on and the time; your messages carry your own picture (Settings) or a plain icon without one.
+The message box is always at the bottom.
+
+- **Rounds side by side.** Each round's answers are one block with its own heading. On a tablet
+  or computer each agent has a column of the same width, lined up at the top, with nothing to
+  scroll sideways; a long answer folds with **Show more**. On a phone the answers are compact
+  cards one under another. Only the newest round is open; older ones fold to one line
+  ("Round 1: 4 plans") that opens with a tap. While the page is scrolled up, new messages do not
+  move it: **N new messages** above the box goes down.
+- **Read aloud.** Every agent message has **Play** (the same as Ember's messages in the Lair, one
+  message at a time, press again to stop). Each round has **Play round**, which reads every
+  answer in order, each agent's name first, marks the one being read, and shows **Stop** above
+  the box while it reads. One voice for every agent.
 
 - **Starting one.** Three ways, with the same seat pickers:
   - Home, **Start a project**, **War Room**, then **A team (Council)** instead of **One agent**.
@@ -561,8 +574,11 @@ bottom.
   - The War Room, **New project**, **A team (Council)**, **Start with a team**.
   - **Council**, **New Council** (below), which also asks for a background and starts at once.
   From Home and the War Room the room opens with **The team** listed and nothing running: press
-  **Start the discussion** when you are ready. Not on a phone, where there is no War Room; the
-  Council page itself works on a phone.
+  **Start the discussion** when you are ready. On a phone, where there is no War Room project,
+  Home's **Start a project** offers **A team (Council)** as its own card instead (no PC to pick:
+  the team works on the PC Hearth runs on), and the room works on a phone. When the part of
+  Hearth that runs Claude Code and Codex isn't answering, that card is greyed out with the reason
+  and **Check again** underneath; a team needs it as much as one agent does.
 - **Who is on the team?** Each kind of agent has a minus, a count and a plus: none, one or two of
   each, two to four seats in all (the line underneath says how full the team is). It starts as one
   of each. A second seat of a kind is a separate agent with its own conversation.
@@ -613,8 +629,13 @@ bottom.
   plan is good enough, and never goes past the number of rounds you chose.
 - **The plan.** One agent writes a single plan with numbered steps and an owner for each step
   (Claude Code first; the next agent if you send it back). The others may object once each. Then
-  it waits for you: **Approve plan**, **Edit** (change any step's words or owner, add or remove
-  steps), or **Send back** with a note, which buys exactly one more round and a new draft.
+  it waits for you. Each step has its own **Approve** (the default), **Skip** or **Change** (fix
+  that step's words yourself); a skipped step stays in the plan, struck through and marked
+  "Skipped by you", keeps its number and is never run, and a step that uses a skipped one
+  ("from step 5") says so quietly. The plan's buttons are **Approve all N steps** (or
+  **Approve N steps** once some are skipped), **Edit** (add, remove or reassign steps), and
+  **Send back** with a note, which buys exactly one more round and a new draft. A line under the
+  buttons says what each one does.
 - **Doing the work.** After you approve, the steps run in order. Claude Code and Codex do theirs
   in the project folder, and both can search and read the web (job boards, guides, anything
   public); Claude Code has no shell, and Codex's shell is sandboxed with no internet. Claude and
@@ -629,9 +650,21 @@ bottom.
 - **Talking.** Type at any time. Agents see your message on their next turn. When nothing is
   running, the agents you name answer right away (there is an **@** button for each seat, with
   the name you gave it; **@Codex** and **@Codex 2** still work too); a question with no name is
-  answered by all of them.
-- **Stop** ends every agent at once. **Continue** picks up where it was. "Who is thinking" shows
-  by each seat and under the conversation.
+  answered by all of them. This works before **Start the discussion** too: they answer without
+  starting, and what was said goes into the discussion when you start it. Enter sends and
+  Shift+Enter adds a line (on a phone's keyboard Enter adds a line and the arrow sends). The box
+  has the Lair's microphone (Hearth's speech-to-text) and a paperclip that adds files to the
+  Council's **Documents**.
+- **Replies and questions.** Every agent message has **Reply** and **Copy**. Reply puts a quote of
+  it above the box (X lets it go); your answer is sent with it, the agents see exactly what you
+  are answering, and the agent who wrote it answers. Each question in a message (a sentence
+  ending in "?") has its own answer button (more than three fold behind "N questions for you"),
+  and one line above the box works through the questions still waiting for you, **Answer** or
+  **Next**. A question you answered is ticked. Tapping the quote on your reply goes back to the
+  message.
+- **Stop** ends every agent at once, including agents answering you. It sits above the message
+  box while anything runs, beside where the team is ("Round 2 of 3, 3 agents thinking").
+  **Continue** picks up where it was. "Who is thinking" shows by each seat and in the round.
 - The Council's folder is a War Room project with the Council's title, so you can open the same
   files there. On Home its card opens the Council's room, and the War Room's **Open** menu lists
   **Councils** first, with **All Councils** under them. **Remove this Council** (under **Task and background**) takes it out of Hearth and

@@ -37,6 +37,7 @@ import { EditProjectDialog, type EditTarget } from "./EditProject";
 import { shortAgo } from "../../lib/format";
 import { warRoomProjectHref, type WarRoomProject } from "../../data/warRoomProjects";
 import { PcChip, ZoneBadge, useLairWhere } from "./zones";
+import { councilHref } from "../council/links";
 
 export const PROJECT_ICON: Record<ProjectIcon, LucideIcon> = {
   folder: Folder,
@@ -304,11 +305,7 @@ export function WarRoomProjectCard({
       }}
     >
       <Link
-        to={
-          council
-            ? `/council/${encodeURIComponent(council.id)}`
-            : warRoomProjectHref(project.slug, project.where.pc)
-        }
+        to={council ? councilHref(council.id) : warRoomProjectHref(project.slug, project.where.pc)}
         style={glowStyle(glow, tint)}
         className={cx(
           "cc-card group relative flex h-full w-full flex-col rounded-xl",

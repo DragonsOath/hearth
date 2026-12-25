@@ -3,7 +3,7 @@ import type { ProjectColor } from "@dragon-control/core";
 import { ProjectColorPicker } from "./ProjectColorPicker";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Castle, Swords } from "lucide-react";
+import { Castle, Swords, UsersRound } from "lucide-react";
 import { api, useWorkspace } from "../../data/api";
 import { useCouncils, useCreateCouncil } from "../../data/council";
 import { pcLook, usePcs } from "../../data/pcs";
@@ -13,9 +13,16 @@ import { useEmberLink } from "../../pages/WarRoom";
 import { Button, cx } from "../ui";
 import { PcChip, type Zone } from "./zones";
 import { usePhone } from "../../lib/media";
+import { councilHref } from "../council/links";
 import { AgentsChoice, Reveal, TeamSeats } from "../council/TeamPicker";
 import { SwapText, shake } from "../council/parts";
-import { councilFromProject, newTeamDraft, startProblem, type Agents } from "../council/team";
+import {
+  councilFromProject,
+  newTeamDraft,
+  startProblem,
+  startsTeam,
+  type Agents,
+} from "../council/team";
 
 const inputClass =
   "mt-1 min-h-11 w-full rounded-lg border border-line-strong bg-bg px-3 text-[0.9rem] text-ink placeholder:text-faint focus:border-gold focus:outline-none";
@@ -28,6 +35,9 @@ const inputClass =
  * A War Room project is one agent, or a team (12-23): a Council of two to four agents, how many of
  * each kind chosen here. Its name is the Council's title and its description the task, and the
  * Council's room opens, not yet started (docs/design/COUNCIL.md, "Starting one").
+ *
+ * On a phone the second card is the team alone (12-24): the War Room's page is for a tablet or
+ * computer, but a Council's room is made for a phone.
  */
 export function StartProject({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -37,8 +47,13 @@ export function StartProject({ onClose }: { onClose: () => void }) {
   const ws = useWorkspace();
   const pcs = usePcs();
   const link = useEmberLink();
+  // A Council needs the same thing: its routes are there only with the War Room's engine
+  // (apps/server/src/app.ts), and its seats are the engine's Claude Code and Codex.
   const warRoom = Boolean(link.data?.configured && link.data.reachable);
-  // No War Room on a phone (11-13): a project there starts in the Lair.
+  // Still asking, the cards wait; asked and no answer, the reason is shown.
+  const engineDown = link.isFetched && !warRoom;
+  // No War Room project on a phone (11-13: its page is for a tablet or computer). A team is
+  // offered there instead (12-24), since a Council's room works on a phone.
   const phone = usePhone();
   const createLair = useCreateProject();
   const createCouncil = useCreateCouncil();
@@ -46,7 +61,7 @@ export function StartProject({ onClose }: { onClose: () => void }) {
   // In the War Room: one agent (a project as it always was), or a team (a Council).
   const [agents, setAgents] = useState<Agents>("one");
   const [draft, setDraft] = useState(newTeamDraft);
-  const team = zone === "war-room" && agents === "team";
+  const team = startsTeam({ zone, agents, phone });
   // Which agents are installed and signed in, asked only once a team is on the table.
   const council = useCouncils(team);
   const [name, setName] = useState("");
@@ -95,7 +110,7 @@ export function StartProject({ onClose }: { onClose: () => void }) {
         const c = await createCouncil.mutateAsync(
           councilFromProject({ name, about, draft, color }),
         );
-        navigate(`/council/${encodeURIComponent(c.id)}`);
+        navigate(councilHref(c.id));
       } else if (zone === "lair") {
         const p = await createLair.mutateAsync({
           name: title,
@@ -123,7 +138,9 @@ export function StartProject({ onClose }: { onClose: () => void }) {
 
   const choice = (z: Zone, disabled = false) => {
     const lair = z === "lair";
-    const Icon = lair ? Castle : Swords;
+    // On a phone the War Room's card is the team alone.
+    const teamCard = !lair && phone;
+    const Icon = lair ? Castle : teamCard ? UsersRound : Swords;
     const picked = zone === z;
     return (
       <button
@@ -140,7 +157,7 @@ export function StartProject({ onClose }: { onClose: () => void }) {
               : "border-2 border-gold bg-gold/10"
             : "border-line-strong hover:border-gold/50",
         )}
-        data-testid={`start-zone-${z}`}
+        data-testid={teamCard ? "start-zone-team" : `start-zone-${z}`}
       >
         <span className="flex items-center gap-2 font-semibold text-ink">
           <Icon
@@ -148,14 +165,18 @@ export function StartProject({ onClose }: { onClose: () => void }) {
             className={cx("h-5 w-5", lair ? "text-tint-teal" : "text-gold")}
             aria-hidden="true"
           />
-          {lair ? "The Lair" : "War Room"}
+          {lair ? "The Lair" : teamCard ? "A team (Council)" : "War Room"}
         </span>
         <span className="mt-2 text-[0.8rem] leading-snug text-muted">
           {lair
             ? "Homelab work: your apps, drives, media and settings. Ember in the Lair does it, with live Hearth tools, and asks before anything risky."
-            : disabled
-              ? "Building something: an app, a website, a script. The War Room isn't running on this Hearth right now."
-              : "Building something: an app, a website, a script. Claude Code, Codex or Ollama work in its own project folder."}
+            : teamCard
+              ? disabled
+                ? "Two to four AI agents plan it together and do the work. They can't start right now: see below."
+                : "Two to four AI agents each plan it, argue it out, agree on one plan, and do the work once you approve it. They work on the PC Hearth runs on; you follow along here."
+              : disabled
+                ? "Building something: an app, a website, a script. The War Room isn't answering on this Hearth right now, so neither one agent nor a team can start: see below."
+                : "Building something: an app, a website, a script. Claude Code, Codex or Ollama work in its own project folder."}
         </span>
       </button>
     );
@@ -200,13 +221,42 @@ export function StartProject({ onClose }: { onClose: () => void }) {
         className="mt-3 grid gap-3 sm:grid-cols-2"
       >
         {choice("lair")}
-        {!phone && choice("war-room", !warRoom)}
+        {choice("war-room", !warRoom)}
       </div>
+      {engineDown && (
+        // Why the second card is greyed out, and what to do. A team needs the War Room's engine
+        // as much as one agent does, so it is not offered around it.
+        <div
+          role="status"
+          className="mt-3 rounded-lg border border-warn/40 p-3 text-[0.82rem] leading-relaxed text-ink"
+          data-testid="start-engine-down"
+        >
+          <p>
+            {phone ? "A team" : "A War Room project or a team"} can&apos;t start right now: the part
+            of Hearth that runs Claude Code and Codex isn&apos;t answering. Hearth may be
+            restarting, so try again in a minute. If it stays this way, restart Hearth on its PC. A
+            project in the Lair works now.
+          </p>
+          <Button
+            className="mt-2"
+            disabled={link.isFetching}
+            onClick={() => void link.refetch()}
+            data-testid="start-engine-retry"
+          >
+            <SwapText>{link.isFetching ? "Checking" : "Check again"}</SwapText>
+          </Button>
+        </div>
+      )}
 
       {/* The War Room's own question, opening under the card that asked for it. */}
       <Reveal open={zone === "war-room"} testId="start-agents-reveal">
-        <p className="mt-4 mb-2 text-[0.85rem] text-muted">One agent, or a team?</p>
-        <AgentsChoice value={agents} onChange={setAgents} />
+        {/* On a phone the card was the team already. */}
+        {!phone && (
+          <>
+            <p className="mt-4 mb-2 text-[0.85rem] text-muted">One agent, or a team?</p>
+            <AgentsChoice value={agents} onChange={setAgents} />
+          </>
+        )}
         <Reveal open={team} stagger testId="start-team-reveal">
           <div className="mt-4">
             <TeamSeats

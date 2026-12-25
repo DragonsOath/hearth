@@ -201,7 +201,14 @@ export const COUNCIL_MIN_ROUNDS = 2;
 export const COUNCIL_MAX_ROUNDS = 6;
 /** A drafted plan has at most this many steps. */
 export const COUNCIL_MAX_STEPS = 12;
-export const COUNCIL_TEXT_MAX = { title: 80, task: 4000, background: 12_000, message: 4000 };
+export const COUNCIL_TEXT_MAX = {
+  title: 80,
+  task: 4000,
+  background: 12_000,
+  message: 4000,
+  /** One question quoted from an agent's message, in a reply. */
+  quote: 600,
+};
 
 /**
  * Where a Council is:
@@ -370,6 +377,17 @@ export interface CouncilMessage {
   devil?: boolean;
   /** The plan step it is about. */
   step?: number;
+  /**
+   * The owner's reply to one agent message (12-24): which message, and the one question in it he
+   * picked, when he picked one. Messages kept before replies existed have none.
+   */
+  replyTo?: CouncilReplyTo;
+}
+
+/** What an owner's message answers: a message, and maybe one question quoted from it. */
+export interface CouncilReplyTo {
+  id: number;
+  quote?: string;
 }
 
 export interface CouncilSummary {

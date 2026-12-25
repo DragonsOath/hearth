@@ -26,13 +26,23 @@ single agent multiple agents and then if you want multiple agents how many of wh
   rounds, and it starts at once.
 - From Home and the War Room the Council is made but **not started**: its room opens with the
   team listed and one **Start the discussion** button, so nothing runs (and no usage is spent)
-  until the owner presses it. Each seat can still be switched to a past chat there.
+  until the owner presses it. Each seat can still be switched to a past chat there. The team
+  answers before Start too (12-24): a seat the owner names, or every seat for a question, replies
+  in the room without starting a round, and the message box says "Ask the team anything now.
+  Press Start the discussion when you want them to plan." What was said is in round 1's
+  transcript.
 - **Finding it again.** Council is in the sidebar. The War Room's **Open** menu lists Councils
   first (the four used last, then **All Councils**): that menu is where the War Room's projects
   are listed, and a Council's room is not a tab there, so it is the one place a team would
   otherwise be missing from. A tab was not used because the toolbar is full and a Council is not
   a view of the open project. On Home, the card of a Council's own project opens its room.
-- No War Room on a phone, so no team from Home's dialog there. The Council page works on a phone.
+- On a phone (12-24, the owner starts teams from his phone): Home's dialog has **A team
+  (Council)** as its own card next to the Lair, and picking it opens the seat pickers at once. One
+  agent stays off a phone, since the War Room's page is for a tablet or computer, and there is no
+  PC to pick, since a team works on the PC Hearth runs on.
+- A team needs the War Room's engine as much as one agent does: the Council's routes are only
+  there with it, and its seats are the engine's Claude Code and Codex. When the engine does not
+  answer, the card is greyed out and the dialog says why, with **Check again**.
 
 ## The team
 
@@ -189,7 +199,7 @@ it answers; a new seat leaves no chat behind (`--no-session-persistence`, `--eph
 
 Every agent is given the whole task, the owner's background and the transcript on every turn.
 The owner can post at any time: agents see it on their next turn, and when nothing is running the
-agents they name answer at once. Stop ends every running agent together; Continue picks the same
+agents they name answer at once, before Start as well as after. Stop ends every running agent together; Continue picks the same
 phase up again. A Council found running when Hearth starts is marked interrupted, never resumed
 by itself.
 
@@ -265,6 +275,34 @@ count gives a small pop when a seat is added or taken away, the Start button's w
 choice, and a refused form shakes with its message. Buttons are 44 pixels, the pickers go to one
 column where there is little room, and Start stays in reach at the foot of the dialog. Under
 reduced motion the pickers are simply there.
+
+## The room, 12-24
+
+What the owner asked for after using it, and how it was done.
+
+- **In the War Room.** On a tablet or computer the Council opens at `/war-room/council(/:id)` in
+  the War Room's frame (`pages/CouncilWarRoom.tsx`): its dark room and top bar, Home and back to
+  the War Room. `/council` there goes on to it; on a phone `/war-room/council` goes to `/council`,
+  which keeps the phone layout (the War Room's page is for a tablet or computer). A Council is not
+  one of the War Room's project tabs: those are views of one engine project, in a toolbar that is
+  full. Not built: a tab for it.
+- **No doom scrolling.** Each round is one block (`components/council/rounds.ts`, `RoundBlock`):
+  columns of equal width on a tablet or computer, compact cards on a phone, the newest open and
+  older ones folded to one line. Chronological, so the newest round is at the foot by the message
+  box, not on top. The page does not move while he reads further up; "N new messages" goes down.
+- **Stop in reach.** Stop and Continue sit in the sticky message box with a line saying where
+  the team is (`runLine.ts`). Stop also ends agents answering him.
+- **Read aloud.** `PlayMessage` (the Lair's) on every agent message; Play round reads a round in
+  order with each name first, one voice for all (voice profiles are the owner's own characters).
+- **Replies.** An owner message can carry `replyTo` (a message id, and one quoted question):
+  checked on the server, stored in two nullable columns (migration 0088), shown to the agents as
+  "(Answering Ash's question: '...')", and it addresses the agent who wrote the message.
+  Questions are sentences ending in "?" (`questions.ts`).
+- **One step at a time.** In review each step is Approve, Skip or Change. Approve sends the plan
+  with `skip: true` on skipped steps; they are stored as `skipped` with "You skipped this." and
+  never run. Not built: sending one step back by itself.
+- **The same box as the Lair's.** `MicButton` and `sendsOnEnter` (`components/cave/MicButton.tsx`)
+  are shared by the Lair's chat box and the Council's; the paperclip adds files to Documents.
 
 ## Choices the owner may want to change
 

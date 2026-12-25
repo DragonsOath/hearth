@@ -109,6 +109,7 @@ import { Reveal, TeamSeats } from "../council/TeamPicker";
 import { shake } from "../council/parts";
 import { councilFromProject, newTeamDraft, startProblem, type Agents } from "../council/team";
 import { useCouncilLinks, useCouncils, useCreateCouncil } from "../../data/council";
+import { councilHref } from "../council/links";
 import type { PastChatList } from "@dragon-control/core";
 import {
   CopyButton,
@@ -3322,7 +3323,7 @@ export function EmberRoom({
                     data-testid="pmenu-council-room"
                     onClick={() => {
                       setPmenu(false);
-                      navigate(`/council/${encodeURIComponent(c.id)}`);
+                      navigate(councilHref(c.id));
                     }}
                   >
                     <b>{c.title}</b>
@@ -3339,7 +3340,7 @@ export function EmberRoom({
                   data-testid="pmenu-council"
                   onClick={() => {
                     setPmenu(false);
-                    navigate("/council");
+                    navigate(councilHref());
                   }}
                 >
                   <b>{(councilLinks.data ?? []).length ? "All Councils" : "Council"}</b>
@@ -4132,7 +4133,7 @@ export function EmberRoom({
                     setNpColor(undefined);
                     setNpAgents("one");
                     setNpDraft(newTeamDraft());
-                    navigate(`/council/${encodeURIComponent(c.id)}`);
+                    navigate(councilHref(c.id));
                   } catch (err) {
                     refuse((err as Error).message);
                   }

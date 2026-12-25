@@ -2198,6 +2198,9 @@ export const councilMessages = sqliteTable(
     body: text("body").notNull(),
     devil: integer("devil").notNull().default(0),
     step: integer("step"),
+    /** The owner's reply: the message it answers, and the one question in it he picked. */
+    replyTo: integer("reply_to"),
+    replyQuote: text("reply_quote"),
   },
   (x) => [index("council_messages_council").on(x.councilId, x.id)],
 );

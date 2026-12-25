@@ -315,6 +315,32 @@ describe("the Council's rounds", () => {
     expect(after.stopped).toBeUndefined();
   });
 
+  it("the stop button also ends agents answering the owner, before Start or after", async () => {
+    const w = await world();
+    let waiting = 0;
+    w.answer(
+      (t) =>
+        new Promise<ExecResult>((resolve) => {
+          waiting++;
+          t.signal.addEventListener("abort", () =>
+            resolve({ ...emptyResult(), errorKind: "cancelled", error: "stopped by the owner" }),
+          );
+        }),
+    );
+    const c = w.council.create(garden);
+    w.council.post(c.id, "Can everyone hear me?");
+    while (waiting < 4) await new Promise((r) => setTimeout(r, 5));
+    const mid = await w.council.view(c.id);
+    // Running, so the room shows Stop, and what they are doing.
+    expect(mid.running).toBe(true);
+    expect(mid.thinking.every((t) => t.what === "answering you")).toBe(true);
+    w.council.stop(c.id);
+    await w.council.idle();
+    const after = await w.council.view(c.id);
+    expect(after).toMatchObject({ running: false, phase: "draft", thinking: [] });
+    expect(after.messages.filter((m) => m.kind === "answer")).toHaveLength(0);
+  });
+
   it("a missing program is named, and the Council runs with the rest", async () => {
     const w = await world({ missing: ["codex", "chatgpt"] });
     w.answer((t) => scripted(t, { agree: true, plan: "1. [Claude Code] Write the list" }));
@@ -421,6 +447,70 @@ describe("the Council's work", () => {
     const view = await w.council.view(c.id);
     expect(view.messages.filter((m) => m.kind === "answer")).toHaveLength(4);
     expect(view.phase).toBe("done");
+  });
+
+  it("approves step by step: a skipped step keeps its number, is marked, and is never run", async () => {
+    const w = await world();
+    w.answer((t) =>
+      scripted(t, {
+        agree: true,
+        plan: [
+          "1. [Claude Code] Write list.md",
+          "2. [Codex] Apply to three markets",
+          "3. [Codex] Check list.md",
+        ].join("\n"),
+      }),
+    );
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    w.council.start(c.id);
+    await w.council.idle();
+    const plan = (await w.council.view(c.id)).steps;
+    expect(plan).toHaveLength(3);
+    const before = w.calls.length;
+    w.council.approve(
+      c.id,
+      plan.map((s) => ({ owner: s.owner, text: s.text, outside: s.outside, skip: s.n === 2 })),
+    );
+    await w.council.idle();
+    const view = await w.council.view(c.id);
+    expect(view.steps.map((s) => [s.n, s.status])).toEqual([
+      [1, "done"],
+      [2, "skipped"],
+      [3, "done"],
+    ]);
+    expect(view.steps[1]!.result).toBe("You skipped this.");
+    // Nobody was asked to do step 2.
+    const work = w.calls.slice(before).filter((t) => turnOf(t.prompt).startsWith("DO STEP"));
+    expect(work.map((t) => turnOf(t.prompt))).not.toContainEqual(
+      expect.stringMatching(/^DO STEP 2/),
+    );
+    expect(work.length).toBeGreaterThan(0);
+    expect(view.messages.map((m) => m.body)).toContainEqual(
+      expect.stringContaining("You approved 2 of 3 steps and skipped 1."),
+    );
+    expect(view.phase).toBe("done");
+  });
+
+  it("refuses an approval that skips every step", async () => {
+    const w = await world();
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    w.council.start(c.id);
+    await w.council.idle();
+    const plan = (await w.council.view(c.id)).steps;
+    expect(() =>
+      w.council.approve(
+        c.id,
+        plan.map((s) => ({ owner: s.owner, text: s.text, outside: s.outside, skip: true })),
+      ),
+    ).toThrow("Keep at least one step to approve, or send the plan back.");
+    expect((await w.council.view(c.id)).phase).toBe("review");
+    // A skip in a plain edit is not a skip: editing never changes what runs.
+    w.council.editPlan(
+      c.id,
+      plan.map((s) => ({ owner: s.owner, text: s.text, outside: s.outside, skip: true })),
+    );
+    expect((await w.council.view(c.id)).steps.every((s) => s.status === "waiting")).toBe(true);
   });
 
   it("carries out the approved steps in order: doers work in the project folder, chat seats review", async () => {
@@ -1228,6 +1318,65 @@ describe("the seat that knows the owner", () => {
     expect(rounds(w.calls, "TELL THE COUNCIL")).toHaveLength(1);
   });
 
+  it("answers the owner before the Council starts, from its own chat, without starting a round", async () => {
+    const w = await world();
+    w.answer((t) => {
+      const turn = turnOf(t.prompt);
+      if (turn.startsWith("ANSWER THE OWNER") && t.seat === "claude")
+        return ok("ROWAN-ANSWER: you ran a bakery for six years.", "rowan-copy");
+      if (turn.startsWith("TELL THE COUNCIL"))
+        return ok("ABOUT-THE-OWNER: six years running a bakery.", "rowan-copy");
+      return ok(scripted(t, { agree: true }), t.seat === "claude" ? "rowan-copy" : null);
+    });
+    const c = w.council.create({ ...garden, maxRounds: 2, seats: withRowan });
+    // Not addressed to anyone and not a question: kept, and nobody is started for it.
+    w.council.post(c.id, "Thanks for joining.");
+    await w.council.idle();
+    expect(w.calls).toHaveLength(0);
+    // The owner asks Rowan by name, before pressing Start (12-24).
+    w.council.post(c.id, "@Rowan give the rest of the agents everything you know about me");
+    await w.council.idle();
+    expect(w.calls.map((t) => [t.seat, turnOf(t.prompt)])).toEqual([
+      ["claude", "ANSWER THE OWNER"],
+    ]);
+    // It answers from a copy of the chat it knows the owner from, and keeps that copy.
+    expect(w.calls[0]).toMatchObject({ fork: past.id, resume: null, persist: true });
+    expect(w.calls[0]!.prompt).toContain("You know the owner.");
+    expect(w.calls[0]!.prompt).toContain("everything you know about me");
+    let view = await w.council.view(c.id);
+    expect(view.messages.at(-1)).toMatchObject({ author: "claude", kind: "answer" });
+    // Nothing else moved: still not started, no round, nothing running.
+    expect(view).toMatchObject({ phase: "draft", round: 0, running: false });
+    expect(view.seats.claude!.session).toBe("rowan-copy");
+
+    // A question for everyone is answered by every seat, still without starting.
+    const before = w.calls.length;
+    w.council.post(c.id, "Can you all see this?");
+    await w.council.idle();
+    expect(
+      w.calls
+        .slice(before)
+        .map((t) => t.seat)
+        .sort(),
+    ).toEqual(["chatgpt", "claude", "claude-code", "codex"]);
+    view = await w.council.view(c.id);
+    expect(view).toMatchObject({ phase: "draft", round: 0, running: false });
+
+    // Start: round 1 holds what was said before it, and Rowan continues its copy.
+    w.council.start(c.id);
+    await w.council.idle();
+    const briefing = rounds(w.calls, "TELL THE COUNCIL");
+    expect(briefing).toHaveLength(1);
+    expect(briefing[0]).toMatchObject({ resume: "rowan-copy" });
+    expect(briefing[0]!.fork).toBeUndefined();
+    const first = rounds(w.calls, "ROUND 1");
+    expect(first).toHaveLength(4);
+    for (const t of first.filter((x) => x.seat !== "claude")) {
+      expect(t.prompt).toContain("everything you know about me");
+      expect(t.prompt).toContain("ROWAN-ANSWER: you ran a bakery for six years.");
+    }
+  });
+
   it("is one seat at most, and only a seat resumed from a past chat", async () => {
     const w = await world();
     expect(() =>
@@ -1395,5 +1544,71 @@ describe("the Council's Documents", () => {
     expect(existsSync(path.join(folder, "Documents", "notes.txt"))).toBe(false);
     expect(readFileSync(path.join(folder, "my-own-notes.txt"), "utf8")).toBe("mine");
     expect(w.council.has(c.id)).toBe(false);
+  });
+});
+
+describe("the owner's replies", () => {
+  it("a reply to one question reaches the agent who asked, with exactly that question quoted", async () => {
+    const w = await world();
+    w.answer((t) => {
+      if (t.seat === "codex" && turnOf(t.prompt).startsWith("ANSWER"))
+        return "CODEX-ANSWER: two beds, then.";
+      return scripted(t, { agree: true });
+    });
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    const asked = w.council.store.say(c.id, {
+      author: "codex",
+      kind: "answer",
+      body: "Two questions.\nHow big is the garden?\nDo you want raised beds?",
+    });
+    w.council.post(c.id, "Raised, please.", { id: asked.id, quote: "Do you want raised beds?" });
+    await w.council.idle();
+    // Nobody was named: the reply is for the agent who asked, and only it answers.
+    expect(w.calls.map((t) => [t.seat, turnOf(t.prompt)])).toEqual([["codex", "ANSWER THE OWNER"]]);
+    expect(w.calls[0]!.prompt).toContain(
+      `(Answering Codex's question: "Do you want raised beds?")\nRaised, please.`,
+    );
+    const view = await w.council.view(c.id);
+    const mine = view.messages.find((m) => m.author === "owner")!;
+    expect(mine.replyTo).toEqual({ id: asked.id, quote: "Do you want raised beds?" });
+    expect(view.phase).toBe("draft");
+  });
+
+  it("a reply to a whole message quotes its first line, and every later prompt keeps it", async () => {
+    const w = await world();
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    const said = w.council.store.say(c.id, {
+      author: "claude",
+      kind: "answer",
+      body: "Start with tomatoes.\nThey are easy.",
+    });
+    w.council.post(c.id, "Good idea.", { id: said.id });
+    await w.council.idle();
+    expect(rounds(w.calls, "ANSWER").map((t) => t.seat)).toEqual(["claude"]);
+    w.council.start(c.id);
+    await w.council.idle();
+    for (const t of rounds(w.calls, "ROUND 1"))
+      expect(t.prompt).toContain(
+        `(Replying to Claude's message: "Start with tomatoes.")\nGood idea.`,
+      );
+  });
+
+  it("refuses a reply to something that is not an agent's message here, or a quote not in it", async () => {
+    const w = await world();
+    const c = w.council.create(garden);
+    const other = w.council.create({ ...garden, title: "Another" });
+    const theirs = w.council.store.say(other.id, { author: "codex", kind: "answer", body: "Hi?" });
+    const mine = w.council.post(c.id, "Hello.");
+    const note = w.council.store.say(c.id, { author: "system", kind: "note", body: "Note." });
+    const agent = w.council.store.say(c.id, { author: "codex", kind: "answer", body: "Ready?" });
+    for (const bad of [{ id: theirs.id }, { id: mine.id }, { id: note.id }, { id: "x" }, 5])
+      expect(() => w.council.post(c.id, "Yes.", bad)).toThrow(CouncilError);
+    expect(() => w.council.post(c.id, "Yes.", { id: agent.id, quote: "Something else?" })).toThrow(
+      "That question is not in the message it quotes.",
+    );
+    // Nothing given is a plain message, as before replies existed.
+    expect(w.council.post(c.id, "Plain.").replyTo).toBeUndefined();
+    expect(w.council.post(c.id, "Yes.", { id: agent.id }).replyTo).toEqual({ id: agent.id });
   });
 });

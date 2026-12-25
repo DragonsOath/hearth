@@ -65,7 +65,8 @@ function reply(who, prompt, remembered, canWrite) {
   if (/^TELL THE COUNCIL ABOUT THE OWNER/.test(turn))
     return `${who}, on the owner:${memory} they ran a small bakery for six years, hold a food safety certificate, and like short written plans.`;
   if (/^ROUND 1/.test(turn))
-    return `${who}'s own plan:${memory}\n1. Decide what matters most.\n2. Make a short list.\n3. Check it with someone.\nBiggest risk: starting too late.`;
+    return `${who}'s own plan:${memory}\n1. Decide what matters most.\n2. Make a short list.\n3. Check it with someone.\nBiggest risk: starting too late.
+Two questions for you. How many people are coming? Is there a budget?`;
   if (/^ROUND/.test(turn))
     return prompt.includes("DEVIL'S ADVOCATE: this round that is you")
       ? `${who}, arguing the other side: the list is too long and nobody owns it. I would cut it in half.\nVERDICT: KEEP DEBATING`

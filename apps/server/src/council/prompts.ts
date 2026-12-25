@@ -72,6 +72,35 @@ function label(m: CouncilMessage, seats: CouncilSeats): string {
   return what ? `${who} (${what})` : who;
 }
 
+/** One line of an agent's message, for a quote: its first line, cut short. */
+export function excerpt(body: string, max = 160): string {
+  const first = body.trim().split(/\n/)[0] ?? "";
+  return first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+}
+
+/**
+ * The owner's replies, with what they answer written on top (12-24: the agents asked many
+ * questions and could not tell which one he was answering): "Answering Ash's question: '...'".
+ * `all` is the whole transcript, so the original is found even when this seat is only sent what is
+ * new since its last turn.
+ */
+export function withReplies(
+  messages: readonly CouncilMessage[],
+  all: readonly CouncilMessage[],
+  seats: CouncilSeats,
+): CouncilMessage[] {
+  return messages.map((m) => {
+    if (m.author !== "owner" || !m.replyTo) return m;
+    const original = all.find((x) => x.id === m.replyTo!.id);
+    if (!original || original.author === "owner" || original.author === "system") return m;
+    const who = seatName(seats, original.author);
+    const line = m.replyTo.quote
+      ? `(Answering ${who}'s question: "${m.replyTo.quote}")`
+      : `(Replying to ${who}'s message: "${excerpt(original.body)}")`;
+    return { ...m, body: `${line}\n${m.body}` };
+  });
+}
+
 export function transcriptText(
   messages: readonly CouncilMessage[],
   seats: CouncilSeats = {},

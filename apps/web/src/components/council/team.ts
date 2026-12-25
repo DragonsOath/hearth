@@ -253,6 +253,20 @@ export function councilFromProject(o: {
   };
 }
 
+/**
+ * Whether Home's "Start a project" is making a team. On a phone the War Room's page says it is
+ * for a tablet or computer (11-13), so one agent in a project folder is not offered there, but a
+ * team is (12-24): a Council's room is made for a phone, and its agents work on the PC Hearth runs
+ * on, so there is no PC to pick. Picking the War Room on a phone is picking a team.
+ */
+export function startsTeam(o: {
+  zone: "lair" | "war-room";
+  agents: Agents;
+  phone: boolean;
+}): boolean {
+  return o.zone === "war-room" && (o.phone || o.agents === "team");
+}
+
 /** What stops the form, in plain words, or null when it can be sent. */
 export function startProblem(o: { name: string; agents: Agents; draft: TeamDraft }): string | null {
   if (!o.name.trim()) return "Give it a name.";

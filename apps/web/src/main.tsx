@@ -42,7 +42,7 @@ import { AskPage } from "./pages/Ask";
 import { ImportReviewPage } from "./pages/ImportReview";
 import { WelcomePage } from "./pages/Welcome";
 import { WarRoomPage } from "./pages/WarRoom";
-import { CouncilPage, CouncilRoomPage } from "./pages/Council";
+import { CouncilAppRoute, CouncilWarRoomPage } from "./pages/CouncilWarRoom";
 import { HomeScreenPage } from "./pages/HomeScreen";
 import { TvPage } from "./pages/tv/Tv";
 import { TvApprovePage } from "./pages/auth/TvApprove";
@@ -84,6 +84,23 @@ const router = createBrowserRouter([
     element: (
       <AuthGate>
         <WarRoomPage />
+      </AuthGate>
+    ),
+  },
+  // The Council in the War Room's frame on a tablet or computer (a phone goes to /council).
+  {
+    path: "war-room/council",
+    element: (
+      <AuthGate>
+        <CouncilWarRoomPage />
+      </AuthGate>
+    ),
+  },
+  {
+    path: "war-room/council/:id",
+    element: (
+      <AuthGate>
+        <CouncilWarRoomPage room />
       </AuthGate>
     ),
   },
@@ -130,8 +147,9 @@ const router = createBrowserRouter([
       { path: "logs", element: <LogsPage /> },
       { path: "backups", element: <BackupsPage /> },
       { path: "todo", element: <TodoPage /> },
-      { path: "council", element: <CouncilPage /> },
-      { path: "council/:id", element: <CouncilRoomPage /> },
+      // The phone's Council; a tablet or computer goes on to the War Room's.
+      { path: "council", element: <CouncilAppRoute /> },
+      { path: "council/:id", element: <CouncilAppRoute room /> },
       { path: "releases", element: <ReleasesPage /> },
       { path: "plan", element: <PlanPage /> },
       { path: "forge", element: <SavedWorkPage /> },

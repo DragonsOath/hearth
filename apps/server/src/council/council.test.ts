@@ -449,6 +449,70 @@ describe("the Council's work", () => {
     expect(view.phase).toBe("done");
   });
 
+  it("approves step by step: a skipped step keeps its number, is marked, and is never run", async () => {
+    const w = await world();
+    w.answer((t) =>
+      scripted(t, {
+        agree: true,
+        plan: [
+          "1. [Claude Code] Write list.md",
+          "2. [Codex] Apply to three markets",
+          "3. [Codex] Check list.md",
+        ].join("\n"),
+      }),
+    );
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    w.council.start(c.id);
+    await w.council.idle();
+    const plan = (await w.council.view(c.id)).steps;
+    expect(plan).toHaveLength(3);
+    const before = w.calls.length;
+    w.council.approve(
+      c.id,
+      plan.map((s) => ({ owner: s.owner, text: s.text, outside: s.outside, skip: s.n === 2 })),
+    );
+    await w.council.idle();
+    const view = await w.council.view(c.id);
+    expect(view.steps.map((s) => [s.n, s.status])).toEqual([
+      [1, "done"],
+      [2, "skipped"],
+      [3, "done"],
+    ]);
+    expect(view.steps[1]!.result).toBe("You skipped this.");
+    // Nobody was asked to do step 2.
+    const work = w.calls.slice(before).filter((t) => turnOf(t.prompt).startsWith("DO STEP"));
+    expect(work.map((t) => turnOf(t.prompt))).not.toContainEqual(
+      expect.stringMatching(/^DO STEP 2/),
+    );
+    expect(work.length).toBeGreaterThan(0);
+    expect(view.messages.map((m) => m.body)).toContainEqual(
+      expect.stringContaining("You approved 2 of 3 steps and skipped 1."),
+    );
+    expect(view.phase).toBe("done");
+  });
+
+  it("refuses an approval that skips every step", async () => {
+    const w = await world();
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    w.council.start(c.id);
+    await w.council.idle();
+    const plan = (await w.council.view(c.id)).steps;
+    expect(() =>
+      w.council.approve(
+        c.id,
+        plan.map((s) => ({ owner: s.owner, text: s.text, outside: s.outside, skip: true })),
+      ),
+    ).toThrow("Keep at least one step to approve, or send the plan back.");
+    expect((await w.council.view(c.id)).phase).toBe("review");
+    // A skip in a plain edit is not a skip: editing never changes what runs.
+    w.council.editPlan(
+      c.id,
+      plan.map((s) => ({ owner: s.owner, text: s.text, outside: s.outside, skip: true })),
+    );
+    expect((await w.council.view(c.id)).steps.every((s) => s.status === "waiting")).toBe(true);
+  });
+
   it("carries out the approved steps in order: doers work in the project folder, chat seats review", async () => {
     const w = await world();
     w.answer((t) => scripted(t, { agree: true }));

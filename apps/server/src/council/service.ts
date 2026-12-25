@@ -550,22 +550,30 @@ export class Council {
     this.changed(id);
   }
 
-  private planFrom(v: unknown, lineup: readonly CouncilSeatId[]): CouncilStep[] {
+  private planFrom(
+    v: unknown,
+    lineup: readonly CouncilSeatId[],
+    o: { skips?: boolean } = {},
+  ): CouncilStep[] {
     if (!Array.isArray(v) || !v.length) throw new CouncilError("A plan needs at least one step.");
     if (v.length > COUNCIL_MAX_STEPS)
       throw new CouncilError(`A plan has at most ${COUNCIL_MAX_STEPS} steps.`);
-    return v.map((s: { owner?: unknown; text?: unknown; outside?: unknown }, i) => {
+    return v.map((s: { owner?: unknown; text?: unknown; outside?: unknown; skip?: unknown }, i) => {
       const owner = s?.owner;
       if (owner !== "you" && !(isCouncilSeatId(owner) && lineup.includes(owner)))
         throw new CouncilError(`Step ${i + 1} needs an owner from this Council.`);
       const text = clean(s?.text, 500);
       if (!text) throw new CouncilError(`Step ${i + 1} is empty.`);
+      // Approving step by step (12-24): a step he skipped keeps its number, stays in the plan
+      // for him to see, and is never run.
+      const skipped = o.skips === true && s?.skip === true;
       return {
         n: i + 1,
         owner: owner as CouncilStepOwner,
         text,
         outside: s?.outside === true,
-        status: "waiting" as const,
+        status: skipped ? ("skipped" as const) : ("waiting" as const),
+        ...(skipped ? { result: "You skipped this." } : {}),
       };
     });
   }
@@ -583,11 +591,22 @@ export class Council {
   approve(id: string, steps?: unknown): void {
     const c = this.need(id);
     if (c.phase !== "review") throw new CouncilError("There is no plan waiting for your approval.");
-    if (steps !== undefined)
-      this.store.update(id, { steps: this.planFrom(steps, councilLineup(c.seats)) });
-    if (!this.need(id).steps.length) throw new CouncilError("The plan has no steps to approve.");
+    const plan =
+      steps !== undefined
+        ? this.planFrom(steps, councilLineup(c.seats), { skips: true })
+        : this.need(id).steps;
+    if (!plan.length) throw new CouncilError("The plan has no steps to approve.");
+    const kept = plan.filter((s) => s.status !== "skipped").length;
+    if (!kept) throw new CouncilError("Keep at least one step to approve, or send the plan back.");
+    if (steps !== undefined) this.store.update(id, { steps: plan });
     this.store.update(id, { phase: "doing", stopped: null });
-    this.note(c, "You approved the plan. The work starts now, one step at a time.");
+    const left = plan.length - kept;
+    this.note(
+      c,
+      left
+        ? `You approved ${kept} of ${plan.length} steps and skipped ${left}. The work starts now, one step at a time.`
+        : "You approved the plan. The work starts now, one step at a time.",
+    );
     this.drive(id);
   }
 

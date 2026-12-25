@@ -31,6 +31,7 @@ import {
   teamProblem,
   teamSeats,
   type CouncilMessage,
+  type CouncilReplyTo,
   type CouncilOutsideAction,
   type CouncilSeatHealth,
   type CouncilSeatId,
@@ -61,6 +62,7 @@ import {
   seatName,
   synthesisPrompt,
   visibleFor,
+  withReplies,
   workPrompt,
   writePrompt,
   type TurnContext,
@@ -456,17 +458,51 @@ export class Council {
    * himself before pressing Start and heard nothing): the seats answer, the phase stays "draft",
    * no round starts, and the message is in the transcript of round 1 when Start is pressed.
    */
-  post(id: string, text: unknown): CouncilMessage {
+  post(id: string, text: unknown, reply?: unknown): CouncilMessage {
     const c = this.need(id);
     const body = clean(text, COUNCIL_TEXT_MAX.message);
     if (!body) throw new CouncilError("Type a message first.");
-    const m = this.store.say(id, { author: "owner", kind: "owner", body, round: 0 });
+    const replyTo = this.replyOf(id, reply);
+    const m = this.store.say(id, {
+      author: "owner",
+      kind: "owner",
+      body,
+      round: 0,
+      ...(replyTo ? { replyTo } : {}),
+    });
     this.changed(id);
     if (!this.live.has(id)) {
-      const named = addressedSeats(body, councilLineup(c.seats), councilNames(c.seats));
+      const lineup = councilLineup(c.seats);
+      const named = addressedSeats(body, lineup, councilNames(c.seats));
+      // A reply is for the agent who wrote what it answers, as if he had named it.
+      const asked = replyTo
+        ? this.store.messages(id).find((x) => x.id === replyTo.id)?.author
+        : undefined;
+      if (asked && isCouncilSeatId(asked) && lineup.includes(asked) && !named.includes(asked))
+        named.push(asked);
       if (named.length || body.includes("?")) this.answer(id, named);
     }
     return m;
+  }
+
+  /**
+   * What an owner's reply answers, checked: an agent's message in this Council, and when he picked
+   * one question, words that are really in it. Nothing given is a plain message.
+   */
+  private replyOf(id: string, v: unknown): CouncilReplyTo | undefined {
+    if (v === undefined || v === null) return undefined;
+    const o = (typeof v === "object" ? v : {}) as Record<string, unknown>;
+    const n = Number(o.id);
+    const original = Number.isInteger(n)
+      ? this.store.messages(id).find((m) => m.id === n)
+      : undefined;
+    if (!original || original.author === "owner" || original.author === "system")
+      throw new CouncilError("That message is not one of the agents' messages in this Council.");
+    if (o.quote === undefined || o.quote === null || o.quote === "") return { id: n };
+    const quote = clean(o.quote, COUNCIL_TEXT_MAX.quote).replace(/\s+/g, " ");
+    if (!quote || !original.body.replace(/\s+/g, " ").includes(quote))
+      throw new CouncilError("That question is not in the message it quotes.");
+    return { id: n, quote };
   }
 
   /** Change one seat before the Council starts, or after its past chat could not be opened. */
@@ -697,10 +733,14 @@ export class Council {
               }
             : undefined;
         const all = this.store.messages(id);
-        const messages = visibleFor(seat, all, {
-          ...opts,
-          ...(own && state.seen !== undefined ? { since: state.seen } : {}),
-        });
+        const messages = withReplies(
+          visibleFor(seat, all, {
+            ...opts,
+            ...(own && state.seen !== undefined ? { since: state.seen } : {}),
+          }),
+          all,
+          c.seats,
+        );
         const prompt = build(
           {
             messages,

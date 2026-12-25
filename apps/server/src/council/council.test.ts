@@ -1482,3 +1482,69 @@ describe("the Council's Documents", () => {
     expect(w.council.has(c.id)).toBe(false);
   });
 });
+
+describe("the owner's replies", () => {
+  it("a reply to one question reaches the agent who asked, with exactly that question quoted", async () => {
+    const w = await world();
+    w.answer((t) => {
+      if (t.seat === "codex" && turnOf(t.prompt).startsWith("ANSWER"))
+        return "CODEX-ANSWER: two beds, then.";
+      return scripted(t, { agree: true });
+    });
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    const asked = w.council.store.say(c.id, {
+      author: "codex",
+      kind: "answer",
+      body: "Two questions.\nHow big is the garden?\nDo you want raised beds?",
+    });
+    w.council.post(c.id, "Raised, please.", { id: asked.id, quote: "Do you want raised beds?" });
+    await w.council.idle();
+    // Nobody was named: the reply is for the agent who asked, and only it answers.
+    expect(w.calls.map((t) => [t.seat, turnOf(t.prompt)])).toEqual([["codex", "ANSWER THE OWNER"]]);
+    expect(w.calls[0]!.prompt).toContain(
+      `(Answering Codex's question: "Do you want raised beds?")\nRaised, please.`,
+    );
+    const view = await w.council.view(c.id);
+    const mine = view.messages.find((m) => m.author === "owner")!;
+    expect(mine.replyTo).toEqual({ id: asked.id, quote: "Do you want raised beds?" });
+    expect(view.phase).toBe("draft");
+  });
+
+  it("a reply to a whole message quotes its first line, and every later prompt keeps it", async () => {
+    const w = await world();
+    w.answer((t) => scripted(t, { agree: true }));
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    const said = w.council.store.say(c.id, {
+      author: "claude",
+      kind: "answer",
+      body: "Start with tomatoes.\nThey are easy.",
+    });
+    w.council.post(c.id, "Good idea.", { id: said.id });
+    await w.council.idle();
+    expect(rounds(w.calls, "ANSWER").map((t) => t.seat)).toEqual(["claude"]);
+    w.council.start(c.id);
+    await w.council.idle();
+    for (const t of rounds(w.calls, "ROUND 1"))
+      expect(t.prompt).toContain(
+        `(Replying to Claude's message: "Start with tomatoes.")\nGood idea.`,
+      );
+  });
+
+  it("refuses a reply to something that is not an agent's message here, or a quote not in it", async () => {
+    const w = await world();
+    const c = w.council.create(garden);
+    const other = w.council.create({ ...garden, title: "Another" });
+    const theirs = w.council.store.say(other.id, { author: "codex", kind: "answer", body: "Hi?" });
+    const mine = w.council.post(c.id, "Hello.");
+    const note = w.council.store.say(c.id, { author: "system", kind: "note", body: "Note." });
+    const agent = w.council.store.say(c.id, { author: "codex", kind: "answer", body: "Ready?" });
+    for (const bad of [{ id: theirs.id }, { id: mine.id }, { id: note.id }, { id: "x" }, 5])
+      expect(() => w.council.post(c.id, "Yes.", bad)).toThrow(CouncilError);
+    expect(() => w.council.post(c.id, "Yes.", { id: agent.id, quote: "Something else?" })).toThrow(
+      "That question is not in the message it quotes.",
+    );
+    // Nothing given is a plain message, as before replies existed.
+    expect(w.council.post(c.id, "Plain.").replyTo).toBeUndefined();
+    expect(w.council.post(c.id, "Yes.", { id: agent.id }).replyTo).toEqual({ id: agent.id });
+  });
+});

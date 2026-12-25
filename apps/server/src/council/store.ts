@@ -7,6 +7,7 @@ import {
   type CouncilMessageKind,
   type CouncilOutsideAction,
   type CouncilPhase,
+  type CouncilReplyTo,
   type CouncilSeatId,
   type CouncilSeats,
   type CouncilSeatState,
@@ -247,12 +248,14 @@ export class CouncilStore {
       round?: number;
       devil?: boolean;
       step?: number;
+      replyTo?: CouncilReplyTo;
     },
   ): CouncilMessage {
     const at = now();
     const r = this.run(
-      `INSERT INTO council_messages (council_id, at, author, kind, round, body, devil, step)
-       VALUES (?,?,?,?,?,?,?,?)`,
+      `INSERT INTO council_messages
+         (council_id, at, author, kind, round, body, devil, step, reply_to, reply_quote)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
       councilId,
       at,
       m.author,
@@ -261,6 +264,8 @@ export class CouncilStore {
       m.body,
       m.devil ? 1 : 0,
       m.step ?? null,
+      m.replyTo?.id ?? null,
+      m.replyTo?.quote ?? null,
     );
     this.run("UPDATE councils SET updated_at=? WHERE id=?", at, councilId);
     return {
@@ -272,6 +277,7 @@ export class CouncilStore {
       body: m.body,
       ...(m.devil ? { devil: true } : {}),
       ...(m.step ? { step: m.step } : {}),
+      ...(m.replyTo ? { replyTo: m.replyTo } : {}),
     };
   }
 
@@ -287,6 +293,8 @@ export class CouncilStore {
       body: string;
       devil: number;
       step: number | null;
+      reply_to?: number | null;
+      reply_quote?: string | null;
     }[];
     return rows.map((r) => ({
       id: r.id,
@@ -297,6 +305,9 @@ export class CouncilStore {
       body: r.body,
       ...(r.devil ? { devil: true } : {}),
       ...(r.step ? { step: r.step } : {}),
+      ...(r.reply_to
+        ? { replyTo: { id: r.reply_to, ...(r.reply_quote ? { quote: r.reply_quote } : {}) } }
+        : {}),
     }));
   }
 

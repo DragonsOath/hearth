@@ -31,6 +31,9 @@ const SCHEMA = [
   ...readFileSync(path.join(SERVER_ROOT, "drizzle", "0087_council.sql"), "utf8").split(
     "--> statement-breakpoint",
   ),
+  ...readFileSync(path.join(SERVER_ROOT, "drizzle", "0088_council_reply.sql"), "utf8").split(
+    "--> statement-breakpoint",
+  ),
 ].join("\n");
 
 let dir = "";

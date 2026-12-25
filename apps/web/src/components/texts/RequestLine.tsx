@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { ArrowDownLeft, ArrowUpRight, Smartphone, Trash2 } from "lucide-react";
 import {
@@ -1183,6 +1183,37 @@ function History({ view }: { view: RequestLineView }) {
 
 /* ---------- the page ---------- */
 
+/**
+ * What waits on the owner, always open (it never folds like the page's other sections). When a
+ * new one arrives while the page is open (a test text, or a real one), the page moves to it, so
+ * "the approval is waiting" never points at something out of sight.
+ */
+function WaitingForYou({ waiting }: { waiting: TextRequest[] }) {
+  const ids = waiting.map((r) => r.id).join(" ");
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const now = new Set(ids ? ids.split(" ") : []);
+    const before = seen.current;
+    seen.current = now;
+    // The first look: nothing arrived while the owner was watching.
+    if (!before || ![...now].some((id) => !before.has(id))) return;
+    const el = document.getElementById("request-line-waiting");
+    if (!el) return;
+    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+  }, [ids]);
+  if (!waiting.length) return null;
+  return (
+    <Section title="Waiting for you" id="request-line-waiting" alwaysOpen>
+      <ul className="space-y-2" data-testid="request-line-waiting-list">
+        {waiting.map((r) => (
+          <TextRequestCard key={r.id} request={r} />
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 export function RequestLine() {
   const { data: view, isPending, error, refetch } = useRequestLine();
   const save = useSaveRequestLine();
@@ -1263,15 +1294,7 @@ export function RequestLine() {
         </ul>
       </Section>
 
-      {waiting.length > 0 && (
-        <Section title="Waiting for you" id="request-line-waiting">
-          <ul className="space-y-2">
-            {waiting.map((r) => (
-              <TextRequestCard key={r.id} request={r} />
-            ))}
-          </ul>
-        </Section>
-      )}
+      <WaitingForYou waiting={waiting} />
 
       <PhoneSection view={view} />
       <PeopleSection view={view} />

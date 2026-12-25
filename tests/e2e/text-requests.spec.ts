@@ -99,6 +99,15 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
         : poster("Harbor Lights", "#12314f", "#d98a3d"),
     }),
   );
+  // The owner once closed "Waiting for you" (as every Settings section could be): what waits on
+  // them is shown anyway.
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem("section-open:settings:request-line-waiting", "0");
+    } catch {
+      // No storage: nothing to set.
+    }
+  });
   try {
     await page.goto("/settings#request-line");
     const line = page.getByTestId("request-line");
@@ -128,6 +137,12 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     });
     const card = line.getByTestId("text-request-card").filter({ hasText: "Mary wants" });
     await expect(card).toContainText("Mary wants Harbor Lights (2019)");
+    // "Waiting for you" is open though the owner closed every section, and the page went to it.
+    await expect(line.locator("#request-line-waiting")).toBeInViewport({ timeout: 10_000 });
+    await expect(card).toBeInViewport();
+    await expect(
+      line.locator('[data-testid="section-toggle-settings:request-line-waiting"]'),
+    ).toHaveCount(0);
     await expect(card).toContainText("Can you get the movie Harbor Lights?");
     await expect(card).toContainText("Test");
     await expect(card.getByTestId("text-request-approve")).toBeEnabled();

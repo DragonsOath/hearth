@@ -38,7 +38,9 @@ const client = (o: { voice?: boolean; avatar?: boolean } = {}) => {
   if (o.voice) qc.setQueryData(["voice"], { configured: true });
   qc.setQueryData(
     ["workspace", false],
-    o.avatar ? { ownerAvatarAt: "2026-12-24T09:00:00.000Z", ownerName: "Sam" } : {},
+    o.avatar
+      ? { actions: [], ownerAvatarAt: "2026-12-24T09:00:00.000Z", ownerName: "Sam" }
+      : { actions: [] },
   );
   return qc;
 };
@@ -110,6 +112,16 @@ describe("a message in the Council", () => {
     expect(markup).not.toContain("/brand/ember-");
     expect(markup).toContain("flex-row-reverse");
     expect(markup).toContain("Keep it short.");
+  });
+
+  it("the owner's messages carry his own picture, and the person icon only without one", () => {
+    const mine = message({ author: "owner", kind: "owner", body: "Go on." });
+    const pictured = html(mine, seats, { avatar: true });
+    expect(pictured).toContain('data-testid="council-owner-picture"');
+    expect(pictured).toContain("/api/owner/avatar?v=");
+    const plain = html(mine);
+    expect(plain).not.toContain("council-owner-picture");
+    expect(plain).toContain("council-avatar");
   });
 
   it("Hearth's own notes are a plain line, with nobody's name on them", () => {

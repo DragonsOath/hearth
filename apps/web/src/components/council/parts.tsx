@@ -17,6 +17,8 @@ import {
   type CouncilStepOwner,
 } from "@dragon-control/core";
 import { AgentPicture } from "../agents/AgentLook";
+import { useWorkspace } from "../../data/api";
+import { OwnerAvatar } from "../shell/OwnerAvatar";
 import { cx } from "../ui";
 
 /**
@@ -87,6 +89,20 @@ export function SeatAvatar({
   off?: boolean;
 }) {
   const seat = useSeatProfile(who);
+  // The owner's own picture (Settings), as beside his messages in the Lair and the War Room
+  // (12-24); the plain person icon only when he has not set one.
+  const ownPicture = Boolean(useWorkspace().data?.ownerAvatarAt);
+  if (who === "owner" && ownPicture)
+    return (
+      <span className="shrink-0" data-testid="council-owner-picture">
+        <OwnerAvatar
+          className={cx(
+            "border border-gold/40",
+            size === "sm" ? "h-7 w-7 text-[0.62rem]" : "h-10 w-10 text-[0.8rem]",
+          )}
+        />
+      </span>
+    );
   if (seat)
     return (
       <AgentPicture

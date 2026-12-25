@@ -6,6 +6,7 @@ import {
   TEXT_REQUEST_WORDING_NAMES,
   isPersonNumber,
   normalizePhone,
+  readingWords,
   samePhone,
   showPhone,
   type JobStepInput,
@@ -116,6 +117,9 @@ export class RequestLineOperations {
           : `${view.phone.name} is connected but not answering right now.`
         : "No phone is connected yet. Only the owner can do that, on the phone (see phone.steps).",
     );
+    // Plain texts only is most of the way to nothing: most messages today are chat messages.
+    if (view.phone && !readingWords(view.phone.paths).all)
+      missing.push(`${readingWords(view.phone.paths).text} Only the owner can, on the phone.`);
     (allowed.length ? ready : missing).push(
       allowed.length
         ? `${allowed.length} ${allowed.length === 1 ? "person" : "people"} can ask.`
@@ -137,7 +141,13 @@ export class RequestLineOperations {
       missing,
       phone: {
         connected: Boolean(view.phone),
-        ...(view.phone ? { name: view.phone.name, online: view.phone.online } : {}),
+        ...(view.phone
+          ? {
+              name: view.phone.name,
+              online: view.phone.online,
+              reading: readingWords(view.phone.paths).text,
+            }
+          : {}),
         steps: REQUEST_LINE_PHONE_STEPS,
       },
       people: allowed.map((p) => ({ name: p.name, phone: showPhone(p.phone) })),

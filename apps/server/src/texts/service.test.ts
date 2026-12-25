@@ -1354,6 +1354,187 @@ describe("test mode", () => {
   });
 });
 
+describe("chat messages, picture messages and group chats (the messaging app's notifications)", () => {
+  const CHAT = "com.google.android.apps.messaging|conv-7";
+  const GROUP = "com.google.android.apps.messaging|conv-family";
+
+  it("reads a chat message like any text, and hands its replies back with the conversation", async () => {
+    const l = await line();
+    const r = await l.texts.incoming({
+      from: MARY,
+      body: "Can you get Harbor Lights?",
+      ref: "chat-1",
+      via: "chat",
+      thread: CHAT,
+    });
+    expect(r.outcome).toBe("pending");
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ from: "Mary", state: "pending", via: "chat" });
+    expect(req!.group).toBeUndefined();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    // The reply names the conversation, so the phone answers in the same chat.
+    const { messages } = await l.texts.outbox();
+    expect(messages).toEqual([
+      {
+        id: expect.any(Number),
+        to: MARY,
+        body: "Approved: Harbor Lights (2019). I'll text you when it lands.",
+        thread: CHAT,
+      },
+    ]);
+    // The phone says it went with the messaging app's own Reply.
+    await l.texts.sent(messages[0]!.id, true, undefined, undefined, "chat");
+    const rows = await l.handle.db.select().from(t.textMessages);
+    expect(rows.find((m) => m.direction === "out")).toMatchObject({ status: "sent", via: "chat" });
+    expect(rows.find((m) => m.direction === "in")).toMatchObject({
+      via: "chat",
+      relayRef: "chat-1",
+    });
+    // The arrival text goes back there too, with its picture for the phone to send.
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.tick();
+    const arrival = (await l.texts.outbox()).messages.at(-1)!;
+    expect(arrival).toMatchObject({ thread: CHAT, picture: true });
+  });
+
+  it("treats a request in a group chat as a request, and answers in that group", async () => {
+    const l = await line();
+    await l.texts.incoming({
+      from: MARY,
+      body: "can you get the movie Harbor Lights",
+      ref: "chat-g1",
+      via: "chat",
+      thread: GROUP,
+      group: "  Family   chat ",
+    });
+    const [req] = await l.requests();
+    expect(req).toMatchObject({
+      from: "Mary",
+      state: "pending",
+      via: "chat",
+      group: "Family chat",
+    });
+    await l.texts.decide(req!.id, "decline", "hearth");
+    await l.settle();
+    expect((await l.texts.outbox()).messages).toMatchObject([{ to: MARY, thread: GROUP }]);
+    // An unknown number asking in a group waits like any other, and remembers where it asked.
+    await l.texts.incoming({
+      from: STRANGER,
+      body: "can you get the show Signal Hill",
+      ref: "chat-g2",
+      via: "chat",
+      thread: GROUP,
+      group: "Family chat",
+    });
+    const unknown = (await l.requests()).find((x) => x.state === "unknown")!;
+    expect(unknown).toMatchObject({ via: "chat", group: "Family chat" });
+  });
+
+  it("reads a message once when the phone saw it both ways", async () => {
+    const l = await line();
+    // The notification first, then the same text from the text receiver a moment later.
+    await l.texts.incoming({
+      from: MARY,
+      body: "Can you get  Harbor Lights?",
+      ref: "chat-1",
+      via: "chat",
+      thread: CHAT,
+    });
+    const twin = await l.texts.incoming({
+      from: "15550102233",
+      body: "can you get harbor lights?",
+      ref: "sms-1",
+      via: "sms",
+    });
+    expect(twin.outcome).toBe("duplicate");
+    expect(await l.requests()).toHaveLength(1);
+    // The other way round.
+    const m = await line();
+    await m.texts.incoming({
+      from: SAM,
+      body: "can you get Harbor Lights",
+      ref: "sms-9",
+      via: "sms",
+    });
+    expect(
+      (
+        await m.texts.incoming({
+          from: SAM,
+          body: "can you get Harbor Lights",
+          ref: "chat-9",
+          via: "chat",
+          thread: CHAT,
+        })
+      ).outcome,
+    ).toBe("duplicate");
+    // The same words again, seen the same way, are a second message; and so are they later.
+    const again = await m.texts.incoming({
+      from: SAM,
+      body: "can you get Harbor Lights",
+      ref: "sms-10",
+      via: "sms",
+    });
+    expect(again.outcome).not.toBe("duplicate");
+    m.later(5);
+    const later = await m.texts.incoming({
+      from: SAM,
+      body: "can you get Harbor Lights",
+      ref: "chat-11",
+      via: "chat",
+      thread: CHAT,
+    });
+    expect(later.outcome).not.toBe("duplicate");
+  });
+
+  it("follows an answer to Ember's question into the chat it was given in", async () => {
+    const l = await line({
+      search: [
+        {
+          tmdbId: HARBOR,
+          mediaType: "movie",
+          title: "Harbor Lights",
+          year: 2019,
+          status: "not requested",
+        },
+        {
+          tmdbId: SIGNAL,
+          mediaType: "tv",
+          title: "Harbor Lights",
+          year: 2018,
+          status: "not requested",
+        },
+      ],
+    });
+    await l.texts.incoming({
+      from: MARY,
+      body: "can you get Harbor Lights",
+      ref: "sms-1",
+      via: "sms",
+    });
+    expect((await l.requests())[0]!.state).toBe("asking");
+    // The question went as a plain text; she answers in the chat.
+    expect((await l.texts.outbox()).messages[0]!.thread).toBeUndefined();
+    await l.texts.incoming({ from: MARY, body: "1", ref: "chat-2", via: "chat", thread: CHAT });
+    const [req] = await l.requests();
+    expect(req!.state).toBe("pending");
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    expect((await l.texts.outbox()).messages.at(-1)).toMatchObject({ thread: CHAT });
+  });
+
+  it("tells the phone who is on the list by name, and shows how the phone is reading", async () => {
+    const l = await line();
+    const config = await l.texts.phoneConfig();
+    expect(config.people).toEqual([
+      { name: "Mary", phone: "5550102233" },
+      { name: "Sam", phone: SAM },
+    ]);
+    // Nothing said yet (an older app): the page says nothing about how.
+    expect((await l.texts.view()).phone?.paths).toBeUndefined();
+  });
+});
+
 describe("the phone", () => {
   it("is handed each text once, and says what happened to it", async () => {
     const l = await line();

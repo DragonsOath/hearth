@@ -8,7 +8,12 @@ import android.util.Log
 import kotlin.concurrent.thread
 
 /**
- * An incoming text, while the Request line is on. [Rules.shouldForward] decides, here on the
+ * An incoming text, while the Request line is on. This is the backup way of seeing one: the
+ * messaging app's notification (ChatListener) is the first, and it also sees chat messages (RCS),
+ * picture messages and group chats, which never arrive here. A text seen both ways is passed on
+ * once.
+ *
+ * What happens to it: [Rules.shouldForward] decides, here on the
  * phone, whether it goes to the owner's Hearth; every other text is left alone and never leaves.
  * A text that goes is first written down (so it survives the network being away), then handed
  * over. This receiver never changes or hides a text: the phone's own Messages app still gets it.
@@ -30,6 +35,9 @@ class SmsReceiver : BroadcastReceiver() {
         for ((from, pieces) in texts) {
             val body = pieces.joinToString("") { it.messageBody ?: "" }
             if (!Rules.shouldForward(from, body, config)) continue
+            // The messaging app's notification usually gets there first (ChatListener): a text
+            // it already passed on is not passed on again.
+            if (!store.firstSight(from, body, System.currentTimeMillis())) continue
             val first = pieces.first()
             store.enqueue(Protocol.Incoming(from, body, "sms-${first.timestampMillis}-${body.hashCode()}"))
             any = true

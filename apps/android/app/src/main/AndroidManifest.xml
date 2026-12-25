@@ -20,6 +20,12 @@
          texts is used: no contacts, no call log, no reading of old messages. -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Chat messages (RCS), picture messages and group chats only show up as the messaging app's
+         notifications. Reading those is switched on by the owner in Android's own settings
+         (Notification access); it is not a permission an app can grant itself. Contacts are read
+         only to put a number to the name a notification shows, on the phone, and are asked for
+         only when chat messages are turned on. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- While it is on: one visible notification, a connection that waits for replies to send,
          and carrying on after the phone restarts. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -69,6 +75,17 @@
                 android:resource="@xml/request_line_files" />
         </provider>
         <!-- Only Android itself may deliver a text here (BROADCAST_SMS is the system's own). -->
+        <!-- Only Android itself may bind this (BIND_NOTIFICATION_LISTENER_SERVICE is the
+             system's own), and only after the owner turns it on under Notification access. -->
+        <service
+            android:name=".requestline.ChatListener"
+            android:exported="true"
+            android:label="Hearth Request line"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".requestline.SmsReceiver"
             android:exported="true"

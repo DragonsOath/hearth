@@ -25,7 +25,33 @@ class LineStore(context: Context) {
 
     /** Turns the line on with a new key. Nothing leaves the phone until Hearth says who may text. */
     fun start(key: String) {
-        prefs.edit().putBoolean("on", true).putString("key", key).remove("config").apply()
+        prefs.edit().putBoolean("on", true).putString("key", key).remove("config")
+            .putLong("since", System.currentTimeMillis()).apply()
+    }
+
+    /** When the line was turned on: nothing said before that is ever passed on. */
+    val since: Long get() = prefs.getLong("since", 0)
+
+    /**
+     * Whether a message is new, across both ways of seeing one (the messaging app's notification
+     * and the text receiver): the first sight passes it on, a repeat does not. Remembered
+     * between restarts.
+     */
+    @Synchronized
+    fun firstSight(number: String, text: String, time: Long): Boolean {
+        val seen = Chat.Seen(prefs.getString("seen", null))
+        val fresh = seen.isNew(number, text, time)
+        if (fresh) prefs.edit().putString("seen", seen.toJson()).apply()
+        return fresh
+    }
+
+    /** The same memory, for reading a whole notification at once. */
+    @Synchronized
+    fun <T> withSeen(work: (Chat.Seen) -> T): T {
+        val seen = Chat.Seen(prefs.getString("seen", null))
+        val out = work(seen)
+        prefs.edit().putString("seen", seen.toJson()).apply()
+        return out
     }
 
     /** Turns the line off and forgets the key and everything waiting. */

@@ -10,6 +10,7 @@ import {
   TEXT_REQUEST_WORDING_NAMES,
   arrivalText,
   fillWording,
+  readingWords,
   serverNameHint,
   isPersonNumber,
   showPhone,
@@ -203,6 +204,15 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                       ? `Last heard from ${shortAgo(view.phone.lastSeenAt)} ago. Texts wait until it is back.`
                       : "Waiting to hear from it for the first time."}
                 </p>
+                <p
+                  className={cx(
+                    "mt-1 text-[0.8rem] leading-relaxed",
+                    readingWords(view.phone.paths).all ? "text-faint" : "text-warn",
+                  )}
+                  data-testid="request-line-reading"
+                >
+                  {readingWords(view.phone.paths).text}
+                </p>
               </>
             ) : (
               <>
@@ -228,14 +238,52 @@ function PhoneSection({ view }: { view: RequestLineView }) {
           )}
         </div>
 
+        {app && status?.on && status.chat === false && app.requestLineChat && (
+          <div className="mt-4 border-t border-line pt-4" data-testid="request-line-chat-off">
+            <p className="mb-1 text-[0.86rem] text-ink">Chat messages are not being caught yet</p>
+            <p className="mb-3 text-[0.82rem] leading-relaxed text-muted">
+              Most texts today are chat messages (your messaging app says RCS or Chat). Android
+              shows those, picture messages and group chats to other apps only as notifications, so{" "}
+              {status.phone} needs one more setting: notification access for Hearth. It looks only
+              at your messaging app's notifications. On your own phone, a message from someone not
+              on your list, or one that is not a request, never leaves the phone.
+            </p>
+            <Button tone="primary" onClick={() => app.requestLineChat?.()}>
+              Turn on chat messages
+            </Button>
+            <p className="mt-3 text-[0.78rem] leading-relaxed text-faint">
+              If Android says the setting is restricted: the phone's Settings, Apps, Hearth, the
+              menu (three dots), Allow restricted settings. On a Samsung phone with no such menu,
+              turn Auto Blocker off first (Settings, Security and privacy, Auto Blocker).
+            </p>
+          </div>
+        )}
+        {app &&
+          status?.on &&
+          status.chat &&
+          status.contacts === false &&
+          app.requestLineContacts && (
+            <div className="mt-4 border-t border-line pt-4" data-testid="request-line-contacts-off">
+              <p className="mb-3 text-[0.82rem] leading-relaxed text-muted">
+                A notification shows a contact's name, not their number. Without your contacts,
+                Hearth recognizes only people whose name on your list matches the name in your
+                messaging app. Contacts are read on the phone and never leave it.
+              </p>
+              <Button tone="outline" onClick={() => app.requestLineContacts?.()}>
+                Match names from my contacts
+              </Button>
+            </div>
+          )}
+
         {app && status ? (
           status.supported ? (
             !status.on && (
               <div className="mt-4 border-t border-line pt-4">
                 <p className="mb-3 text-[0.84rem] leading-relaxed text-muted">
                   You are in the Hearth app on {status.phone}. Using this phone asks for two
-                  permissions: reading incoming texts, and sending the replies. Nothing else on the
-                  phone is touched.
+                  permissions: reading incoming texts, and sending the replies. Then it asks about
+                  chat messages (RCS), picture messages and group chats, which Android only shows as
+                  your messaging app's notifications: one more setting, explained on the phone.
                 </p>
                 {/* Asked here, at the moment it matters: a spare phone has every text read. */}
                 <p className="mb-2 text-[0.84rem] text-ink" id="request-line-which-phone">

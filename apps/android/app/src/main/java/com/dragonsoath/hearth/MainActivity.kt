@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -35,6 +36,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.dragonsoath.hearth.requestline.ChatListener
 import com.dragonsoath.hearth.requestline.LineStore
 import com.dragonsoath.hearth.requestline.Protocol
 import com.dragonsoath.hearth.requestline.RequestLineService
@@ -83,6 +85,8 @@ class MainActivity : ComponentActivity() {
                 LineStore(this).start(key)
                 RequestLineService.ensure(this)
                 Toast.makeText(this, "Request line is on.", Toast.LENGTH_LONG).show()
+                // Most messages today are chat messages, which only show up as notifications.
+                if (!ChatListener.allowed(this)) askForChatMessages()
             } else {
                 Toast.makeText(
                     this,
@@ -90,6 +94,16 @@ class MainActivity : ComponentActivity() {
                     Toast.LENGTH_LONG,
                 ).show()
             }
+        }
+
+    private val contactsPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            Toast.makeText(
+                this,
+                if (granted) "Hearth can now match a contact's name to their number."
+                else "Without contacts, only people whose name on your Hearth list matches the name in your messaging app are recognized.",
+                Toast.LENGTH_LONG,
+            ).show()
         }
 
     private val pickFiles =
@@ -360,6 +374,11 @@ class MainActivity : ComponentActivity() {
             .put("supported", packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && !isTv())
             .put("on", LineStore(this@MainActivity).on)
             .put("permission", canText())
+            // How messages are read: "chat" (the messaging app's notifications: chat messages,
+            // picture messages and group chats too) and "sms" (plain texts, the backup).
+            .put("chat", ChatListener.allowed(this@MainActivity))
+            .put("sms", canText())
+            .put("contacts", canReadContacts())
             .put("phone", listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }
                 .joinToString(" ").replaceFirstChar { it.uppercase() }.take(60))
             .toString()
@@ -379,6 +398,18 @@ class MainActivity : ComponentActivity() {
         fun requestLineStop() {
             runOnUiThread { RequestLineService.stop(this@MainActivity) }
         }
+
+        /** "Turn on chat messages": explains, then opens Android's notification access page. */
+        @JavascriptInterface
+        fun requestLineChat() {
+            runOnUiThread { askForChatMessages() }
+        }
+
+        /** Lets Hearth match a contact's name to their number (asked only from the page). */
+        @JavascriptInterface
+        fun requestLineContacts() {
+            runOnUiThread { contactsPermission.launch(Manifest.permission.READ_CONTACTS) }
+        }
     }
 
     /* ---------- the Request line ---------- */
@@ -387,6 +418,65 @@ class MainActivity : ComponentActivity() {
         listOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.SEND_SMS).all {
             ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
         }
+
+    private fun canReadContacts(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Chat messages (RCS), picture messages and group chats never reach an app as "a text
+     * arrived": Android shows them to another app only as the messaging app's notification. This
+     * says so in plain words, then opens Android's own page where the owner allows it.
+     */
+    private fun askForChatMessages() {
+        AlertDialog.Builder(this)
+            .setTitle("Catch chat messages too?")
+            .setMessage(
+                "Most texts today are chat messages (your messaging app shows \"RCS\" or \"Chat\"). " +
+                    "Android does not hand those, picture messages or group chats to other apps as " +
+                    "texts. The only way to catch them is to let Hearth read notifications.\n\n" +
+                    "Hearth looks only at notifications from your messaging app, and only for " +
+                    "people's requests. On your own phone, a message from someone not on your list, " +
+                    "or one that is not a request, never leaves this phone. Nothing is dismissed or " +
+                    "marked as read.\n\n" +
+                    "Next: find Hearth in the list and turn it on. If Android says the setting is " +
+                    "restricted, open Settings, Apps, Hearth, the menu (three dots), Allow restricted " +
+                    "settings, then come back here.\n\n" +
+                    "Afterwards Hearth asks to read your contacts, only to match a name in a " +
+                    "notification to that person's number. Contacts never leave this phone.",
+            )
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Open the setting") { _, _ ->
+                try {
+                    startActivity(ChatListener.settingsIntent(this))
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this,
+                            "Open Settings, Notifications, Notification access, and turn Hearth on.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                awaitingChatAccess = true
+            }
+            .show()
+    }
+
+    /** Back from Android's notification access page: contacts are asked for once it is on. */
+    private var awaitingChatAccess = false
+
+    override fun onResume() {
+        super.onResume()
+        if (!awaitingChatAccess) return
+        awaitingChatAccess = false
+        if (ChatListener.allowed(this)) {
+            Toast.makeText(this, "Chat messages are on.", Toast.LENGTH_LONG).show()
+            if (!canReadContacts()) contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
 
     private fun askToStartLine(key: String) {
         val hearth = prefs.getString("hearth", null) ?: return
@@ -397,7 +487,8 @@ class MainActivity : ComponentActivity() {
                     "is sent to your Hearth at $hearth, and Hearth can send short replies from this " +
                     "phone's number.\n\n" +
                     "Android will now ask for two permissions: reading incoming texts, and sending " +
-                    "texts. Hearth does not read your old messages or your contacts.\n\n" +
+                    "texts. Hearth does not read your old messages. After that it asks about chat " +
+                    "messages, which need one more setting.\n\n" +
                     "You can turn it off any time in Hearth: Settings, Request line.",
             )
             .setNegativeButton("Not now", null)

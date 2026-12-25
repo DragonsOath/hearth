@@ -17346,6 +17346,67 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
     ).toBe(401);
   });
 
+  it("the phone says how it reads messages, and hands over a chat message with its conversation", async () => {
+    const { call, send } = await makeApp({ scenario: "calm" });
+    await call("PUT", "/api/text-requests/settings", { enabled: true, mode: "line" });
+    await call("POST", "/api/text-requests/people", { name: "Mary", phone: "555 010 2233" });
+    const { key } = (await call("POST", "/api/text-requests/phone", { name: "Pixel 7" })).json<{
+      key: string;
+    }>();
+    const phone = { authorization: `Bearer ${key}` };
+    // Asking for texts to send, the phone says it reads notifications and plain texts.
+    const first = await send(
+      "GET",
+      "/api/text-relay/outbox?paths=chat,sms,other",
+      undefined,
+      undefined,
+      phone,
+    );
+    expect(first.statusCode, first.body).toBe(200);
+    // Hearth tells it who is on the list by name, to put a number to a notification's sender.
+    expect(first.json<{ config: { people: unknown[] } }>().config.people).toEqual([
+      { name: "Mary", phone: "5550102233" },
+    ]);
+    expect((await call("GET", "/api/text-requests")).json<RequestLineView>().phone).toMatchObject({
+      name: "Pixel 7",
+      paths: ["chat", "sms"],
+    });
+    const given = await send(
+      "POST",
+      "/api/text-relay/incoming",
+      {
+        from: "+15550102233",
+        body: "random words that are not a request",
+        ref: "chat-1",
+        via: "chat",
+        thread: "com.google.android.apps.messaging|conv-7",
+        group: "Family",
+      },
+      undefined,
+      phone,
+    );
+    expect(given.statusCode, given.body).toBe(200);
+    // Nothing the phone is not meant to say is taken.
+    const odd = await send(
+      "POST",
+      "/api/text-relay/incoming",
+      { from: "+15550102233", body: "x", via: "whatsapp" },
+      undefined,
+      phone,
+    );
+    expect(odd.statusCode).toBe(400);
+    expect(
+      (await send("POST", "/api/text-relay/outbox/1", { ok: true, via: "chat" }, undefined, phone))
+        .statusCode,
+    ).toBe(204);
+    // An older app says nothing about how it reads: the page keeps what it last heard.
+    await send("GET", "/api/text-relay/outbox", undefined, undefined, phone);
+    expect((await call("GET", "/api/text-requests")).json<RequestLineView>().phone?.paths).toEqual([
+      "chat",
+      "sms",
+    ]);
+  });
+
   it("only the owner, signed in, opens the list or decides: no access key, and never Ember", async () => {
     const { call, send, workspace } = await makeApp({ scenario: "calm" });
     const { key } = (

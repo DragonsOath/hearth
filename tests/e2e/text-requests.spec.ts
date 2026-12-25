@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, request as api, test, type APIRequestContext } from "@playwright/test";
 
 // The Request line (docs/design/TEXT_REQUESTS.md), with test texts from Settings and the sample
 // Seerr (port 5055): a text becomes one approval on Home with the poster, approving it really
@@ -413,6 +413,33 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
     await (
       await import("node:fs/promises")
     ).writeFile(`${shots}/text-requests-have-banner.jpg`, haveJpeg);
+
+    // The phone says how it reads messages, and the page says so in words. Plain texts only is
+    // shown as something to fix, since most messages today are chat messages.
+    const made = (await (
+      await request.post("/api/text-requests/phone", { data: { name: "Pixel 7" } })
+    ).json()) as { key: string };
+    const phone = await api.newContext({
+      baseURL: testInfo.project.use.baseURL,
+      extraHTTPHeaders: { authorization: `Bearer ${made.key}` },
+    });
+    try {
+      expect((await phone.get("/api/text-relay/outbox?paths=sms")).ok()).toBe(true);
+      await page.goto("/settings#request-line");
+      const reading = page.getByTestId("request-line-reading");
+      await expect(reading).toContainText("Reading plain texts only", { timeout: 20_000 });
+      expect((await phone.get("/api/text-relay/outbox?paths=chat,sms")).ok()).toBe(true);
+      await expect(reading).toContainText(
+        "Reading every message: chat messages (RCS), picture messages, group chats and plain texts.",
+        { timeout: 20_000 },
+      );
+      await reading.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `${shots}/text-requests-reading.png` });
+    } finally {
+      await phone.dispose();
+      await request.delete("/api/text-requests/phone");
+    }
     await (
       await import("node:fs/promises")
     ).writeFile(`${shots}/text-requests-arrival-banner.jpg`, bytes);

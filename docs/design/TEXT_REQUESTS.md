@@ -46,11 +46,38 @@ Nothing here is a second system. It reuses:
 - The page asks Hearth for a relay key (`POST /api/text-requests/phone`, owner only) and hands
   it to the app (`HearthApp.requestLineStart`). The app says in its own window what will happen,
   then asks Android for `RECEIVE_SMS` and `SEND_SMS`. Without both, nothing is kept or started.
-- `SmsReceiver` gets each incoming text. `Rules.shouldForward` decides **on the phone** whether
+- `SmsReceiver` (the backup way) gets each incoming plain text. `Rules.shouldForward` decides **on the phone** whether
   it leaves: never while off, never a short code or a named sender (banks, sign-in codes), never
   a blocked number. On a phone just for requests, every text from a person's number goes. On the
   owner's own phone, only a text with a request word in it from someone on the list, or a plain
   ask for something to watch from anyone else. Everything else never leaves the phone.
+- `ChatListener` (a `NotificationListenerService`) is the first way a message is seen, and the
+  only way for most: chat messages (RCS), picture messages (MMS) and group chats are never
+  broadcast as `SMS_RECEIVED`, so the messaging app's notification is the one place another app
+  can see them. It reads notifications from the default messaging app or a known one only
+  (`Chat.MESSAGING_APPS`), copies what one says into `Chat.Note` (`ChatReader`: the messaging
+  style's messages with sender and time, a group's title, folded lines, or plain title and
+  text), and `Chat.toForward` decides with the same `Rules.shouldForward`. The phone's own
+  messages, a stack's bare summary, anything still in progress, a picture with no words, and
+  history from before the line was on or older than fifteen minutes are left out.
+  - The sender is usually a contact's name. `Chat.numberOf` puts a number to it: the address
+    the app gave, a number shown as the name, the person on Hearth's list with that name
+    (`config.people`), then the phone's contacts (`READ_CONTACTS`, asked only when chat
+    messages are turned on). Nobody it can put a number to: the message stays on the phone.
+  - Once each: `Chat.Seen` (kept in `LineStore`) remembers who said what and when. A
+    notification posted again, a message both folded and on its own, and a text that
+    `SmsReceiver` saw too are passed on once (same number, same words, within two minutes).
+    Hearth checks the same thing for a message seen both ways.
+  - Each message goes with `via: "chat"`, a `thread` (the app's package and the conversation's
+    lasting id) and, in a group, `group`. Hearth keeps them on the request and hands `thread`
+    back with every reply.
+  - Replies: `ChatListener.reply` fires the notification's own Reply (`RemoteInput`) for that
+    conversation, so the answer lands in the same chat or group. No Reply to use (the app was
+    restarted, the notification's action is gone) or a picture to send: `SmsManager`, to that
+    person's number. The phone reports `via` (`chat`, `mms`, `sms`).
+  - Notification access is Android's own setting, turned on by the owner after a plain
+    explanation (`askForChatMessages`). The phone tells Hearth how it is reading (`paths` on
+    the outbox poll), and the page says so.
 - `RequestLineService` (a foreground service of type `remoteMessaging`, with one quiet
   notification) holds a long poll to Hearth for texts to send, sends each once with
   `SmsManager`, and reports what the phone said happened. It carries on after a restart.

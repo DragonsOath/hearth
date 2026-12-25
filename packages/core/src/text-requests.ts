@@ -219,6 +219,10 @@ export interface TextRequest {
   told?: boolean;
   /** The question Ember texted the requester. */
   question?: string;
+  /** It arrived as a chat message (the messaging app's notification), not a plain text. */
+  via?: "sms" | "chat";
+  /** The group chat it was asked in. Ember answers in that group. */
+  group?: string;
   /** Why it ended the way it did, in plain words. */
   note?: string;
   /** A test text from Settings: no text was or will be sent for it. */
@@ -256,6 +260,12 @@ export interface RequestLinePhone {
   lastSeenAt?: string;
   /** It asked Hearth for texts to send within the last two minutes. */
   online: boolean;
+  /**
+   * How the phone is reading messages, as it last said: "chat" (the messaging app's
+   * notifications: chat messages, picture messages and group chats too) and "sms" (plain texts
+   * only). Missing: an older Hearth app, which reads plain texts only.
+   */
+  paths?: ("chat" | "sms")[];
 }
 
 export interface RequestLineView {
@@ -401,6 +411,41 @@ export function serverNameHint(d: ServerNameDetected): string {
   return `No Plex, Jellyfin or Emby is connected yet, so texts say ${d.name}. Type a name to use that instead.`;
 }
 
+/**
+ * How the phone is reading messages, in plain words, for the page. `paths` is what the phone
+ * said: "chat" is its messaging app's notifications, which carry every kind of message (chat
+ * messages, picture messages, group chats, plain texts); "sms" is plain texts only.
+ */
+export function readingWords(paths: readonly string[] | undefined): {
+  /** Every kind of message is caught. */
+  all: boolean;
+  text: string;
+} {
+  if (!paths)
+    return {
+      all: false,
+      text: "Reading plain texts only. Update the Hearth app on the phone to catch chat messages (RCS), picture messages and group chats too.",
+    };
+  const chat = paths.includes("chat");
+  const sms = paths.includes("sms");
+  if (chat)
+    return {
+      all: true,
+      text: sms
+        ? "Reading every message: chat messages (RCS), picture messages, group chats and plain texts."
+        : "Reading every message through the messaging app's notifications: chat messages (RCS), picture messages, group chats and plain texts.",
+    };
+  if (sms)
+    return {
+      all: false,
+      text: "Reading plain texts only. Most messages today are chat messages (RCS), which this phone is not passing on yet: turn on chat messages on the phone.",
+    };
+  return {
+    all: false,
+    text: "Not reading any messages: the phone has no permission to. Press Use this phone on it again.",
+  };
+}
+
 /** A wording with its blanks filled in. Unknown blanks are left as written. */
 export function fillWording(
   template: string,
@@ -452,6 +497,7 @@ export const REQUEST_LINE_PHONE_STEPS: readonly string[] = [
   "In the app on that phone, open Settings, then Request line.",
   "Press Use this phone. The phone says what will happen and asks first.",
   "Allow the two permissions Android asks for: reading incoming texts, and sending texts.",
+  "Then say yes to chat messages: most texts today are chat messages (RCS), which, like picture messages and group chats, Android shows to other apps only as the messaging app's notifications. Press Open the setting, find Hearth under Notification access and turn it on, then allow contacts when asked (so a contact's name can be matched to their number; contacts never leave the phone). Hearth reads only the messaging app's notifications.",
   "Say whose phone it is, right above the button: your own everyday phone (the default, and the safer choice: only texts that look like a request from people on your list leave it) or a spare just for requests (every text to it is read).",
   "The phone has to reach Hearth on the home network or Tailscale. If Android says the setting is restricted, open the phone's Settings, Apps, Hearth, the menu (three dots) at the top, Allow restricted settings, then press Use this phone again. On a Samsung phone, if that menu is missing, Auto Blocker is hiding it: Settings, Security and privacy, Auto Blocker, turn it off, allow the restricted setting, then turn it back on if you like.",
 ];
@@ -482,7 +528,14 @@ export interface RequestLineSetup {
   ready: string[];
   /** One plain sentence each: what still has to happen before texts become requests. */
   missing: string[];
-  phone: { connected: boolean; name?: string; online?: boolean; steps: readonly string[] };
+  phone: {
+    connected: boolean;
+    name?: string;
+    online?: boolean;
+    /** Which messages the phone is passing on, in plain words (chat messages need a setting). */
+    reading?: string;
+    steps: readonly string[];
+  };
   /** Who can ask, with their numbers as the owner typed them. */
   people: { name: string; phone: string }[];
   /** Numbers the owner blocked (a count only). */

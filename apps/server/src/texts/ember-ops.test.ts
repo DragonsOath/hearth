@@ -103,8 +103,16 @@ describe("what Ember may read", () => {
     const ready = await line({ phone: true, vault: ["Mary", "Sam"] });
     await ready.texts.addPerson({ name: "Mary", phone: "(555) 010-2233" });
     await ready.texts.saveSettings({ enabled: true });
+    // The phone reads plain texts only so far: said as something still missing, since most
+    // messages today are chat messages. Only the owner can turn that on, on the phone.
+    const plain = await ready.requestLine.setup();
+    expect(plain.missing).toHaveLength(1);
+    expect(plain.missing[0]).toMatch(/Reading plain texts only.*Only the owner can, on the phone/);
+    ready.texts.notePaths(["chat", "sms"]);
     const r = await ready.requestLine.setup();
     expect(r.missing).toEqual([]);
+    expect(r.phone.reading).toMatch(/^Reading every message: chat messages \(RCS\)/);
+    expect(r.phone.steps.join(" ")).toMatch(/Notification access/);
     expect(r.phone).toMatchObject({ connected: true, name: "Pixel 7", online: true });
     expect(r.ready).toEqual(
       expect.arrayContaining([

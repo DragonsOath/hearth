@@ -24,6 +24,8 @@ object Rules {
         val allowed: List<String> = emptyList(),
         val blocked: List<String> = emptyList(),
         val hints: List<String> = emptyList(),
+        /** The people on the list by name, to put a number to a notification's sender. */
+        val people: List<Chat.Person> = emptyList(),
     )
 
     /** Only the digits of a number. */

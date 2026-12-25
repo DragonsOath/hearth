@@ -3535,20 +3535,44 @@ day like any other.
 - **Request line**: the switch at the top. Off (the default), no text is read and none is sent.
   Under it, four lines say what is ready: your request app, the phone, who can ask, and Ember's
   AI. Without an AI only plain asks are caught, which still works.
-- **The phone**: texts reach Hearth through the Hearth app on an Android phone. In the app, open
-  this page. Right above the button it asks whose phone this is: **Yes, it's my own phone**
-  (the default and the safer choice: only texts that mention getting, adding or a movie or show,
-  from people on your list, ever leave the phone; everything else stays private on it) or **No,
-  it's a spare just for requests** (a spare phone with its own number: every text to it is
-  read). Then press **Use this phone**. The phone says what will happen and asks first, then
+- **The phone**: messages reach Hearth through the Hearth app on an Android phone. In the app,
+  open this page. Right above the button it asks whose phone this is: **Yes, it's my own phone**
+  (the default and the safer choice: only messages that mention getting, adding or a movie or
+  show, from people on your list, ever leave the phone; everything else stays private on it) or
+  **No, it's a spare just for requests** (a spare phone with its own number: every message to it
+  is read). Then press **Use this phone**. The phone says what will happen and asks first, then
   Android asks for two permissions: reading incoming texts, and sending texts. Hearth does not
-  read old messages or contacts. **Disconnect** ends the phone's access at once. The phone has
-  to reach Hearth on your home network or Tailscale. If Android says the setting is restricted
-  (newer versions can, for an app installed outside the Play Store), open the phone's Settings,
-  Apps, Hearth, the menu (three dots) at the top, Allow restricted settings, then press **Use
-  this phone** again. On a Samsung phone, if that menu is missing, Auto Blocker is hiding it:
-  open Settings, Security and privacy, Auto Blocker, turn it off, allow the restricted setting,
-  and turn Auto Blocker back on afterwards if you like.
+  read old messages. **Disconnect** ends the phone's access at once. The phone has to reach
+  Hearth on your home network or Tailscale.
+- **Every kind of message**: most texts today are chat messages (your messaging app says RCS or
+  Chat), and Android does not hand those, picture messages or group chats to other apps as
+  texts. It shows them only as the messaging app's notifications. So right after the two
+  permissions the phone asks **Catch chat messages too?**: press **Open the setting**, find
+  Hearth under Notification access and turn it on, then allow contacts when asked. With that,
+  the Request line catches every message that arrives in the phone's messaging app, however it
+  was sent: plain texts, picture messages with words in them, chat messages, group chats, and
+  messages from iPhones. The page says which it is reading ("Reading every message..." or
+  "Reading plain texts only"), and **Turn on chat messages** opens the setting again.
+  - Hearth reads notifications from your messaging app only (Google Messages, Samsung Messages,
+    or whichever is the phone's default), never another app's, and never dismisses or marks
+    anything as read.
+  - On your own phone, a message from someone not on your list, or one that is not a request,
+    never leaves the phone. That is decided on the phone itself.
+  - A notification shows a contact's name, not a number. Hearth matches it to the person on
+    your list with that name, or looks the name up in your contacts (**Match names from my
+    contacts**). Contacts are read on the phone and never leave it. A sender it cannot put a
+    number to is left alone.
+  - In a group chat, a request from someone on your list is a request, and Ember's answer goes
+    into that same group. The rest of the conversation stays on the phone. The approval card
+    says which group it was asked in.
+  - Replies go back into the same conversation, with the messaging app's own Reply. When that
+    is not available any more, and for the two picture messages, the phone sends an ordinary
+    text or picture message to that person instead.
+  - If Android says a setting is restricted (newer versions can, for an app installed outside
+    the Play Store), open the phone's Settings, Apps, Hearth, the menu (three dots) at the top,
+    Allow restricted settings, then try again. On a Samsung phone, if that menu is missing, Auto
+    Blocker is hiding it: open Settings, Security and privacy, Auto Blocker, turn it off, allow
+    the restricted setting, and turn Auto Blocker back on afterwards if you like.
 - **Who can ask**: names and mobile numbers. People from Shared Vault are offered with one tap.
   A number that is not on the list gets no reply and is never shown to an AI. If it plainly asks
   for a title, it shows up once as **Unknown number**: give it a name and press **Allow**, or

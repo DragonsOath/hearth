@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import type { TextRequest } from "@dragon-control/core";
 import { LOG_WORDS, STATE_WORDS, replyPreview, testOutcome } from "./RequestLine";
+import { readingWords } from "@dragon-control/core";
+import { appLineStatus } from "../../data/textRequests";
 import { TextRequestCard, requestDetail, requestHeadline } from "./TextRequestCard";
 
 // The approval card: who asked for what in one sentence, the poster through Hearth, their own
@@ -168,5 +170,56 @@ describe("the replies as Settings previews them", () => {
     expect(replyPreview("ready", "{title} is here.", { ...on, server: "Plex" })).toMatch(
       /^Tracker \(2024\), season 3 is here\.\nWatch the trailer: /,
     );
+  });
+});
+
+describe("how the phone is reading messages, in words", () => {
+  it("says when every kind of message is caught, and when chat messages are missing", () => {
+    expect(readingWords(["chat", "sms"])).toEqual({
+      all: true,
+      text: "Reading every message: chat messages (RCS), picture messages, group chats and plain texts.",
+    });
+    expect(readingWords(["chat"]).all).toBe(true);
+    expect(readingWords(["chat"]).text).toContain("through the messaging app's notifications");
+    const plain = readingWords(["sms"]);
+    expect(plain.all).toBe(false);
+    expect(plain.text).toContain("turn on chat messages on the phone");
+    expect(readingWords([]).text).toContain("Not reading any messages");
+    // An app from before chat messages says nothing about how it reads.
+    expect(readingWords(undefined).text).toContain("Update the Hearth app");
+  });
+
+  it("reads what the app says about itself, and leaves out what an older app does not say", () => {
+    const app = (answer: object) =>
+      ({
+        requestLineStatus: () => JSON.stringify(answer),
+        requestLineStart: () => undefined,
+        requestLineStop: () => undefined,
+      }) as never;
+    expect(
+      appLineStatus(
+        app({
+          supported: true,
+          on: true,
+          permission: true,
+          phone: "Pixel 7",
+          chat: true,
+          sms: true,
+          contacts: false,
+        }),
+      ),
+    ).toEqual({
+      supported: true,
+      on: true,
+      permission: true,
+      phone: "Pixel 7",
+      chat: true,
+      sms: true,
+      contacts: false,
+    });
+    const older = appLineStatus(
+      app({ supported: true, on: true, permission: true, phone: "Pixel 7" }),
+    )!;
+    expect("chat" in older || "contacts" in older).toBe(false);
   });
 });

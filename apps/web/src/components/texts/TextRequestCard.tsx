@@ -217,6 +217,11 @@ export function TextRequestCard({
           <p className="mt-1 line-clamp-2 text-[0.82rem] text-faint">
             <span className="sr-only">They texted: </span>“{request.text}”
           </p>
+          {request.group && (
+            <p className="mt-1 text-[0.8rem] text-muted" data-testid="text-request-group">
+              Asked in the group chat “{request.group}”. Ember answers there.
+            </p>
+          )}
           {request.note && <p className="mt-1 text-[0.8rem] text-warn">{request.note}</p>}
           {request.test && request.state === "pending" && (
             <p className="mt-1 text-[0.78rem] text-faint">

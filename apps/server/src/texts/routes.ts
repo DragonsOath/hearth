@@ -240,6 +240,12 @@ export function registerTextRequestRoutes(
         from: z.string().min(1).max(40),
         body: z.string().max(2000),
         ref: z.string().max(80).optional(),
+        /** How the phone saw it: a plain text, or its messaging app's notification. */
+        via: z.enum(["sms", "chat"]).optional(),
+        /** The conversation it came from, as the phone names it (handed back with replies). */
+        thread: z.string().max(300).optional(),
+        /** The group chat it was said in. */
+        group: z.string().max(80).optional(),
       })
       .strict()
       .parse(r.body);
@@ -248,14 +254,22 @@ export function registerTextRequestRoutes(
       from: body.from,
       body: body.body,
       ...(body.ref ? { ref: body.ref } : {}),
+      ...(body.via ? { via: body.via } : {}),
+      ...(body.thread ? { thread: body.thread } : {}),
+      ...(body.group ? { group: body.group } : {}),
     });
     return { ok: true, config: await texts.phoneConfig() };
   });
-  app.get<{ Querystring: { wait?: string } }>("/api/text-relay/outbox", async (r) => {
-    phone(r);
-    const wait = Math.min(50, Math.max(0, Number(r.query.wait) || 0));
-    return texts.outbox(wait * 1000);
-  });
+  app.get<{ Querystring: { wait?: string; paths?: string } }>(
+    "/api/text-relay/outbox",
+    async (r) => {
+      phone(r);
+      const wait = Math.min(50, Math.max(0, Number(r.query.wait) || 0));
+      // How the phone reads messages right now (its notifications, plain texts), for the page.
+      if (typeof r.query.paths === "string") texts.notePaths(r.query.paths.slice(0, 40).split(","));
+      return texts.outbox(wait * 1000);
+    },
+  );
   app.post<Id>("/api/text-relay/outbox/:id", async (r: FastifyRequest<Id>, reply: FastifyReply) => {
     phone(r);
     const body = z
@@ -264,11 +278,14 @@ export function registerTextRequestRoutes(
         error: z.string().max(300).optional(),
         /** For a text with a picture: whether the picture went too. */
         picture: z.boolean().optional(),
+        /** How it went: the messaging app's own Reply, a picture message, or a text. */
+        via: z.enum(["chat", "mms", "sms"]).optional(),
       })
       .strict()
       .parse(r.body);
     const id = Number(r.params.id);
-    if (Number.isInteger(id) && id > 0) await texts.sent(id, body.ok, body.error, body.picture);
+    if (Number.isInteger(id) && id > 0)
+      await texts.sent(id, body.ok, body.error, body.picture, body.via);
     return reply.code(204).send();
   });
   // The picture for a text the phone is about to send. Never public: the phone fetches it with

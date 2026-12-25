@@ -469,6 +469,31 @@ export function scriptedProvider(
             durationMs: Date.now() - started,
           };
         const now = task.prompt.slice(task.prompt.lastIndexOf("Owner, now:"));
+        // Admin rights for Ember (e2e): work that needs them asks through the real tool, says
+        // the question as returned, and carries on once the owner has turned them on.
+        if (/root-owned compose file|admin rights are on now/i.test(now)) {
+          const r = await client.callTool({
+            name: "request_admin_rights",
+            arguments: { reason: "updating Sonarr's Compose file, which belongs to root" },
+          });
+          const out = ((r as { content?: { text?: string }[] }).content ?? [])
+            .map((c) => c.text ?? "")
+            .join("");
+          let answer: { say?: string; adminRights?: string } = {};
+          try {
+            answer = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)) as never;
+          } catch {
+            answer = {};
+          }
+          return {
+            text: answer.say
+              ? answer.say
+              : answer.adminRights === "on"
+                ? "Admin rights are on, so I carried on: the change is planned for your approval (test agent)."
+                : `I can't ask for admin rights here: ${out.slice(0, 300)}`,
+            durationMs: Date.now() - started,
+          };
+        }
         // Shared Vault set up with Ember (e2e, round two part E): the status, then one step at a
         // time, through the same tools the real Ember uses. The token and links never come here.
         if (/set up (the )?shared vault|where were we with shared vault/i.test(now)) {

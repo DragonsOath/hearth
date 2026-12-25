@@ -78,8 +78,8 @@ Full screen: the AI conversation, projects, and Hearth's panels.
   Codex chat on that PC; the original stays.
 - **Message box**: request type, model, **asks**, **approve first** (hold changes), paperclip, mic.
 - **asks** (also Settings, Ember): **every change** (default), **risky steps**, or **only serious
-  steps**. Hearth checks each shell command first and holds what needs you. No sudo; admin steps
-  need a passkey. No step cap (a daily limit applies), up to an hour per message.
+  steps**. Hearth checks each shell command and holds what needs you. No sudo; admin steps
+  need Admin rights for Ember (Security) and a passkey. No step cap (a daily limit applies), up to an hour per message.
 - **Inside any app**: the AI can send any request to a connected app's API with its Secure Vault
   key (never shown), asking first as the owner chose. Changes need the key's "changes you
   approve" setting.

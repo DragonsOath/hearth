@@ -41,6 +41,7 @@ import { SUPPORT_URL } from "../lib/support";
 import { SecuritySettings } from "./auth/Security";
 import { SecurityPosture } from "../components/settings/SecurityPosture";
 import { AdminRightsSetting } from "../components/settings/AdminRightsSetting";
+import { scrollVertically } from "../lib/scroll";
 import { DevicesContent } from "./Devices";
 import { PcBadge } from "../components/devices/PcBadge";
 import { usePcs } from "../data/pcs";
@@ -594,9 +595,11 @@ export function SettingsPage() {
   // A link to a section: once its tab is showing, bring the section into view.
   useEffect(() => {
     if (!section) return;
-    const id = window.requestAnimationFrame(() =>
-      document.getElementById(asked)?.scrollIntoView({ block: "start" }),
-    );
+    const id = window.requestAnimationFrame(() => {
+      const el = document.getElementById(asked);
+      // Up and down only: the frame around the page must never be moved sideways by a link.
+      if (el) scrollVertically(el);
+    });
     return () => window.cancelAnimationFrame(id);
   }, [section, asked]);
   const open = (t: SettingsTab) => navigate({ hash: t === "general" ? "" : t }, { replace: true });

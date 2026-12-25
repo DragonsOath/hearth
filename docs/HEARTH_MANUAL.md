@@ -3455,6 +3455,27 @@ Tabs: **General**, **PCs and devices**, **Request line**, **Ember**, **Security*
   with the time and what to close on your router.
 - **Backups**: see section 13.
 
+<!-- feature: admin-rights -->
+
+- **Security, Admin rights for Ember**: one switch, off until you turn it on. It lets Ember make
+  changes that need administrator rights on this computer (files your account can't change,
+  Compose projects, drive health); every change still needs your approval and your passkey.
+  Turning it on shows what it will include, asks you to **Use your passkey**, then for your
+  computer's password once (the account Hearth runs as; used to set up Hearth's admin helper,
+  then forgotten, never saved, never shown to Ember). No terminal, and it works from a phone.
+  **Change what's included** adds or removes folders, system services, drive tests, installing
+  Docker and Tailscale, and RAID. Turning it off is instant and asks nothing (the helper stays
+  on the computer, unused; on again needs only your passkey); **Remove the helper from this
+  computer** uninstalls it. Three wrong passwords pause tries for 15 minutes. On Windows it says
+  **Linux only for now**; in Docker, or where Hearth's service is locked, it says why and shows
+  the one command to run instead.
+- **Ember asks for admin rights**: when her work needs them she says "I need admin rights for
+  this: ... Give me admin rights? You'll be asked for your computer's password once." with
+  **Yes** and **No** (in the Lair, the War Room, a Council, and Home's needs-you list). **Yes**
+  opens the switch, highlighted; once it is on, Ember carries on by herself. **No** leaves the
+  work stopped and says so. A plan step that needs them waits up to 15 minutes the same way.
+  Ember can never turn the switch on or see the password.
+
 <!-- feature: monitoring-settings -->
 
 - **Monitoring**: **Check services** (how often), **Open an incident after** (failed checks in a

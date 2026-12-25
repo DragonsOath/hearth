@@ -1624,19 +1624,28 @@ export async function buildApp({
       return [...homelabRootsFrom(process.env), ...(compose ? [compose] : [])];
     },
     onChange: () => notifier.kick(),
-    // Browser tests and the demo: a simulated Linux machine, never this one's sudo.
-    ...(process.env.DC_FAKE_ADMIN_RIGHTS === "1"
-      ? sampleRights(admin.elevation, () =>
-          handle.db
-            .select({
-              id: tables.passkeys.id,
-              name: tables.passkeys.name,
-              rpId: tables.passkeys.rpId,
-            })
-            .from(tables.passkeys),
-        )
-      : {}),
   });
+  // Browser tests: a simulated Linux machine, never this one's sudo (DC_FAKE_ADMIN_RIGHTS=1).
+  if (process.env.DC_FAKE_ADMIN_RIGHTS === "1") {
+    const machine = sampleRights(admin.elevation, () =>
+      handle.db
+        .select({
+          id: tables.passkeys.id,
+          name: tables.passkeys.name,
+          rpId: tables.passkeys.rpId,
+        })
+        .from(tables.passkeys),
+    );
+    const { installed: _installed, reset, calls: _calls, ...standIns } = machine;
+    admin.rights.use(standIns);
+    // Back to "never turned on, nothing asked", so one test's switch never reaches the next.
+    app.post("/api/test/admin-rights-reset", async (request, reply) => {
+      if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+      reset();
+      await admin.rights.forgetForTests();
+      return reply.code(204).send();
+    });
+  }
   app.addHook("onReady", () => admin.rights.load());
 
   // Security checklist F8: the owner's own network facts, for the "from the internet" test.

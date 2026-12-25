@@ -136,7 +136,7 @@ export class Elevation {
   private off = false;
   private gate?: RightsGate;
   /** Installed only once its key file exists (Windows: noticed without restarting Hearth). */
-  private readonly detect: boolean;
+  private detect: boolean;
   /** Where the owner's passkey signs root actions (F31). */
   private approvals?: RootApprovals;
 
@@ -174,6 +174,8 @@ export class Elevation {
   connect(opts: { socketPath?: string; keyFile?: string; transport?: ElevationTransport } = {}) {
     this.transport = opts.transport ?? socketTransport(opts.socketPath ?? DEFAULT_SOCKET);
     if (opts.keyFile) this.keyFile = opts.keyFile;
+    // Connected on purpose: no longer "there when its key file turns up".
+    this.detect = false;
     this.cache = undefined;
   }
 

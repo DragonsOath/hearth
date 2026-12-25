@@ -5719,6 +5719,53 @@ describe("the public address: sign-in name, remembered devices, and what the int
     return { ...app, owner: app.cookieOf(setup)! };
   }
 
+  it("from the internet address: no key for the Request line's phone, and Add a device points home", async () => {
+    const { send, owner } = await owned();
+    // The owner, signed in, through the internet address (an app that was pointed there).
+    const refused = await send(
+      "POST",
+      "/api/text-requests/phone",
+      { name: "Pixel 7" },
+      owner,
+      PUBLIC,
+    );
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json<{ message: string }>().message).toMatch(
+      /through its internet address.*home network or Tailscale.*switch this app/,
+    );
+    expect(refused.body).not.toContain("dcr_");
+    // Nothing was connected: a key made there could never have been used.
+    const view = (
+      await send("GET", "/api/text-requests", undefined, owner, PUBLIC)
+    ).json<RequestLineView>();
+    expect(view.phone).toBeUndefined();
+    // At home the same press works.
+    const made = await send("POST", "/api/text-requests/phone", { name: "Pixel 7" }, owner);
+    expect(made.statusCode, made.body).toBe(200);
+
+    // The addresses a device can use: the page's own internet address is marked as no use for
+    // signing in with a code, and never comes first.
+    const list = (
+      await send("GET", "/api/devices/addresses", undefined, owner, {
+        ...PUBLIC,
+        host: "hearth-home.example.com",
+        "x-forwarded-proto": "https",
+      })
+    ).json<{ addresses: { url: string; kind: string; signIn: boolean }[] }>();
+    const internet = list.addresses.filter((a) => a.kind === "internet");
+    expect(internet.every((a) => !a.signIn)).toBe(true);
+    expect(list.addresses.findIndex((a) => !a.signIn)).toBe(
+      list.addresses.filter((a) => a.signIn).length === list.addresses.length
+        ? -1
+        : list.addresses.filter((a) => a.signIn).length,
+    );
+    // Opened at home, every address listed can be used.
+    const home = (await send("GET", "/api/devices/addresses", undefined, owner)).json<{
+      addresses: { signIn: boolean }[];
+    }>();
+    expect(home.addresses.every((a) => a.signIn)).toBe(true);
+  });
+
   it("security checklist: DNS rebinding: someone else's domain can't pair, sign in a TV or join; the owner's own names can", async () => {
     const { send, owner } = await owned();
     const evil = { host: "evil.example" };

@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { isFullSession } from "../auth/limited";
+import { viaPublic } from "../auth/routes";
+import { ConflictError } from "../store/errors";
 import type { AccessKeys } from "../auth/tokens";
 import { ForbiddenAuthError } from "../auth/service";
 import type { TextRequests } from "./service";
@@ -191,6 +193,12 @@ export function registerTextRequestRoutes(
   // Hearth app asks for it from inside the owner's signed-in page (apps/android, RequestLine).
   app.post("/api/text-requests/phone", async (r) => {
     owner(r);
+    // The phone's key only works on the home network or Tailscale. Made from the internet
+    // address it could never be used, so the phone is told to switch first, not handed a key.
+    if (viaPublic(r))
+      throw new ConflictError(
+        "This phone is reaching Hearth through its internet address. The Request line only works on your home network or Tailscale, so switch this app to Hearth's home address first.",
+      );
     const { name } = z
       .object({ name: z.string().trim().max(60).optional() })
       .strict()

@@ -97,7 +97,11 @@ The relay key (`dcr_...`, kind `relay`) opens four routes and nothing else:
 `POST /api/text-relay/incoming`, `GET /api/text-relay/outbox`, `POST /api/text-relay/outbox/:id`
 and `GET /api/text-relay/outbox/:id/picture` (the picture of a text still waiting to be sent).
 It cannot read the list, approve, or reach any other page. Like every access key it works on
-the home network or Tailscale only. One phone at a time; **Disconnect** ends the key at once.
+the home network or Tailscale only. So a key is never made for an app that reached Hearth
+through its internet address (`POST /api/text-requests/phone` answers 409 there, and the page
+offers **Use the home address instead** before the button is ever pressed): the app moves
+itself to the first home or Tailscale address that answers (`Addresses.kt`), signed in with a
+fresh one-time code. One phone at a time; **Disconnect** ends the key at once.
 
 ## Reading a text
 

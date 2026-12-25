@@ -3543,7 +3543,9 @@ day like any other.
   is read). Then press **Use this phone**. The phone says what will happen and asks first, then
   Android asks for two permissions: reading incoming texts, and sending texts. Hearth does not
   read old messages. **Disconnect** ends the phone's access at once. The phone has to reach
-  Hearth on your home network or Tailscale.
+  Hearth on your home network or Tailscale. If the app is on your Hearth's internet address,
+  the page says so in place of the button and offers **Use the home address instead**: one tap
+  (and confirming it's you) moves the app to the home address and signs it in there.
 - **Every kind of message**: most texts today are chat messages (your messaging app says RCS or
   Chat), and Android does not hand those, picture messages or group chats to other apps as
   texts. It shows them only as the messaging app's notifications. So right after the two
@@ -3724,6 +3726,17 @@ for 90 days.
 - Storage, the War Room and the Lair can work on any PC from any device.
 - Phones and tablets: Settings, PCs and devices, **Add a device**, scan the QR code. The Android
   app installs Hearth as a home-screen app.
+- **Which address a device uses**: a device is signed in with a code only at home or over
+  Tailscale, never through an internet address. So the QR code always uses your Hearth's home
+  or Tailscale address, even when you opened Add a device at its internet address (the page
+  says so), and it carries the other home addresses too: the Hearth app uses the first one that
+  answers, the home network before Tailscale. If the app ends up on the internet address
+  anyway, it is not stuck: the sign-in page explains and offers **Use the home address
+  instead**, which moves the app there (the device has to be on your home Wi-Fi, or have
+  Tailscale on). **Change address** on the sign-in pages, and under PCs and devices inside the
+  app, opens the app's own connect screen with the address filled in, so the address can be
+  changed without clearing the app's data. If Hearth stops answering at the saved address, the
+  app shows that same screen with the reason.
 - **Away from home**: the simplest safe way is Tailscale. Install it on the Hearth machine and on
   the phone or tablet, sign both in to the same account, and open Hearth at the machine's
   Tailscale address (a 100.x.y.z address, or its Tailscale name) with the same port, for

@@ -56,4 +56,38 @@ describe("addresses other devices can reach", () => {
     });
     expect(r.addresses.map((a) => a.label)).toEqual(["Home network (192.168.1.77)", "Tailscale"]);
   });
+
+  it("opened from the internet: the home and Tailscale addresses first, the internet one last and marked", () => {
+    const r = reachableAddresses(
+      { host: "0.0.0.0", port: 7600 },
+      "https://hearth-home.example.com",
+      nets,
+      true,
+    );
+    expect(r.addresses.map((a) => [a.url, a.kind, a.signIn])).toEqual([
+      ["http://192.168.1.77:7600", "home", true],
+      ["http://100.101.5.9:7600", "tailscale", true],
+      ["https://hearth-home.example.com", "internet", false],
+    ]);
+    expect(r.addresses[2]!.label).toBe("The internet address (no sign-in with a code)");
+    // The same page opened at home is an ordinary address, usable and first for being secure.
+    const home = reachableAddresses(
+      { host: "0.0.0.0", port: 7600 },
+      "https://hearth-home.example.com",
+      nets,
+    );
+    expect(home.addresses[0]).toMatchObject({
+      url: "https://hearth-home.example.com",
+      kind: "this-page",
+      signIn: true,
+    });
+    // Behind a proxy only, opened from the internet: nothing a device could sign in at.
+    const only = reachableAddresses(
+      { host: "127.0.0.1", port: 7600 },
+      "https://hearth-home.example.com",
+      nets,
+      true,
+    );
+    expect(only.addresses.filter((a) => a.signIn)).toEqual([]);
+  });
 });

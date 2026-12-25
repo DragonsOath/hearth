@@ -39,7 +39,11 @@ import {
   useTestText,
   type SettingsPatch,
 } from "../../data/textRequests";
+import { ApiError } from "../../data/api";
+import { useAuthStatus } from "../../data/auth";
+import { hearthAppAddresses, signInAddresses, useDeviceCode } from "../../data/devices";
 import { shortAgo } from "../../lib/format";
+import { ConfirmIdentity } from "../../pages/auth/ConfirmIdentity";
 import { Button, Panel, Section, Segmented, Skeleton, Switch, Tag, cx } from "../ui";
 import { TextRequestCard } from "./TextRequestCard";
 
@@ -151,7 +155,94 @@ function Swap({ children, at }: { children: ReactNode; at: string }) {
 
 /* ---------- the phone ---------- */
 
+/**
+ * The app reaches Hearth through its internet address, where the Request line cannot run (the
+ * phone's key only works at home or over Tailscale). One tap moves the app to the home address
+ * and signs it in there with a fresh one-time code; then "Use this phone" works.
+ */
+function UseHomeAddress({ phone }: { phone: string }) {
+  const where = hearthAppAddresses();
+  const code = useDeviceCode();
+  const [confirming, setConfirming] = useState(false);
+  const [none, setNone] = useState(false);
+  const go = () =>
+    code.mutate("device", {
+      onSuccess: (d) => {
+        const homes = signInAddresses(d.addresses).map((a) => a.url);
+        if (!homes.length) return setNone(true);
+        where?.rememberHomes?.(JSON.stringify(homes));
+        where?.useHome?.(d.code);
+      },
+      onError: (e) => {
+        if (e instanceof ApiError && e.status === 403) setConfirming(true);
+      },
+    });
+  return (
+    <div className="mt-4 border-t border-line pt-4" data-testid="request-line-internet">
+      <p className="mb-1 text-[0.86rem] text-ink">This app is on your Hearth's internet address</p>
+      <p className="mb-3 text-[0.82rem] leading-relaxed text-muted">
+        The Request line only works on your home network or over Tailscale, where {phone} reaches
+        Hearth directly{where?.address() ? ` (it is using ${where.address()} now)` : ""}. Switch
+        this app to Hearth's home address, then press Use this phone there. {phone} has to be on
+        your home Wi-Fi, or have Tailscale on.
+      </p>
+      {confirming ? (
+        <div className="max-w-md">
+          <ConfirmIdentity
+            reason="Confirm it's you to move this app to the home address."
+            onConfirmed={() => {
+              setConfirming(false);
+              go();
+            }}
+          />
+        </div>
+      ) : where?.useHome ? (
+        <Button tone="primary" disabled={code.isPending} onClick={go}>
+          <Swap at={code.isPending ? "b" : "a"}>
+            {code.isPending ? "Finding the home address" : "Use the home address instead"}
+          </Swap>
+        </Button>
+      ) : (
+        <p className="text-[0.82rem] leading-relaxed text-muted">
+          Update the Hearth app on this phone, or disconnect it (Settings, PCs and devices) and
+          connect again with your Hearth's home address, like http://192.168.1.10:7600.
+        </p>
+      )}
+      {none && (
+        <p role="alert" className="mt-2 text-[0.8rem] text-bad">
+          Hearth is not open to your home network, so there is no home address to switch to. Open
+          Hearth on its own PC, go to Settings, PCs and devices, and open it to your home network.
+        </p>
+      )}
+      {code.error &&
+        !confirming &&
+        !(code.error instanceof ApiError && code.error.status === 403) && (
+          <p role="alert" className="mt-2 text-[0.8rem] text-bad">
+            {code.error.message}
+          </p>
+        )}
+      {where?.changeAddress && (
+        <p className="mt-3 text-[0.78rem] text-faint">
+          Or{" "}
+          <button
+            type="button"
+            className="min-h-11 text-gold underline underline-offset-2"
+            onClick={() => where.changeAddress?.()}
+          >
+            type the address yourself
+          </button>
+          .
+        </p>
+      )}
+    </div>
+  );
+}
+
 function PhoneSection({ view }: { view: RequestLineView }) {
+  const auth = useAuthStatus();
+  // On the internet address the phone's key could never be used: say so before, not after.
+  const onInternet =
+    auth.data?.viaInternet === true || hearthAppAddresses()?.addressKind?.() === "internet";
   const save = useSaveRequestLine();
   const connect = useConnectPhone();
   const disconnect = useDisconnectPhone();
@@ -277,7 +368,10 @@ function PhoneSection({ view }: { view: RequestLineView }) {
 
         {app && status ? (
           status.supported ? (
-            !status.on && (
+            !status.on &&
+            (onInternet ? (
+              <UseHomeAddress phone={status.phone} />
+            ) : (
               <div className="mt-4 border-t border-line pt-4">
                 <p className="mb-3 text-[0.84rem] leading-relaxed text-muted">
                   You are in the Hearth app on {status.phone}. Using this phone asks for two
@@ -362,7 +456,7 @@ function PhoneSection({ view }: { view: RequestLineView }) {
                   restricted setting, and turn Auto Blocker back on afterwards if you like.
                 </p>
               </div>
-            )
+            ))
           ) : (
             <p className="mt-4 border-t border-line pt-4 text-[0.84rem] text-muted">
               This device cannot send or receive texts, so it cannot be the Request line. Use an

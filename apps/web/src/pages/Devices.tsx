@@ -5,7 +5,13 @@ import { Button, PageHeader, Panel, Section } from "../components/ui";
 import { QrCode } from "../components/devices/QrCode";
 import { ApiError } from "../data/api";
 import { useDevices } from "../data/auth";
-import { pairLink, useDeviceCode } from "../data/devices";
+import {
+  hearthAppAddresses,
+  pairLink,
+  signInAddresses,
+  useAddresses,
+  useDeviceCode,
+} from "../data/devices";
 import { ConfirmIdentity } from "./auth/ConfirmIdentity";
 import { Devices } from "./auth/Security";
 import { PcsSection } from "../components/devices/Pcs";
@@ -70,7 +76,11 @@ function AddDevice() {
       },
     });
   const data = make.data;
-  const address = data?.addresses[pick] ?? data?.addresses[0];
+  // Only addresses a device can be signed in at: at home or over Tailscale. Opened from the
+  // internet, this page's own address is not one of them, so the code never points there.
+  const usable = signInAddresses(data?.addresses);
+  const viaInternet = Boolean(data?.addresses.some((a) => a.signIn === false));
+  const address = usable[pick] ?? usable[0];
   const signedIn = data
     ? devices.data?.devices.find(
         (d) => (d.method === "paired" || d.method === "home") && d.signedInAt >= madeAt,
@@ -156,23 +166,39 @@ function AddDevice() {
               {make.error.message}
             </p>
           )}
-          {data && data.addresses.length === 0 && <OpenNetwork what="devices" onOpen={start} />}
+          {data && usable.length === 0 && !viaInternet && (
+            <OpenNetwork what="devices" onOpen={start} />
+          )}
+          {data && viaInternet && (
+            <p
+              className="mt-4 max-w-xl text-[0.84rem] leading-relaxed text-muted"
+              data-testid="add-device-internet"
+            >
+              {usable.length
+                ? "You opened Hearth at its internet address. A device can only be signed in with a code at home or over Tailscale, so this code uses your Hearth's home address. The device has to be on your home Wi-Fi, or have Tailscale on."
+                : "You opened Hearth at its internet address, and it is not open to your home network. A device can only be signed in with a code at home or over Tailscale: open Hearth at home and add the device there."}
+            </p>
+          )}
           {data && (
             <div className="mt-5 flex flex-wrap items-start gap-6">
               {address && (
                 <QrCode
-                  text={pairLink(address.url, data.code)}
+                  text={pairLink(
+                    address.url,
+                    data.code,
+                    usable.map((a) => a.url),
+                  )}
                   label={`QR code to sign a device in to Hearth at ${address.url}`}
                 />
               )}
               <div className="min-w-0 flex-1 space-y-3 text-[0.85rem]">
-                {data.addresses.length > 1 && (
+                {usable.length > 1 && (
                   <div
                     role="group"
                     aria-label="Which address the device uses"
                     className="flex flex-wrap gap-2"
                   >
-                    {data.addresses.map((a, i) => (
+                    {usable.map((a, i) => (
                       <button
                         key={a.url}
                         type="button"
@@ -222,13 +248,28 @@ function AddDevice() {
 /** Inside the Hearth app for Android: disconnect it from this Hearth (it forgets the sign-in). */
 function ThisApp() {
   const app = (window as { HearthApp?: { disconnect(): void; version(): string } }).HearthApp;
+  const where = hearthAppAddresses();
+  const addresses = useAddresses();
+  // The app keeps its Hearth's home and Tailscale addresses, to switch to with one tap later.
+  const homes = signInAddresses(addresses.data?.addresses)
+    .map((a) => a.url)
+    .join(",");
+  useEffect(() => {
+    if (homes) where?.rememberHomes?.(JSON.stringify(homes.split(",")));
+  }, [homes, where]);
   if (!app) return null;
   return (
     <Panel className="mb-6 flex flex-wrap items-center gap-3 p-5">
       <p className="min-w-0 flex-1 text-[0.88rem] text-muted" data-testid="this-app">
-        You're in the Hearth app ({app.version()}). Disconnecting signs it out and forgets this
-        Hearth; uninstall it like any other app.
+        You're in the Hearth app ({app.version()})
+        {where?.address() ? `, opened at ${where.address()}` : ""}. Disconnecting signs it out and
+        forgets this Hearth; uninstall it like any other app.
       </p>
+      {where?.changeAddress && (
+        <Button tone="outline" onClick={() => where.changeAddress?.()}>
+          Change address
+        </Button>
+      )}
       <Button tone="outline" onClick={() => app.disconnect()}>
         Disconnect this app
       </Button>

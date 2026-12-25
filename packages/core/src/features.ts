@@ -5906,6 +5906,8 @@ export const FEATURES: Feature[] = [
     where: { route: "/settings#devices", path: "Settings, PCs and devices" },
     labels: [
       "Add a device",
+      "Use the home address instead",
+      "Change address",
       "Add a PC",
       "Connect to my existing Hearth",
       "Set up a NAS",

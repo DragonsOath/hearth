@@ -54,6 +54,7 @@ import {
   useVoice,
 } from "../../data/voice";
 import { useMic } from "./useMic";
+import { MicButton, sendsOnEnter } from "./MicButton";
 import { AttachButton } from "./AttachButton";
 import { fileBlock } from "./attachFile";
 import { LinkWithBack } from "../shell/ReturnToChat";
@@ -1020,12 +1021,8 @@ export function CaveChat({
             }}
             {...assist.composition}
             onKeyDown={(e) => {
-              // A keyboard: Enter sends, Shift+Enter is a new line. A phone's on-screen
-              // keyboard (a touchscreen and no mouse or trackpad): Enter is a new line, the button sends.
-              // A browser that reports no pointer at all (a remote desktop) is a keyboard.
-              // Never while a word is still being composed (phone keyboards, IMEs).
-              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-              if (isTouchOnly()) return;
+              // Hearth's chat-box rule (MicButton.tsx): Enter sends with a keyboard.
+              if (!sendsOnEnter(e)) return;
               e.preventDefault();
               send(draft);
             }}
@@ -1146,36 +1143,7 @@ export function CaveChat({
                   )}
                 </button>
               )}
-              {!talk.on && (
-                <button
-                  type="button"
-                  onClick={() => (mic.state === "listening" ? void mic.stop() : startMic())}
-                  disabled={mic.state === "starting" || mic.state === "transcribing"}
-                  aria-pressed={mic.state === "listening"}
-                  aria-label={mic.state === "listening" ? "Stop listening" : `Speak to ${aiName}`}
-                  className={cx(
-                    "flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border transition-colors duration-200 disabled:opacity-40",
-                    mic.state === "listening"
-                      ? "border-bad bg-bad/15 text-bad"
-                      : "border-line-strong text-gold hover:border-gold/60",
-                  )}
-                >
-                  <Mic
-                    strokeWidth={1.75}
-                    className={cx(
-                      "mic-buzz h-5 w-5 transition-transform duration-75",
-                      mic.state === "listening" &&
-                        mic.level > 0.06 &&
-                        "animate-[mic-buzz_0.18s_linear_infinite]",
-                    )}
-                    style={
-                      mic.state === "listening"
-                        ? { scale: (1 + Math.min(mic.level, 1) * 0.35).toFixed(3) }
-                        : undefined
-                    }
-                  />
-                </button>
-              )}
+              {!talk.on && <MicButton mic={mic} onStart={startMic} label={`Speak to ${aiName}`} />}
             </>
           )}
           <button

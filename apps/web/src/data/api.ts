@@ -113,7 +113,7 @@ export function useSimulatedOutage() {
   return useSyncExternalStore((l) => {
     listeners.add(l);
     return () => listeners.delete(l);
-  }, readOutage);
+  }, readOutage, () => false);
 }
 
 /* ---------- Queries ---------- */

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { CouncilMessage, CouncilSeats } from "@dragon-control/core";
@@ -31,11 +32,28 @@ const message = (o: Partial<CouncilMessage>): CouncilMessage => ({
   ...o,
 });
 
-const html = (m: CouncilMessage, room: CouncilSeats = seats) =>
+/** What the page knows: whether voice is set up, and the owner's picture. */
+const client = (o: { voice?: boolean; avatar?: boolean } = {}) => {
+  const qc = new QueryClient();
+  if (o.voice) qc.setQueryData(["voice"], { configured: true });
+  qc.setQueryData(
+    ["workspace", false],
+    o.avatar ? { ownerAvatarAt: "2026-12-24T09:00:00.000Z", ownerName: "Sam" } : {},
+  );
+  return qc;
+};
+
+const html = (
+  m: CouncilMessage,
+  room: CouncilSeats = seats,
+  o: { voice?: boolean; avatar?: boolean } = {},
+) =>
   renderToStaticMarkup(
-    <SeatsProvider seats={room}>
-      <Message m={m} />
-    </SeatsProvider>,
+    <QueryClientProvider client={client(o)}>
+      <SeatsProvider seats={room}>
+        <Message m={m} />
+      </SeatsProvider>
+    </QueryClientProvider>,
   );
 
 /** The words of a message's heading, without its markup. */
@@ -117,6 +135,17 @@ describe("a message in the Council", () => {
     expect(short).not.toContain("council-show-more");
     const mine = html(message({ author: "owner", kind: "owner", body: long }));
     expect(mine).not.toContain("council-show-more");
+  });
+
+  it("an agent's message can be read aloud, with the same button as Ember's messages", () => {
+    const markup = html(message({ author: "codex", body: "Fine by me." }), seats, { voice: true });
+    expect(markup).toContain('data-testid="play-message"');
+    expect(markup).toContain('aria-label="Read aloud"');
+    // Not the owner's own words, and nothing when voice is not set up at all.
+    expect(
+      html(message({ author: "owner", kind: "owner", body: "Go on." }), seats, { voice: true }),
+    ).not.toContain("play-message");
+    expect(html(message({ author: "codex" }))).not.toContain("play-message");
   });
 
   it("a Council kept before names existed still says who is talking", () => {

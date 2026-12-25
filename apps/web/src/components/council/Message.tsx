@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { CouncilMessage } from "@dragon-control/core";
 import { AgentBadge, KnowsYouMark } from "../agents/AgentLook";
+import { PlayMessage } from "../shell/PlayMessage";
 import { cx } from "../ui";
 import { SeatAvatar, SwapText, speakerColor, useSeatProfile, useSpeakerName } from "./parts";
 
@@ -104,6 +105,16 @@ export function Message({ m }: { m: CouncilMessage }) {
             </button>
           )}
         </div>
+        {/* What can be done with an agent's message: hear it read aloud (12-24), the same
+            button as Ember's messages in the Lair. */}
+        {!mine && (
+          <div
+            className="mt-1 flex flex-wrap items-center gap-x-3 text-[0.78rem]"
+            data-testid="council-message-actions"
+          >
+            <PlayMessage text={m.body} messageKey={`council:${m.id}`} />
+          </div>
+        )}
       </div>
     </article>
   );

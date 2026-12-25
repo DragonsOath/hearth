@@ -351,7 +351,9 @@ export const speaker = {
 };
 
 export function useSpeaker(): SpeakerState {
-  return useSyncExternalStore(speaker.subscribe, () => speaker.state);
+  return useSyncExternalStore(speaker.subscribe, () => speaker.state,
+    () => speaker.state,
+  );
 }
 
 /**

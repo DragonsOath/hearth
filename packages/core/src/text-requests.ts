@@ -381,3 +381,67 @@ export const REQUEST_HINT_WORDS = [
   "emby",
   "watch",
 ] as const;
+
+/**
+ * Connecting the phone, in exact steps. It happens on the phone itself (Android asks its owner
+ * for the two text permissions), so nobody and nothing can do it from somewhere else.
+ */
+export const REQUEST_LINE_PHONE_STEPS: readonly string[] = [
+  "Install the Hearth app on the Android phone that will take the texts (Settings, PCs and devices has the QR code that signs it in).",
+  "In the app on that phone, open Settings, then Request line.",
+  "Press Use this phone. The phone says what will happen and asks first.",
+  "Allow the two permissions Android asks for: reading incoming texts, and sending texts.",
+  "Choose A phone just for requests (a spare phone with its own number) or My own phone.",
+  "The phone has to reach Hearth on the home network or Tailscale. If Android says the setting is restricted, open the phone's Settings, Apps, Hearth, the menu at the top, Allow restricted settings, then press Use this phone again.",
+];
+
+/** The Request line's switches and names, as Settings words them (for a plan's before and after). */
+export const REQUEST_LINE_SETTING_NAMES = {
+  enabled: "Request line",
+  mode: "Which phone",
+  askQuestions: "Ask one question when it's unclear",
+  answerHave: "Answer what you already have",
+  declineReply: "Text them when you decline",
+  tellWhenReady: "Text them when it arrives",
+  readyPicture: "Send a picture with it",
+  serverName: "What you call your media server",
+  ownerPhone: "Your own mobile number",
+  approveByText: "Let me approve by text",
+} as const satisfies Partial<Record<keyof RequestLineSettings, string>>;
+
+/**
+ * The Request line as Ember may see it, to set it up and explain it (GET /api/request-line):
+ * what is ready, what is missing, who can ask and how it is set. Never a text's words, a
+ * request, or the phone's key.
+ */
+export interface RequestLineSetup {
+  on: boolean;
+  mode: RequestLineMode;
+  /** One plain sentence each: what is ready. */
+  ready: string[];
+  /** One plain sentence each: what still has to happen before texts become requests. */
+  missing: string[];
+  phone: { connected: boolean; name?: string; online?: boolean; steps: readonly string[] };
+  /** Who can ask, with their numbers as the owner typed them. */
+  people: { name: string; phone: string }[];
+  /** Numbers the owner blocked (a count only). */
+  blocked: number;
+  /** Shared Vault people who are not on the list yet (their numbers come from the owner). */
+  couldAdd: string[];
+  /** Requests waiting on the owner (a count only: they answer them, nobody else). */
+  waiting: number;
+  settings: Omit<RequestLineSettings, "enabled" | "mode" | "wording">;
+  wording: TextRequestWording;
+  server: { name: string; detected: ServerNameDetected };
+  approveFromAMessage: {
+    /** A bot destination exists where "Needs your attention" goes. */
+    discordBot: boolean;
+    /** The owner linked their Discord account (they do that themselves, in Discord). */
+    discordLinked: boolean;
+    byText: boolean;
+  };
+  /** Hearth's quiet hours hold the owner's notices until morning (a Hearth setting). */
+  quietHours: boolean;
+  /** How Ember changes it, and what stays the owner's alone. */
+  rules: string[];
+}

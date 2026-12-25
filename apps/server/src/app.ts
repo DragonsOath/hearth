@@ -198,6 +198,7 @@ import { councilOutside, type CouncilOutsideOperations } from "./council/outside
 import { registerCouncilRoutes } from "./council/routes";
 import { makeBanner } from "./media/banner";
 import { registerTextRequestRoutes } from "./texts/routes";
+import { RequestLineOperations } from "./texts/ember-ops";
 import { TextRequests, type TitleDetails, type TitleHit, type TitlePlace } from "./texts/service";
 import { isRoomId } from "@dragon-control/core";
 import { RoomDocuments } from "./documents/store";
@@ -493,6 +494,8 @@ export interface AppDeps {
    * and the timers (index.ts) reach it.
    */
   textRequests?: { current?: TextRequests };
+  /** Ember's changes to the Request line as plan steps, once it is set up (the jobs share it). */
+  requestLineSteps?: { current?: RequestLineOperations };
 }
 
 const autonomyLevel = z.enum(AUTONOMY_LEVELS as [string, ...string[]]);
@@ -893,6 +896,7 @@ export async function buildApp({
   driveSteps = {} as { current?: DriveHealthService },
   councilSteps = {} as { current?: CouncilOutsideOperations },
   textRequests = {} as { current?: TextRequests },
+  requestLineSteps = {} as { current?: RequestLineOperations },
   torrentProtection = new TorrentProtection({
     handle,
     run: realRun,
@@ -916,6 +920,7 @@ export async function buildApp({
         homelabSteps,
         driveSteps,
         councilSteps,
+        requestLineSteps,
       ),
     ),
   ),
@@ -1914,7 +1919,21 @@ export async function buildApp({
     appUrl: () => getSetting(db, "app_url"),
   });
   textRequests.current = texts;
+  // Ember sets the Request line up through plans the owner approves (texts/ember-ops.ts).
+  const requestLine = new RequestLineOperations({
+    texts,
+    quietHours: async () => (await getSetting(db, "quiet_hours")) ?? SETTING_DEFAULTS.quiet_hours,
+  });
+  requestLineSteps.current = requestLine;
   registerTextRequestRoutes(app, texts, keys);
+  // The Request line as Ember may see it, to set it up and explain it: what is ready, what is
+  // missing, who can ask and how it is set. Never a text, a request or the phone's key (those
+  // stay under /api/text-requests, which Ember cannot open). The owner and Ember; never a key.
+  app.get("/api/request-line", async (request) => {
+    if (!request.session || !isFullSession(request.session) || request.key)
+      throw new ForbiddenAuthError("Sign in as the owner to do this.");
+    return requestLine.setup();
+  });
   app.addHook("onClose", async () => texts.stop());
   jobs.onFinished = (id) => {
     void agents.postJobResult(id).catch(() => undefined);

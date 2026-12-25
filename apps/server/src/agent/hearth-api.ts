@@ -46,8 +46,9 @@ const NEVER = [
   /^\/api\/engine\/projects\/[^/]+\/resume-from$/,
   // A room's Documents (12-24): the owner's own files, given to that room's agents only.
   /^\/api\/documents(\/|$)/,
-  // The Request line (12-24): other people's texts and phone numbers, and approvals that are the
-  // owner's alone. A text is something a stranger may have written, so Ember never reads the list.
+  // The Request line (12-24): other people's texts, and approvals that are the owner's alone. A
+  // text is something a stranger may have written, so Ember never reads the list. Ember sets the
+  // Request line up from GET /api/request-line (no texts, no key) and request-line plan steps.
   /^\/api\/text-requests(\/|$)/,
   /^\/api\/text-relay(\/|$)/,
 ];

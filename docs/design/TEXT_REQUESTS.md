@@ -164,6 +164,32 @@ message when a name or number is refused, a skeleton under the poster and the pa
 load, shimmering words only while Ember reads a test text, and a decided card settling out. All
 of it stops under reduced motion.
 
+## Ember sets it up
+
+Hearth's rule is approval, not incapability: what the owner can do on the page, Ember does
+through a plan they approve (`texts/ember-ops.ts`).
+
+- **Reading.** `GET /api/request-line` (the owner and Ember; never an access key) answers what
+  is ready and missing, who can ask (names and their numbers, typed by the owner), Shared Vault
+  people who could be added (names only), the switches, the words, the server's name, whether a
+  phone is connected, the exact phone steps, and a count of requests waiting. It never carries a
+  text, a request, a number that is not on the list, or the phone's key. `/api/text-requests`
+  and `/api/text-relay` stay on Ember's never-list (`agent/hearth-api.ts`), read or changed,
+  directly or as a `hearth-api-call` plan.
+- **Changing.** The `request-line` plan step (serviceId `hearth`), one change per step:
+  `add-person` (name, phone), `remove-person` (name or phone) or `set` (a JSON of the page's
+  settings: `enabled`, `mode`, the switches, `serverName`, `ownerPhone`, `approveByText` and
+  `wording`). It is a guardrail action: it waits for the owner whatever Autonomy says. Planning
+  reads the Request line and shows each change's before and after, drops what is already so,
+  and refuses a bad number, an unknown setting or an unclear name before the owner is asked
+  anything. Running checks again, makes the change through the same service methods the page
+  uses, and reads it back.
+- **Never.** Asked to approve or decline a request, allow or block a number, connect the phone,
+  touch its key, link Discord or send a text, the step is refused in words that say whose it is.
+  Approving a text request is approving a plan, which Ember cannot do for any plan. The phone is
+  paired on the phone itself (Android asks its owner for the permissions), so Ember explains it
+  with `REQUEST_LINE_PHONE_STEPS`.
+
 ## Not built yet
 
 - Asking in the requester's name in Seerr (its `userId`), so Seerr's own notices reach them.

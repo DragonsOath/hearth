@@ -127,7 +127,8 @@ export type ActionKind =
   | "build-app"
   | "build-connect"
   | "build-confirm"
-  | "council-outside-action";
+  | "council-outside-action"
+  | "request-line";
 
 export const ACTION_KINDS: readonly ActionKind[] = [
   "run-check",
@@ -247,6 +248,7 @@ export const ACTION_KINDS: readonly ActionKind[] = [
   "build-connect",
   "build-confirm",
   "council-outside-action",
+  "request-line",
 ];
 
 /**
@@ -506,6 +508,13 @@ export const BUILD_ACTIONS: readonly ActionKind[] = [
  * and only for an action that Council recorded: the exact words approved are the ones carried out.
  */
 export const COUNCIL_ACTIONS: readonly ActionKind[] = ["council-outside-action"];
+
+/**
+ * Setting up and changing the Request line (docs/design/TEXT_REQUESTS.md): who can ask by text,
+ * the switches and the words. Always a plan step the owner approves. Approving or declining a
+ * text request, and the phone's key, are never part of it.
+ */
+export const REQUEST_LINE_ACTIONS: readonly ActionKind[] = ["request-line"];
 
 /** The service id a step uses when it acts on the machine rather than an existing service. */
 export const THIS_HOST = "this-host";
@@ -1169,6 +1178,12 @@ export const ACTIONS: Record<ActionKind, ActionDefinition> = {
   "council-outside-action": {
     kind: "council-outside-action",
     describe: () => "An action outside this computer, asked for by a Council",
+    changes: true,
+    guardrail: true,
+  },
+  "request-line": {
+    kind: "request-line",
+    describe: () => "A change to the Request line: who can ask by text, its switches or its words",
     changes: true,
     guardrail: true,
   },

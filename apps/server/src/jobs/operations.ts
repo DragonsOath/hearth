@@ -4,6 +4,7 @@ import {
   BUILD_ACTIONS,
   CONFIG_ACTIONS,
   COUNCIL_ACTIONS,
+  REQUEST_LINE_ACTIONS,
   FILE_ACTIONS,
   MEMORY_ACTIONS,
   RAID_ACTIONS,
@@ -85,6 +86,8 @@ export interface JobOperations {
 }
 
 export const VERIFY_TEXT: Record<ActionKind, string> = {
+  "request-line":
+    "The Request line's list or settings are read back afterwards and must show the change.",
   "council-outside-action":
     "Hearth cannot look outside this computer: the agent reports what happened, and its report is kept in the Council.",
   "build-docker":
@@ -299,6 +302,8 @@ export const VERIFY_TEXT: Record<ActionKind, string> = {
 };
 
 export const ROLLBACK_TEXT: Record<ActionKind, string> = {
+  "request-line":
+    "Not undone automatically: change it back in Settings, Request line, or ask Ember to. No text is sent by the change itself.",
   "build-docker":
     "Not removed automatically: Docker stays installed (removing it would stop every app). Nothing of yours is moved or deleted.",
   "build-tailscale":
@@ -534,6 +539,8 @@ export function runnerOperations(
   drives?: { current?: DriveHealthService },
   /** A Council's outside actions (council/outside.ts), once the Council exists. */
   council?: { current?: import("../council/outside").CouncilOutsideOperations },
+  /** Changes to the Request line (texts/ember-ops.ts), once the Request line exists. */
+  requestLine?: { current?: import("../texts/ember-ops").RequestLineOperations },
 ): JobOperations {
   return {
     async plan(step, requestedBy) {
@@ -548,6 +555,11 @@ export function runnerOperations(
       if (COUNCIL_ACTIONS.includes(step.kind)) {
         if (!council?.current) return refusedPlan(step, "The Council is not available here.");
         return council.current.plan(step);
+      }
+      if (REQUEST_LINE_ACTIONS.includes(step.kind)) {
+        if (!requestLine?.current)
+          return refusedPlan(step, "The Request line is not available here.");
+        return requestLine.current.plan(step);
       }
       if (MEMORY_ACTIONS.includes(step.kind)) {
         if (!memory) return refusedPlan(step, "Freeing memory is not available here.");
@@ -633,6 +645,11 @@ export function runnerOperations(
       if (COUNCIL_ACTIONS.includes(step.kind)) {
         if (!council?.current) return { ok: false, result: "The Council is not available here." };
         return council.current.run(step);
+      }
+      if (REQUEST_LINE_ACTIONS.includes(step.kind)) {
+        if (!requestLine?.current)
+          return { ok: false, result: "The Request line is not available here." };
+        return requestLine.current.run(step);
       }
       if (MEMORY_ACTIONS.includes(step.kind)) {
         if (!memory) return { ok: false, result: "Freeing memory is not available here." };

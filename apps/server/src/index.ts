@@ -391,6 +391,8 @@ async function main() {
   const councilSteps: { current?: import("./council/outside").CouncilOutsideOperations } = {};
   // The Request line: buildApp sets it up; the bots' buttons and the timer below reach it here.
   const textRequests: { current?: import("./texts/service").TextRequests } = {};
+  // Ember's changes to the Request line as plan steps: buildApp sets them up, the jobs share them.
+  const requestLineSteps: { current?: import("./texts/ember-ops").RequestLineOperations } = {};
   const app = await buildApp({
     handle,
     config,
@@ -447,6 +449,7 @@ async function main() {
               homelabSteps,
               driveSteps,
               councilSteps,
+              requestLineSteps,
             ),
           ),
         }
@@ -456,6 +459,7 @@ async function main() {
     driveSteps,
     councilSteps,
     textRequests,
+    requestLineSteps,
     memoryOps,
     fileOps,
     raidOps,

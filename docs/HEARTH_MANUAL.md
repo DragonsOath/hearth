@@ -3572,6 +3572,30 @@ day like any other.
   sent, with its picture. Hearth looks for arrivals every two minutes; **Check now** looks at
   once. A text that was not a request is counted without its words: Hearth does not keep those.
 
+**Asking Ember to set it up**
+
+You can ask Ember instead of opening the page, in the Lair, the War Room or a Council: "set up
+text requests for Mary, 555 010 2233", "take Sam off the Request line", "turn the Request line
+off", "change what it says when I approve", "call the server The Den in the texts", "what's
+still missing?". Ember checks what is ready, then proposes **one plan**: each change is a step
+that shows what it is now and what it would become ("Who can ask: not on the list, then Mary,
+(555) 010-2233"). Nothing changes until you press **Approve and run**, whatever Autonomy is set
+to, and each step is read back afterwards. She can add and remove people (and offer the ones in
+Shared Vault; she asks you for a number and never guesses one), turn the Request line on or off,
+change every switch, the server's name, the words of each text and the two lines on the picture,
+and set up approving by text. Quiet hours are Hearth's own setting, which she also changes
+through a plan.
+
+Three things stay yours alone, and Ember says so instead of trying:
+
+- **Answering a request.** Approve, Decline, Allow and Block are only ever pressed by you.
+- **The phone.** Use this phone and Android's two permissions happen on the phone itself, so
+  Ember gives you the exact steps and tells you when that is the only thing left. The phone's
+  key is never shown to an AI.
+- **The texts.** Ember sees who is on your list and how the Request line is set, never what
+  anyone texted, and never a number that is not on your list. Linking your Discord account is
+  also yours: you press the button in Discord.
+
 **Limits that are always on**: at most 6 texts are read from one number in ten minutes (30 a
 day, and 200 an hour from everyone together), at most 6 are sent to one number in an hour (20 a
 day), at most 5 unknown numbers wait at once, short codes and named senders (banks, sign-in

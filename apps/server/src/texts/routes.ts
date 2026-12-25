@@ -9,8 +9,10 @@ import type { TextRequests } from "./service";
  * The Request line's routes (docs/design/TEXT_REQUESTS.md), in two groups that never mix:
  *
  * - /api/text-requests: the owner, signed in. Not an access key, not a home tablet or a TV, and
- *   not Ember (agent/hearth-api.ts keeps these on its never-list: they hold other people's texts
- *   and phone numbers, and approving is the owner's alone).
+ *   not Ember (agent/hearth-api.ts keeps these on its never-list: they hold other people's texts,
+ *   and approving is the owner's alone). Ember sets the Request line up another way: it reads
+ *   GET /api/request-line (no texts, no key) and proposes request-line plan steps the owner
+ *   approves (texts/ember-ops.ts).
  * - /api/text-relay: the Request line's phone, with its own key (auth/tokens.ts). That key opens
  *   these four routes and nothing else. It can hand over a text and fetch texts to send; it can
  *   never approve anything or read the list.

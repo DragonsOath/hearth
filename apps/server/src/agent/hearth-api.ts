@@ -51,6 +51,9 @@ const NEVER = [
   // Request line up from GET /api/request-line (no texts, no key) and request-line plan steps.
   /^\/api\/text-requests(\/|$)/,
   /^\/api\/text-relay(\/|$)/,
+  // Admin rights for Ember (12-25): the switch, its passkey tap and the computer's password are
+  // the owner's alone. Ember asks through her own tool (request_admin_rights) and never comes here.
+  /^\/api\/admin\/rights(\/|$)/,
 ];
 
 /** The owner's own Hearth content: Ember may add to, change and remove it when asked. */

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { GAP_LABEL, type Capability, type HostOperation } from "@dragon-control/core";
 import { Button, Segmented, Tag } from "../components/ui";
 import {
@@ -138,7 +139,7 @@ function ElevatedExecutor() {
     <section className="mt-8 max-w-3xl" data-testid="elevated-executor">
       <h3 className="mb-2 flex items-center gap-2 text-[0.8rem] tracking-wide text-faint uppercase">
         Elevated executor
-        <Tag tone={e.available ? "gold" : "neutral"}>{e.available ? "Ready" : "Not set up"}</Tag>
+        <Tag tone={e.available ? "gold" : "neutral"}>{e.available ? "Ready" : "Off"}</Tag>
       </h3>
       <p className="text-[0.86rem] leading-relaxed text-muted">{e.summary}</p>
       {s && (
@@ -154,8 +155,11 @@ function ElevatedExecutor() {
         </dl>
       )}
       <p className="mt-2 text-[0.76rem] text-faint">
-        Only you change its scope, on the machine itself (deploy/linux/install-elevation.sh). It
-        acts only on steps of plans you approved, once each.
+        Only you turn it on and change what it includes:{" "}
+        <Link to="/settings#admin-rights" className="text-gold underline">
+          Settings, Security, Admin rights for Ember
+        </Link>
+        . It acts only on steps of plans you approved, once each.
       </p>
     </section>
   );

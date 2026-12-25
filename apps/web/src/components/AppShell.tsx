@@ -15,6 +15,7 @@ import { TopBar, useOverall } from "./shell/TopBar";
 import { ConnectionNotice } from "./ConnectionNotice";
 import { CommandApprovalPrompt } from "./CommandApprovalPrompt";
 import { RootApprovalPrompt } from "./RootApprovalPrompt";
+import { AdminRightsStepPrompt } from "./admin/AdminRightsAsk";
 import { PageHelp } from "./help/FeatureHelp";
 import { CaveProvider, useCave } from "./shell/cave-context";
 import { AddonSlot } from "./AddonSlot";
@@ -252,6 +253,7 @@ function Shell() {
       <div className="flex min-w-0 flex-1 flex-col md:min-h-0">
         <ConnectionNotice />
         <RootApprovalPrompt />
+        <AdminRightsStepPrompt />
         <CommandApprovalPrompt />
         <TopBar lead={instrument ? <InstrumentNav /> : undefined} />
         <MobileTopBar />

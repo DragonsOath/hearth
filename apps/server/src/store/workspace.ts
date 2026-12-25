@@ -330,6 +330,11 @@ export async function loadWorkspace(db: Database, opts: { demo: boolean }): Prom
     },
     pendingJobs: await pendingJobs(db),
     textRequests: await textRequestsWaiting(db),
+    adminRights: {
+      waiting: ((await getSetting(db, "admin_rights"))?.requests ?? []).filter(
+        (r) => r.status === "waiting",
+      ).length,
+    },
     apps: (await db.select().from(t.appHealth)).map(toAppReport),
     actions: actionRows.map((a) => toActionRecord(a, names.get(a.targetId) ?? a.targetId)),
     liveRepairs: (await getSetting(db, "live_repairs")) ?? false,

@@ -18,6 +18,8 @@ export function setUpCouncil(o: {
   fake?: boolean;
   /** Each Council's Documents (the owner's files, for every seat). */
   documents?: RoomDocuments;
+  /** A seat asked for admin rights (admin/admin-rights.ts shows the owner the question). */
+  askAdminRights?: (councilId: string, reason: string) => void;
 }): Council {
   const standIn = (cli: string) => [path.join(SERVER_ROOT, "src", "council", "fake-cli.cjs"), cli];
   const programs = (): SeatPrograms =>
@@ -41,6 +43,7 @@ export function setUpCouncil(o: {
     ...(o.engine.opts.sessionStores ? { stores: o.engine.opts.sessionStores } : {}),
     ...(o.jobs ? { jobs: o.jobs } : {}),
     ...(o.fullAccess ? { fullAccess: o.fullAccess } : {}),
+    ...(o.askAdminRights ? { askAdminRights: o.askAdminRights } : {}),
     ...(o.documents ? { documents: o.documents } : {}),
   });
 }

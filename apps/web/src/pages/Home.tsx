@@ -51,6 +51,7 @@ import { FindingCard, refLink } from "../components/findings/FindingCard";
 import { AddToTodo } from "../components/todos/AddToTodo";
 import { RemoveItem } from "../components/findings/RemoveItem";
 import { WaitingTextRequests } from "../components/texts/WaitingTextRequests";
+import { WaitingAdminRights } from "../components/admin/AdminRightsAsk";
 import { CoverageList } from "./Findings";
 import { SetupCheckSheet } from "../components/findings/SetupCheck";
 import { statusTag } from "./Incidents";
@@ -177,18 +178,21 @@ function attentionGroups(ws: Workspace, briefing: DashboardBriefing | undefined)
         findings: a.findings.filter((f) => f.severity === "critical"),
         jobs: none,
         texts: 0,
+        adminRights: 0,
       },
       warnings: {
         incidents: rest.filter((i) => i.status !== "awaiting-approval"),
         findings: a.findings.filter((f) => f.severity !== "critical"),
         jobs: none,
         texts: 0,
+        adminRights: 0,
       },
       approvals: {
         incidents: rest.filter((i) => i.status === "awaiting-approval"),
         findings: [] as Finding[],
         jobs: a.jobs,
         texts: a.texts,
+        adminRights: a.adminRights,
       },
     },
     ideas: briefing?.worthKnowing ?? [],
@@ -203,7 +207,7 @@ type Items = Groups["groups"]["critical"];
 function groupCount(g: Groups, id: Group) {
   if (id === "ideas") return g.ideasTotal;
   const x = g.groups[id];
-  return x.incidents.length + x.findings.length + x.jobs.length + x.texts;
+  return x.incidents.length + x.findings.length + x.jobs.length + x.texts + x.adminRights;
 }
 
 function Pill({
@@ -319,6 +323,7 @@ function AttentionList({ items, byIncident }: { items: Items; byIncident: Groups
   return (
     <ul className="space-y-2">
       {items.texts > 0 && <WaitingTextRequests />}
+      {items.adminRights > 0 && <WaitingAdminRights />}
       {items.jobs.map((job) => (
         <li
           key={job.id}
@@ -427,6 +432,7 @@ function AttentionSheet({
     findings: [...g.groups.critical.findings, ...g.groups.warnings.findings],
     jobs: g.jobs,
     texts: g.texts,
+    adminRights: g.adminRights,
   };
   const moreIdeas = g.ideasTotal - g.ideas.length;
   return (

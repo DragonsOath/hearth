@@ -60,7 +60,7 @@ function IncidentsContent({ ws }: { ws: Workspace }) {
   // Findings and plans waiting for approval need you too, but live on Home, not here.
   const { data: briefing } = useDashboardBriefing(undefined);
   const items = attentionItems(ws, briefing);
-  const elsewhere = items.findings.length + items.jobs.length + items.texts;
+  const elsewhere = items.findings.length + items.jobs.length + items.texts + items.adminRights;
 
   return (
     <>

@@ -43,6 +43,7 @@ import {
   type CouncilView,
   type Job,
   type JobStepInput,
+  adminRightsMarker,
 } from "@dragon-control/core";
 import { ProjectError, slugify, type Projects } from "../engine/projects";
 import {
@@ -120,6 +121,8 @@ export interface CouncilDeps {
   fullAccess?: () => Promise<boolean>;
   /** Told after every change, so open pages can catch up. */
   changed?: (id: string) => void;
+  /** A seat wrote that its work needs admin rights: the owner is asked in that Council. */
+  askAdminRights?: (councilId: string, reason: string) => void;
   timeouts?: { talkMs?: number; workMs?: number };
 }
 
@@ -816,6 +819,10 @@ export class Council {
                 : (res.error || "it gave no answer").split("\n")[0]!.slice(0, 200);
         return { ok: false, error: `${called()} could not answer: ${why}.` };
       }
+      // A seat that needs administrator rights says so in one line; Hearth asks the owner, who
+      // answers with Yes or No in this room. The line itself grants nothing.
+      const rights = adminRightsMarker(text);
+      if (rights) this.deps.askAdminRights?.(id, rights);
       if (r.resumed)
         this.store.patchSeat(id, seat, {
           ...(res.sessionId ? { session: res.sessionId } : {}),

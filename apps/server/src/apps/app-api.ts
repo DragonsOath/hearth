@@ -84,6 +84,10 @@ export function pathProblem(path: string): string | undefined {
 export function bodyProblem(app: ApiApp, body: string | undefined): string | undefined {
   if (body === undefined || body === "") return undefined;
   if (body.length > 200_000) return "The body is too large.";
+  // What Hearth hid in an answer must never be written back as those words: the app would lose
+  // its real key or password (the mask hides more now: security/secret-mask.ts).
+  if (body.includes("[hidden"))
+    return 'The body carries a value Hearth hid ("[hidden]"). Sending it would replace the real key or password with those words. Send only the fields you are changing (an app-arr-edit step merges them onto the current object), or leave that field out.';
   // qBittorrent, and apps Hearth has no reader for, may take a form body.
   if (app === "qbittorrent" || app === "generic") return undefined;
   try {

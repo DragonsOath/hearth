@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { secretMask } from "../security/secret-mask";
 
 /**
  * The engine's records (ported from EMBER's store): tasks, their events and live log, each
@@ -133,7 +134,7 @@ export class EngineStore {
       from,
       to,
       actor,
-      detail,
+      secretMask.text(detail),
     );
   }
 
@@ -162,8 +163,9 @@ export class EngineStore {
       `INSERT INTO engine_tasks (title, prompt, project, engine, model, state, position, max_attempts,
         needs_approval, approval_reason, source, created_at, updated_at, attachments, conversation)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      t.title,
-      t.prompt,
+      // The mask: a key the owner pasted, or one an app showed, is not kept or sent on.
+      secretMask.text(t.title),
+      secretMask.text(t.prompt),
       t.project,
       t.engine,
       t.model,
@@ -246,6 +248,11 @@ export class EngineStore {
   /** Fields other than the state (heartbeat, pid, session id). */
   update(id: number, fields: Fields) {
     const all: Fields = { ...fields, updated_at: now() };
+    // What an agent wrote (its result, its error) passes the mask before it is kept.
+    for (const k of ["title", "prompt", "result", "error"] as const) {
+      const v = all[k];
+      if (typeof v === "string") all[k] = secretMask.text(v);
+    }
     const keys = Object.keys(all);
     this.run(
       `UPDATE engine_tasks SET ${keys.map((k) => `${k}=?`).join(", ")} WHERE id=?`,
@@ -399,17 +406,27 @@ export class EngineStore {
     taskId: number | null = null,
   ): Message {
     const at = now();
+    // The mask (security/secret-mask.ts): the War Room's messages are kept without keys.
+    const masked = secretMask.text(text);
     const r = this.run(
       "INSERT INTO engine_messages (project, at, role, text, meta, task_id) VALUES (?,?,?,?,?,?)",
       project,
       at,
       role,
-      text,
+      masked,
       meta,
       taskId,
     );
     this.onMessage?.(project);
-    return { id: Number(r.lastInsertRowid), project, at, role, text, meta, task_id: taskId };
+    return {
+      id: Number(r.lastInsertRowid),
+      project,
+      at,
+      role,
+      text: masked,
+      meta,
+      task_id: taskId,
+    };
   }
 
   message(id: number): Message | undefined {
@@ -452,8 +469,9 @@ export class EngineStore {
 
   /* ---------- live log ---------- */
 
-  log(taskId: number, kind: string, text: string): LogEntry {
+  log(taskId: number, kind: string, raw: string): LogEntry {
     const at = now();
+    const text = secretMask.text(raw);
     const r = this.run(
       "INSERT INTO engine_task_log (task_id, at, kind, text) VALUES (?,?,?,?)",
       taskId,

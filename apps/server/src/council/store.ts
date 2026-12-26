@@ -13,6 +13,7 @@ import {
   type CouncilSeatState,
   type CouncilStep,
 } from "@dragon-control/core";
+import { secretMask } from "../security/secret-mask";
 
 /**
  * What Hearth keeps about each Council (the councils and council_messages tables). Reads and
@@ -155,9 +156,9 @@ export class CouncilStore {
       `INSERT INTO councils (id, title, task, background, project, phase, round, max_rounds, seats,
          created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       id,
-      c.title,
-      c.task,
-      c.background,
+      secretMask.text(c.title),
+      secretMask.text(c.task),
+      secretMask.text(c.background),
       c.project,
       "draft",
       0,
@@ -252,6 +253,10 @@ export class CouncilStore {
     },
   ): CouncilMessage {
     const at = now();
+    // The mask (security/secret-mask.ts): what an agent or the owner said is kept without keys,
+    // and so is what the next agent is handed.
+    const body = secretMask.text(m.body);
+    const quote = m.replyTo?.quote ? secretMask.text(m.replyTo.quote) : m.replyTo?.quote;
     const r = this.run(
       `INSERT INTO council_messages
          (council_id, at, author, kind, round, body, devil, step, reply_to, reply_quote)
@@ -261,11 +266,11 @@ export class CouncilStore {
       m.author,
       m.kind,
       m.round ?? 0,
-      m.body,
+      body,
       m.devil ? 1 : 0,
       m.step ?? null,
       m.replyTo?.id ?? null,
-      m.replyTo?.quote ?? null,
+      quote ?? null,
     );
     this.run("UPDATE councils SET updated_at=? WHERE id=?", at, councilId);
     return {
@@ -274,10 +279,10 @@ export class CouncilStore {
       author: m.author,
       kind: m.kind,
       round: m.round ?? 0,
-      body: m.body,
+      body,
       ...(m.devil ? { devil: true } : {}),
       ...(m.step ? { step: m.step } : {}),
-      ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+      ...(m.replyTo ? { replyTo: { ...m.replyTo, ...(quote ? { quote } : {}) } } : {}),
     };
   }
 

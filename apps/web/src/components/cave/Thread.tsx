@@ -473,6 +473,20 @@ export function Message({
                 .filter(Boolean)
                 .join(" · ")}`
             : ""}
+          {/* Said once, quietly: an app showed a key in what Ember read, and Hearth hid it
+              before the AI saw it (the server counts; security/secret-mask.ts). */}
+          {meta?.hidden ? (
+            <span
+              data-testid="answer-hidden"
+              title="An app showed a key or password in what Ember read for this answer. Hearth hid it before the AI saw it."
+            >
+              {` · ${
+                meta.hidden === 1
+                  ? "Ember read a key here. Hearth hid it."
+                  : `Ember read ${meta.hidden} keys here. Hearth hid them.`
+              }`}
+            </span>
+          ) : null}
         </p>
       </div>
     </li>

@@ -57,6 +57,23 @@ export function FullAccessSetting() {
         With the first two, a War Room message with words like &ldquo;delete&rdquo; or
         &ldquo;sudo&rdquo; also waits for your approval before it starts.
       </p>
+      {/* Honest about what leaves this machine (12-25). Keep it true to what the mask covers:
+          docs/SECURITY_CHECKLIST.md F34 and the manual's "What the AI can see" say the same. */}
+      <div
+        className="rounded-xl border border-line px-4 py-3 text-[0.8rem] leading-relaxed text-muted"
+        data-testid="ember-sees-note"
+      >
+        <p className="text-ink">What the AI can see</p>
+        <p className="mt-1">
+          When Ember reads an app&apos;s data, that app&apos;s answer is sent to the AI service you
+          connected. Hearth hides your saved keys, and anything that looks like a key or password,
+          before Ember sees it. An app can still show a secret in a form Hearth doesn&apos;t
+          recognise. If that happens, change that key.
+        </p>
+        <p className="mt-1 text-faint">
+          With Codex, the output of commands it runs itself is not checked this way.
+        </p>
+      </div>
       {set.isError && (
         <p role="alert" className="text-[0.8rem] text-bad">
           Couldn&apos;t change it. Try again.

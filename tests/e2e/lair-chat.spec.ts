@@ -64,6 +64,55 @@ test("the Lair's header says which AI is answering, beside the plan usage", asyn
     await expect(label.getByTestId(`lair-ai-${on.id}`)).toHaveAttribute("aria-pressed", "true");
 });
 
+// 12-25: Ember read Prowlarr's history and saw two indexer keys in its download links. What an
+// app or a command shows now passes Hearth's mask before the AI sees it and before it is kept;
+// a quiet note under the answer says so, and Settings says honestly what the AI can see.
+test("a key an app shows Ember is hidden, and the answer says so", async ({ page }) => {
+  test.setTimeout(90_000);
+  const ws = (await (await page.request.get("/api/workspace")).json()) as {
+    operator: { agentId?: string | null };
+  };
+  const wasConnected = Boolean(ws.operator.agentId);
+  await page.request.post("/api/agent/providers/claude-code/connect", { data: {} });
+  try {
+    await page.goto("/ask");
+    await page
+      .locator("textarea")
+      .first()
+      .fill("Why do my Prowlarr indexers fail? (test output: prowlarr history)");
+    await page.getByRole("button", { name: "Send" }).first().click();
+    const answer = page.getByTestId("cave-thread").getByTestId("answer").last();
+    // What the AI was handed: the address, with the key hidden.
+    await expect(answer).toContainText("api.nzbgeek.info/api?t=search&apikey=[hidden]&q=dune", {
+      timeout: 45_000,
+    });
+    await expect(answer).not.toContainText("Zq7Lm2Xv9TbN4kRp8WcY3hJd6FsA1gUe");
+    // Said once, quietly, under the answer.
+    await expect(answer.getByTestId("answer-hidden")).toContainText(
+      "Ember read a key here. Hearth hid it.",
+    );
+    // An answer with nothing hidden says nothing.
+    await expect(page.getByTestId("answer-hidden")).toHaveCount(1);
+    // Nothing Hearth kept of the conversation holds the key.
+    const list = (await (await page.request.get("/api/agent/conversations")).json()) as {
+      id: string;
+    }[];
+    for (const c of list.slice(0, 3)) {
+      const kept = await (await page.request.get(`/api/agent/conversations/${c.id}`)).text();
+      expect(kept).not.toContain("Zq7Lm2Xv9TbN4kRp8WcY3hJd6FsA1gUe");
+    }
+    // Settings, Ember: what the AI can see, in plain words, with what is not covered.
+    await page.goto("/settings#full-access");
+    const note = page.getByTestId("ember-sees-note");
+    await expect(note).toContainText("What the AI can see");
+    await expect(note).toContainText("is sent to the AI service you connected");
+    await expect(note).toContainText("If that happens, change that key.");
+    await expect(note).toContainText("With Codex, the output of commands it runs itself is not");
+  } finally {
+    if (!wasConnected) await page.request.post("/api/agent/disconnect", { data: {} });
+  }
+});
+
 // 11-07: "I need to be able to delete and rename these conversations"; no ever-growing
 // "main": opening one makes it the one Ember continues, and New conversation starts fresh.
 test("conversations: rename one, delete one, and the one you open is the one Ember continues", async ({

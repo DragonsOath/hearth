@@ -185,6 +185,8 @@ export interface AgentReply {
   signal?: string | null;
   /** The process was stopped from outside (SIGTERM, exit 143): a restart, not the AI failing. */
   interrupted?: boolean;
+  /** How many keys Hearth hid in this run's command output (the output hook), for the owner's note. */
+  hidden?: number;
 }
 
 export interface AgentProvider {
@@ -192,6 +194,16 @@ export interface AgentProvider {
   check(): Promise<{ ok: boolean; detail: string }>;
   run(task: AgentRun): Promise<AgentReply>;
 }
+
+/**
+ * What the test agent's shell "printed" (e2e, the mask): it goes through Hearth's output mask
+ * exactly as a real run's hook sends it. Made-up keys in the real formats; nothing is ever run.
+ */
+const TEST_OUTPUTS: Record<string, string> = {
+  // 12-25: Prowlarr's history carries each indexer's address, key and all.
+  "prowlarr history":
+    "NZBgeek query failed (429): https://api.nzbgeek.info/api?t=search&apikey=Zq7Lm2Xv9TbN4kRp8WcY3hJd6FsA1gUe&q=dune",
+};
 
 /** Built-in Claude Code tools, all switched off: the agent may only use Hearth's tools. */
 const NO_BUILT_IN_TOOLS = "";
@@ -522,6 +534,28 @@ export function scriptedProvider(
                 ? "Done: it ran. (test agent)"
                 : `It did not run. ${r.reason} (test agent)`,
               durationMs: Date.now() - started,
+            };
+          } finally {
+            gate.release();
+          }
+        }
+        // The mask (e2e, 12-25): the test agent "reads" what a command printed the way a real run
+        // does, through Hearth's output mask with a run token. Its reply is what the mask handed
+        // it, so the page shows what an AI would have seen. "(test output: prowlarr history)".
+        const read = /\(test output: ([a-z ]+)\)/i.exec(now);
+        const printed = read ? TEST_OUTPUTS[read[1]!.trim().toLowerCase()] : undefined;
+        if (read && printed) {
+          const gate = commandGate.runEnv({ label: "Ember (Lair)" });
+          try {
+            const r = await commandGate.maskOutput(gate.env.DC_RUN_TOKEN, {
+              stdout: printed,
+              stderr: "",
+            });
+            const hidden = gate.release();
+            return {
+              text: `Prowlarr's history says: ${(r.output as { stdout: string }).stdout} (test agent)`,
+              durationMs: Date.now() - started,
+              ...(hidden ? { hidden } : {}),
             };
           } finally {
             gate.release();
@@ -1576,6 +1610,8 @@ export function claudeCodeProvider(
         }),
         { mode: 0o600 },
       );
+      // Keys the mask hid in this run's command output (security/command-gate.ts maskOutput).
+      let shellHidden = 0;
       try {
         const out = await new Promise<string>((resolve, reject) => {
           const systemFile = path.join(dir, "system.md");
@@ -1651,12 +1687,12 @@ export function claudeCodeProvider(
           if (task.signal?.aborted) stop();
           task.signal?.addEventListener("abort", stop, { once: true });
           child.on("error", (e) => {
-            gate.release();
+            shellHidden += gate.release();
             clearTimeout(timer);
             reject(e);
           });
           child.on("close", (code, signal) => {
-            gate.release();
+            shellHidden += gate.release();
             clearTimeout(timer);
             if (code === 0 || stdout.trim().startsWith("{")) resolve(stdout);
             else
@@ -1718,6 +1754,7 @@ export function claudeCodeProvider(
           durationMs: Date.now() - started,
           costUsd: parsed.total_cost_usd,
           usage,
+          ...(shellHidden ? { hidden: shellHidden } : {}),
         };
       } catch (error) {
         const e = error as { exitCode?: number | null; signal?: string | null };

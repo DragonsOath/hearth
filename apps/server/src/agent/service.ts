@@ -11,6 +11,7 @@ import {
 import { INVESTIGATION_METHOD } from "../investigation/method";
 import { askNote, hearthGuide, type AskLevel } from "../engine/runners";
 import { COMMAND_WORDS_NOTE } from "../security/command-gate";
+import { secretMask } from "../security/secret-mask";
 import type { ClaudeSignInLike } from "./claude-signin";
 import { CODE_ENTERED, ChatLogin, LOGIN_COMMAND, signedOutHint } from "./login-chat";
 import { describeCapture } from "../cave/attachments";
@@ -934,7 +935,7 @@ export class Agents {
       await this.db.insert(t.conversationMessages).values({
         conversationId: j.conversationId!,
         role: "agent",
-        text: `Plan finished. ${line} [E1]`,
+        text: secretMask.text(`Plan finished. ${line} [E1]`),
         at,
         evidence: [
           {
@@ -1018,7 +1019,7 @@ export class Agents {
         await this.db.insert(t.conversationMessages).values({
           conversationId: j.conversationId!,
           role: "agent",
-          text: finished,
+          text: secretMask.text(finished),
           at,
           meta: { mode: "status", reason: "Every step of the build is done." },
         });
@@ -1345,6 +1346,16 @@ export class Agents {
       throw new ConflictError(
         "Ember isn't connected to an AI service yet, so it can't answer. Connect one on the AI Agent page; everything else in Hearth works without it.",
       );
+    // The mask (security/secret-mask.ts): everything Hearth hands an AI passes it first, whoever
+    // asked (the Lair, an incident, Curator and every other "suggest"), so a key an app showed in
+    // what Hearth gathered never reaches the AI service. Its answer passes it again before it is kept.
+    await secretMask.fresh();
+    prompt = secretMask.text(prompt);
+    opts = {
+      ...opts,
+      ...(opts.system ? { system: secretMask.text(opts.system) } : {}),
+      ...(opts.question ? { question: secretMask.text(opts.question) } : {}),
+    };
     const instance = (await getSetting(this.db, "instance_name")) ?? SETTING_DEFAULTS.instance_name;
     const sample = (await getSetting(this.db, "environment")) === "demo";
     // Ollama, on a question it can answer without tools (12-19): Hearth asks Ollama itself, with
@@ -1407,7 +1418,7 @@ export class Agents {
       const reply: AgentReply = r.needsFull
         ? { text: NEEDS_FULL_MODE, durationMs: r.durationMs }
         : {
-            text: r.text,
+            text: secretMask.text(r.text),
             durationMs: r.durationMs,
             costUsd: 0,
             usage: { model, inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
@@ -1489,6 +1500,12 @@ export class Agents {
             : {}),
         }),
       ]);
+      // What the AI wrote passes the mask too: it may repeat what it read before this guard
+      // existed, or put a key together from parts.
+      reply.text = secretMask.text(reply.text);
+      if (reply.error) reply.error = secretMask.text(reply.error);
+      // Keys hidden in its shell's output (the command hook) join those hidden in tool answers.
+      if (reply.hidden) context.hidden = (context.hidden ?? 0) + reply.hidden;
       // Every run is counted, answered or not.
       await this.cave?.usage.record({
         kind: opts.kind ?? "incident",
@@ -1683,7 +1700,7 @@ export class Agents {
       await this.db.insert(t.conversationMessages).values({
         conversationId,
         role: "agent",
-        text: r.text,
+        text: secretMask.text(r.text),
         at,
         meta: meta as unknown as Record<string, unknown>,
       });
@@ -1708,7 +1725,7 @@ export class Agents {
         .values({
           conversationId,
           role,
-          text,
+          text: secretMask.text(text),
           at,
           ...(role === "agent"
             ? { meta: { mode: "remote", model: from ?? "Claude Code · Remote Control" } }
@@ -2197,7 +2214,7 @@ export class Agents {
             await db.insert(t.conversationMessages).values({
               conversationId,
               role: input.carryOn ? "note" : "you",
-              text: words,
+              text: secretMask.text(words),
               at: now,
               // An automatic follow-up is Hearth talking to the AI: hidden from the owner.
               ...(input.carryOn
@@ -2267,9 +2284,9 @@ export class Agents {
         await db.insert(t.conversationMessages).values({
           conversationId,
           role: "agent",
-          text: stored,
+          text: secretMask.text(stored),
           at,
-          evidence: evidence.length ? evidence : null,
+          evidence: evidence.length ? secretMask.deep(evidence) : null,
           meta: meta as unknown as Record<string, unknown>,
         });
         await db
@@ -2693,6 +2710,8 @@ export class Agents {
             mode: "ai",
             ...usage,
             ...(reply.stoppedAtLimit ? { error: "stopped at the run limit" } : {}),
+            // Said once under the answer, so the owner knows a key was in what Ember read.
+            ...(ctx.hidden ? { hidden: ctx.hidden } : {}),
           },
           evidence,
           { id: ctx.sessionId, provider: ctx.provider, durationMs: reply.durationMs },

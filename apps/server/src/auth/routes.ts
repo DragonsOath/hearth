@@ -213,6 +213,8 @@ export const KEYED_ROUTES = new Set([
   // Ember's command hook (F20): only from this machine, with a run's one-time token
   // (security/command-gate.ts); an unknown token is refused.
   "POST /api/agent/command-check",
+  // Its output hook (the mask): the same token, the same machine only.
+  "POST /api/agent/output-mask",
   // Radarr's or Sonarr's "added" webhook for Crucible: its key in the query, compared in
   // constant time (app.ts); home network only (PRIVATE_ONLY).
   "POST /api/crucible/hook/:id",

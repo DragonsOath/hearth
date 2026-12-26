@@ -51,3 +51,10 @@
 5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:jwt:144
 # unit test: a made-up key value
 5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:jwt:256
+
+# 12-25 key masking (PR 129): made-up values in the mask's own tests, and a comment naming a key header
+283129b3e75ab38eb2b3df686ac3272eb076b223:apps/server/src/security/secret-mask.ts:private-key:186
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:generic-api-key:129
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:generic-api-key:130
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:generic-api-key:186
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:generic-api-key:187

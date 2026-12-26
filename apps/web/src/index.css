@@ -1471,3 +1471,125 @@ html[data-theme="hearth"] .approval-card {
     transform: none;
   }
 }
+
+/* ---------- To-do (docs/design/TODO_LIST.md, "Reading the list") ---------- */
+
+/* A to-do item's sheet and the notice after a quick action are read over the list, so they sit
+   on a solid surface in every theme: the panel color laid over itself until the page behind no
+   longer shows through (as .council-solid does). */
+.sheet-solid {
+  background:
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)),
+    linear-gradient(var(--color-panel), var(--color-panel)), var(--color-bg);
+}
+/* The tick: the box fills and the mark draws itself (a transition, so a second click retargets). */
+.todo-check-box {
+  border-color: var(--color-line-strong);
+  color: var(--color-live);
+  transition:
+    background-color 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.todo-check:hover:not(:disabled) .todo-check-box,
+.todo-check:focus-visible .todo-check-box {
+  border-color: var(--color-gold);
+}
+.todo-check:active:not(:disabled) .todo-check-box {
+  transform: scale(0.9);
+}
+.todo-check path {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  transition: stroke-dashoffset 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.todo-check[aria-checked="true"] .todo-check-box {
+  border-color: var(--color-live);
+  background: color-mix(in oklab, var(--color-live) 16%, transparent);
+}
+.todo-check[aria-checked="true"] path {
+  stroke-dashoffset: 0;
+}
+/* A row that was just dealt with settles out while the list catches up. */
+.todo-item {
+  transition:
+    opacity 200ms cubic-bezier(0.4, 0, 1, 1),
+    transform 200ms cubic-bezier(0.4, 0, 1, 1);
+}
+.todo-item[data-leaving="true"] {
+  opacity: 0;
+  transform: translateX(6px);
+  transition-delay: 140ms;
+  pointer-events: none;
+}
+/*
+ * Quick actions take the age's place while the row is hovered or holds the keyboard focus, the
+ * way a mail list swaps the date for its buttons. Only with a mouse: a touch screen gets the
+ * always-visible "More actions" button instead (a hover never fires there).
+ */
+.todo-quick {
+  opacity: 0;
+  transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.todo-age {
+  transition: opacity 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.todo-item:hover .todo-quick,
+.todo-item:focus-within .todo-quick {
+  opacity: 1;
+}
+.todo-item:hover .todo-quick ~ .todo-age,
+.todo-item:focus-within .todo-quick ~ .todo-age {
+  opacity: 0;
+}
+/* A count that changed lands with a small, quiet pop, so the eye catches which tab took the
+   item. No overshoot: the owner's taste is soft motion, nothing flashy. */
+.todo-pop {
+  display: inline-block;
+  animation: todo-pop 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes todo-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+/* The notice after a quick action rises from the edge it sits on, and leaves the same way. */
+.todo-toast {
+  animation: todo-toast-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.todo-toast[data-leaving="true"] {
+  animation: todo-toast-out 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+@keyframes todo-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes todo-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+/* Loading rows appear only if the list is slow: a flash of skeleton is worse than nothing. */
+.todo-skeleton {
+  animation: fade-in-flat 200ms 300ms both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .todo-item[data-leaving="true"] {
+    transform: none;
+  }
+  .todo-check:active:not(:disabled) .todo-check-box {
+    transform: none;
+  }
+  .todo-pop,
+  .todo-toast,
+  .todo-toast[data-leaving="true"],
+  .todo-skeleton {
+    animation: none;
+  }
+}

@@ -49,14 +49,27 @@ export function PageHeader({
   title,
   subtitle,
   actions,
+  compact,
 }: {
   eyebrow?: string;
   title: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  /**
+   * For a page whose list should start high on the screen (To-do): less room under it, the
+   * action beside the title on a phone instead of under it, and no subtitle there.
+   */
+  compact?: boolean;
 }) {
   return (
-    <header className="mb-10 flex flex-col gap-5 sm:mb-14 sm:flex-row sm:items-end sm:justify-between">
+    <header
+      className={cx(
+        "flex gap-5",
+        compact
+          ? "mb-5 flex-row items-end justify-between sm:mb-6"
+          : "mb-10 flex-col sm:mb-14 sm:flex-row sm:items-end sm:justify-between",
+      )}
+    >
       <div className="min-w-0">
         {eyebrow && (
           <p className="eyebrow mb-3" style={{ color: "var(--color-accent)" }}>
@@ -67,7 +80,14 @@ export function PageHeader({
           {title}
         </h1>
         {subtitle && (
-          <p className="mt-3 max-w-xl text-[0.95rem] leading-relaxed text-muted">{subtitle}</p>
+          <p
+            className={cx(
+              "mt-3 max-w-xl text-[0.95rem] leading-relaxed text-muted",
+              compact && "hidden sm:block",
+            )}
+          >
+            {subtitle}
+          </p>
         )}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap gap-3">{actions}</div>}
@@ -682,6 +702,7 @@ export function Sheet({
   onClose,
   children,
   wide = false,
+  solid = false,
 }: {
   label: string;
   eyebrow: string;
@@ -689,6 +710,11 @@ export function Sheet({
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  /**
+   * A solid surface in every theme, for a sheet that is read (a to-do item's details): on a
+   * see-through theme the page behind would otherwise show through its text.
+   */
+  solid?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -704,12 +730,16 @@ export function Sheet({
         if (e.target === ref.current) ref.current?.close();
       }}
       className={cx(
-        "fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85vh] w-full max-w-none flex-col overflow-clip open:flex rounded-t-2xl border-t border-line bg-panel p-0 text-ink backdrop:bg-black/70 sm:inset-y-0 sm:right-0 sm:left-auto sm:h-full sm:max-h-none sm:rounded-none sm:border-t-0 sm:border-l",
+        "fixed inset-x-0 top-auto bottom-0 m-0 max-h-[85vh] w-full max-w-none flex-col overflow-clip open:flex rounded-t-2xl border-t border-line p-0 text-ink backdrop:bg-black/70 sm:inset-y-0 sm:right-0 sm:left-auto sm:h-full sm:max-h-none sm:rounded-none sm:border-t-0 sm:border-l",
+        solid ? "sheet-solid" : "bg-panel",
         wide ? "sm:w-[560px]" : "sm:w-[420px]",
       )}
     >
       <div
-        className="flex shrink-0 items-start justify-between gap-4 bg-panel px-6 pt-6 pb-2"
+        className={cx(
+          "flex shrink-0 items-start justify-between gap-4 px-6 pt-6 pb-2",
+          !solid && "bg-panel",
+        )}
         data-testid="close-pinned"
       >
         <div className="min-w-0">

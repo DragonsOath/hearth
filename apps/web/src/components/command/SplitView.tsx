@@ -445,11 +445,13 @@ export function SplitView({ ws }: { ws: Workspace }) {
             conversationId={cave.conversationId}
             onOpen={(id) => openWorkspaces([id])}
           />
-          {current && (
+          {current && toolId ? (
+            // Every Hearth tool (To-do, Curator, Home rows...), not only Storage & Files: a
+            // narrow window with a mouse once opened Storage whichever tool was asked for.
+            body(current)
+          ) : current ? (
             <PanelScope panel={current}>
-              {toolId ? (
-                <StorageCenterPanel tab={tab} onTab={(t) => update({ tab: t })} onClose={close} />
-              ) : workspaceId ? (
+              {workspaceId ? (
                 // On a phone the panel gets the screen's height, so its list scrolls inside it.
                 <div className="h-[calc(100dvh-12rem)] min-h-[22rem] md:h-full">
                   <WorkspacePanel id={workspaceId} onClose={close} onMinimize={close} />
@@ -471,7 +473,7 @@ export function SplitView({ ws }: { ws: Workspace }) {
                 />
               ) : null}
             </PanelScope>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

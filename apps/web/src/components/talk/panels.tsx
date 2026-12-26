@@ -5,6 +5,7 @@ import { TODO_STATUS_LABEL, type TodoItem, type TodoPriority } from "@dragon-con
 import { useAddTodo, useTodos, useUpdateTodo } from "../../data/todos";
 import { useJobs } from "../../data/jobs";
 import { JobCard } from "../cave/Progress";
+import { DoneCheck } from "../todos/parts";
 import { cx } from "../ui";
 
 /**
@@ -16,11 +17,14 @@ const ACTIVE = new Set(["open", "investigating", "waiting-approval"]);
 /** Still to deal with (not done). */
 export const isActiveTodo = (t: Pick<TodoItem, "status">) => ACTIVE.has(t.status);
 const RANK: Record<TodoPriority, number> = { high: 0, medium: 1, low: 2 };
+// Amber is the color for "look at this"; red stays for things that failed.
 const PRIORITY_CLS: Record<TodoPriority, string> = {
-  high: "border-alert/50 text-alert",
-  medium: "border-amber/50 text-amber",
-  low: "border-live/50 text-live",
+  high: "text-amber",
+  medium: "text-muted",
+  low: "text-faint",
 };
+/** Rows shown at first, and added by each "Show 10 more" (the same as the To-do page). */
+const PAGE = 10;
 
 export function TodoPanel({
   view: shown,
@@ -39,10 +43,24 @@ export function TodoPanel({
   // In the Lair the panel's own tabs choose; in the War Room this list has its own switch.
   const view = shown ?? own;
   const [title, setTitle] = useState("");
+  // A page at a time, by a click, not an endless list; each view starts from its first page.
+  const [paged, setPaged] = useState({ view, rows: PAGE });
+  const rows = paged.view === view ? paged.rows : PAGE;
+  // What was just added here leads the list until the panel is closed, so a new task is
+  // never out of sight on a later page (a new task is low priority, and would sort last).
+  const [fresh, setFresh] = useState<string[]>([]);
   const all = (todos.data ?? []).filter((t) => t.savedAt);
   const list = all
     .filter((t) => (view === "active" ? ACTIVE.has(t.status) : t.status === "resolved"))
-    .sort((a, b) => RANK[a.priority] - RANK[b.priority] || b.updatedAt.localeCompare(a.updatedAt));
+    .sort((a, b) =>
+      view === "done"
+        ? // The one just ticked off is on top.
+          (b.resolvedAt ?? b.updatedAt).localeCompare(a.resolvedAt ?? a.updatedAt)
+        : Number(fresh.includes(b.id)) - Number(fresh.includes(a.id)) ||
+          RANK[a.priority] - RANK[b.priority] ||
+          b.updatedAt.localeCompare(a.updatedAt),
+    );
+  const more = Math.min(PAGE, list.length - rows);
   const activeCount = all.filter((t) => ACTIVE.has(t.status)).length;
   const toggle = (t: TodoItem) =>
     update.mutate({ id: t.id, status: t.status === "resolved" ? "open" : "resolved" });
@@ -81,60 +99,80 @@ export function TodoPanel({
           {view === "active" ? "Nothing to deal with." : "Nothing done yet."}
         </p>
       ) : (
-        <ul className="divide-y divide-line">
-          {list.slice(0, 50).map((t) => (
-            <li key={t.id} className="flex items-start gap-3 py-2.5">
-              <input
-                type="checkbox"
-                checked={t.status === "resolved"}
-                onChange={() => toggle(t)}
-                aria-label={`${t.status === "resolved" ? "Reopen" : "Mark done"}: ${t.title}`}
-                className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-[var(--color-gold)]"
-              />
-              <div className="min-w-0 flex-1">
-                <p
-                  className={cx(
-                    "text-[0.88rem] leading-snug text-ink",
-                    t.status === "resolved" && "text-muted line-through",
+        <>
+          {/* One line each (12-25, the owner: "too much on screen"): the tick, the title, and
+              the two things done from here. Its state shows only when it is not plainly open
+              (Ember is on it, or a plan waits for approval). */}
+          <ul className="divide-y divide-line" data-testid="talk-todo-rows">
+            {list.slice(0, rows).map((t) => (
+              <li key={t.id} className="flex items-center gap-1 py-0.5">
+                <DoneCheck
+                  edge
+                  checked={t.status === "resolved"}
+                  label={`${t.status === "resolved" ? "Reopen" : "Mark done"}: ${t.title}`}
+                  onChange={() => toggle(t)}
+                />
+                <div className="min-w-0 flex-1 py-1">
+                  <p
+                    className={cx(
+                      "line-clamp-2 text-[0.88rem] leading-snug",
+                      t.status === "resolved" ? "text-muted" : "text-ink",
+                    )}
+                    title={t.title}
+                  >
+                    <span className="text-faint">#{t.number} </span>
+                    {t.title}
+                  </p>
+                  {t.status !== "open" && t.status !== "resolved" && (
+                    <p className="text-[0.74rem] text-gold">{TODO_STATUS_LABEL[t.status]}</p>
                   )}
-                >
-                  <span className="text-faint">#{t.number} </span>
-                  {t.title}
-                </p>
-                <p className="mt-0.5 text-[0.74rem] text-faint">{TODO_STATUS_LABEL[t.status]}</p>
-              </div>
-              {onWork && t.status !== "resolved" && (
-                <button
-                  type="button"
-                  onClick={() => onWork(t)}
-                  aria-label={`Work on this with ${aiName}: ${t.title}`}
-                  title={`Work on this with ${aiName}`}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line text-muted hover:border-gold/60 hover:text-gold"
-                  data-testid="todo-work-on"
-                >
-                  <MessageCircle strokeWidth={1.75} className="h-4 w-4" aria-hidden />
-                </button>
-              )}
-              <label className="shrink-0">
-                <span className="sr-only">Priority of {t.title}</span>
-                <select
-                  value={t.priority}
-                  onChange={(e) =>
-                    update.mutate({ id: t.id, priority: e.target.value as TodoPriority })
-                  }
-                  className={cx(
-                    "min-h-8 rounded-md border bg-bg px-1.5 text-[0.74rem]",
-                    PRIORITY_CLS[t.priority],
-                  )}
-                >
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
-              </label>
-            </li>
-          ))}
-        </ul>
+                </div>
+                {onWork && t.status !== "resolved" && (
+                  <button
+                    type="button"
+                    onClick={() => onWork(t)}
+                    aria-label={`Work on this with ${aiName}: ${t.title}`}
+                    title={`Work on this with ${aiName}`}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-raised hover:text-gold"
+                    data-testid="todo-work-on"
+                  >
+                    <MessageCircle strokeWidth={1.75} className="h-4 w-4" aria-hidden />
+                  </button>
+                )}
+                <label className="shrink-0">
+                  <span className="sr-only">Priority of {t.title}</span>
+                  <select
+                    value={t.priority}
+                    onChange={(e) =>
+                      update.mutate({ id: t.id, priority: e.target.value as TodoPriority })
+                    }
+                    className={cx(
+                      "min-h-9 cursor-pointer rounded-md border border-transparent bg-bg px-1 text-[0.76rem] transition-colors duration-150 hover:border-line-strong focus:border-gold/60",
+                      PRIORITY_CLS[t.priority],
+                    )}
+                  >
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {more > 0 && (
+            <button
+              type="button"
+              onClick={() => setPaged({ view, rows: rows + PAGE })}
+              className="inline-flex min-h-9 items-center rounded-lg border border-line-strong px-3 text-[0.8rem] text-ink transition-colors duration-150 hover:border-gold hover:text-gold"
+              data-testid="talk-todo-more"
+            >
+              Show {more} more
+              <span className="ml-1.5 text-faint tabular">
+                {Math.min(rows, list.length)} of {list.length}
+              </span>
+            </button>
+          )}
+        </>
       )}
       <form
         className="flex gap-2"
@@ -142,7 +180,15 @@ export function TodoPanel({
           e.preventDefault();
           const text = title.trim();
           if (!text) return;
-          add.mutate({ category: "task", title: text }, { onSuccess: () => setTitle("") });
+          add.mutate(
+            { category: "task", title: text },
+            {
+              onSuccess: (item) => {
+                setTitle("");
+                setFresh((f) => [...f, item.id]);
+              },
+            },
+          );
         }}
       >
         <label className="min-w-0 flex-1">

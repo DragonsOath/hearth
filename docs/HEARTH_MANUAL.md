@@ -3113,15 +3113,23 @@ every tab to another PC in your Hearth (read only from here; changes are made on
 
 <!-- feature: todo -->
 
-- **To-do**: **To deal with**, **Deferred**, **Resolved**, **Dismissed**. **Add an item** (kind,
-  title, details, system, project, priority, for later). Each item: **Mark resolved**, notes,
-  history, evidence when it was noted. **Add to to-do** buttons elsewhere put things here.
+- **To-do**: one line per item (its kind in color, a flag when it is high priority, where it
+  belongs, how old it is). The views are tabs with their counts: **Now** (open, or a plan waiting
+  for your approval), **Later**, **Done**, plus **With Ember** and **Noticed** (what Ember
+  noticed, with **Add**, **Later**, **Ignore**) when they hold something. Ten rows at a time;
+  **Show 10 more** adds the next ten. The chips **Issues**, **Tasks**, **Ideas** filter by kind;
+  **Filters** opens priority, project, system, and the **Dismissed** and **Everything** lists.
+  On a row: the tick marks it done, and pointing at it (or **More actions** on a touch screen)
+  offers work on it with Ember, **Later** and **Dismiss**; **Undo** shows after each. Click a row
+  for everything about it: **Mark resolved**, notes, history, evidence when it was noted. **Add
+  an item** (kind, title, details, system, project, priority, for later). **Add to to-do**
+  buttons elsewhere put things here.
 
 <!-- feature: todo-panel -->
 
 - **To-do in the Lair**: **To-do** in the Lair's row of systems opens the list as a panel beside
-  Ember: **To deal with** and **Done**, tick an item off, add one, change its priority. **The whole
-  list** opens the full page.
+  Ember: **To deal with** and **Done**, tick an item off, add one, change its priority, ten rows
+  at a time (**Show 10 more**). **The whole list** opens the full page.
 
 <!-- feature: saved-work -->
 

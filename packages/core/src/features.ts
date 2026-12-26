@@ -4770,15 +4770,20 @@ export const FEATURES: Feature[] = [
   {
     id: "todo",
     name: "To-do",
-    summary: "Issues, tasks and ideas, shared with Ember.",
+    summary:
+      "Issues, tasks and ideas, shared with Ember: one line each, in tabs with counts (Now, Later, Done), ten at a time, with quick actions on each row.",
     aliases: ["to-do", "todo", "add to my list", "remind me", "back burner"],
     where: { route: "/todo", path: "To-do (sidebar)" },
-    labels: ["Add an item", "Mark resolved"],
+    labels: ["Add an item", "Mark resolved", "Filters", "Everything", "More actions"],
     status: "working",
     evidence: [
       {
         file: SMOKE,
         test: "the to-do list: add an item, filter it, read its history, and resolve it",
+      },
+      {
+        file: E2E("todo-panel.spec.ts"),
+        test: "the To-do page reads at a glance: one line each, tabs with counts, ten at a time",
       },
     ],
     ember: {
@@ -4803,6 +4808,10 @@ export const FEATURES: Feature[] = [
       {
         file: E2E("todo-panel.spec.ts"),
         test: "To-do opens as a panel in the Lair: add, tick off, see it under Done",
+      },
+      {
+        file: E2E("todo-panel.spec.ts"),
+        test: "the Lair's To-do panel shows ten at a time, and a new task is never out of sight",
       },
     ],
     ember: {

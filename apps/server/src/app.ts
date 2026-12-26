@@ -19,6 +19,7 @@ import {
   type SecurityRows,
 } from "./security/posture";
 import { commandGate, HOOK_SCRIPT } from "./security/command-gate";
+import { secretMask } from "./security/secret-mask";
 import { agentSecretPaths, secretDenyRules } from "./agent/providers";
 import { isIP } from "node:net";
 import { setNetworkRules } from "./auth/network";
@@ -9118,6 +9119,11 @@ export async function buildApp({
 
   registerCspReports(app, new CspReports());
 
+  // The mask's known values come from the vault (security/secret-mask.ts): read now, and again
+  // whenever the vault changes. Kept in memory only.
+  secretMask.configure(() => vault.maskValues());
+  void secretMask.fresh();
+
   // Security checklist F20 part A: every shell command an Ember run types is checked here first
   // (security/command-gate.ts). The hook script lives in Hearth's data folder.
   const gateDir = config.dataDir ?? config.keyDir;
@@ -9183,6 +9189,35 @@ export async function buildApp({
       body.description,
     );
   });
+  // The output hook's question (security/command-gate.ts maskOutput): what a tool returned, back
+  // with keys and passwords hidden. Only from this machine, with a run's one-time token. Nothing
+  // of it is kept or logged; an unknown token gets none of it back.
+  app.post(
+    "/api/agent/output-mask",
+    {
+      // A file Ember read can be large. Only a run Hearth started may send that much: anyone
+      // else is held to the usual size, checked before the body is read.
+      bodyLimit: 8 * 1024 * 1024,
+      onRequest: async (request, reply) => {
+        const token = request.headers["x-hearth-run"];
+        const known = typeof token === "string" && commandGate.hasRun(token);
+        const length = Number(request.headers["content-length"]);
+        if (!known && !(length <= 1024 * 1024))
+          return reply.code(413).send({ message: "That is too large." });
+      },
+    },
+    async (request, reply) => {
+      const peer = request.raw.socket?.remoteAddress ?? "";
+      if (!/^(127\.|::1$|::ffff:127\.)/.test(peer))
+        return reply.code(403).send({ message: "Only from this machine." });
+      const token = request.headers["x-hearth-run"];
+      // Refused, not answered: the hook then holds the whole result back.
+      if (typeof token !== "string" || !commandGate.hasRun(token))
+        return reply.code(403).send({ message: "This didn't come from a run Hearth started." });
+      const body = (request.body ?? {}) as { response?: unknown };
+      return commandGate.maskOutput(token, body.response);
+    },
+  );
   app.get("/api/agent/command-approvals", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
     return {

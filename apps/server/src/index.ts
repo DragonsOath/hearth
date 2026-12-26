@@ -58,6 +58,7 @@ import { FileManager } from "./storage/files";
 import { VolumeNames } from "./storage/names";
 import { Memory } from "./memory/service";
 import { Backups } from "./backup/service";
+import { scrubStoredOnce } from "./security/scrub-stored";
 import { FakeVoicePack, VoicePack } from "./voice/pack";
 import { Voice } from "./voice/service";
 import { fakeSpeechClient } from "./voice/fake";
@@ -692,6 +693,17 @@ async function main() {
     },
     "Hearth is running",
   );
+  // Once: keys an app showed Ember before the mask existed are hidden in what Hearth stored of
+  // those conversations (security/scrub-stored.ts). A backup first; nothing is deleted. In the
+  // background, so a large history never holds up the start.
+  void scrubStoredOnce(handle, {
+    backup: () => backups.run("manual"),
+    log: (message) => app.log.warn(message),
+  })
+    .then((r) => {
+      if (r?.rows) app.log.info({ rows: r.rows, hidden: r.hidden }, "Stored text cleaned of keys");
+    })
+    .catch((error: unknown) => app.log.error({ err: error }, "cleaning stored text failed"));
   const code = await auth.setupCode();
   if (code) {
     // Only someone who can see this log (or the installer) can claim the installation.

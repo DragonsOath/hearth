@@ -6,6 +6,7 @@ import * as t from "../db/schema";
 import { withTransaction } from "../db/tx";
 import { recordAudit } from "../store/audit";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
+import { secretMask, type KnownSecret } from "../security/secret-mask";
 import { open, openWith, seal, sealTo } from "./crypto";
 import { ForbiddenAuthError, type Auth, type Session } from "./service";
 
@@ -107,6 +108,42 @@ function summary(row: typeof t.vaultSecrets.$inferSelect): SecretSummary {
   };
 }
 
+/** What a secret is, in a word, for the mask's "[hidden: Prowlarr key]". */
+const KIND_WORD: Partial<Record<SecretKind, string>> = {
+  "api-key": "key",
+  token: "token",
+  password: "password",
+  login: "password",
+  session: "sign-in",
+  "ssh-key": "SSH key",
+  "oauth-app": "app secret",
+  recovery: "recovery key",
+};
+
+/**
+ * The secret parts of a stored value. Most are the value itself; a saved sign-in is a small
+ * record whose cookie and token are the secret (its recipe is only addresses and field names).
+ */
+function secretParts(kind: SecretKind, value: string): string[] {
+  if (kind !== "session") return [value];
+  try {
+    const v = JSON.parse(value) as { cookie?: unknown; bearer?: unknown };
+    const parts: string[] = [];
+    if (typeof v.bearer === "string") parts.push(v.bearer);
+    if (typeof v.cookie === "string") {
+      parts.push(v.cookie);
+      // Each cookie's own value too: "name=value; other=value".
+      for (const c of v.cookie.split(/;\s*/)) {
+        const at = c.indexOf("=");
+        if (at > 0) parts.push(c.slice(at + 1));
+      }
+    }
+    return parts;
+  } catch {
+    return [value];
+  }
+}
+
 export class Vault {
   constructor(
     private readonly handle: DbHandle,
@@ -115,6 +152,76 @@ export class Vault {
 
   private get db() {
     return this.handle.db;
+  }
+
+  /** What the mask calls a secret: its service and what it is ("Prowlarr key"), else its name. */
+  private async maskLabel(
+    row: Pick<typeof t.vaultSecrets.$inferSelect, "name" | "kind" | "serviceId">,
+  ) {
+    const service = row.serviceId
+      ? await this.db
+          .select({ name: t.services.name })
+          .from(t.services)
+          .where(eq(t.services.id, row.serviceId))
+          .get()
+      : undefined;
+    return service ? `${service.name} ${KIND_WORD[row.kind] ?? "secret"}` : row.name;
+  }
+
+  /** A value Hearth has in its hands right now (saved, used, shown): the mask hides it from here on. */
+  private async meet(
+    row: Pick<typeof t.vaultSecrets.$inferSelect, "name" | "kind" | "serviceId" | "username">,
+    value: string,
+  ) {
+    try {
+      const label = await this.maskLabel(row);
+      for (const part of secretParts(row.kind, value))
+        secretMask.meet({
+          value: part,
+          label,
+          ...(row.username ? { username: row.username } : {}),
+        });
+    } catch {
+      // The mask is a second guard: a secret is still saved or used when it cannot be told.
+    }
+  }
+
+  /**
+   * Every value Hearth can open on its own (the automation tier), for the mask only
+   * (security/secret-mask.ts): so a saved key is hidden wherever an app shows it. Kept in memory
+   * by the mask; never returned to a browser or an AI, never recorded as a use. Protected secrets
+   * need the owner to open them, so they join the mask when they are saved, used or shown.
+   */
+  async maskValues(): Promise<KnownSecret[]> {
+    let automation: Buffer;
+    try {
+      automation = await this.auth.automation();
+    } catch {
+      return []; // Not set up yet.
+    }
+    const rows = await this.db
+      .select()
+      .from(t.vaultSecrets)
+      .where(eq(t.vaultSecrets.tier, "automation"));
+    const names = new Map(
+      (await this.db.select({ id: t.services.id, name: t.services.name }).from(t.services)).map(
+        (s) => [s.id, s.name] as const,
+      ),
+    );
+    const out: KnownSecret[] = [];
+    for (const row of rows) {
+      let value: string;
+      try {
+        value = this.decrypt(row, undefined, automation);
+      } catch {
+        continue;
+      }
+      const service = row.serviceId ? names.get(row.serviceId) : undefined;
+      const label = service ? `${service} ${KIND_WORD[row.kind] ?? "secret"}` : row.name;
+      for (const part of secretParts(row.kind, value))
+        out.push({ value: part, label, ...(row.username ? { username: row.username } : {}) });
+    }
+    return out;
   }
 
   async exists(id: string): Promise<boolean> {
@@ -209,6 +316,16 @@ export class Vault {
         },
       });
     });
+    await this.meet(
+      {
+        name,
+        kind: input.kind,
+        serviceId: input.serviceId ?? null,
+        username: input.username ?? null,
+      },
+      input.value,
+    );
+    secretMask.invalidate();
     return summary(await this.row(id));
   }
 
@@ -313,6 +430,7 @@ export class Vault {
       action: `Viewed "${row.name}"`,
       target: `secret:${id}`,
     });
+    await this.meet(row, value);
     return value;
   }
 
@@ -354,6 +472,7 @@ export class Vault {
         detail: { purpose },
       });
     });
+    await this.meet(row, value);
     return value;
   }
 }

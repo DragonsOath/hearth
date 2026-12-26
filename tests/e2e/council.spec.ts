@@ -1438,6 +1438,11 @@ test("Council room: one round at a time, a card for each agent in its own color,
     await expect(room).toContainText("You approved 1 of 2 steps and skipped 1.");
     await expect(room.getByTestId("council-copy-all")).toHaveText("Copy all");
     await expect(room.getByTestId("council-jump-latest")).toHaveCount(0);
+    // At the bottom of a long conversation the bar is still in sight (12-25: pinned at the top):
+    // the plan, the questions, Copy all and the switch back to rounds.
+    await expect(room.getByTestId("council-toolbar")).toBeInViewport();
+    await expect(room.getByTestId("council-view-rounds")).toBeInViewport();
+    await expect(room.getByTestId("council-copy-all")).toBeInViewport();
     await noSideScroll(page);
     await shot("11-whole-conversation");
     // Scrolled up, Latest is there, and takes him back down. The keyboard reaches it.

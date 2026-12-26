@@ -10370,6 +10370,67 @@ describe("the AI operator", () => {
     expect(contexts.size).toBe(0);
   });
 
+  // 12-25: Ember read Prowlarr's history and saw two indexer keys in its download links. One
+  // mask now stands before the AI and before storage (security/secret-mask.ts).
+  it("a key an app shows is hidden from the AI, from what Hearth keeps, and the answer says so", async () => {
+    const app = await connected();
+    const prowlarr = (await app.workspace()).services.find((s) => s.name === "Prowlarr")!;
+    // Made-up values in the real formats, put together from pieces (nothing here is a real key).
+    const VAULT_KEY = ["b3f1c9e2", "7a5d4860", "912fe3c4", "7d8a6b05"].join("");
+    const INDEXER_KEY = ["Zq7Lm2Xv", "9TbN4kRp", "8WcY3hJd", "6FsA1gUe"].join("");
+    await app.vault.add({
+      name: "Prowlarr API key",
+      kind: "api-key",
+      tier: "automation",
+      serviceId: prowlarr.id,
+      value: VAULT_KEY,
+    });
+    // What the app itself says, the way Prowlarr's history carries an indexer's address.
+    app.handle.sqlite
+      .prepare("UPDATE services SET note=? WHERE id=?")
+      .run(
+        `last grab https://api.nzbgeek.info/api?t=get&id=91&apikey=${INDEXER_KEY} via /download/${VAULT_KEY}/x`,
+        prowlarr.id,
+      );
+    const out: Record<string, string> = {};
+    agentScript = async ({ call, prompt }) => {
+      out.prompt = prompt;
+      out.read = await call("get_service", { serviceId: prowlarr.id });
+      // An AI that repeats a key anyway (one it saw before the mask existed).
+      return `The indexer link uses ${INDEXER_KEY}.`;
+    };
+    const asked = (
+      await app.call("POST", "/api/agent/conversations", {
+        text: `why does prowlarr fail? my feed is https://nzb.example/rss?t=5000&token=${INDEXER_KEY}`,
+      })
+    ).json<{ conversationId: string }>();
+    // The tool's answer: the vault's key by its name, the indexer's by its shape.
+    expect(out.read).not.toContain(VAULT_KEY);
+    expect(out.read).not.toContain(INDEXER_KEY);
+    expect(out.read).toContain("apikey=[hidden]");
+    expect(out.read).toContain("/download/[hidden: Prowlarr key]/x");
+    // The owner's own words are masked on the way to the AI too.
+    expect(out.prompt).not.toContain(INDEXER_KEY);
+    expect(out.prompt).toContain("token=[hidden]");
+    // Nothing Hearth kept holds either key: the message, the answer, the steps.
+    const convo = (await app.call("GET", `/api/agent/conversations/${asked.conversationId}`)).json<{
+      messages: { role: string; text: string; meta?: { hidden?: number } }[];
+    }>();
+    const stored = JSON.stringify(convo);
+    expect(stored).not.toContain(VAULT_KEY);
+    expect(stored).not.toContain(INDEXER_KEY);
+    const answer = convo.messages.filter((m) => m.role === "agent").at(-1)!;
+    expect(answer.text).toBe("The indexer link uses [hidden].");
+    // Counted by the server, for the quiet note under the answer.
+    expect(answer.meta?.hidden).toBeGreaterThanOrEqual(2);
+    const rows = app.handle.sqlite.prepare("SELECT text FROM conversation_messages").all() as {
+      text: string;
+    }[];
+    expect(rows.some((r) => r.text.includes(INDEXER_KEY) || r.text.includes(VAULT_KEY))).toBe(
+      false,
+    );
+  });
+
   // panel_builder (Ember's Panel Builder tool) is tested in the Premium repo, with the add-on.
 
   it("takes over an incident a known fix could not resolve, and Hearth verifies the fix", async () => {
@@ -16894,6 +16955,105 @@ describe("Ember's shell commands go through Hearth first (security checklist F20
         (await app.call("GET", "/api/agent/command-approvals")).json<{ showCommands: boolean }>()
           .showCommands,
       ).toBe(true);
+    } finally {
+      run.release();
+    }
+  });
+
+  // 12-25: what a command printed reaches the AI only through Hearth's mask. The real hook script,
+  // run as Claude Code runs it after a tool returned: the result on stdin, the rewrite on stdout.
+  const outputHook = async (env: Record<string, string>, tool_response: unknown) => {
+    const { spawn } = await import("node:child_process");
+    const { HOOK_SCRIPT } = await import("./security/command-gate");
+    return new Promise<{ updated?: unknown; silent: boolean }>((resolve) => {
+      const child = spawn(process.execPath, ["-e", HOOK_SCRIPT], {
+        env: { ...process.env, DC_HOOK_URL: "", DC_MASK_URL: "", DC_RUN_TOKEN: "", ...env },
+      });
+      let out = "";
+      child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+      child.on("close", () => {
+        if (!out.trim()) return resolve({ silent: true });
+        const r = JSON.parse(out).hookSpecificOutput as {
+          hookEventName: string;
+          updatedToolOutput: unknown;
+        };
+        expect(r.hookEventName).toBe("PostToolUse");
+        resolve({ updated: r.updatedToolOutput, silent: false });
+      });
+      child.stdin.end(
+        JSON.stringify({
+          hook_event_name: "PostToolUse",
+          tool_name: "Bash",
+          tool_input: { command: "docker exec prowlarr cat /config/config.xml" },
+          tool_response,
+        }),
+      );
+    });
+  };
+
+  it("output mask: a command's output reaches the AI with keys hidden, in the same shape", async () => {
+    const { commandGate, UNCHECKED_OUTPUT } = await import("./security/command-gate");
+    const app = await makeApp({ scenario: "calm", listen: true });
+    // Made up, put together from pieces (nothing here is a real key).
+    const KEY = ["b3f1c9e2", "7a5d4860", "912fe3c4", "7d8a6b05"].join("");
+    const prowlarr = (await app.workspace()).services.find((s) => s.name === "Prowlarr")!;
+    await app.vault.add({
+      name: "Prowlarr API key",
+      kind: "api-key",
+      tier: "automation",
+      serviceId: prowlarr.id,
+      value: KEY,
+    });
+    const run = commandGate.runEnv({ label: "Ember (test)" });
+    try {
+      expect(run.env.DC_MASK_URL).toMatch(/\/api\/agent\/output-mask$/);
+      const printed = {
+        stdout: `<Config>\n  <Port>9696</Port>\n  <ApiKey>${KEY}</ApiKey>\n</Config>\nseen again: ${KEY}\n`,
+        stderr: "",
+        interrupted: false,
+        isImage: false,
+      };
+      const masked = await outputHook(run.env, printed);
+      expect(masked.updated).toEqual({
+        stdout:
+          "<Config>\n  <Port>9696</Port>\n  <ApiKey>[hidden: Prowlarr key]</ApiKey>\n</Config>\nseen again: [hidden: Prowlarr key]\n",
+        stderr: "",
+        interrupted: false,
+        isImage: false,
+      });
+      // Nothing to hide: the hook says nothing, so the result stays exactly as the tool gave it.
+      expect(
+        (await outputHook(run.env, { stdout: "total 12\ndrwxr-xr-x 2 hearth hearth", stderr: "" }))
+          .silent,
+      ).toBe(true);
+      // A run Hearth didn't start, or a Hearth that can't be reached: the output is held back.
+      const held = { stdout: UNCHECKED_OUTPUT, stderr: "", interrupted: false, isImage: false };
+      expect((await outputHook({}, printed)).updated).toEqual(held);
+      expect(
+        (await outputHook({ DC_MASK_URL: run.env.DC_MASK_URL!, DC_RUN_TOKEN: "made-up" }, printed))
+          .updated,
+      ).toEqual(held);
+      expect(
+        (
+          await outputHook(
+            { DC_MASK_URL: "http://127.0.0.1:9/api/agent/output-mask", DC_RUN_TOKEN: "x" },
+            printed,
+          )
+        ).updated,
+      ).toEqual(held);
+      // The run's count, for the note under Ember's answer; given once.
+      expect(run.release()).toBe(2);
+      expect(run.release()).toBe(0);
+      // The settings every Claude Code run carries ask for it, for its own tools only.
+      const settings = commandGate.settings() as {
+        hooks: { PostToolUse: { matcher: string; hooks: { command: string }[] }[] };
+      };
+      const matcher = new RegExp(`^(?:${settings.hooks.PostToolUse[0]!.matcher})$`);
+      for (const tool of ["Bash", "Read", "Grep", "WebFetch", "mcp__github__get_file"])
+        expect(matcher.test(tool), tool).toBe(true);
+      for (const tool of ["Edit", "Write", "TodoWrite", "mcp__dragon-control__app_api"])
+        expect(matcher.test(tool), tool).toBe(false);
+      expect(settings.hooks.PostToolUse[0]!.hooks[0]!.command).toContain("ember-command-hook.cjs");
     } finally {
       run.release();
     }

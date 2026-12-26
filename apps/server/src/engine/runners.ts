@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { COMMAND_WORDS_NOTE, commandGate, taskOf } from "../security/command-gate";
+import { secretMask } from "../security/secret-mask";
 import { launchFor } from "./launch";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -392,7 +393,9 @@ export abstract class StreamRunner implements Runner {
         res.error = `could not start ${this.binary}: ${e.message}`;
       });
       if (child.pid) o.onStart(child.pid);
-      child.stdin?.end(this.input(o));
+      // The mask (security/secret-mask.ts): what the War Room or a Council hands an agent passes
+      // it first, like everything the Lair sends.
+      child.stdin?.end(secretMask.text(this.input(o)));
       child.stderr?.on("data", (c: Buffer) => {
         stderr.push(c.toString());
         if (stderr.length > 200) stderr.splice(0, 100);
@@ -473,13 +476,21 @@ export class ClaudeCode extends StreamRunner {
     const turn = this.pool.ask(
       key,
       o.resume,
-      () => ({
-        binary: this.binary,
-        args: o.resume ? [...args, "--resume", o.resume] : args,
-        cwd: o.cwd,
-        env: this.env(o),
-      }),
-      this.input(o),
+      () => {
+        // F20: a warm process answers many messages, so its token for the command hook and the
+        // output mask lasts as long as the process does. (Without one the hook refuses every
+        // shell command and holds back every result.) No "why" line: it would be the first
+        // message's for every later one.
+        const gate = commandGate.runEnv({ projectDir: o.cwd, label: "Ember (War Room)" });
+        return {
+          binary: this.binary,
+          args: o.resume ? [...args, "--resume", o.resume] : args,
+          cwd: o.cwd,
+          env: { ...this.env(o), ...gate.env },
+          onEnd: () => void gate.release(),
+        };
+      },
+      secretMask.text(this.input(o)),
       {
         onEvent: (ev) => {
           try {

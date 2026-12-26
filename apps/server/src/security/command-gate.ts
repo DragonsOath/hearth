@@ -8,6 +8,7 @@ import {
   type CommandKind,
 } from "../agent/command-check";
 import { plainCommand } from "../agent/command-plain";
+import { secretMask } from "./secret-mask";
 
 /**
  * Security checklist F20 part A and F21 (docs/design/EMBER_COMMAND_CHECKS.md). Every Claude Code
@@ -20,6 +21,14 @@ import { plainCommand } from "../agent/command-plain";
  * AI sends its own description with the command (the tool's description field, or a comment line
  * above the command); Hearth checks it against its own reading (agent/command-plain.ts) and the
  * effect line is always Hearth's. The code itself is kept, and shown only when asked for.
+ *
+ * What comes back passes Hearth too (12-25, after Ember saw two indexer keys): a PostToolUse hook
+ * sends each result of Claude Code's own tools (a command's output, a file it read, a page it
+ * fetched, another MCP server's answer) through the mask (security/secret-mask.ts), and Claude
+ * Code gives the AI the masked result instead. That needs a Claude Code that takes
+ * "updatedToolOutput" from a PostToolUse hook (checked on 2.1.330); an older one ignores it and
+ * the output reaches the AI as it was. Codex 0.177 has no such hook, so its shell output is not
+ * masked: the manual and the security checklist say so.
  */
 
 export interface GateConfig {
@@ -69,7 +78,21 @@ interface Run {
   task?: string;
   /** Where its shell is, when an allowed command moved it; `null` when Hearth couldn't follow. */
   cwd?: string | null;
+  /** How many keys the mask hid in this run's tool output so far. */
+  hidden: number;
 }
+
+/**
+ * Claude Code's tools whose results pass the mask: its shell, its file readers, its web tools and
+ * other MCP servers' tools. Hearth's own tools are left out (the server masked them already), as
+ * are tools that return nothing an app said (Edit, Write, the to-do list).
+ */
+export const MASKED_TOOLS =
+  "Bash|BashOutput|TaskOutput|PowerShell|Read|Grep|WebFetch|WebSearch|NotebookRead|mcp__(?!dragon-control__).*";
+
+/** Said in place of output Hearth could not check: nothing unchecked reaches the AI. */
+export const UNCHECKED_OUTPUT =
+  "[Hearth could not check this output for keys and passwords, so it was held back. Try again.]";
 
 const WAIT_MS = 10 * 60_000;
 
@@ -118,6 +141,19 @@ class CommandGate {
             ],
           },
         ],
+        // What a tool returned goes through Hearth's mask before the AI reads it.
+        PostToolUse: [
+          {
+            matcher: MASKED_TOOLS,
+            hooks: [
+              {
+                type: "command",
+                command: `${q(this.cfg.node)} ${q(this.cfg.hookScript)}`,
+                timeout: 60,
+              },
+            ],
+          },
+        ],
       },
     };
   }
@@ -142,19 +178,47 @@ class CommandGate {
   /** A run's environment (its one-time token) and how to end it. */
   runEnv(o: { projectDir?: string; label: string; task?: string }): {
     env: Record<string, string>;
-    release: () => void;
+    /** Ends the run, and says how many keys the mask hid in its tool output. */
+    release: () => number;
   } {
     const url = this.cfg?.url();
     // Not listening yet: no token, so the hook refuses every command (fails closed).
-    if (!this.cfg || !url) return { env: {}, release: () => undefined };
+    if (!this.cfg || !url) return { env: {}, release: () => 0 };
     const token = randomBytes(24).toString("base64url");
-    this.runs.set(token, { ...o });
+    const run: Run = { ...o, hidden: 0 };
+    this.runs.set(token, run);
     return {
-      env: { DC_HOOK_URL: `${url}/api/agent/command-check`, DC_RUN_TOKEN: token },
-      release: () => {
-        this.runs.delete(token);
+      env: {
+        DC_HOOK_URL: `${url}/api/agent/command-check`,
+        DC_MASK_URL: `${url}/api/agent/output-mask`,
+        DC_RUN_TOKEN: token,
       },
+      // Counted once, however often the run's end is noticed (an error, then the close).
+      release: () => (this.runs.delete(token) ? run.hidden : 0),
     };
+  }
+
+  /** Whether a token belongs to a run Hearth started and has not ended. */
+  hasRun(token: string): boolean {
+    return this.runs.has(token);
+  }
+
+  /**
+   * The output hook's question: what may the AI read of this result? The same value comes back
+   * with every key and password in it hidden, in the shape the tool gave it (Claude Code refuses
+   * a rewrite in another shape). A run Hearth did not start gets nothing of it back.
+   */
+  async maskOutput(
+    token: string | undefined,
+    response: unknown,
+  ): Promise<{ output: unknown; hidden: number; held?: true }> {
+    const run = token ? this.runs.get(token) : undefined;
+    if (!this.cfg || !run) return { output: holdBack(response), hidden: 0, held: true };
+    await secretMask.fresh();
+    const count = { n: 0 };
+    const output = secretMask.deep(response, count);
+    run.hidden += count.n;
+    return { output, hidden: count.n };
   }
 
   /**
@@ -256,6 +320,15 @@ class CommandGate {
 
 export const commandGate = new CommandGate();
 
+/** A result with every text in it replaced: its shape stays, nothing it said does. */
+function holdBack(value: unknown): unknown {
+  if (typeof value === "string") return value ? UNCHECKED_OUTPUT : value;
+  if (Array.isArray(value)) return value.map(holdBack);
+  if (value && typeof value === "object")
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, holdBack(v)]));
+  return value;
+}
+
 /**
  * Told to every agent with a shell (Claude Code, Codex, Ollama through Claude Code; the Lair, the
  * War Room and a Council's outside action alike): each command carries plain words for the owner.
@@ -282,8 +355,11 @@ export function taskOf(prompt: string | undefined): string | undefined {
 }
 
 /**
- * The hook Claude Code runs before each shell command (CommonJS, no dependencies). It asks Hearth
- * and prints Claude Code's PreToolUse answer. Anything going wrong is a "deny".
+ * The hook Claude Code runs (CommonJS, no dependencies). Before each shell command it asks Hearth
+ * and prints Claude Code's PreToolUse answer; anything going wrong is a "deny". After a tool
+ * returned (PostToolUse) it sends the result to Hearth's mask and prints the masked result for
+ * Claude Code to give the AI instead; anything going wrong holds the whole result back. The
+ * known keys never leave Hearth: the hook holds no list of them.
  */
 export const HOOK_SCRIPT = `const http = require("http");
 let input = "";
@@ -291,11 +367,41 @@ const out = (decision, reason) => {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision, permissionDecisionReason: reason } }));
   process.exit(0);
 };
+const UNCHECKED = ${JSON.stringify(UNCHECKED_OUTPUT)};
+const holdBack = (v) => typeof v === "string" ? (v ? UNCHECKED : v) : Array.isArray(v) ? v.map(holdBack) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, holdBack(x)])) : v;
+const rewrite = (output) => {
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: output } }));
+  process.exit(0);
+};
+// After a tool returned: its result goes through Hearth's mask before the AI reads it.
+const maskOutput = (event) => {
+  const response = event.tool_response;
+  if (response === undefined || response === null) return process.exit(0);
+  const url = process.env.DC_MASK_URL, token = process.env.DC_RUN_TOKEN;
+  if (!url || !token) return rewrite(holdBack(response));
+  const req = http.request(url, { method: "POST", headers: { "content-type": "application/json", "x-hearth-run": token }, timeout: 45 * 1000 }, (res) => {
+    let body = "";
+    res.on("data", (d) => (body += d));
+    res.on("end", () => {
+      let r = null;
+      try { r = JSON.parse(body); } catch {}
+      if (res.statusCode !== 200 || !r || !("output" in r)) return rewrite(holdBack(response));
+      // Nothing hidden: say nothing, so the result stays exactly as the tool gave it.
+      if (!r.hidden && !r.held) return process.exit(0);
+      rewrite(r.output);
+    });
+  });
+  req.on("timeout", () => { req.destroy(); rewrite(holdBack(response)); });
+  req.on("error", () => rewrite(holdBack(response)));
+  req.end(JSON.stringify({ response }));
+};
 process.stdin.on("data", (d) => (input += d));
 process.stdin.on("end", () => {
   let command = "", description = "";
   try {
-    const t = JSON.parse(input).tool_input || {};
+    const event = JSON.parse(input);
+    if (event.hook_event_name === "PostToolUse") return maskOutput(event);
+    const t = event.tool_input || {};
     command = String(t.command || "");
     // The AI's own plain words for the command, where its tool has a field for them.
     description = String(t.description || t.justification || "").slice(0, 600);

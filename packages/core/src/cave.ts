@@ -121,6 +121,11 @@ export interface CaveAnswerMeta {
   reason?: string;
   /** The AI's failure, when there was one. */
   error?: string;
+  /**
+   * How many keys or passwords Hearth hid in what Ember read for this answer (app answers and
+   * command output), before the AI saw them. Counted by the server's mask, never by the AI.
+   */
+  hidden?: number;
   costUsd?: number;
   tokens?: number;
   model?: string;

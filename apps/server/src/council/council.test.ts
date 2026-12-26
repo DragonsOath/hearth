@@ -76,6 +76,8 @@ interface World {
   stores: ReturnType<typeof seedFakeStores>;
   documents: RoomDocuments;
   projects: Projects;
+  /** What the agents asked the owner for admin rights for: [Council, reason]. */
+  adminAsks: [string, string][];
 }
 
 async function world(
@@ -94,6 +96,7 @@ async function world(
   const stores = seedFakeStores(path.join(dir, "home"));
   const documents = new RoomDocuments({ root: path.join(dir, "room-documents") });
   const calls: SeatTurn[] = [];
+  const adminAsks: [string, string][] = [];
   let reply: (t: SeatTurn) => string | ExecResult | Promise<string | ExecResult> = (t) =>
     scripted(t);
   const seats: SeatRunners = (seat) =>
@@ -128,6 +131,7 @@ async function world(
     stores,
     jobs,
     fullAccess: async () => o.fullAccess !== false,
+    askAdminRights: (id, reason) => void adminAsks.push([id, reason]),
   });
   steps.current = councilOutside(council);
   cleanup.push(() => council.stopAll());
@@ -140,6 +144,7 @@ async function world(
     stores,
     documents,
     projects,
+    adminAsks,
   };
 }
 
@@ -1610,5 +1615,29 @@ describe("the owner's replies", () => {
     // Nothing given is a plain message, as before replies existed.
     expect(w.council.post(c.id, "Plain.").replyTo).toBeUndefined();
     expect(w.council.post(c.id, "Yes.", { id: agent.id }).replyTo).toEqual({ id: agent.id });
+  });
+});
+
+describe("the Council: an agent that needs admin rights asks the owner", () => {
+  it("one line in a reply becomes the owner's question; the agent is told never to use sudo or ask for a password", async () => {
+    const w = await world();
+    w.answer((t) =>
+      turnOf(t.prompt).startsWith("ROUND 1") && t.seat === "codex"
+        ? "I would install the package.\nADMIN RIGHTS NEEDED: installing smartmontools with the system's package manager\nThen read the drives."
+        : scripted(t, { agree: true }),
+    );
+    const c = w.council.create({ ...garden, maxRounds: 2 });
+    w.council.start(c.id);
+    await w.council.idle();
+    expect(w.adminAsks).toEqual([
+      [c.id, "installing smartmontools with the system's package manager"],
+    ]);
+    // Approving the plan runs its steps: the working agent is told how to ask, in its own turn.
+    w.council.approve(c.id);
+    await w.council.idle();
+    const work = rounds(w.calls, "DO STEP")[0]!.prompt;
+    expect(work).toContain("ADMIN RIGHTS NEEDED: what you need them for");
+    expect(work).toContain("do not try sudo, do not ask for a password");
+    expect(work).not.toMatch(/install-elevation|sudo bash/);
   });
 });

@@ -75,6 +75,7 @@ export * from "./documents";
 export * from "./findings";
 export * from "./investigation";
 export * from "./blockers";
+export * from "./admin-rights";
 export * from "./raid";
 export * from "./capabilities";
 export * from "./show";

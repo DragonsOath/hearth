@@ -3426,9 +3426,11 @@ test("host administration: switched on and off by you, tiers shown, tools looked
   );
   await expect(admin.getByTestId("host-admin-hint")).toContainText("Read only, automatic");
   await expect(admin).toContainText("Protected");
-  // The elevated executor: not set up here, and it says what setting it up takes.
-  await expect(admin.getByTestId("elevated-executor")).toContainText("Not set up");
-  await expect(admin.getByTestId("elevated-executor")).toContainText("install-elevation.sh");
+  // The elevated executor: off here, and it says where the owner's switch for it is.
+  await expect(admin.getByTestId("elevated-executor")).toContainText("Off");
+  await expect(admin.getByTestId("elevated-executor")).toContainText(
+    "Settings, Security, Admin rights for Ember",
+  );
   // It is kept: a reload shows the same choice.
   await page.reload();
   const again = page.getByRole("region", { name: "Ember: administration" });

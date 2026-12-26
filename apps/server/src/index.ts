@@ -73,6 +73,7 @@ import { LabBlueprint } from "./blueprint/service";
 import { blueprintSource } from "./blueprint/source";
 import { fakeCloud } from "./blueprint/fake-cloud";
 import { releaseVersion } from "./pcs/install";
+import { setupProgramDirs } from "./admin/setup-programs";
 import { SESSION_COOKIE } from "./auth/routes";
 import { StagedChanges, browserChangeOperations } from "./browser/staged";
 import { logRequest } from "./log-redact";
@@ -98,7 +99,7 @@ async function main() {
   // Claude Code (Ember and the War Room) may never read or change Hearth's own secrets, nor its
   // own sign-in file: the same folders Hearth's tools refuse (secretRoots below).
   setAgentSecrets(
-    [config.dataDir, config.keyDir, config.backupDir],
+    [config.dataDir, config.keyDir, config.backupDir, ...setupProgramDirs()],
     [path.join(homedir(), ".claude", ".credentials.json")],
   );
   await runMigrations(handle, config.migrationsDir);

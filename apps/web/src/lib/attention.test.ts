@@ -29,6 +29,15 @@ describe("what needs you", () => {
     expect(a.count).toBe(3);
   });
 
+  it("counts Ember's requests for admin rights that still wait", () => {
+    const a = attentionItems(
+      ws({ pendingJobs: [job("a")], adminRights: { waiting: 2 } }),
+      undefined,
+    );
+    expect(a.adminRights).toBe(2);
+    expect(a.count).toBe(3);
+  });
+
   it("is unchanged where there is no Request line", () => {
     const a = attentionItems(ws({ pendingJobs: [job("a")] }), undefined);
     expect(a.texts).toBe(0);

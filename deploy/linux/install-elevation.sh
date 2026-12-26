@@ -40,6 +40,18 @@
 #   --status            shows the executor, its scope, and checks its log
 #   --verify            runs the post-install checks (see docs/ELEVATED_EXECUTOR.md)
 #   --uninstall         removes the executor and its units; keeps its log, state, and backups
+#   --helper-sha256 HEX the SHA-256 the helper program must have once it is root's copy; any
+#                       other and it is not installed (Hearth's switch gives the one it started with)
+#   --node-sha256 HEX   the same for Node.js, when it lives in the account's folder and the helper
+#                       gets root's own copy of it: checked on that copy, before it is ever run
+#   --trust-passkey-json JSON
+#                       the one passkey to trust when none is trusted yet, as Hearth's switch hands
+#                       it over (the passkey the owner just used there), instead of the list in
+#                       Hearth's data folder
+#   --no-restart        does not restart Hearth afterwards. Hearth's own switch (Settings, Security,
+#                       Admin rights for Ember) runs this script with it: that Hearth starts or
+#                       stops using the executor itself, and a restart would stop the plans it is
+#                       running.
 set -euo pipefail
 
 service=hearth
@@ -56,6 +68,10 @@ remove_ops=()
 operations=""
 backup_root=""
 user_service=""
+no_restart=""
+helper_sha=""
+node_sha=""
+passkey_json=""
 
 while (($#)); do
   case "$1" in
@@ -81,6 +97,10 @@ while (($#)); do
       else remove_ops+=("$2"); fi
       mode=scope; shift ;;
     --dry-run) dry_run=1 ;;
+    --no-restart) no_restart=1 ;;
+    --helper-sha256) helper_sha="$2"; shift ;;
+    --node-sha256) node_sha="$2"; shift ;;
+    --trust-passkey-json) passkey_json="$2"; shift ;;
     --status) mode=status ;;
     --trust-passkeys) mode=trust ;;
     --verify) mode=verify ;;
@@ -117,6 +137,13 @@ if [[ ! "$service" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
   echo "--service must be a systemd service name like hearth, got '$service'."
   exit 2
 fi
+
+for sha in "$helper_sha" "$node_sha"; do
+  if [[ -n "$sha" && ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "--helper-sha256 and --node-sha256 must be 64 hexadecimal characters."
+    exit 2
+  fi
+done
 
 unit="/etc/systemd/system/$service.service"
 prog_dir=/usr/local/libexec/hearth
@@ -166,7 +193,7 @@ if [[ -z "$user" || "$user" == root ]]; then
 fi
 group="$(id -gn "$user")"
 gid="$(id -g "$user")"
-if [[ -z "$node_bin" ]] || (($("$node_bin" -p 'process.versions.node.split(".")[0]') < 24)); then
+if [[ -z "$node_bin" ]]; then
   echo "Node.js 24 or newer is needed (Hearth's own runtime)."
   exit 1
 fi
@@ -184,8 +211,25 @@ done
 if [[ -n "$own_copy" && -n "$user_service" ]]; then
   echo "Node.js here belongs to $user: the executor gets its own root-owned copy ($prog_dir/node)."
   run install -d -o root -g root -m 0755 "$prog_dir"
-  run install -o root -g root -m 0755 "$node_bin" "$prog_dir/node"
+  if [[ -z "$dry_run" && -n "$node_sha" ]]; then
+    # Root's copy first, checked there, and only then run: a file in the account's folder that
+    # was swapped (by anything running as that account) is never run as root.
+    install -o root -g root -m 0755 "$node_bin" "$prog_dir/.node.new"
+    if ! printf '%s  %s\n' "$node_sha" "$prog_dir/.node.new" | sha256sum -c --status; then
+      rm -f "$prog_dir/.node.new"
+      echo "Node.js in $node_bin is not the one this Hearth runs on, so nothing was installed."
+      echo "If Hearth was just updated, restart it and try again."
+      exit 1
+    fi
+    mv -f "$prog_dir/.node.new" "$prog_dir/node"
+  else
+    run install -o root -g root -m 0755 "$node_bin" "$prog_dir/node"
+  fi
   [[ -n "$dry_run" ]] || node_bin="$prog_dir/node"
+fi
+if (($("$node_bin" -p 'process.versions.node.split(".")[0]') < 24)); then
+  echo "Node.js 24 or newer is needed (Hearth's own runtime)."
+  exit 1
 fi
 d="$node_bin"
 while :; do
@@ -375,7 +419,35 @@ trust_passkeys() {
     return 0
   fi
   [[ -f "$owner_keys" ]] || write "$owner_keys" root:root 0644 <<<"[]"
+  if [[ -n "$passkey_json" ]]; then
+    # From Hearth's switch: the one passkey its owner just used, handed over by Hearth's running
+    # server, not read from a file Hearth's account (and so Ember's shell) could rewrite meanwhile.
+    local offered
+    offered="$(mktemp "$etc/.hearth-passkey.XXXXXX")"
+    printf '%s\n' "$passkey_json" >"$offered"
+    "$node_bin" "$prog" --config "$cfg" --trust-passkeys "$offered" </dev/null || { rm -f "$offered"; return 1; }
+    rm -f "$offered"
+    return 0
+  fi
   "$node_bin" "$prog" --config "$cfg" --trust-passkeys "$(data_dir_of)/root-passkeys.json"
+}
+
+# The helper program becomes root's copy first and is checked there (when a hash was given), so
+# what is checked is exactly what will run: a file swapped after the check changes nothing.
+install_helper() {
+  if [[ -n "$dry_run" ]]; then
+    printf '  would run: install -o root -g root -m 0755 %s %s\n' "$built" "$prog"
+    return 0
+  fi
+  local fresh="$prog_dir/.hearth-elevated.new"
+  install -o root -g root -m 0755 "$built" "$fresh"
+  if [[ -n "$helper_sha" ]] && ! printf '%s  %s\n' "$helper_sha" "$fresh" | sha256sum -c --status; then
+    rm -f "$fresh"
+    echo "The admin helper in $built is not the one this Hearth started with, so it was not installed."
+    echo "If Hearth was just updated, restart it and try again. Nothing was changed."
+    exit 1
+  fi
+  mv -f "$fresh" "$prog"
 }
 
 status() {
@@ -433,7 +505,9 @@ case "$mode" in
     run rm -f "$socket_unit" "$service_unit" "$dropin" "$prog" "$cfg" "$key" "$owner_keys"
     run rmdir --ignore-fail-on-non-empty "$dropin_dir" "$prog_dir" "$etc"
     run systemctl daemon-reload
-    if [[ -n "$user_service" ]]; then user_systemctl daemon-reload; user_systemctl restart "$service"
+    [[ -z "$user_service" ]] || user_systemctl daemon-reload
+    if [[ -n "$no_restart" ]]; then echo "Not restarting $service (--no-restart): it stops using the executor itself."
+    elif [[ -n "$user_service" ]]; then user_systemctl restart "$service"
     else run systemctl restart "$service"; fi
     echo "Kept: $log, $state, and its backups."
     exit 0
@@ -460,7 +534,7 @@ if [[ "$mode" == scope && ! -f "$cfg" ]]; then
 fi
 if [[ -z "$backup_root" && ! -f "$cfg" && -n "$user_service" ]]; then
   envfile="$(field "$unit" EnvironmentFile)"
-  backup_root="$(grep -m1 '^DC_BACKUP_DIR=' "$envfile" 2>/dev/null | cut -d= -f2-)"
+  backup_root="$(grep -m1 '^DC_BACKUP_DIR=' "$envfile" 2>/dev/null | cut -d= -f2- || true)"
 fi
 if [[ -z "$backup_root" && ! -f "$cfg" ]]; then
   backup_root="$(env_of "$unit" DC_SERVICE_BACKUP_DIR)"
@@ -485,7 +559,7 @@ fi
 if [[ "$mode" == install ]]; then
   say "Program"
   run install -d -o root -g root -m 0755 "$prog_dir"
-  run install -o root -g root -m 0755 "$built" "$prog"
+  install_helper
   say "Key (shared by root and $user only; the AI never sees it)"
   run install -d -o root -g root -m 0755 "$etc"
   if [[ -f "$key" ]]; then echo "  keeping the existing key"; else
@@ -503,7 +577,7 @@ fi
 # release too, so it knows the new operations and flags (an older one filters them out).
 if [[ "$mode" != install && -f "$built" && -f "$prog" ]] && ! cmp -s "$built" "$prog"; then
   say "Program (updated to this release)"
-  run install -o root -g root -m 0755 "$built" "$prog"
+  install_helper
 fi
 say "Scope"
 write "$cfg" root:root 0644 <<<"$scope"
@@ -520,9 +594,14 @@ write "$dropin" root:root 0644 <<<"$(dropin_text)"
 run systemctl daemon-reload
 run systemctl enable --now hearth-elevated.socket
 if [[ "$mode" == install ]]; then
-  say "Restarting $service so it knows about the executor"
-  if [[ -n "$user_service" ]]; then user_systemctl daemon-reload; user_systemctl restart "$service"
-  else run systemctl restart "$service"; fi
+  [[ -z "$user_service" ]] || user_systemctl daemon-reload
+  if [[ -n "$no_restart" ]]; then
+    say "Not restarting $service (--no-restart): it starts using the executor itself"
+  else
+    say "Restarting $service so it knows about the executor"
+    if [[ -n "$user_service" ]]; then user_systemctl restart "$service"
+    else run systemctl restart "$service"; fi
+  fi
 fi
 if [[ -z "$dry_run" ]]; then
   status

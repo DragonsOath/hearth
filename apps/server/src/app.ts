@@ -330,7 +330,11 @@ import { SignInError, makeKeyBySignIn } from "./credentials/sign-in-key";
 import { localTlsFetch } from "./apps/local-tls";
 import { keyImportOperations } from "./credentials/import-step";
 import { runnerOperations } from "./jobs/operations";
-import { createAdmin, registerAdminRoutes, type Admin } from "./admin";
+import { createAdmin, registerAdminRightsRoutes, registerAdminRoutes, type Admin } from "./admin";
+import { sampleRights } from "./admin/admin-rights-sample";
+import { setupProgramNames } from "./admin/setup-programs";
+import { homelabRootsFrom } from "./admin/compose";
+import { composeRoot } from "./admin/compose-ops";
 import { GapError } from "./admin/scope";
 import { realRun } from "./admin/host";
 import { checkMySetup } from "./investigation/sweep";
@@ -1423,6 +1427,8 @@ export async function buildApp({
       jobs,
       fullAccess: async () => withDefaults(await getSetting(db, "security")).fullAccessHours > 0,
       fake: process.env.DC_FAKE_AGENT === "1",
+      askAdminRights: (roomId, reason) =>
+        void admin.rights.ask(reason, { surface: "council", roomId }).catch(() => undefined),
     });
     councilSteps.current = councilOutside(council);
     registerCouncilRoutes(app, council, () => engine.opts.pcName?.() ?? "This PC");
@@ -1604,6 +1610,46 @@ export async function buildApp({
     );
   };
   app.addHook("onReady", exportRootPasskeys);
+  // Admin rights for Ember (Settings, Security): where this Hearth is installed, the folders it
+  // already manages (offered as the first scope), and the passkey list the setup step reads.
+  admin.rights.use({
+    appDir: path.resolve(SERVER_ROOT, "../.."),
+    ownDirs: [config.dataDir, config.keyDir].filter((x): x is string => Boolean(x)),
+    fallbackTarget: installInfo(
+      config.dataDir ?? config.keyDir,
+      path.resolve(SERVER_ROOT, "../.."),
+    ),
+    exportPasskeys: exportRootPasskeys,
+    suggestedRoots: async () => {
+      const compose = await composeRoot(realRun).catch(() => undefined);
+      return [...homelabRootsFrom(process.env), ...(compose ? [compose] : [])];
+    },
+    onChange: () => notifier.kick(),
+  });
+  // Browser tests: a simulated Linux machine, never this one's sudo (DC_FAKE_ADMIN_RIGHTS=1).
+  if (process.env.DC_FAKE_ADMIN_RIGHTS === "1") {
+    const machine = sampleRights(admin.elevation, () =>
+      handle.db
+        .select({
+          id: tables.passkeys.id,
+          name: tables.passkeys.name,
+          rpId: tables.passkeys.rpId,
+        })
+        .from(tables.passkeys),
+    );
+    const { installed: _installed, reset, calls: _calls, ...standIns } = machine;
+    admin.rights.use(standIns);
+    // Back to "never turned on, nothing asked", so one test's switch never reaches the next.
+    app.post("/api/test/admin-rights-reset", async (request, reply) => {
+      if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+      reset();
+      await admin.rights.forgetForTests();
+      return reply.code(204).send();
+    });
+  }
+  // The setup script and the helper's fingerprint are read now, at start, and never by a request.
+  admin.rights.sealAtStart();
+  app.addHook("onReady", () => admin.rights.load());
 
   // Security checklist F8: the owner's own network facts, for the "from the internet" test.
   const loadNetworkRules = async () =>
@@ -1780,6 +1826,7 @@ export async function buildApp({
   registerAdminRoutes(app, admin, (request) =>
     Boolean(request.session && auth.recentlyVerified(request.session)),
   );
+  registerAdminRightsRoutes(app, admin);
   await agents.recoverInterrupted();
   // A job running when Hearth stopped is marked interrupted, never resumed by itself.
   await jobs.recoverInterrupted();
@@ -9144,6 +9191,9 @@ export async function buildApp({
         protectedPaths: () => [
           ...agentSecretPaths(),
           ...[config.dataDir, config.keyDir].filter((x): x is string => Boolean(x)),
+          // The programs the owner's computer password sets up as root (Admin rights for Ember):
+          // named however the command spells their path.
+          ...setupProgramNames(),
         ],
         denyRules: () => secretDenyRules(),
         audit: (e) =>

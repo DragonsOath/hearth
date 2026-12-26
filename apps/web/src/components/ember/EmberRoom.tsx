@@ -107,6 +107,7 @@ import {
 } from "./RoomAgents";
 import { Reveal, TeamSeats } from "../council/TeamPicker";
 import { shake } from "../council/parts";
+import { AdminRightsAsks } from "../admin/AdminRightsAsk";
 import { councilFromProject, newTeamDraft, startProblem, type Agents } from "../council/team";
 import { useCouncilLinks, useCouncils, useCreateCouncil } from "../../data/council";
 import { councilHref } from "../council/links";
@@ -2553,6 +2554,14 @@ export function EmberRoom({
                         onAct={(taskId, a) => void act(taskId, a)}
                       />
                     ))}
+                {/* "Give me admin rights?" asked from here: Yes and No, and Yes carries on here. */}
+                {!lair && (
+                  <AdminRightsAsks
+                    surface="war-room"
+                    className="my-3"
+                    onContinue={(text) => void send(text)}
+                  />
+                )}
               </RoomAgentsProvider>
               <JumpToLatest target={convo} />
             </div>

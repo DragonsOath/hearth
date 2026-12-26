@@ -42,7 +42,14 @@ import type { Activity, Turn } from "./activity";
 import { searchUnreviewed, termsOf } from "../cave/unreviewed";
 import { effective, workspacePatch, workspaceSpec } from "../workspaces/service";
 import { describeCapture, toAttachment } from "../cave/attachments";
-import { CLOUDFLARE_OPS, GAP_LABEL, trend, VAULT_OPS, type GapKind } from "@dragon-control/core";
+import {
+  adminRightsQuestion,
+  CLOUDFLARE_OPS,
+  GAP_LABEL,
+  trend,
+  VAULT_OPS,
+  type GapKind,
+} from "@dragon-control/core";
 import { BrowserError, hostOf, isRefusal } from "../browser/manager";
 import { GapError } from "../admin/scope";
 import { DIAGNOSTICS } from "../admin/host";
@@ -1680,6 +1687,9 @@ const JOB_STEP = z.object({
  * one list or the other (tools-readonly.test.ts), so nothing becomes "read only" by default.
  */
 export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  // Only puts a question in front of the owner ("Give me admin rights?"). It changes nothing and
+  // grants nothing: the answer is theirs, with their passkey and their computer's password.
+  "request_admin_rights",
   "get_overview",
   "list_services",
   "get_service",
@@ -1805,6 +1815,8 @@ export interface AgentContext {
    * the keyboard; without it they are plan steps the owner approves.
    */
   full?: boolean;
+  /** Where this run talks to the owner, when it is not a Lair conversation (set by the server). */
+  surface?: "war-room";
   /**
    * Studio (12-10): a video the owner asked Ember to watch, set by the server. watch_video shows
    * her its stills and what was heard in it; nothing else about the video reaches her.
@@ -1855,6 +1867,8 @@ async function describeTool(
   const ref = id ? `service:${id}` : undefined;
   const at = typeof args.path === "string" ? args.path.slice(0, 80) : "";
   switch (tool) {
+    case "request_admin_rights":
+      return { running: "Asking you for admin rights", done: "Asked you for admin rights" };
     case "host_scope":
       return {
         running: "Checking what I may do on this machine",
@@ -5083,7 +5097,7 @@ export function registerTools(
         "missing-capability":
           "Say what is missing and record it with record_missing_capability (with the task you were doing). If a tool would solve it, explain what you would need installed and where (after reading the host's documentation); installing is a separate approval.",
         "missing-permission":
-          "Tell the owner exactly which permission or one-time setup is missing (for system-owned or protected files: the elevated executor) and where to give it; once they do, carry on with the same task. This is a setup step, not something you cannot do.",
+          "Tell the owner exactly which permission or one-time setup is missing and where to give it; once they do, carry on with the same task. When what is missing is admin rights (the message says they are off, or that a folder, system service or kind of change is not included), call request_admin_rights with what you were doing: the owner gets Yes and No buttons, and you carry on when they say yes. Never send them to a terminal for it. This is a setup step, not something you cannot do.",
         "out-of-scope":
           "It is outside the scope the owner authorized. Say exactly what widening the scope would take (the message names it), why the task needs it, and let them decide; never look for another way around the scope.",
         "missing-credential":
@@ -5113,6 +5127,79 @@ export function registerTools(
       return blocked(error);
     }
   };
+
+  server.registerTool(
+    "request_admin_rights",
+    {
+      description:
+        "Ask the owner to give you admin rights, when a tool or a plan says admin rights are off, or that a folder, a system service or a kind of change is not included in them. The owner sees your question with Yes and No buttons; Yes takes them straight to the switch (Settings, Security, Admin rights for Ember), where they use their passkey and type their computer's password once. You can only ask: you never turn the switch on, never see or ask for the password, and never tell the owner to use a terminal. After calling this, say the question to the owner exactly as it is returned, then stop and wait. When they say yes you are told to carry on; if they say no, leave the work stopped and say so plainly.",
+      inputSchema: {
+        reason: z
+          .string()
+          .min(3)
+          .max(300)
+          .describe(
+            "What you were doing, in plain words the owner will read after 'I need admin rights for this:', like 'updating Sonarr's Compose file'. No paths unless they help.",
+          ),
+        folder: z
+          .string()
+          .max(300)
+          .optional()
+          .describe("A folder the work needs that admin rights do not include yet (full path)."),
+        service: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("A system service the work needs to control, like caddy.service."),
+        include: z
+          .enum(["files", "drive-read", "drive-tests", "software", "raid"])
+          .optional()
+          .describe(
+            "The kind of change that is switched off: files (files and Compose projects), drive-read (drive health), drive-tests (self-tests, speed tests, monitoring), software (installing Docker or Tailscale), raid (RAID arrays).",
+          ),
+      },
+    },
+    async ({ reason, folder, service, include }) => {
+      if (!admin) return text("Host administration is not available here.");
+      const want = {
+        ...(folder ? { root: folder } : {}),
+        ...(service ? { unit: service } : {}),
+        ...(include ? { group: include } : {}),
+      };
+      const r = await admin.rights.ask(reason, {
+        surface: ctx.conversationId ? "lair" : (ctx.surface ?? "lair"),
+        ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
+        ...(Object.keys(want).length ? { want } : {}),
+      });
+      if ("already" in r)
+        return text({
+          adminRights: "on",
+          next: "Admin rights are already on and include this. Carry on: plan the change with propose_job as usual. Each step still needs the owner's approval and passkey.",
+        });
+      if ("blocked" in r)
+        return text({
+          adminRights: "not available on this Hearth",
+          why: `${r.blocked.title}. ${r.blocked.detail}`,
+          ...(r.blocked.command ? { ownerRunsOnce: r.blocked.command } : {}),
+          next: "Tell the owner this plainly, with the one fix. Do not offer the switch: it cannot work here.",
+        });
+      if ("declined" in r)
+        return text({
+          adminRights: "the owner said no a few minutes ago",
+          next: "Do not ask again now. Leave this work stopped, say plainly that it needs admin rights the owner chose not to give, and carry on only if they bring it up.",
+        });
+      consulted({
+        label: "Asked you for admin rights",
+        ref: `admin-rights:${r.request.id}`,
+        kind: "record",
+      });
+      return text({
+        asked: true,
+        say: adminRightsQuestion(r.request.reason),
+        next: "Say that question to the owner exactly as written (they get Yes and No buttons under your message), then stop. Do not plan or try the change again until they have said yes.",
+      });
+    },
+  );
 
   server.registerTool(
     "host_scope",

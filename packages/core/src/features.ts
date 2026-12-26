@@ -5808,6 +5808,54 @@ export const FEATURES: Feature[] = [
     ownerOnly: "Sign-in, passkeys and the recovery key are yours alone.",
   },
   {
+    id: "admin-rights",
+    name: "Admin rights for Ember",
+    summary:
+      "One switch, off by default, that sets up Hearth's admin helper without a terminal: a tap of your passkey, then your computer's password once. Ember asks for it with Yes and No in the conversation and carries on when you turn it on; every change still needs your approval and passkey.",
+    aliases: [
+      "admin rights",
+      "give ember admin rights",
+      "administrator rights",
+      "needs admin rights",
+      "elevated executor",
+      "admin helper",
+      "sudo",
+      "root access",
+      "computer's password",
+      "install the helper",
+    ],
+    where: { route: "/settings#admin-rights", path: "Settings, Security, Admin rights for Ember" },
+    labels: [
+      "Admin rights for Ember",
+      "Use your passkey",
+      "Remove the helper from this computer",
+      "Back to your conversation",
+    ],
+    status: "working",
+    evidence: [
+      {
+        file: E2E("easy-admin.spec.ts"),
+        test: "Ember asks with Yes and No; Yes opens the switch; turning it on carries the conversation on",
+      },
+      {
+        file: E2E("easy-admin.spec.ts"),
+        test: "off is instant; No leaves the work stopped with a plain note; on again needs only the passkey",
+      },
+      {
+        file: "apps/server/src/admin/admin-rights.test.ts",
+        test: "turns on with a passkey tap and the computer's password, which is used once and kept nowhere",
+      },
+    ],
+    needs: [],
+    ownerOnly:
+      "Turning it on or off, changing what it includes and removing it are yours alone: your passkey, and your computer's password. Linux only for now.",
+    ember: {
+      prepare: READS("Ask you for admin rights when work needs them (you answer Yes or No)", [
+        "request_admin_rights",
+      ]),
+    },
+  },
+  {
     id: "homelab-rules",
     name: "Homelab rules",
     summary:

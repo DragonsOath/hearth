@@ -104,18 +104,48 @@ export interface ElevationState {
   /** In plain words, for the owner and Ember. */
   summary: string;
   status?: ExecutorStatus;
+  /**
+   * Set when the owner's own switch is what is missing (Settings, Security, Admin rights for
+   * Ember): "off" when they switched it off, "not-set-up" when it was never turned on.
+   */
+  rights?: "off" | "not-set-up";
 }
+
+/**
+ * Asked when an approved step needs admin rights and they are off: the owner sees the question
+ * (admin/admin-rights.ts) and the step waits for their answer. Never something an AI can answer.
+ */
+export type RightsGate = (
+  reason: string,
+  job: { id: string; seq: number },
+) => Promise<{ granted: true } | { granted: false; why: string }>;
+
+/** Where the owner adds a folder, a system service or a kind of change (never a terminal). */
+const RIGHTS_CHANGE =
+  "Settings, Security, Admin rights for Ember, Change what's included (ask them with request_admin_rights, naming it)";
+
+/** What Ember and the owner read while admin rights are off: where the switch is, never a terminal. */
+export const RIGHTS_OFF_SUMMARY =
+  "Admin rights for Ember are off, so changes that need administrator rights wait. Only the owner turns them on, with one switch: Settings, Security, Admin rights for Ember (it asks for their passkey, and their computer's password once).";
 
 const under = (p: string, root: string) =>
   p === root || p.startsWith(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
 
 export class Elevation {
   private cache?: { at: number; state: ElevationState };
-  private readonly transport?: ElevationTransport;
-  private readonly keyFile: string;
+  private transport?: ElevationTransport;
+  private keyFile: string;
   private readonly key?: Buffer;
+  /** The owner switched admin rights off in Settings: installed or not, nothing is asked of it. */
+  private off = false;
+  private gate?: RightsGate;
   /** Installed only once its key file exists (Windows: noticed without restarting Hearth). */
-  private readonly detect: boolean;
+  private detect: boolean;
+  /**
+   * Windows: the executor's scope is still changed at the machine (the switch in Settings is
+   * Linux only for now), so what is missing is said the way it always was.
+   */
+  private readonly byTerminal: boolean;
   /** Where the owner's passkey signs root actions (F31). */
   private approvals?: RootApprovals;
 
@@ -133,12 +163,51 @@ export class Elevation {
     this.keyFile = opts.keyFile ?? DEFAULT_KEY;
     this.key = opts.key;
     this.detect = opts.detect === true;
+    this.byTerminal = opts.detect === true;
     if (opts.transport) this.transport = opts.transport;
     else if (opts.enabled) this.transport = socketTransport(opts.socketPath ?? DEFAULT_SOCKET);
   }
 
   useApprovals(approvals: RootApprovals) {
     this.approvals = approvals;
+  }
+
+  /** How a running step asks the owner for admin rights when they are off. */
+  useRightsGate(gate: RightsGate) {
+    this.gate = gate;
+  }
+
+  /**
+   * The owner just turned admin rights on from Settings (admin/admin-rights.ts installed the
+   * executor): Hearth uses it from now on, without the restart that would stop running plans.
+   */
+  connect(opts: { socketPath?: string; keyFile?: string; transport?: ElevationTransport } = {}) {
+    this.transport = opts.transport ?? socketTransport(opts.socketPath ?? DEFAULT_SOCKET);
+    if (opts.keyFile) this.keyFile = opts.keyFile;
+    // Connected on purpose: no longer "there when its key file turns up".
+    this.detect = false;
+    this.cache = undefined;
+  }
+
+  /** The executor was removed from this computer: nothing is asked of it any more. */
+  disconnect() {
+    this.transport = undefined;
+    this.cache = undefined;
+  }
+
+  /** The owner's switch. Off wins over an installed executor, at once. */
+  setOff(off: boolean) {
+    this.off = off;
+    this.cache = undefined;
+  }
+
+  get switchedOff(): boolean {
+    return this.off;
+  }
+
+  /** Whether an executor is configured at all (installed, as far as Hearth knows). */
+  get configured(): boolean {
+    return Boolean(this.transport) && !(this.detect && !existsSync(this.keyFile));
   }
 
   get rootApprovals(): RootApprovals | undefined {
@@ -168,18 +237,16 @@ export class Elevation {
   async state(force = false): Promise<ElevationState> {
     if (!force && this.cache && Date.now() - this.cache.at < 30_000) return this.cache.state;
     let state: ElevationState;
-    if (this.detect && !existsSync(this.keyFile)) {
+    if (this.off) {
+      state = { available: false, rights: "off", summary: RIGHTS_OFF_SUMMARY };
+    } else if (this.detect && !existsSync(this.keyFile)) {
       state = {
         available: false,
         summary:
           "The elevated executor is not set up on this machine. Administrator-level changes need it; the owner installs it once (deploy/windows/install-elevation.ps1, in PowerShell as administrator).",
       };
     } else if (!this.transport) {
-      state = {
-        available: false,
-        summary:
-          "The elevated executor is not set up on this machine. Protected and system-owned changes need it; the owner installs it once (deploy/linux/install-elevation.sh), with a scope they choose.",
-      };
+      state = { available: false, rights: "not-set-up", summary: RIGHTS_OFF_SUMMARY };
     } else {
       try {
         const r = await this.transport.send({ v: PROTOCOL_VERSION, op: "status" });
@@ -230,13 +297,17 @@ export class Elevation {
       return {
         ok: false,
         scope: true,
-        why: `The elevated executor has ${op} switched off. The owner can switch it on in its scope file (deploy/linux/install-elevation.sh --operations).`,
+        why: this.byTerminal
+          ? `The elevated executor has ${op} switched off. The owner can switch it on in its scope file (deploy/linux/install-elevation.sh --operations).`
+          : `Admin rights for Ember don't include this kind of change yet (${op}). The owner can add it: ${RIGHTS_CHANGE}.`,
       };
     if (target && op === "unit.control" && !s.units.includes(target))
       return {
         ok: false,
         scope: true,
-        why: `${target} is not among the units the executor may control (${s.units.join(", ") || "none yet"}). The owner can add it (install-elevation.sh --add-unit ${target}).`,
+        why: this.byTerminal
+          ? `${target} is not among the units the executor may control (${s.units.join(", ") || "none yet"}). The owner can add it (install-elevation.sh --add-unit ${target}).`
+          : `Admin rights for Ember don't include the system service ${target} yet (they include ${s.units.join(", ") || "none"}). The owner can add it: ${RIGHTS_CHANGE}.`,
       };
     if (target && op !== "unit.control") {
       // The executor's own notion of paths: the machine's (it runs there).
@@ -245,7 +316,9 @@ export class Elevation {
         return {
           ok: false,
           scope: true,
-          why: `${target} is outside the executor's scope (${s.roots.join(", ") || "no folders"}). The owner can widen it (install-elevation.sh --add-root <folder>).`,
+          why: this.byTerminal
+            ? `${target} is outside the executor's scope (${s.roots.join(", ") || "no folders"}). The owner can widen it (install-elevation.sh --add-root <folder>).`
+            : `${target} is outside the folders admin rights for Ember include (${s.roots.join(", ") || "no folders"}). The owner can add its folder: ${RIGHTS_CHANGE}.`,
         };
     }
     return { ok: true };
@@ -259,7 +332,7 @@ export class Elevation {
     op: "smart.read" | "storage.read" | "drive.health.read" | "drive.health.list",
     params: Params,
   ): Promise<ElevatedResponse> {
-    if (!this.transport)
+    if (!this.transport || this.off)
       return { ok: false, outcome: "refused", result: (await this.state()).summary };
     try {
       return await this.transport.send({ v: PROTOCOL_VERSION, op, params });
@@ -286,14 +359,27 @@ export class Elevation {
     params: Params,
     step: Pick<StepRun, "job">,
   ): Promise<ElevatedResponse> {
-    if (!this.transport)
-      return { ok: false, outcome: "refused", result: (await this.state()).summary };
     if (!step.job?.approvedAt)
       return {
         ok: false,
         outcome: "refused",
         result: "Elevated operations run only as a step of a plan the owner approved.",
       };
+    // Admin rights are off: the approved step asks the owner and waits for their answer, instead
+    // of failing with a setup step to go and find. Yes is theirs alone (their passkey and their
+    // computer's password, in Settings); then this carries on by itself.
+    if ((!this.transport || this.off) && this.gate) {
+      const rights = (await this.state(true)).rights;
+      if (rights) {
+        const answer = await this.gate(describeRoot(op, params), {
+          id: step.job.id,
+          seq: step.job.seq,
+        });
+        if (!answer.granted) return { ok: false, outcome: "refused", result: answer.why };
+      }
+    }
+    const transport = this.off ? undefined : this.transport;
+    if (!transport) return { ok: false, outcome: "refused", result: (await this.state()).summary };
     let key: Buffer;
     try {
       key = this.signingKey();
@@ -348,7 +434,7 @@ export class Elevation {
       expiresAt: new Date(now + AUTH_MS).toISOString(),
     });
     try {
-      return await this.transport.send({
+      return await transport.send({
         v: PROTOCOL_VERSION,
         op,
         params,

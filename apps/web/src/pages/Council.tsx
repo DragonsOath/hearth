@@ -1314,6 +1314,23 @@ export function CouncilRoomPage() {
                 </button>
               ))}
             </div>
+            {all && pages.length > 0 && (
+              <CopyButton
+                text={transcriptText(
+                  pages,
+                  (who) =>
+                    who === "owner"
+                      ? "You"
+                      : who === "system"
+                        ? "Hearth"
+                        : (lineup.find((s) => s.id === who)?.name ?? councilSeat(who).name),
+                  room,
+                )}
+                label="Copy the whole conversation"
+                words="Copy all"
+                testId="council-copy-all"
+              />
+            )}
           </div>
 
           <div className="council-reading-area" data-testid="council-reading">
@@ -1374,26 +1391,9 @@ export function CouncilRoomPage() {
             {all ? (
               <>
                 {pages.length > 0 && (
-                  <div className="mx-auto mb-1 flex max-w-[62rem] flex-wrap items-center justify-between gap-2">
-                    <p className="text-[0.8rem] text-faint">
-                      Everything said, oldest first. The newest is at the bottom.
-                    </p>
-                    <CopyButton
-                      text={transcriptText(
-                        pages,
-                        (who) =>
-                          who === "owner"
-                            ? "You"
-                            : who === "system"
-                              ? "Hearth"
-                              : (lineup.find((s) => s.id === who)?.name ?? councilSeat(who).name),
-                        room,
-                      )}
-                      label="Copy the whole conversation"
-                      words="Copy all"
-                      testId="council-copy-all"
-                    />
-                  </div>
+                  <p className="mx-auto mb-1 max-w-[62rem] text-[0.8rem] text-faint">
+                    Everything said, oldest first. The newest is at the bottom.
+                  </p>
                 )}
                 <Transcript pages={pages} room={room} />
                 <div ref={end} />

@@ -1027,6 +1027,18 @@ html[data-theme="hearth"] .stroke-bg {
    window, so a round fits the screen without scrolling; "Read full answer" opens one in full. */
 
 /* The plan, the questions and the files: one quiet line of buttons, wrapping where it is narrow. */
+/* The whole conversation scrolls: the bar stays pinned at the top so the plan, the questions,
+   Copy all and the switch back to rounds are always in reach (12-25: "keep this pinned"). */
+.council-room[data-view="all"] .council-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-inline: -0.5rem;
+  padding: 0.5rem;
+  background: color-mix(in srgb, var(--color-bg) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--color-line);
+}
 .council-toolbar {
   display: flex;
   flex-wrap: wrap;

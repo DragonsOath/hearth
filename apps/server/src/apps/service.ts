@@ -5521,7 +5521,12 @@ export class AppWatcher {
           escalateText: `This is inside ${service.name} itself, so restarting its container will not fix it. Waiting for you (the AI operator can look into it if connected).`,
         });
         if (!already) opened = id;
-      } else if (!errors.length && report.status === "ok") {
+      } else if (
+        !errors.length &&
+        report.status !== "unreachable" &&
+        report.status !== "needs-key"
+      ) {
+        // Warnings left over (an update is available) are not the problem that was raised.
         await settle(
           db,
           key,

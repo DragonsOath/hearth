@@ -359,6 +359,9 @@ function testAgents(handle: DbHandle, runner: ActionRunner, port: () => number) 
   return { keys, agents };
 }
 
+/** Most tests want "Needs you" at once; the blip test sets a real wait. */
+const testGrace = { ms: 0 };
+
 function testAuth(handle: DbHandle) {
   const auth = new Auth(handle, { keyGuard, kdfCost: 1024 });
   const vault = new Vault(handle, auth);
@@ -367,6 +370,7 @@ function testAuth(handle: DbHandle) {
     providers: testProviders,
     localTime: () => testClock(),
     telegramFetch: (url, init) => telegramStandIn(String(url), init),
+    needsYouGraceMs: testGrace.ms,
   });
   cleanup.push(() => notifier.idle());
   return { auth, vault, notifier };
@@ -7580,8 +7584,12 @@ describe("inside the apps (M9)", () => {
       { id: 1, name: "Alpha", enable: true },
       { id: 2, name: "Beta", enable: true },
     ],
+    // Every indexer paused: searches cannot work, which is a real problem (one paused is a note).
     "/api/v1/indexerstatus": failing
-      ? [{ indexerId: 1, disabledTill: new Date(Date.now() + 3600_000).toISOString() }]
+      ? [1, 2].map((indexerId) => ({
+          indexerId,
+          disabledTill: new Date(Date.now() + 3600_000).toISOString(),
+        }))
       : [],
   });
   afterEach(() => {
@@ -7680,7 +7688,7 @@ describe("inside the apps (M9)", () => {
     await env.runner.idle();
     const ws = await env.workspace();
     const incident = ws.incidents.find((i) => i.id === opened[0])!;
-    expect(incident.title).toMatch(/^Prowlarr: Alpha is failing/);
+    expect(incident.title).toMatch(/^Prowlarr: 2 problems inside the app/);
     expect(incident.timeline.at(-1)!.text).toMatch(/restarting its container will not fix it/);
     expect(fakeOutages.restarts()).toEqual([]);
     report = ws.apps.find((r) => r.serviceId === svc.id)!;
@@ -7697,11 +7705,17 @@ describe("inside the apps (M9)", () => {
     // A third read with the same problem does not open another incident.
     expect(await env.apps.check()).toEqual([]);
 
-    fakeAppApi.data = prowlarr(false);
+    // Fixed, with only a harmless note left (an update is available): the problem is over.
+    fakeAppApi.data = {
+      ...prowlarr(false),
+      "/api/v1/health": [
+        { source: "UpdateCheck", type: "warning", message: "New update is available" },
+      ],
+    };
     const now = (await env.call("POST", `/api/services/${svc.id}/app/check`)).json<{
       status: string;
     }>();
-    expect(now.status).toBe("ok");
+    expect(now.status).toBe("attention");
     expect((await env.workspace()).incidents.find((i) => i.id === incident.id)!.status).toBe(
       "resolved",
     );
@@ -9400,6 +9414,27 @@ describe("notifications", () => {
       "email: [Sample data] Needs you: Caddy stopped responding",
       "email: [Sample data] Resolved: Caddy stopped responding",
     ]);
+  });
+
+  it("stays quiet about a blip that recovers before the wait is over", async () => {
+    testGrace.ms = 10 * 60_000;
+    try {
+      const app = await withEmail();
+      await app.call("POST", "/api/demo/simulate", { serviceId: "caddy", condition: "down" });
+      await app.call("POST", "/api/monitor/run");
+      await app.call("POST", "/api/monitor/run");
+      await settle(app);
+      expect(titles()).toEqual([]);
+      const incident = (await app.workspace()).incidents.find(
+        (i) => i.serviceId === "caddy" && i.status !== "resolved",
+      )!;
+      await approve(app.call, `/api/incidents/${incident.id}/decision`);
+      await settle(app);
+      // Resolved before the wait ran out: nothing was said, so there is nothing to follow up.
+      expect(titles()).toEqual([]);
+    } finally {
+      testGrace.ms = 0;
+    }
   });
 
   it("says when a repair did not work", async () => {

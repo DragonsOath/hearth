@@ -217,6 +217,57 @@ describe("a message in the Council", () => {
     expect(inRoom(asked)).not.toContain("council-questions-fold");
   });
 
+  it("every seat has a color of its own, on its name and its badge", () => {
+    // The seat's place in the team picks its color: first seat, first color.
+    const tints = (["claude-code", "claude", "codex", "chatgpt"] as const).map(
+      (author) => /--color-seat-(\d)/.exec(html(message({ author })))?.[1],
+    );
+    expect(tints).toEqual(["1", "2", "3", "4"]);
+    // Two seats of one kind are two colors: the color is the seat's, not the program's.
+    const twins: CouncilSeats = { codex: { mode: "new" }, "codex-2": { mode: "new" } };
+    expect(/--color-seat-(\d)/.exec(html(message({ author: "codex" }), twins))?.[1]).toBe("1");
+    expect(/--color-seat-(\d)/.exec(html(message({ author: "codex-2" }), twins))?.[1]).toBe("2");
+    // His own messages keep the theme's accent, not a seat's color.
+    expect(html(message({ author: "owner", kind: "owner" }))).not.toContain("--color-seat-");
+  });
+
+  it("an agent's name inside what another agent said wears that agent's color", () => {
+    const markup = html(message({ author: "codex", body: "I agree with Ash, not with Kindle." }));
+    expect(markup.match(/data-testid="council-mention"/g)).toHaveLength(2);
+    expect(markup).toMatch(/data-seat="claude-code"[^>]*>Ash</);
+    expect(markup).toMatch(/var\(--color-seat-4\)[^>]*data-testid="council-mention"[^>]*>Kindle</);
+    // The words themselves are all still there, in order.
+    expect(markup.replace(/<[^>]+>/g, "")).toContain("I agree with Ash, not with Kindle.");
+  });
+
+  it("on top of a round his message is one strip, kept short, with Show more when it is long", () => {
+    const lead = (m: CouncilMessage) =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={client()}>
+          <SeatsProvider seats={seats}>
+            <Message m={m} variant="lead" />
+          </SeatsProvider>
+        </QueryClientProvider>,
+      );
+    const short = lead(message({ author: "owner", kind: "owner", body: "Keep it cheap." }));
+    expect(short).toContain('data-author="owner"');
+    expect(short).toContain("Keep it cheap.");
+    expect(head(short)).toBe("You");
+    // Not a bubble on his side of a chat: a strip the width of the page.
+    expect(short).not.toContain("flex-row-reverse");
+    expect(short).not.toContain("council-show-more");
+    const long = lead(
+      message({
+        author: "owner",
+        kind: "owner",
+        body: ["One.", "Two.", "Three.", "Four."].join("\n"),
+      }),
+    );
+    expect(long).toContain("line-clamp-2");
+    expect(long).toContain('data-testid="council-show-more"');
+    expect(long).toContain("Four.");
+  });
+
   it("a Council kept before names existed still says who is talking", () => {
     const old: CouncilSeats = { "claude-code": { mode: "new" }, codex: { mode: "new" } };
     const a = html(message({ author: "claude-code" }), old);

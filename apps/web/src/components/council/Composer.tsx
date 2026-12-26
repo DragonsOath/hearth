@@ -1,15 +1,5 @@
-import { useRef, useState, type FormEvent } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  Loader2,
-  MessageCircleQuestion,
-  Mic,
-  Paperclip,
-  Play,
-  Square,
-  X,
-} from "lucide-react";
+import { useId, useRef, useState, type FormEvent } from "react";
+import { ArrowDown, ArrowUp, AtSign, Loader2, Mic, Paperclip, Play, Square, X } from "lucide-react";
 import {
   COUNCIL_TEXT_MAX,
   type CouncilMessage,
@@ -17,13 +7,14 @@ import {
 } from "@dragon-control/core";
 import { useAddRoomDocuments } from "../../data/documents";
 import { useVoice } from "../../data/voice";
+import { usePhone } from "../../lib/media";
 import type { CouncilRoom } from "../../data/council";
 import { MicButton, sendsOnEnter } from "../cave/MicButton";
 import { useMic } from "../cave/useMic";
 import { fromPicker } from "../documents/collect";
 import { cx } from "../ui";
-import { SeatAvatar, SwapText, speakerColor, useSpeakerName } from "./parts";
-import { oneLine, type OpenQuestion } from "./questions";
+import { SeatAvatar, SwapText, useSpeakerColor, useSpeakerName } from "./parts";
+import { oneLine } from "./questions";
 import { runLine } from "./runLine";
 
 /** What the owner is replying to: a message, and maybe one question in it. */
@@ -43,8 +34,10 @@ export interface RoundPlayer {
 /**
  * The Council's message box (12-24): the same parts as the Lair's chat box (MicButton for
  * Hearth's speech-to-text, the Enter rule, the paperclip), with the Council's own on top: Stop and
- * where the team is, Play round while it reads, the questions waiting for him, the quote he is
- * replying to, and the @name chips. Sticky, so all of it stays in reach while the room scrolls.
+ * where the team is, Play round while it reads, the quote he is replying to, and the @name chips
+ * (behind the @ button, so the room stays calm the rest of the time). Sticky, so all of it stays
+ * in reach. The questions waiting for him and the plan are a button each in the room's bar
+ * (12-25: "out of sight" until asked for), not rows in here.
  */
 export function Composer({
   room,
@@ -53,16 +46,13 @@ export function Composer({
   setText,
   replying,
   setReplying,
-  questions,
-  onAnswer,
   sending,
   error,
   onSend,
   onRun,
   running,
   canRun,
-  unread,
-  onJump,
+  latest,
   player,
   onStopPlayer,
   inputRef,
@@ -73,8 +63,6 @@ export function Composer({
   setText: (v: string | ((v: string) => string)) => void;
   replying: Replying | null;
   setReplying: (r: Replying | null) => void;
-  questions: OpenQuestion[];
-  onAnswer: (q: OpenQuestion) => void;
   sending: boolean;
   error: string | null;
   onSend: () => void;
@@ -82,13 +70,19 @@ export function Composer({
   onRun: () => void;
   running: boolean;
   canRun: boolean;
-  unread: number;
-  onJump: () => void;
+  /**
+   * The way down to the newest message, while the whole conversation is scrolled up: shown
+   * whenever he is not at the bottom, with how many arrived since.
+   */
+  latest: { unread: number; onJump: () => void } | null;
   player: RoundPlayer | null;
   onStopPlayer: () => void;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
 }) {
   const name = useSpeakerName();
+  const speakerColor = useSpeakerColor();
+  // A phone's box is narrow beside its four buttons: shorter words keep the hint on one line.
+  const phone = usePhone();
   const voice = useVoice();
   const voiceReady = Boolean(voice.data?.configured);
   const before = useRef("");
@@ -98,8 +92,8 @@ export function Composer({
   });
   const docs = useAddRoomDocuments({ kind: "council", id: room.id });
   const file = useRef<HTMLInputElement>(null);
-  const [asked, setAsked] = useState(0);
-  const question = questions.length ? questions[asked % questions.length]! : null;
+  const [calling, setCalling] = useState(false);
+  const callsId = useId();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     onSend();
@@ -107,16 +101,23 @@ export function Composer({
 
   return (
     <form onSubmit={submit} className="council-composer" data-testid="council-composer">
-      {unread > 0 && (
+      {latest && (
         <div className="pointer-events-none absolute inset-x-0 -top-14 flex justify-center">
           <button
             type="button"
-            onClick={onJump}
-            className="council-reveal pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-gold/60 bg-panel px-4 text-[0.85rem] text-gold shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-colors duration-150 hover:bg-gold/15 focus-visible:outline-2 focus-visible:outline-gold"
-            data-testid="council-new-messages"
+            onClick={latest.onJump}
+            className="council-reveal council-solid pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-gold/60 px-4 text-[0.85rem] text-gold shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-colors duration-150 hover:border-gold focus-visible:outline-2 focus-visible:outline-gold"
+            data-testid="council-jump-latest"
+            data-unread={latest.unread}
           >
             <ArrowDown aria-hidden strokeWidth={2} className="h-4 w-4" />
-            {unread === 1 ? "1 new message" : `${unread} new messages`}
+            <SwapText>
+              {latest.unread === 0
+                ? "Latest"
+                : latest.unread === 1
+                  ? "Latest: 1 new message"
+                  : `Latest: ${latest.unread} new messages`}
+            </SwapText>
           </button>
         </div>
       )}
@@ -194,48 +195,6 @@ export function Composer({
           Ask the team anything now. Press Start the discussion when you want them to plan.
         </p>
       )}
-      {/* The questions waiting for him, one at a time: answer this one, or go to the next. */}
-      {question && !replying && (
-        <div
-          className="mb-2 flex items-center gap-2 rounded-lg border border-line px-2.5 py-1.5"
-          data-testid="council-open-questions"
-        >
-          <MessageCircleQuestion
-            aria-hidden
-            strokeWidth={1.75}
-            className="h-4 w-4 shrink-0 text-gold"
-          />
-          <p className="min-w-0 flex-1 truncate text-[0.8rem] text-muted">
-            <span className="text-ink">
-              {questions.length === 1
-                ? "1 question for you"
-                : `${questions.length} questions for you`}
-            </span>
-            {": "}
-            <span data-testid="council-open-question">
-              {name(question.author)} asks, {question.quote}
-            </span>
-          </p>
-          <button
-            type="button"
-            onClick={() => onAnswer(question)}
-            className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-gold/50 px-3 text-[0.8rem] text-gold transition-colors duration-150 hover:bg-gold/10"
-            data-testid="council-open-answer"
-          >
-            Answer
-          </button>
-          {questions.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setAsked((a) => a + 1)}
-              className="inline-flex min-h-9 shrink-0 items-center rounded-md px-2 text-[0.8rem] text-muted transition-colors duration-150 hover:text-ink"
-              data-testid="council-open-next"
-            >
-              Next
-            </button>
-          )}
-        </div>
-      )}
       {/* What he is replying to: its writer, a line of it, and X to let it go. */}
       {replying && (
         <div
@@ -263,16 +222,28 @@ export function Composer({
           </button>
         </div>
       )}
-      {/* The @name chips; while replying the reply already goes to who asked. */}
-      {!replying && (
-        <div className="mb-2 flex flex-wrap gap-2">
+      {/* The @name chips, opened by the @ button in the box (12-25: out of the way until asked
+          for, and never appearing by themselves under a finger). While replying, the reply
+          already goes to who asked. */}
+      {calling && !replying && (
+        <div
+          id={callsId}
+          className="council-reveal mb-2 flex flex-wrap gap-2"
+          role="group"
+          aria-label="Send to one agent"
+          data-testid="council-calls"
+        >
           {lineup.map((s) => (
             <button
               key={s.id}
               type="button"
-              onClick={() => setText((v) => `@${s.name} ${v}`)}
-              className="min-h-9 shrink-0 rounded-full border border-line-strong px-3 text-[0.78rem] text-muted transition-colors duration-150 hover:text-ink"
-              style={{ borderColor: `color-mix(in srgb, ${speakerColor(s.id)} 40%, transparent)` }}
+              onClick={() => {
+                setText((v) => `@${s.name} ${v}`);
+                setCalling(false);
+                inputRef.current?.focus();
+              }}
+              className="min-h-10 shrink-0 rounded-full border border-line-strong px-3 text-[0.82rem] text-ink transition-colors duration-150 hover:bg-raised focus-visible:outline-2 focus-visible:outline-gold"
+              style={{ borderColor: `color-mix(in srgb, ${speakerColor(s.id)} 60%, transparent)` }}
               data-testid="council-call"
             >
               @{s.name}
@@ -295,7 +266,7 @@ export function Composer({
         </p>
       )}
       {/* The same box as the Lair's: the words, the paperclip, the microphone, Send. */}
-      <div className="flex items-end gap-1.5 rounded-xl border border-line-strong bg-bg/80 p-1.5 focus-within:border-gold/60">
+      <div className="flex items-end gap-1 rounded-xl border border-line-strong bg-bg/80 p-1.5 focus-within:border-gold/60 md:gap-1.5">
         <label className="min-w-0 flex-1">
           <span className="sr-only">Message the Council</span>
           <textarea
@@ -320,10 +291,14 @@ export function Composer({
               replying
                 ? "Your answer"
                 : running
-                  ? "Say something: they see it next turn"
-                  : "Message the Council"
+                  ? phone
+                    ? "Say something"
+                    : "Say something: they see it next turn"
+                  : phone
+                    ? "Message the team"
+                    : "Message the Council"
             }
-            className="max-h-40 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-[0.95rem] leading-snug text-ink placeholder:text-faint focus:outline-none"
+            className="max-h-40 min-h-11 w-full resize-none bg-transparent px-2 py-2.5 text-[0.95rem] leading-snug text-ink placeholder:text-faint focus:outline-none md:px-3"
             data-testid="council-input"
           />
         </label>
@@ -338,6 +313,23 @@ export function Composer({
           }}
           data-testid="council-attach-input"
         />
+        {!replying && (
+          <button
+            type="button"
+            onClick={() => setCalling((c) => !c)}
+            aria-expanded={calling}
+            aria-controls={callsId}
+            aria-label="Send to one agent: pick a name"
+            title="Send to one agent: pick a name"
+            className={cx(
+              "flex h-11 w-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-200 hover:text-gold focus-visible:outline-2 focus-visible:outline-gold",
+              calling ? "text-gold" : "text-faint",
+            )}
+            data-testid="council-call-open"
+          >
+            <AtSign aria-hidden strokeWidth={1.5} className="h-5 w-5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => file.current?.click()}

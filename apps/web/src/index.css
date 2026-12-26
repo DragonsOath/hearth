@@ -46,6 +46,17 @@
   --color-tint-teal: #3fb58f;
   --color-tint-gold: #d8b25e;
 
+  /* The Council's seats: one color each, up to six (lib/theme.ts, SEAT_COLORS). Chosen with the
+     data-viz palette check so any two can be told apart with every kind of color blindness
+     (all pairs, not only neighbors), and each stands 3:1 off the dark surfaces. A light theme
+     gets its own steps of the same six hues from applyTheme. */
+  --color-seat-1: #ba8728;
+  --color-seat-2: #9775fc;
+  --color-seat-3: #017a57;
+  --color-seat-4: #2764c5;
+  --color-seat-5: #dd2f82;
+  --color-seat-6: #20a3c5;
+
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-cave: "Monaspace Radon", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -1010,15 +1021,333 @@ html[data-theme="hearth"] .stroke-bg {
   }
 }
 
-/* A round's heading: its one-line summary while folded, its title while open (RoundBlock). */
-.council-round-open {
-  display: none;
+/* ---------- The Council's room, one round at a time (12-25; components/council/Rounds.tsx) ----------
+   One page is on screen: his words on top, then a card for each agent in its own color (--seat,
+   one of the six seat colors). The cards show the first lines of an answer and are sized to the
+   window, so a round fits the screen without scrolling; "Read full answer" opens one in full. */
+
+/* The plan, the questions and the files: one quiet line of buttons, wrapping where it is narrow. */
+.council-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.9rem;
 }
-.council-round[open] > summary .council-round-open {
-  display: inline;
+/* How to read: one round at a time, or the whole conversation. Pushed to the far side where
+   there is room; a row of its own on a phone. */
+.council-views {
+  display: inline-flex;
+  flex-wrap: wrap;
+  margin-left: auto;
+  padding: 0.125rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 0.6rem;
 }
-.council-round[open] > summary .council-round-closed {
-  display: none;
+/* The small count on a button: the only thing in the bar that asks for attention. */
+.council-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: var(--color-amber);
+  color: #1a1206;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1;
+}
+/* "Something new": on Latest, and on the chip of an agent whose answer he has not opened. */
+.council-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--seat, var(--color-gold));
+}
+.council-latest-fresh {
+  animation: council-nudge 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) 2;
+}
+@keyframes council-nudge {
+  0%,
+  100% {
+    transform: none;
+  }
+  40% {
+    transform: translateY(-2px);
+  }
+}
+/* The round picker: the theme's own surface behind the list, in every theme. */
+.council-page-pick {
+  appearance: auto;
+  color-scheme: dark;
+}
+
+/* A page arriving: a short fade, so a click on Next is seen to have done something. */
+.council-page {
+  animation: council-page-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes council-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* The cards: side by side, the same height. How many lines each shows is measured from the
+   window (Rounds.tsx, useFitToScreen) and set as --council-card-body, so a round fits the screen;
+   the value here is only what holds until that first measurement. */
+.council-cards {
+  display: grid;
+  gap: 0.75rem;
+  align-items: stretch;
+}
+/* One card at a time (a phone, or the reader): a column of comfortable reading width. */
+.council-single {
+  max-width: 46rem;
+  margin-inline: auto;
+}
+/* The reader on a tablet or computer: one answer in full. The bar, the round's buttons, his own
+   message and Hearth's notes step aside while it is open, so the answer has the height of the
+   screen; All answers (or Escape) brings them back. A phone keeps them: its page scrolls. */
+@media (min-width: 37.5rem) {
+  .council-room:has(.council-page[data-reader="true"]) .council-toolbar,
+  .council-room:has(.council-page[data-reader="true"]) .council-pager,
+  .council-page[data-reader="true"] .council-page-lead,
+  .council-page[data-reader="true"] .council-page-notes,
+  .council-page[data-reader="true"] [data-testid="council-play-round"] {
+    display: none;
+  }
+  .council-card[data-fit="open"] .council-card-body {
+    font-size: 1rem;
+    line-height: 1.65;
+  }
+}
+
+.council-card {
+  --seat: var(--color-muted);
+  container: council-card / inline-size;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--seat) 34%, var(--color-line));
+  border-radius: 0.9rem;
+  background: var(--color-panel);
+  transition:
+    border-color 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* The agent's own color across the top of its card: the whole header, never a stripe. */
+.council-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--seat) 30%, var(--color-line));
+  border-radius: 0.85rem 0.85rem 0 0;
+  background: color-mix(in srgb, var(--seat) 16%, transparent);
+}
+.council-card-name {
+  min-width: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  /* Leaned toward the theme's ink, so the name reads on every theme. */
+  color: color-mix(in oklab, var(--seat) 55%, var(--color-ink));
+}
+.council-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0.7rem 0.8rem 0.35rem;
+  color: var(--color-ink);
+  font-size: 0.93rem;
+  line-height: 1.6;
+}
+.council-card-body:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: -2px;
+}
+/* The first lines only. Where there is more, the last line fades and Read full answer is offered. */
+.council-card[data-fit="clip"] .council-card-body {
+  max-height: var(--council-card-body, 12rem);
+  overflow: hidden;
+}
+.council-card[data-fit="clip"][data-more="true"] .council-card-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.5rem), transparent);
+}
+/* The whole answer. On a tablet or computer it scrolls inside the card, so the agents' chips, the
+   buttons and the message box stay where they are; on a phone the page itself scrolls. */
+@media (min-width: 37.5rem) {
+  .council-card[data-fit="open"] .council-card-body {
+    max-height: max(14rem, var(--council-card-body, 24rem));
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--seat) 55%, var(--color-line-strong)) transparent;
+  }
+}
+.council-card[data-fit="open"] .council-card-body {
+  padding-bottom: 0.7rem;
+}
+.council-card[data-fit="open"] .council-said + .council-said {
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--color-line);
+}
+.council-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.35rem;
+  padding: 0 0.6rem 0.35rem 0.8rem;
+}
+.council-card-foot [data-testid="council-message-actions"] {
+  margin-top: 0;
+  margin-left: auto;
+}
+/* A narrow card keeps its buttons on one line: Play, Reply and Copy show as their icons there
+   (each still says what it is to a screen reader and on hover). */
+@container council-card (max-width: 30rem) {
+  .council-card-foot .council-act-label,
+  .council-card-foot [data-testid="play-message"] > span {
+    display: none;
+  }
+  .council-card-foot [data-testid="council-message-actions"] {
+    gap: 0;
+  }
+  .council-card-foot [data-testid="council-message-actions"] button {
+    min-width: 2rem;
+    margin-left: 0;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+/* Under a thumb, every one of those is a full-size target. */
+@media (pointer: coarse) {
+  .council-card-foot button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
+/* "Read full answer": the underline draws and the arrow steps forward (the palette's Learn more). */
+.council-read {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 0.4rem;
+  color: var(--color-gold);
+  font-size: 0.85rem;
+  font-weight: 500;
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 calc(100% - 0.55rem) / 0 1px;
+  transition: background-size 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.council-read:hover,
+.council-read:focus-visible {
+  background-size: calc(100% - 1.2rem) 1px;
+}
+.council-read:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+}
+.council-read-arrow {
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.council-read:hover .council-read-arrow,
+.council-read:focus-visible .council-read-arrow {
+  transform: translateX(3px);
+}
+
+/* The agents as chips, each in its own color. They wrap; nothing scrolls sideways. */
+.council-chips {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.council-chip {
+  --seat: var(--color-muted);
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.75rem 0.25rem 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--seat) 40%, var(--color-line-strong));
+  border-radius: 999px;
+  color: var(--color-muted);
+  font-size: 0.85rem;
+  -webkit-user-select: none;
+  user-select: none;
+  transition:
+    background-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.council-chip:hover {
+  color: var(--color-ink);
+}
+.council-chip:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+}
+.council-chip[aria-pressed="true"] {
+  border-color: var(--seat);
+  background: color-mix(in srgb, var(--seat) 22%, transparent);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+/* What opens from the bar (the plan, the questions, the task and files): a solid sheet. */
+.council-sheet {
+  min-height: 100%;
+  margin: -0.5rem -1.5rem -2rem;
+  padding: 0.5rem 1.5rem 2rem;
+}
+
+/* A phone: the bar's buttons and the agents' chips are a little tighter, so each stays on one
+   line where it can, and the answers get the height. */
+@media (max-width: 37.49rem) {
+  .council-toolbar {
+    gap: 0.4rem;
+    margin-bottom: 0.7rem;
+  }
+  .council-tool {
+    padding-inline: 0.6rem;
+    gap: 0.4rem;
+  }
+  .council-chips {
+    gap: 0.3rem;
+  }
+  .council-chip {
+    gap: 0.3rem;
+    padding: 0.2rem 0.55rem 0.2rem 0.25rem;
+    font-size: 0.8rem;
+  }
+  .council-chip .agent-picture {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .council-page,
+  .council-latest-fresh {
+    animation: none;
+  }
+  .council-read,
+  .council-read-arrow,
+  .council-chip,
+  .council-card {
+    transition: none;
+  }
 }
 
 /* ---------- The Request line (docs/design/TEXT_REQUESTS.md, "Motion") ---------- */

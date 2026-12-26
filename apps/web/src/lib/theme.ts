@@ -267,10 +267,30 @@ export function tokensFor(choice: ThemeChoice): { tokens: Tokens; headings: "cla
 
 const CACHE = "dc-theme";
 
+/**
+ * A Council's six seat colors (12-25): gold, violet, green, blue, pink and cyan, one per seat in
+ * speaking order. Each list passed the data-viz palette check for all pairs (the cards sit side
+ * by side, so any two can be neighbors): told apart with protanopia and deuteranopia (worst pair
+ * 10.2 dark, 9.6 light, where 8 is the target), told apart with full color vision (17.4 and 16.6,
+ * floor 15), and 3:1 against the surface. The dark steps are for every theme Hearth has today;
+ * the light steps are the same hues for a light surface, so a light theme stays readable.
+ */
+export const SEAT_COLORS = {
+  dark: ["#ba8728", "#9775fc", "#017a57", "#2764c5", "#dd2f82", "#20a3c5"],
+  light: ["#ac8703", "#8a61f0", "#00825d", "#0d5eab", "#951872", "#1c9dc8"],
+} as const;
+
+/** The seat colors that read on a theme's background: the light steps only on a light one. */
+export function seatColorsFor(bg: string | undefined): readonly string[] {
+  const light = typeof bg === "string" && /^#[0-9a-f]{6}$/i.test(bg) && luminance(bg) > 0.4;
+  return light ? SEAT_COLORS.light : SEAT_COLORS.dark;
+}
+
 /** Puts a theme on the whole app, now (and remembers it on this device for the next load). */
 export function applyTheme(choice: ThemeChoice) {
   const { tokens, headings } = tokensFor(choice);
   const root = document.documentElement;
+  seatColorsFor(tokens.bg).forEach((c, i) => root.style.setProperty(`--color-seat-${i + 1}`, c));
   for (const [k, v] of Object.entries(tokens)) {
     if (k === "title") root.style.setProperty("--talk-title", v);
     else root.style.setProperty(`--color-${k}`, v);

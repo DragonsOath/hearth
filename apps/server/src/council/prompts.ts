@@ -33,7 +33,7 @@ export function seatName(seats: CouncilSeats, id: CouncilSeatId): string {
 const withProgram = (p: CouncilSeatProfile) =>
   p.name === councilSeat(p.id).name ? p.name : `${p.name} (${p.runsOn})`;
 
-const COUNT = ["no", "one", "two", "three", "four"];
+const COUNT = ["no", "one", "two", "three", "four", "five", "six"];
 
 /** A Council's seats as the agents are told about them: the ones that work first, then the ones that talk. */
 function roles(council: CouncilRow) {

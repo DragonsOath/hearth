@@ -58,19 +58,34 @@ function firstWords(file) {
   return "";
 }
 
+// A long answer, for the tests of how the room shows one (its first lines on a card, the whole of
+// it in the reader). Asked for by a task that says "Answer in detail."; made-up, like all of this.
+function detail(who) {
+  return [
+    `Why ${who} would do it this way: the people who come decide whether it worked, so everything starts from them and works backwards to what has to be ready on the day.`,
+    "First, the ground. Walk the street at the hour it will happen. Count where tables can stand, where a queue would form, and where a pram or a wheelchair gets stuck. Write it down the same evening while it is fresh.",
+    "Second, the helpers. Six names are better than twenty maybes. Each one gets a single job with a start time and an end time, and a second person who knows that job in case the first is ill.",
+    "Third, the money. Decide what is free, what is sold and who holds the float. A paper sheet at each table is enough: what came in, what went out, initialled at the end.",
+    "Fourth, the weather. Have the wet plan written before the invitations go out, not after: which stalls move under cover, which are dropped, and who makes that call at eight in the morning.",
+    "Fifth, the day after. Thank everyone by name, count what was left over, and write three lines on what to change. That page is the first thing next year's plan needs.",
+    `What ${who} is least sure of: whether the neighbours at the far end have been asked. That is worth one knock on each door before anything else is decided.`,
+  ].join("\n\n");
+}
+
 function reply(who, prompt, remembered, canWrite) {
   const turn = (/YOUR TURN: ([^\n]+)/.exec(prompt) || [])[1] || "";
   const memory = remembered ? ` I remember our earlier chat: "${remembered}".` : "";
+  const long = prompt.includes("Answer in detail.") ? `\n\n${detail(who)}` : "";
   // The seat that knows the owner (a made-up sample person, like everything here).
   if (/^TELL THE COUNCIL ABOUT THE OWNER/.test(turn))
     return `${who}, on the owner:${memory} they ran a small bakery for six years, hold a food safety certificate, and like short written plans.`;
   if (/^ROUND 1/.test(turn))
     return `${who}'s own plan:${memory}\n1. Decide what matters most.\n2. Make a short list.\n3. Check it with someone.\nBiggest risk: starting too late.
-Two questions for you. How many people are coming? Is there a budget?`;
+Two questions for you. How many people are coming? Is there a budget?${long}`;
   if (/^ROUND/.test(turn))
     return prompt.includes("DEVIL'S ADVOCATE: this round that is you")
-      ? `${who}, arguing the other side: the list is too long and nobody owns it. I would cut it in half.\nVERDICT: KEEP DEBATING`
-      : `${who}: the plans mostly agree. I would merge them and keep the short list.\nVERDICT: AGREE`;
+      ? `${who}, arguing the other side: the list is too long and nobody owns it. I would cut it in half.${long}\nVERDICT: KEEP DEBATING`
+      : `${who}: the plans mostly agree. I would merge them and keep the short list.${long}\nVERDICT: AGREE`;
   if (/^DRAFT THE PLAN/.test(turn)) {
     // The prompt says who can own a step ("Owner is one of: Claude Code, Codex, Claude, ChatGPT,
     // You."): the first two of this Council's own seats get one each.

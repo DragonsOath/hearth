@@ -18,6 +18,7 @@ import {
   readTeam,
   seatAgent,
   stepTeam,
+  teamFullReason,
   teamOf,
   teamProblem,
   teamSeats,
@@ -171,10 +172,16 @@ describe("a Council's team: how many of each agent", () => {
     expect(teamOf(seats)).toEqual(team(2, 0, 1, 1));
   });
 
-  it("holds a team to two of a kind, four seats in all, and at least two", () => {
+  it("holds a team to two of a kind, six seats in all, and at least two", () => {
     expect(teamProblem(team(1, 0, 0, 0))).toBe("A team needs at least 2 agents.");
     expect(teamProblem(team(0, 0, 0, 0))).toBe("A team needs at least 2 agents.");
-    expect(teamProblem(team(2, 2, 1, 0))).toBe("A team has at most 4 agents.");
+    // Six is the most (12-25): a seventh is refused in plain words, with the way out.
+    expect(teamProblem(team(2, 2, 2, 1))).toBe(
+      "A team has at most 6 agents. Take one away to add another.",
+    );
+    expect(teamProblem(team(2, 2, 2, 2))).toBe(teamFullReason());
+    expect(teamProblem(team(2, 2, 2, 0))).toBeNull();
+    expect(teamProblem(team(2, 2, 1, 0))).toBeNull();
     expect(teamProblem(team(3, 0, 0, 0))).toBe("A team has at most 2 of each agent.");
     expect(teamProblem(team(1.5, 1, 0, 0))).toBe("A team has at most 2 of each agent.");
     expect(teamProblem(team(2, 0, 0, 0))).toBeNull();
@@ -183,10 +190,14 @@ describe("a Council's team: how many of each agent", () => {
   });
 
   it("steps a count up and down only where the team stays allowed", () => {
-    // Full at four: nothing more fits until one leaves.
+    // Full at six: nothing more fits until one leaves.
+    const six = team(2, 2, 1, 1);
+    expect(teamSize(six)).toBe(6);
+    expect(canAddSeat(six, "codex")).toBe(false);
+    expect(stepTeam(six, "codex", 1)).toEqual(six);
+    // One of each has room for two more.
     const full = { ...COUNCIL_DEFAULT_TEAM };
-    expect(canAddSeat(full, "claude-code")).toBe(false);
-    expect(stepTeam(full, "claude-code", 1)).toEqual(full);
+    expect(canAddSeat(full, "claude-code")).toBe(true);
     const three = stepTeam(full, "chatgpt", -1);
     expect(three).toEqual(team(1, 1, 1, 0));
     expect(canAddSeat(three, "claude-code")).toBe(true);

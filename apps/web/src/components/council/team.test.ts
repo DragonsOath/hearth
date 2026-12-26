@@ -6,6 +6,7 @@ import {
   type PastChat,
 } from "@dragon-control/core";
 import {
+  addRefusal,
   councilFromProject,
   councilHomeRank,
   draftProblem,
@@ -60,14 +61,24 @@ describe("the team's steppers", () => {
     expect(newTeamDraft().team.codex).toBe(1);
   });
 
-  it("stop at two of a kind and at four seats, and say why", () => {
-    const full = newTeamDraft();
-    // Four of four: a plus does nothing until a seat is given up.
-    expect(press(full, ["claude-code", 1]).team).toEqual(COUNCIL_DEFAULT_TEAM);
-    expect(stepHint(full.team, "claude-code", 1)).toBe("The team is full at 4");
-    expect(teamStatus(full.team)).toBe("4 of 4 seats. Take one away to add another.");
+  it("stop at two of a kind and at six seats, and say why", () => {
+    // One of each leaves room for two more.
+    const four = newTeamDraft();
+    expect(stepHint(four.team, "claude-code", 1)).toBe("One more Claude Code");
+    expect(teamStatus(four.team)).toBe("4 of 6 seats.");
+    // Six of six: a plus does nothing until a seat is given up, and the reason is in words.
+    const full = press(four, ["claude-code", 1], ["claude", 1]);
+    expect(teamSeats(full.team)).toHaveLength(6);
+    expect(press(full, ["codex", 1]).team).toEqual(full.team);
+    expect(stepHint(full.team, "codex", 1)).toBe("The team is full at 6");
+    expect(teamStatus(full.team)).toBe("6 of 6 seats. Take one away to add another.");
+    expect(addRefusal(full.team, "codex")).toBe(
+      "A team has at most 6 agents. Take one away to add another.",
+    );
+    expect(addRefusal(full.team, "claude")).toBe("Two Claude seats is the most.");
+    expect(addRefusal(four.team, "codex")).toBeNull();
 
-    const two = press(full, ["chatgpt", -1], ["claude-code", 1]);
+    const two = press(four, ["chatgpt", -1], ["claude-code", 1]);
     expect(two.team).toEqual({ "claude-code": 2, claude: 1, codex: 1, chatgpt: 0 });
     expect(teamSeats(two.team)).toEqual(["claude-code", "claude-code-2", "claude", "codex"]);
     expect(teamNames(two.team)).toBe("Claude Code, Claude Code 2, Claude and Codex");
@@ -76,7 +87,7 @@ describe("the team's steppers", () => {
     expect(press(room, ["claude-code", 1]).team["claude-code"]).toBe(2);
     expect(stepHint(room.team, "claude-code", 1)).toBe("Two Claude Code seats is the most");
     expect(stepHint(room.team, "codex", 1)).toBe("One more Codex");
-    expect(teamStatus(room.team)).toBe("3 of 4 seats.");
+    expect(teamStatus(room.team)).toBe("3 of 6 seats.");
   });
 
   it("never go under two seats, or under none of a kind", () => {
@@ -87,7 +98,7 @@ describe("the team's steppers", () => {
     expect(stepHint(pair.team, "claude", -1)).toBe("A team needs at least 2");
     expect(stepHint(pair.team, "codex", -1)).toBe("No Codex in the team");
     expect(stepHint(newTeamDraft().team, "claude", -1)).toBe("One fewer Claude");
-    expect(teamStatus(pair.team)).toBe("2 of 4 seats. A team needs at least 2.");
+    expect(teamStatus(pair.team)).toBe("2 of 6 seats. A team needs at least 2.");
     // Two of one kind and nobody else is a team too.
     const twins = press(pair, ["claude", -1], ["claude-code", 1], ["claude", -1]);
     expect(twins.team).toEqual({ "claude-code": 2, claude: 0, codex: 0, chatgpt: 0 });
@@ -136,8 +147,8 @@ describe("a seat that joins from a past chat", () => {
     expect(Object.keys(one.chats)).toEqual(["claude"]);
     // And it does not come back when a second Claude is added again.
     expect(seatChoices(stepDraft(one, "claude", 1))["claude-2"]).toMatchObject({ mode: "new" });
-    // A step that is refused (the team is full) loses nothing.
-    const full = stepDraft(d, "codex", 1);
+    // A step that is refused (a third Claude) loses nothing.
+    const full = stepDraft(d, "claude", 1);
     expect(full.chats).toEqual(d.chats);
   });
 

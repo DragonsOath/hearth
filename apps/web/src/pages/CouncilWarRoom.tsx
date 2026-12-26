@@ -3,6 +3,7 @@ import { Navigate, useNavigate, useParams } from "react-router";
 import { House, Swords, UsersRound } from "lucide-react";
 import { useSavedTheme } from "../components/AppShell";
 import { councilHref } from "../components/council/links";
+import { cx } from "../components/ui";
 import { usePhone } from "../lib/media";
 import { CouncilPage, CouncilRoomPage } from "./Council";
 import "@fontsource/rajdhani/500.css";
@@ -15,7 +16,7 @@ import "../components/ember/ember-room.extra.css";
  * The Council inside the War Room (12-24, the owner expected it there, with the War Room's look).
  * On a tablet or computer, /war-room/council and /war-room/council/:id show the Council in the War
  * Room's frame: its dark room, its top bar (Home, back to the War Room, the EMBER mark), and the
- * room in one readable column. A Council is not a view of one War Room project, so it is not one
+ * room across the page, one round at a time. A Council is not a view of one War Room project, so it is not one
  * of the War Room's project tabs; the War Room's Open menu lists Councils and opens them here.
  *
  * On a phone the War Room's page is for a tablet or computer, so these addresses go to the app's
@@ -32,7 +33,7 @@ export function CouncilWarRoomPage({ room = false }: { room?: boolean }) {
   }, [room]);
   if (phone) return <Navigate to={councilHref(room ? id : undefined, true)} replace />;
   return (
-    <WarRoomFrame onHome={() => navigate("/")} onWarRoom={() => navigate("/war-room")}>
+    <WarRoomFrame room={room} onHome={() => navigate("/")} onWarRoom={() => navigate("/war-room")}>
       {room ? <CouncilRoomPage /> : <CouncilPage />}
     </WarRoomFrame>
   );
@@ -40,10 +41,13 @@ export function CouncilWarRoomPage({ room = false }: { room?: boolean }) {
 
 function WarRoomFrame({
   children,
+  room,
   onHome,
   onWarRoom,
 }: {
   children: ReactNode;
+  /** A Council's room: wide enough for four agents' cards side by side. The list stays narrow. */
+  room: boolean;
   onHome: () => void;
   onWarRoom: () => void;
 }) {
@@ -86,7 +90,12 @@ function WarRoomFrame({
         </header>
         {/* The room's own words stay in Hearth's reading type; the frame is the War Room's. */}
         <main id="council-main" className="council-war-main min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-5xl px-4 pt-5 pb-6 font-sans text-[16px] sm:px-6">
+          <div
+            className={cx(
+              "mx-auto w-full px-4 pt-4 pb-6 font-sans text-[16px] sm:px-6",
+              room ? "max-w-[88rem]" : "max-w-5xl",
+            )}
+          >
             {children}
           </div>
         </main>

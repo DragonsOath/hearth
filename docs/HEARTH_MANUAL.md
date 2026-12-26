@@ -555,18 +555,41 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
 ### The Council
 
 **Council** (in the sidebar; under **More** on a phone) is a room where you and a team of two to
-four AI agents work on one task. On a tablet or computer it opens inside the War Room's frame
+six AI agents work on one task. On a tablet or computer it opens inside the War Room's frame
 (its dark room and top bar, with **Home** and **War Room** to go back); on a phone it keeps the
-phone's own layout. Each agent's messages sit under its own picture, its name, a badge for what it
-runs on and the time; your messages carry your own picture (Settings) or a plain icon without one.
-The message box is always at the bottom.
+phone's own layout. Every agent has its own picture, its name, a badge for what it runs on, and a
+color of its own (six colors chosen to be told apart with any kind of color blindness); your
+messages carry your own picture (Settings) or a plain icon without one. The message box is always
+at the bottom.
 
-- **Rounds side by side.** Each round's answers are one block with its own heading. On a tablet
-  or computer each agent has a column of the same width, lined up at the top, with nothing to
-  scroll sideways; a long answer folds with **Show more**. On a phone the answers are compact
-  cards one under another. Only the newest round is open; older ones fold to one line
-  ("Round 1: 4 plans") that opens with a tap. While the page is scrolled up, new messages do not
-  move it: **N new messages** above the box goes down.
+- **One round at a time.** The room shows one part of the conversation on the screen: a round,
+  the plan being written, one step of the work, or the answers to something you said. Each agent
+  has a **card** in its own color with the first lines of its answer, sized so the whole round
+  fits the screen. Up to four cards sit side by side; five or six are three across and two down.
+  Your own message sits once on top of the round it led into, and Hearth's notes are a quiet line
+  underneath. A card whose agent is still writing says **Thinking** and fills when the answer
+  comes.
+- **Moving between rounds.** **Previous**, **Next** and **Latest**, and the box between them
+  names the round you are on ("Round 2 of 3") and lists every part to go straight to one. The
+  left and right arrow keys do the same. The room opens on the latest round. A new round never
+  moves you off the one you are reading: **Latest** lights up with a dot instead.
+- **Read full answer** opens one agent's whole answer, with a row of the agents' chips and
+  **Previous agent** / **Next agent** to go round the table (the arrow keys too, and **All
+  answers** or Escape to go back). While it is open on a tablet or computer, the buttons above
+  step aside so the answer has the height of the screen, and the message box stays in reach. On
+  a phone one card shows at a time under a wrapped row of the agents' chips in their colors,
+  with the same two buttons and **Show less** to fold the answer again; a swipe left or right
+  does the same as the buttons, and a dot on a chip marks an answer you have not opened yet. An
+  agent's name inside what another agent wrote is shown in that agent's color.
+- **Whole conversation.** The switch beside the buttons (**One round at a time** or **Whole
+  conversation**) turns the room into everything said, oldest first, for scrolling. It opens at
+  the newest message and stays there as more arrive. While you are scrolled up, nothing moves
+  and **Latest** above the box takes you back down, counting what arrived. **Copy all** copies
+  the whole conversation as text. Hearth remembers which way you read on that device.
+- **The plan, the questions and the files are a button each.** Above the round there is one line
+  for the plan ("Plan: 12 steps, 3 need you"), **Questions** and **Task and files**. A small
+  count on a button is the only thing that asks for attention; each opens a sheet at the side
+  (from the bottom on a phone) and closes again when you are done.
 - **Read aloud.** Every agent message has **Play** (the same as Ember's messages in the Lair, one
   message at a time, press again to stop). Each round has **Play round**, which reads every
   answer in order, each agent's name first, marks the one being read, and shows **Stop** above
@@ -585,8 +608,10 @@ The message box is always at the bottom.
   Hearth that runs Claude Code and Codex isn't answering, that card is greyed out with the reason
   and **Check again** underneath; a team needs it as much as one agent does.
 - **Who is on the team?** Each kind of agent has a minus, a count and a plus: none, one or two of
-  each, two to four seats in all (the line underneath says how full the team is). It starts as one
-  of each. A second seat of a kind is a separate agent with its own conversation.
+  each, two to six seats in all (the line underneath says how full the team is). It starts as one
+  of each. A second seat of a kind is a separate agent with its own conversation. Six is the
+  most: pressing a plus on a full team adds nobody and says "A team has at most 6 agents. Take
+  one away to add another."
 - **Their names and pictures.** Under the counts, every seat has its own line: a picture, a
   name and a badge. The name is a friendly suggestion (Ash, Cinder, Spark, Kindle) that you can
   type over; two seats cannot share one. Press the picture to choose another of Ember's
@@ -601,11 +626,11 @@ The message box is always at the bottom.
   questions about you and offers what matters without being asked, and every other seat is
   told, by that seat's name, to ask it instead of asking you or guessing. Its messages carry a
   small **Knows you** marker.
-- **Who is talking.** Every message shows the seat's picture, its name, and a badge in words
-  for what it runs on: **Claude Code**, **Codex**, **Claude** or **ChatGPT**. Your own messages
-  are on the other side, under **You**. A Council made before names existed shows each seat
-  under its program's name, with a picture of its own.
-- **Documents.** The room has a **Documents** section under **Task and background**. Drop
+- **Who is talking.** Every card and message shows the seat's picture, its name in its own
+  color, and a badge in words for what it runs on: **Claude Code**, **Codex**, **Claude** or
+  **ChatGPT**. Color is never the only sign. Your own messages are under **You**. A Council made
+  before names existed shows each seat under its program's name, with a picture of its own.
+- **Documents.** The room has a **Documents** section behind **Task and files**. Drop
   files or whole folders on it, or use **Add files** and **Add a folder** (a folder keeps its
   folders inside). Every agent in the room can read them at any time: Claude Code and Codex
   get Hearth's copies as files in a `Documents` folder inside the Council's folder (git is
@@ -634,13 +659,16 @@ The message box is always at the bottom.
   plan is good enough, and never goes past the number of rounds you chose.
 - **The plan.** One agent writes a single plan with numbered steps and an owner for each step
   (Claude Code first; the next agent if you send it back). The others may object once each. Then
-  it waits for you. Each step has its own **Approve** (the default), **Skip** or **Change** (fix
+  it waits for you: the plan's line says "ready for your approval" with a count, and pressing it
+  opens the plan. Each step has its own **Approve** (the default), **Skip** or **Change** (fix
   that step's words yourself); a skipped step stays in the plan, struck through and marked
   "Skipped by you", keeps its number and is never run, and a step that uses a skipped one
   ("from step 5") says so quietly. The plan's buttons are **Approve all N steps** (or
   **Approve N steps** once some are skipped), **Edit** (add, remove or reassign steps), and
   **Send back** with a note, which buys exactly one more round and a new draft. A line under the
-  buttons says what each one does.
+  buttons says what each one does. Once you approve or send back, the plan is put away again and
+  the room shows what happens next; its line then says how far the work is ("1 done", "2 need
+  you", "all done").
 - **Doing the work.** After you approve, the steps run in order. Claude Code and Codex do theirs
   in the project folder, and both can search and read the web (job boards, guides, anything
   public); Claude Code has no shell, and Codex's shell is sandboxed with no internet. Claude and
@@ -653,26 +681,27 @@ The message box is always at the bottom.
   off in Settings, Security, Hearth does not run it at all: do it yourself and press
   **I did it myself**.
 - **Talking.** Type at any time. Agents see your message on their next turn. When nothing is
-  running, the agents you name answer right away (there is an **@** button for each seat, with
-  the name you gave it; **@Codex** and **@Codex 2** still work too); a question with no name is
+  running, the agents you name answer right away (the **@** in the box opens a button for each
+  seat, with the name you gave it; **@Codex** and **@Codex 2** still work too); a question with no name is
   answered by all of them. This works before **Start the discussion** too: they answer without
   starting, and what was said goes into the discussion when you start it. Enter sends and
   Shift+Enter adds a line (on a phone's keyboard Enter adds a line and the arrow sends). The box
   has the Lair's microphone (Hearth's speech-to-text) and a paperclip that adds files to the
   Council's **Documents**.
-- **Replies and questions.** Every agent message has **Reply** and **Copy**. Reply puts a quote of
-  it above the box (X lets it go); your answer is sent with it, the agents see exactly what you
-  are answering, and the agent who wrote it answers. Each question in a message (a sentence
-  ending in "?") has its own answer button (more than three fold behind "N questions for you"),
-  and one line above the box works through the questions still waiting for you, **Answer** or
-  **Next**. A question you answered is ticked. Tapping the quote on your reply goes back to the
-  message.
+- **Replies and questions.** Every agent's card has **Reply** and **Copy** (Copy works on a plain
+  home-network address too). Reply puts a quote of it above the box (X lets it go); your answer
+  is sent with it, the agents see exactly what you are answering, and the agent who wrote it
+  answers. Each question in an answer (a sentence ending in "?") has its own answer button in the
+  full answer (a card shows how many it asks), and **Questions** above the round lists every
+  question still waiting for you, each with **Answer**, then the ones you have answered, ticked.
+  Your reply opens its own page with your words on top; tapping its quote goes back to the
+  answer it replies to.
 - **Stop** ends every agent at once, including agents answering you. It sits above the message
   box while anything runs, beside where the team is ("Round 2 of 3, 3 agents thinking").
-  **Continue** picks up where it was. "Who is thinking" shows by each seat and in the round.
+  **Continue** picks up where it was. "Who is thinking" shows by each seat and on its card.
 - The Council's folder is a War Room project with the Council's title, so you can open the same
   files there. On Home its card opens the Council's room, and the War Room's **Open** menu lists
-  **Councils** first, with **All Councils** under them. **Remove this Council** (under **Task and background**) takes it out of Hearth and
+  **Councils** first, with **All Councils** under them. **Remove this Council** (under **Task and files**) takes it out of Hearth and
   leaves the folder.
 - Only you, signed in, can open a Council. Ember cannot read one or approve anything in it.
 

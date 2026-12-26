@@ -150,7 +150,7 @@ export interface NewCouncil {
   maxRounds?: unknown;
   /**
    * How many of each kind of agent: {"claude-code": 2, chatgpt: 1}. Two of a kind at most, two
-   * to four seats in all. Left out, the team is one of each.
+   * to six seats in all. Left out, the team is one of each.
    */
   team?: unknown;
   /**

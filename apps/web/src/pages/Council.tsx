@@ -1,6 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ChevronLeft, ExternalLink, Play, Plus, Trash2 } from "lucide-react";
+import {
+  Check,
+  ChevronLeft,
+  ClipboardList,
+  ExternalLink,
+  FolderOpen,
+  MessageCircleQuestion,
+  Play,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import {
   COUNCIL_DEFAULT_ROUNDS,
   COUNCIL_MAX_ROUNDS,
@@ -21,20 +31,26 @@ import {
   type CouncilStep,
   type EmberPictureId,
 } from "@dragon-control/core";
-import { Button, EmptyState, ErrorState, PageHeader, cx } from "../components/ui";
-import { Message } from "../components/council/Message";
+import { Button, EmptyState, ErrorState, PageHeader, Sheet, cx } from "../components/ui";
+import { CopyButton } from "../components/council/Message";
 import { DocumentsSection } from "../components/documents/DocumentsSection";
 import { PastChatPicker } from "../components/council/PastChatPicker";
 import { TeamSeats } from "../components/council/TeamPicker";
 import { draftProblem, newTeamDraft, seatChoices } from "../components/council/team";
 import { councilHref } from "../components/council/links";
-import { stepsUsed } from "../components/council/plan";
+import { planLine, stepsUsed } from "../components/council/plan";
 import { Composer, type Replying, type RoundPlayer } from "../components/council/Composer";
-import { RoundBlock } from "../components/council/RoundBlock";
-import { blocksOf, isCurrentRound, roundTitle, type Block } from "../components/council/rounds";
-import { answeredQuestions, isAnswered, openQuestions } from "../components/council/questions";
+import { Pager, PageView, Transcript } from "../components/council/Rounds";
+import { pageLabel, pagesOf, transcriptText, type Page } from "../components/council/pages";
+import {
+  answeredQuestions,
+  isAnswered,
+  openQuestions,
+  questionsIn,
+} from "../components/council/questions";
 import { RoomActionsProvider, messageAnchor, type RoomActions } from "../components/council/room";
 import { speaker, useVoice } from "../data/voice";
+import { useMedia, usePhone } from "../lib/media";
 import {
   AgentBadge,
   AgentNameField,
@@ -46,13 +62,17 @@ import {
   Card,
   OwnerChip,
   ownerChoices,
+  PopNumber,
   SeatAvatar,
   SeatsProvider,
   SuccessCheck,
   SwapText,
-  Thinking,
+  calm,
+  seatTint,
+  tintInk,
   useSeatProfiles,
   useShake,
+  useSpeakerColor,
   useSpeakerName,
 } from "../components/council/parts";
 import {
@@ -68,9 +88,10 @@ import {
 import { ago } from "../lib/format";
 
 /**
- * The Council (docs/design/COUNCIL.md): you and a team of AI agents on one task. Built for a phone
- * first: one column, each agent's messages under its own picture, its name and a badge for what
- * it runs on, and the message box always within reach at the bottom.
+ * The Council (docs/design/COUNCIL.md): you and a team of AI agents on one task. Its room reads one
+ * round at a time (12-25, the owner: "easy reading, I would rather click than scroll"): a card for
+ * each agent in its own color, Previous, Next and Latest to move between rounds, the plan and the
+ * questions for him behind a button each, and the message box always within reach at the bottom.
  */
 
 const field =
@@ -95,7 +116,7 @@ export function CouncilPage() {
       <PageHeader
         eyebrow="Ember"
         title="Council"
-        subtitle="You and a team of two to four AI agents on one task. Each proposes a plan, they argue it out with one of them playing devil's advocate, agree on one plan, and then do the work together once you approve it."
+        subtitle="You and a team of two to six AI agents on one task. Each proposes a plan, they argue it out with one of them playing devil's advocate, agree on one plan, and then do the work together once you approve it."
         actions={
           !making && (
             <Button tone="primary" onClick={() => setMaking(true)} data-testid="council-new">
@@ -327,7 +348,12 @@ const STEP_STATUS: Record<CouncilStep["status"], string> = {
   failed: "Did not work",
 };
 
-function PlanCard({ room }: { room: CouncilRoom }) {
+/**
+ * The plan, in the sheet the Plan button opens (12-25: never spread out in the reading area).
+ * `onDecided` is called once he has approved it or sent it back: the work or the debate starts
+ * then, so the room puts the plan away again and shows what happens next.
+ */
+function PlanCard({ room, onDecided }: { room: CouncilRoom; onDecided: () => void }) {
   const move = useCouncilMove(room.id);
   const [editing, setEditing] = useState<PlanStepInput[] | null>(null);
   const [sending, setSending] = useState(false);
@@ -365,13 +391,14 @@ function PlanCard({ room }: { room: CouncilRoom }) {
             })),
           }
         : { do: "approve" },
+      { onSuccess: onDecided },
     );
   };
 
   if (editing)
     return (
-      <Card testId="council-plan-edit" className="border-gold/40">
-        <h2 className="font-display text-[1.25rem] text-ink">Edit the plan</h2>
+      <section data-testid="council-plan-edit">
+        <h3 className="font-display text-[1.15rem] text-ink">Edit the plan</h3>
         <ol className="mt-3 space-y-3">
           {editing.map((s, i) => (
             <li key={i} className="rounded-lg border border-line bg-raised/50 p-3">
@@ -460,19 +487,20 @@ function PlanCard({ room }: { room: CouncilRoom }) {
             Cancel
           </Button>
         </div>
-      </Card>
+      </section>
     );
 
   return (
-    <Card testId="council-plan" className={review ? "border-gold/50" : undefined}>
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="font-display text-[1.25rem] text-ink">The plan</h2>
-        {room.phase === "done" ? (
-          <SuccessCheck label="Finished" />
-        ) : (
-          room.phase === "doing" && <SuccessCheck label="Approved" />
-        )}
-      </div>
+    <section data-testid="council-plan" data-review={review ? "true" : undefined}>
+      {(room.phase === "done" || room.phase === "doing") && (
+        <p
+          className="flex items-center gap-2 text-[0.88rem] text-ink"
+          data-testid="council-plan-state"
+        >
+          <SuccessCheck label={room.phase === "done" ? "Finished" : "Approved"} />
+          {room.phase === "done" ? "Every step is finished." : "Approved. The work is under way."}
+        </p>
+      )}
       {room.draftedBy && (
         <p className="mt-0.5 text-[0.8rem] text-muted">
           Drafted by {name(room.draftedBy)}
@@ -602,7 +630,7 @@ function PlanCard({ room }: { room: CouncilRoom }) {
                 <Button
                   tone="primary"
                   disabled={busy}
-                  onClick={() => move.mutate({ do: "send-back", note })}
+                  onClick={() => move.mutate({ do: "send-back", note }, { onSuccess: onDecided })}
                   data-testid="council-send-back-go"
                 >
                   <SwapText>
@@ -681,7 +709,7 @@ function PlanCard({ room }: { room: CouncilRoom }) {
           )}
         </>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -804,18 +832,6 @@ function StepUses({ step, skipped }: { step: CouncilStep; skipped: Set<number> }
   );
 }
 
-/** A heading between parts of the transcript: each round, the plan, each step. */
-function dividerFor(m: CouncilMessage, prev: CouncilMessage | undefined): string | null {
-  if (m.kind === "briefing") return "Before the plans: what the team should know about you";
-  if (m.kind === "proposal" && prev?.kind !== "proposal") return "Round 1: each agent's own plan";
-  if (m.kind === "critique" && (prev?.kind !== "critique" || prev.round !== m.round))
-    return `Round ${m.round}: debate`;
-  if (m.kind === "synthesis") return "One plan, written down";
-  if (m.kind === "work" && !(prev?.kind === "work" && prev.step === m.step))
-    return `Step ${m.step ?? ""}`;
-  return null;
-}
-
 /**
  * The element the room scrolls in: its own column in the War Room's look, the window or the app's
  * main column elsewhere. Found each time, since the page can be shown in either.
@@ -834,23 +850,53 @@ const fromBottom = (el: HTMLElement | null) => {
 /** "Reading the newest": this close to the bottom (pixels). Further up, nothing moves under you. */
 const PINNED_PX = 120;
 
+/** How the conversation is read: one round at a time (the default), or all of it to scroll. */
+type View = "rounds" | "all";
+const VIEW_KEY = "hearth.council.view";
+/** The way of reading this device used last: someone who prefers to scroll keeps scrolling. */
+function savedView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "all" ? "all" : "rounds";
+  } catch {
+    return "rounds";
+  }
+}
+
+const tool =
+  "council-tool inline-flex min-h-11 max-w-full min-w-0 items-center gap-2 rounded-lg border border-line-strong px-3 text-[0.85rem] text-ink transition-colors duration-150 hover:border-gold hover:text-gold focus-visible:outline-2 focus-visible:outline-gold";
+
 export function CouncilRoomPage() {
   const { id = "" } = useParams();
   const q = useCouncil(id);
   const move = useCouncilMove(id);
   const remove = useRemoveCouncil();
   const navigate = useNavigate();
+  const phone = usePhone();
+  // Room for four cards side by side; narrower (a tablet held upright), three at most.
+  const wide = useMedia("(min-width: 61.25rem)", true);
   const [text, setText] = useState("");
   const [picking, setPicking] = useState<CouncilSeatId | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const room = q.data;
-  const count = (room?.messages.length ?? 0) + (room?.thinking.length ?? 0);
   const said = room?.messages.length ?? 0;
-  const seen = useRef(0);
-  const heard = useRef(0);
-  // Whether the owner is reading the newest messages (12-24: messages arrived while he was still
-  // reading further up, and the page moved under him). Kept from his own scrolling.
+  const [view, setView] = useState<View>(savedView);
+  // The page he is on, by its key: a new page arriving never moves him off the one he is reading.
+  const [at, setAt] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<"plan" | "questions" | "details" | null>(null);
+  const [pick, setPick] = useState<{ seat: CouncilSeatId; n: number } | null>(null);
+  // After something he did himself that brings a new page (he sent a message, started the
+  // discussion, decided on the plan): go to that page once it shows. Held as the newest page's
+  // key when he did it; going anywhere himself lets go of it.
+  const [follow, setFollow] = useState<{ key: string | undefined } | null>(null);
+  // The room as it was when he last stood on the newest page: anything since is "new".
+  const [mark, setMark] = useState<{ said: number; key: string | undefined } | null>(null);
+  // The whole conversation: whether he is reading the newest messages (12-24: messages arrived
+  // while he was still reading further up, and the page moved under him). Kept from his scrolling.
   const pinned = useRef(true);
+  /** When Latest last started gliding down (the page scrolls smoothly to the newest message). */
+  const gliding = useRef(0);
+  const heard = useRef(0);
+  const [away, setAway] = useState(false);
   const [unread, setUnread] = useState(0);
   const [replying, setReplying] = useState<Replying | null>(null);
   const [player, setPlayer] = useState<(RoundPlayer & { key: string; reading: number }) | null>(
@@ -870,38 +916,83 @@ export function CouncilRoomPage() {
     () => ({ claude: loadPastChats("claude"), codex: loadPastChats("codex") }),
     [],
   );
+  const pages = useMemo(() => (room ? pagesOf(room.messages, room) : []), [room]);
+  const found = pages.findIndex((p) => p.key === at);
+  const last = pages.length - 1;
+  const cur = found >= 0 ? found : last;
+  const lastKey = pages[last]?.key;
+  const loaded = Boolean(room);
+  const all = view === "all";
 
   useEffect(() => {
     document.title = room ? `${room.title} · Council · Hearth` : "Council · Hearth";
   }, [room]);
+
+  // One round at a time. He stays on the page he is reading: a new page never moves him, it
+  // lights up Latest. (State set while rendering, each behind a check that then stops holding.)
+  if (loaded && follow && follow.key !== lastKey) {
+    setFollow(null);
+    setAt(lastKey ?? null);
+  } else if (loaded && found < 0 && lastKey && at !== lastKey) setAt(lastKey);
+  if (loaded && cur === last && (!mark || mark.said !== said || mark.key !== lastKey))
+    setMark({ said, key: lastKey });
+  const fresh = cur !== last && mark !== null && (mark.key !== lastKey || said > mark.said);
+
+  // The whole conversation opens at its newest message, and stays there while more arrive,
+  // unless he has scrolled up to read: then nothing moves, and Latest is the way down.
   useEffect(() => {
+    if (!all) return;
     const scrolled = () => {
-      pinned.current = fromBottom(end.current) < PINNED_PX;
+      const near = fromBottom(end.current) < PINNED_PX;
+      // On the way down after Latest, he is going to the newest message, wherever the glide is
+      // just now: an answer that lands meanwhile must not leave him short of it.
+      if (!near && performance.now() - gliding.current < 1500) return;
+      pinned.current = near;
+      setAway(!pinned.current);
       if (pinned.current) setUnread(0);
     };
     window.addEventListener("scroll", scrolled, { capture: true, passive: true });
     return () => window.removeEventListener("scroll", scrolled, { capture: true });
-  }, []);
-  // New messages come into view only when he was already reading the latest ones. Further up, the
-  // page stays still and a "New messages" chip offers the way down.
+  }, [all]);
+  useLayoutEffect(() => {
+    if (!all || !loaded) return;
+    pinned.current = true;
+    toBottom();
+    // Pictures, the message box and late text change the page's height after the first paint, and
+    // so does anything the app puts above the room (a notice arriving on a phone): while he is at
+    // the newest message, it stays in view. Watched: the room, and what the scroller holds.
+    const within = end.current?.closest(".council-room");
+    if (!within || typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(() => {
+      if (pinned.current) toBottom();
+    });
+    watch.observe(within);
+    const scroller = scrollBoxOf(end.current);
+    const held =
+      scroller === document.scrollingElement || scroller === document.documentElement
+        ? document.body
+        : scroller.firstElementChild;
+    if (held) watch.observe(held);
+    return () => watch.disconnect();
+  }, [all, loaded, id]);
   useEffect(() => {
-    if (count > seen.current && seen.current > 0 && pinned.current) toBottom();
-    seen.current = count;
-  }, [count]);
-  useEffect(() => {
-    if (said > heard.current && heard.current > 0 && !pinned.current)
-      setUnread((u) => u + (said - heard.current));
+    // Counted before it is remembered: the count is added later, when this has already moved on.
+    const more = said - heard.current;
+    if (all && more > 0 && heard.current > 0 && !pinned.current) setUnread((u) => u + more);
     heard.current = said;
-  }, [said]);
+  }, [said, all]);
 
   /** To the newest message, past the message box (which sits over the end of the page). */
   function toBottom(smooth = false) {
     const box = scrollBoxOf(end.current);
     const top = box.scrollHeight;
+    const behavior = smooth && !calm() ? "smooth" : "auto";
+    if (behavior === "smooth") gliding.current = performance.now();
     if (box === document.scrollingElement || box === document.documentElement)
-      window.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
-    else box.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+      window.scrollTo({ top, behavior });
+    else box.scrollTo({ top, behavior });
     pinned.current = true;
+    setAway(false);
     setUnread(0);
   }
 
@@ -912,18 +1003,44 @@ export function CouncilRoomPage() {
   }
   /** Reply to a message, or to one question in it: the quote goes above the box. */
   function reply(m: CouncilMessage, quote?: string) {
+    setSheet(null);
     setReplying({ message: m, ...(quote ? { quote } : {}) });
     requestAnimationFrame(() => input.current?.focus());
   }
-  /** To the message a reply quotes, opening its round if it is folded, and marking it a moment. */
-  function jump(mid: number) {
+  /** Marks a message for a moment, so the eye finds it. */
+  function flash(mid: number, how: ScrollLogicalPosition = "center") {
     const el = document.getElementById(messageAnchor(mid));
     if (!el) return;
-    el.closest("details")?.setAttribute("open", "");
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.scrollIntoView({ block: how, behavior: calm() ? "auto" : "smooth" });
     el.classList.remove("council-flash");
     void el.offsetWidth;
     el.classList.add("council-flash");
+  }
+  /** To the message a reply quotes: its page and its agent's card, or its place in the scroll. */
+  function jump(mid: number) {
+    const page = pages.find((p) => [...p.lead, ...p.answers, ...p.notes].some((m) => m.id === mid));
+    const m = room?.messages.find((x) => x.id === mid);
+    if (!all && page && m) {
+      setAt(page.key);
+      if (m.author !== "owner" && m.author !== "system") setPick({ seat: m.author, n: mid });
+      window.setTimeout(() => flash(mid, "nearest"), 120);
+    } else flash(mid);
+  }
+  function setReading(next: View) {
+    // Found now, while the conversation is still on the page to find it from.
+    const box = all ? scrollBoxOf(end.current) : null;
+    setView(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      /* private mode: it is still how the room reads until he leaves */
+    }
+    if (next === "rounds") {
+      setAway(false);
+      setUnread(0);
+      // The round's cards start at the top of the room, not where the scroll happened to be.
+      requestAnimationFrame(() => box?.scrollTo({ top: 0 }));
+    }
   }
 
   if (q.isError)
@@ -938,12 +1055,9 @@ export function CouncilRoomPage() {
       <div aria-busy="true" data-testid="council-loading">
         <BackToList />
         <div className="shimmer h-10 w-2/3 rounded-lg" />
-        <div className="mt-6 space-y-4">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="flex gap-3">
-              <div className="shimmer h-9 w-9 rounded-full" />
-              <div className="shimmer h-20 flex-1 rounded-xl" />
-            </div>
+        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="shimmer h-40 rounded-xl" />
           ))}
         </div>
       </div>
@@ -951,12 +1065,15 @@ export function CouncilRoomPage() {
 
   // Before it starts, Start sits with the team (below), where the seats can still be changed.
   const canRun = ["rounds", "synthesis", "doing"].includes(room.phase);
+  /** What he just did will bring something new: show it when it comes. */
+  const followNext = () => setFollow({ key: lastKey });
   const send = () => {
     const body = text.trim();
     if (!body || move.isPending) return;
     const replyTo = replying
       ? { id: replying.message.id, ...(replying.quote ? { quote: replying.quote } : {}) }
       : undefined;
+    followNext();
     move.mutate(
       { do: "message", text: body, ...(replyTo ? { replyTo } : {}) },
       {
@@ -964,8 +1081,9 @@ export function CouncilRoomPage() {
           setText("");
           setReplying(null);
           // His own message: he wants to see it, and the answers.
-          requestAnimationFrame(() => toBottom());
+          if (all) requestAnimationFrame(() => toBottom());
         },
+        onError: () => setFollow(null),
       },
     );
   };
@@ -976,25 +1094,13 @@ export function CouncilRoomPage() {
   const draft = room.phase === "draft" && !room.running;
 
   const pickingSeat = lineup.find((s) => s.id === picking);
-  const blocks = blocksOf(room.messages);
-  const rounds = blocks.filter((b) => b.type === "round");
-  const lastRound = rounds.at(-1);
-  // The newest round is open; a round just starting (nobody done yet) is shown on its own.
-  const startingRound =
-    room.phase === "rounds" &&
-    room.round > 0 &&
-    !rounds.some((b) => isCurrentRound(b, room)) &&
-    room.thinking.length > 0;
-  const newestRound = startingRound ? undefined : lastRound?.key;
-  const inRound = room.phase === "rounds";
-  const roundThinking = inRound
-    ? room.thinking.filter(
-        (t) => t.what !== "answering you" && t.what !== "telling the others about you",
-      )
-    : [];
-  const otherThinking = room.thinking.filter((t) => !roundThinking.includes(t));
+  const page = pages[cur];
   const questions = openQuestions(room.messages);
   const answered = answeredQuestions(room.messages);
+  const asked = room.messages.some(
+    (m) => m.author !== "owner" && m.author !== "system" && questionsIn(m.body).length > 0,
+  );
+  const plan = planLine(room);
   const actions: RoomActions = {
     reply,
     answered: (mid, quote) => isAnswered(answered, mid, quote),
@@ -1002,19 +1108,30 @@ export function CouncilRoomPage() {
     messages: room.messages,
     reading: player?.reading,
   };
-  async function playRound(b: Extract<Block, { type: "round" }>) {
+  const go = (index: number) => {
+    const next = pages[Math.min(Math.max(index, 0), last)];
+    if (!next) return;
+    setAt(next.key);
+    // Going somewhere himself lets go of whatever the room had been showing him.
+    setPick(null);
+    setFollow(null);
+  };
+  /** Reads a page aloud, one answer after another, each agent's name first. */
+  async function playPage(p: Page) {
     const mine = ++playRun.current;
-    for (const [i, m] of b.messages.entries()) {
+    for (const [i, m] of p.answers.entries()) {
       if (playRun.current !== mine) return;
-      const who = lineup.find((p) => p.id === m.author)?.name ?? "An agent";
+      const who = lineup.find((s) => s.id === m.author)?.name ?? "An agent";
       setPlayer({
-        key: b.key,
-        title: roundTitle(b),
+        key: p.key,
+        title: pageLabel(p, room!),
         who,
         at: i + 1,
-        of: b.messages.length,
+        of: p.answers.length,
         reading: m.id,
       });
+      // On a phone the card being read is the card shown.
+      if (m.author !== "owner" && m.author !== "system") setPick({ seat: m.author, n: m.id });
       document.getElementById(messageAnchor(m.id))?.scrollIntoView({ block: "nearest" });
       await speaker.say(`${who} says. ${m.body}`, undefined, `council:${m.id}`);
     }
@@ -1023,13 +1140,22 @@ export function CouncilRoomPage() {
   return (
     <SeatsProvider seats={room.seats}>
       <RoomActionsProvider value={actions}>
-        <div data-testid="council-room" data-phase={room.phase} data-running={room.running}>
-          <BackToList />
-          <header className="mb-5">
-            <h1 className="font-display text-[1.9rem] leading-tight break-words text-ink sm:text-[2.4rem]">
-              {room.title}
-            </h1>
-            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div
+          className="council-room"
+          data-testid="council-room"
+          data-phase={room.phase}
+          data-running={room.running}
+          data-view={view}
+        >
+          <header className="mb-3">
+            {/* The way back and the title share a line: every line saved is a line of answers. */}
+            <div className="flex items-start gap-1">
+              <BackToList inline />
+              <h1 className="min-w-0 flex-1 pt-1.5 font-display text-[1.35rem] leading-tight break-words text-ink sm:text-[1.6rem]">
+                {room.title}
+              </h1>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
               <span
                 className="rounded-full border border-gold/40 px-3 py-1 text-[0.8rem] text-gold"
                 data-testid="council-phase"
@@ -1041,30 +1167,38 @@ export function CouncilRoomPage() {
                   Round {room.round} of {room.maxRounds}
                 </span>
               )}
+              {/* Who is here: each seat's picture in its own color, with its name beside it
+                  where there is room (a phone shows the pictures; the names are on the cards). */}
+              <ul
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
+                aria-label="The seats"
+                data-testid="council-seats"
+              >
+                {lineup.map((s, i) => {
+                  const thinking = room.thinking.some((t) => t.seat === s.id);
+                  const off = sittingOut.includes(s);
+                  return (
+                    <li
+                      key={s.id}
+                      className="flex items-center gap-1.5 text-[0.82rem]"
+                      data-testid="council-seat"
+                      data-seat={s.id}
+                      title={`${s.name}, runs on ${s.runsOn}${off ? ", sitting out" : ""}`}
+                    >
+                      <SeatAvatar who={s.id} size="sm" thinking={thinking} off={off} />
+                      <span
+                        className={cx("max-md:sr-only", off && "line-through opacity-60")}
+                        style={{ color: tintInk(seatTint(i)) }}
+                      >
+                        {s.name}
+                      </span>
+                      <span className="sr-only">, runs on {s.runsOn}</span>
+                      {s.knowsMe && <KnowsYouMark className="max-md:hidden" />}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
-            <ul
-              className="mt-4 flex flex-wrap gap-x-4 gap-y-2"
-              aria-label="The seats"
-              data-testid="council-seats"
-            >
-              {lineup.map((s) => {
-                const thinking = room.thinking.some((t) => t.seat === s.id);
-                const off = sittingOut.includes(s);
-                return (
-                  <li
-                    key={s.id}
-                    className="flex items-center gap-2 text-[0.82rem]"
-                    data-testid="council-seat"
-                    data-seat={s.id}
-                  >
-                    <SeatAvatar who={s.id} size="sm" thinking={thinking} off={off} />
-                    <span className={off ? "text-faint line-through" : "text-ink"}>{s.name}</span>
-                    <AgentBadge program={s.agent} />
-                    {s.knowsMe && <KnowsYouMark />}
-                  </li>
-                );
-              })}
-            </ul>
             {sittingOut.map((s) => (
               <div
                 key={s.id}
@@ -1085,56 +1219,106 @@ export function CouncilRoomPage() {
                 )}
               </div>
             ))}
-            <details className="mt-4 rounded-lg border border-line bg-panel">
-              <summary className="flex min-h-11 cursor-pointer items-center px-3.5 text-[0.88rem] text-muted">
-                Task and background
-              </summary>
-              <div className="space-y-3 px-3.5 pb-3.5 text-[0.9rem] leading-relaxed text-ink">
-                <p className="break-words whitespace-pre-wrap" data-testid="council-task-text">
-                  {room.task}
-                </p>
-                {room.background && (
-                  <p className="break-words whitespace-pre-wrap text-muted">{room.background}</p>
-                )}
-                {room.folder && (
-                  <p className="text-[0.8rem] break-all text-faint">
-                    The work happens in {room.folder}
-                  </p>
-                )}
-                <Button
-                  tone="quiet"
-                  className="px-0"
-                  disabled={remove.isPending}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        "Remove this Council from Hearth? Its project folder and files stay.",
-                      )
-                    )
-                      remove.mutate(room.id, { onSuccess: () => void navigate(councilHref()) });
-                  }}
-                >
-                  <Trash2 aria-hidden strokeWidth={1.5} className="h-4 w-4" />
-                  Remove this Council
-                </Button>
-              </div>
-            </details>
-            {/* The owner's files, for every seat: dropped in here, or picked. */}
-            <DocumentsSection
-              room={{ kind: "council", id: room.id }}
-              hasChatSeats={lineup.some((s) => s.kind === "chat")}
-              className="mt-3"
-            />
           </header>
 
-          <div className="space-y-5" data-testid="council-transcript">
-            {room.messages.length === 0 && !room.running && !draft && (
-              <p className="py-6 text-center text-[0.9rem] text-muted">
-                Nothing has been said yet. Press Continue and the agents each write their own plan.
-              </p>
+          {/* The plan, the questions waiting for him and the task with its files: one line and a
+              button each (12-25: "out of sight" until asked for). A small count is the only
+              thing that asks for attention. Then how to read: a round at a time, or all of it. */}
+          <div className="council-toolbar" data-testid="council-toolbar">
+            {plan && (
+              <button
+                type="button"
+                className={tool}
+                onClick={() => setSheet("plan")}
+                aria-label={`${plan.text}. Open the plan.`}
+                data-testid="council-plan-open"
+                data-needs={plan.needs}
+              >
+                <ClipboardList aria-hidden strokeWidth={1.75} className="h-4 w-4 shrink-0" />
+                <span className="min-w-0 truncate" data-testid="council-plan-line">
+                  {plan.text}
+                </span>
+                {plan.needs > 0 && (
+                  <span className="council-count" data-testid="council-plan-count">
+                    <PopNumber value={plan.needs} />
+                  </span>
+                )}
+              </button>
             )}
+            {asked && (
+              <button
+                type="button"
+                className={tool}
+                onClick={() => setSheet("questions")}
+                aria-label={
+                  questions.length
+                    ? `Questions for you: ${questions.length} waiting. Open them.`
+                    : "Questions for you: all answered. Open them."
+                }
+                data-testid="council-questions-open"
+              >
+                <MessageCircleQuestion
+                  aria-hidden
+                  strokeWidth={1.75}
+                  className="h-4 w-4 shrink-0"
+                />
+                Questions
+                {questions.length > 0 && (
+                  <span className="council-count" data-testid="council-questions-count">
+                    <PopNumber value={questions.length} />
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              className={tool}
+              onClick={() => setSheet("details")}
+              data-testid="council-details-open"
+            >
+              <FolderOpen aria-hidden strokeWidth={1.75} className="h-4 w-4 shrink-0" />
+              {/* Short words on a phone, so the three sit on one line. */}
+              <span className="max-md:hidden">Task and files</span>
+              <span className="md:hidden" aria-hidden>
+                Files
+              </span>
+              <span className="sr-only md:hidden">Task and files</span>
+            </button>
+            <div
+              role="radiogroup"
+              aria-label="How to read the conversation"
+              className="council-views"
+              data-testid="council-views"
+            >
+              {(
+                [
+                  ["rounds", "One round at a time", "Rounds"],
+                  ["all", "Whole conversation", "All"],
+                ] as const
+              ).map(([v, label, short]) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={view === v}
+                  onClick={() => setReading(v)}
+                  className={cx(
+                    "min-h-10 rounded-md px-3 text-[0.82rem] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-gold",
+                    view === v ? "bg-gold/15 text-gold" : "text-muted hover:text-ink",
+                  )}
+                  aria-label={label}
+                  data-testid={`council-view-${v}`}
+                >
+                  <span className="max-md:hidden">{label}</span>
+                  <span className="md:hidden">{short}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="council-reading-area" data-testid="council-reading">
             {draft && (
-              <Card testId="council-draft" className="border-gold/40">
+              <Card testId="council-draft" className="mb-4 border-gold/40">
                 <h2 className="font-display text-[1.25rem] text-ink">The team</h2>
                 <p className="mt-0.5 text-[0.85rem] leading-relaxed text-muted">
                   Nothing has been said yet. Press Start and the agents each write their own plan.
@@ -1160,7 +1344,10 @@ export function CouncilRoomPage() {
                   <Button
                     tone="primary"
                     disabled={move.isPending}
-                    onClick={() => move.mutate({ do: "start" })}
+                    onClick={() => {
+                      followNext();
+                      move.mutate({ do: "start" });
+                    }}
                     data-testid="council-begin"
                   >
                     <Play aria-hidden strokeWidth={1.75} className="h-4 w-4" />
@@ -1179,76 +1366,73 @@ export function CouncilRoomPage() {
                   )}
               </Card>
             )}
-            {blocks.map((b) => {
-              if (b.type === "message") {
-                const divider = dividerFor(b.message, undefined);
-                return (
-                  <div key={b.key} className="space-y-5">
-                    {divider && (
-                      <h2
-                        className="flex items-center gap-3 pt-2 text-[0.75rem] tracking-[0.12em] text-faint uppercase"
-                        data-testid="council-divider"
-                      >
-                        <span className="h-px flex-1 bg-line" />
-                        {divider}
-                        <span className="h-px flex-1 bg-line" />
-                      </h2>
-                    )}
-                    <Message m={b.message} />
-                  </div>
-                );
-              }
-              const current = isCurrentRound(b, room);
-              return (
-                <RoundBlock
-                  key={b.key}
-                  block={b}
-                  open={b.key === newestRound}
-                  thinking={
-                    current
-                      ? roundThinking.filter((t) => !b.messages.some((m) => m.author === t.seat))
-                      : []
-                  }
-                  canPlay={voiceReady}
-                  playing={player?.key === b.key}
-                  onPlay={() => void playRound(b)}
-                  onStop={stopPlayer}
-                />
-              );
-            })}
-            {/* A round just starting, before anyone has finished: its columns, each at work. */}
-            {startingRound && (
-              <RoundBlock
-                key={`starting-${room.round}`}
-                block={{
-                  type: "round",
-                  key: `starting-${room.round}`,
-                  round: room.round,
-                  kind: room.round === 1 ? "proposal" : "critique",
-                  messages: [],
-                }}
-                open
-                thinking={roundThinking}
-                canPlay={false}
-                playing={false}
-                onPlay={() => undefined}
-                onStop={() => undefined}
-              />
+            {pages.length === 0 && !room.running && !draft && (
+              <p className="py-6 text-center text-[0.9rem] text-muted">
+                Nothing has been said yet. Press Continue and the agents each write their own plan.
+              </p>
             )}
-            {room.steps.length > 0 && <PlanCard room={room} />}
-            {otherThinking.map((t) => (
-              <Thinking key={t.seat} who={t.seat} what={t.what} />
-            ))}
+            {all ? (
+              <>
+                {pages.length > 0 && (
+                  <div className="mx-auto mb-1 flex max-w-[62rem] flex-wrap items-center justify-between gap-2">
+                    <p className="text-[0.8rem] text-faint">
+                      Everything said, oldest first. The newest is at the bottom.
+                    </p>
+                    <CopyButton
+                      text={transcriptText(
+                        pages,
+                        (who) =>
+                          who === "owner"
+                            ? "You"
+                            : who === "system"
+                              ? "Hearth"
+                              : (lineup.find((s) => s.id === who)?.name ?? councilSeat(who).name),
+                        room,
+                      )}
+                      label="Copy the whole conversation"
+                      words="Copy all"
+                      testId="council-copy-all"
+                    />
+                  </div>
+                )}
+                <Transcript pages={pages} room={room} />
+                <div ref={end} />
+              </>
+            ) : (
+              page && (
+                <>
+                  <Pager pages={pages} at={cur} onGo={go} room={room} fresh={fresh} />
+                  <div className="mt-3">
+                    <PageView
+                      key={page.key}
+                      page={page}
+                      room={room}
+                      lineup={lineup.map((s) => s.id)}
+                      latest={cur === last}
+                      single={phone}
+                      wide={wide}
+                      off={sittingOut.map((s) => s.id)}
+                      pick={pick}
+                      canPlay={voiceReady}
+                      playing={player?.key === page.key}
+                      onPlay={() => void playPage(page)}
+                      onStop={stopPlayer}
+                      onPrevPage={() => go(cur - 1)}
+                      onNextPage={() => go(cur + 1)}
+                    />
+                  </div>
+                </>
+              )
+            )}
             {room.stopped && (
               <p
-                className="rounded-lg border border-amber/40 bg-panel p-3 text-[0.88rem] leading-relaxed text-ink"
+                className="mt-4 rounded-lg border border-amber/40 bg-panel p-3 text-[0.88rem] leading-relaxed text-ink"
                 role="status"
                 data-testid="council-stopped"
               >
                 {room.stopped}
               </p>
             )}
-            <div ref={end} />
           </div>
 
           <Composer
@@ -1258,20 +1442,105 @@ export function CouncilRoomPage() {
             setText={setText}
             replying={replying}
             setReplying={setReplying}
-            questions={questions}
-            onAnswer={(oq) => reply(oq.message, oq.quote)}
             sending={move.isPending}
             error={move.isError && move.variables?.do === "message" ? move.error.message : null}
             onSend={send}
             onRun={() => move.mutate({ do: room.running ? "stop" : "start" })}
             running={room.running}
             canRun={canRun}
-            unread={unread}
-            onJump={() => toBottom(true)}
+            latest={all && away ? { unread, onJump: () => toBottom(true) } : null}
             player={player}
             onStopPlayer={stopPlayer}
             inputRef={input}
           />
+
+          {sheet === "plan" && (
+            <Sheet
+              label="The plan"
+              eyebrow={room.title}
+              title="The plan"
+              onClose={() => setSheet(null)}
+              wide
+            >
+              <div className="council-solid council-sheet" data-testid="council-plan-sheet">
+                <PlanCard
+                  room={room}
+                  onDecided={() => {
+                    followNext();
+                    setSheet(null);
+                  }}
+                />
+              </div>
+            </Sheet>
+          )}
+          {sheet === "questions" && (
+            <Sheet
+              label="Questions for you"
+              eyebrow={room.title}
+              title="Questions for you"
+              onClose={() => setSheet(null)}
+              wide
+            >
+              <div className="council-solid council-sheet" data-testid="council-questions-sheet">
+                <QuestionsList
+                  messages={room.messages}
+                  answered={(mid, quote) => isAnswered(answered, mid, quote)}
+                  onAnswer={reply}
+                />
+              </div>
+            </Sheet>
+          )}
+          {sheet === "details" && (
+            <Sheet
+              label="Task and files"
+              eyebrow={room.title}
+              title="Task and files"
+              onClose={() => setSheet(null)}
+              wide
+            >
+              <div
+                className="council-solid council-sheet space-y-3 text-[0.9rem] leading-relaxed text-ink"
+                data-testid="council-details-sheet"
+              >
+                <h3 className="text-[0.85rem] text-muted">The task</h3>
+                <p className="break-words whitespace-pre-wrap" data-testid="council-task-text">
+                  {room.task}
+                </p>
+                {room.background && (
+                  <>
+                    <h3 className="pt-1 text-[0.85rem] text-muted">Background</h3>
+                    <p className="break-words whitespace-pre-wrap text-muted">{room.background}</p>
+                  </>
+                )}
+                {room.folder && (
+                  <p className="text-[0.8rem] break-all text-faint">
+                    The work happens in {room.folder}
+                  </p>
+                )}
+                {/* The owner's files, for every seat: dropped in here, or picked. */}
+                <DocumentsSection
+                  room={{ kind: "council", id: room.id }}
+                  hasChatSeats={lineup.some((s) => s.kind === "chat")}
+                />
+                <Button
+                  tone="quiet"
+                  className="px-0"
+                  disabled={remove.isPending}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Remove this Council from Hearth? Its project folder and files stay.",
+                      )
+                    )
+                      remove.mutate(room.id, { onSuccess: () => void navigate(councilHref()) });
+                  }}
+                >
+                  <Trash2 aria-hidden strokeWidth={1.5} className="h-4 w-4" />
+                  Remove this Council
+                </Button>
+              </div>
+            </Sheet>
+          )}
 
           {picking && (
             <PastChatPicker
@@ -1288,6 +1557,94 @@ export function CouncilRoomPage() {
         </div>
       </RoomActionsProvider>
     </SeatsProvider>
+  );
+}
+
+/**
+ * Every question the agents asked him, each answerable by itself: the ones still waiting first,
+ * then the ones he has answered. Answer closes the sheet and puts the question above the message
+ * box, so his next message is the answer to it.
+ */
+function QuestionsList({
+  messages,
+  answered,
+  onAnswer,
+}: {
+  messages: readonly CouncilMessage[];
+  answered: (id: number, quote: string) => boolean;
+  onAnswer: (m: CouncilMessage, quote: string) => void;
+}) {
+  const name = useSpeakerName();
+  const color = useSpeakerColor();
+  const every = messages
+    .filter((m) => m.author !== "owner" && m.author !== "system")
+    .flatMap((m) =>
+      questionsIn(m.body).map((quote) => ({ m, quote, done: answered(m.id, quote) })),
+    );
+  const waiting = every.filter((x) => !x.done);
+  const done = every.filter((x) => x.done);
+  const row = (x: (typeof every)[number]) => (
+    <li
+      key={`${x.m.id}|${x.quote}`}
+      className="flex items-start gap-2.5 rounded-lg border border-line bg-raised/40 p-2.5"
+      data-testid="council-question"
+      data-answered={x.done ? "true" : "false"}
+    >
+      <SeatAvatar who={x.m.author} size="sm" />
+      <p className="min-w-0 flex-1 text-[0.9rem] leading-snug break-words text-ink">
+        <span
+          className="block text-[0.8rem] font-semibold"
+          style={{ color: tintInk(color(x.m.author)) }}
+        >
+          {name(x.m.author)} asks
+        </span>
+        {x.quote}
+      </p>
+      {x.done ? (
+        <span className="inline-flex min-h-9 shrink-0 items-center gap-1 text-[0.8rem] text-muted">
+          <Check aria-hidden strokeWidth={2} className="h-3.5 w-3.5 text-ok" />
+          Answered
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onAnswer(x.m, x.quote)}
+          aria-label={`Answer ${name(x.m.author)}'s question: ${x.quote}`}
+          className="inline-flex min-h-10 shrink-0 items-center rounded-md border border-gold/50 px-3 text-[0.82rem] text-gold transition-colors duration-150 hover:bg-gold/10 focus-visible:outline-2 focus-visible:outline-gold"
+          data-testid="council-answer"
+        >
+          Answer
+        </button>
+      )}
+    </li>
+  );
+  return (
+    <div>
+      <p className="text-[0.85rem] leading-relaxed text-muted">
+        {waiting.length === 0
+          ? "Nothing is waiting for you."
+          : waiting.length === 1
+            ? "1 question is waiting for you. Answer puts it above the message box."
+            : `${waiting.length} questions are waiting for you. Answer puts one above the message box.`}
+      </p>
+      {waiting.length > 0 && (
+        <ul
+          className="mt-3 space-y-2"
+          aria-label="Waiting for you"
+          data-testid="council-questions-waiting"
+        >
+          {waiting.map(row)}
+        </ul>
+      )}
+      {done.length > 0 && (
+        <>
+          <h3 className="mt-5 text-[0.8rem] text-muted">Answered</h3>
+          <ul className="mt-2 space-y-2 opacity-80" aria-label="Answered">
+            {done.map(row)}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -1344,6 +1701,7 @@ function DraftSeat({
           onChange={(image) => onChange({ image })}
           taken={taken}
           program={seat.agent}
+          tint={seatTint(index)}
           who={seat.name}
           testId={`draft-picture-${seat.id}`}
         />
@@ -1358,7 +1716,7 @@ function DraftSeat({
           label={`Name of the ${councilSeat(seat.id).name} seat`}
           testId={`draft-name-${seat.id}`}
         />
-        <AgentBadge program={seat.agent} />
+        <AgentBadge program={seat.agent} tint={seatTint(index)} />
       </div>
       <p className="mt-1.5 text-[0.8rem] leading-snug break-words text-muted">
         {source
@@ -1389,14 +1747,19 @@ function DraftSeat({
   );
 }
 
-function BackToList() {
+/** Back to the list of Councils. In a room it sits beside the title (`inline`). */
+function BackToList({ inline = false }: { inline?: boolean }) {
   return (
     <Link
       to={councilHref()}
-      className="mb-4 inline-flex min-h-11 items-center gap-1 text-[0.85rem] text-muted hover:text-gold"
+      aria-label={inline ? "Back to the Councils" : undefined}
+      className={cx(
+        "inline-flex min-h-11 shrink-0 items-center gap-1 text-[0.85rem] text-muted hover:text-gold focus-visible:outline-2 focus-visible:outline-gold",
+        inline ? "-ml-1.5 rounded-md pr-2" : "mb-4",
+      )}
     >
       <ChevronLeft aria-hidden strokeWidth={1.5} className="h-4 w-4" />
-      Council
+      <span className={inline ? "max-md:sr-only" : undefined}>Council</span>
     </Link>
   );
 }

@@ -47,12 +47,21 @@ const PROGRAM_TINTS: Record<AgentProgram, string> = {
 export const programTint = (program: AgentProgram): string => PROGRAM_TINTS[program];
 
 /** What an agent runs on, as a small badge: its program's icon and name. */
-export function AgentBadge({ program, className }: { program: AgentProgram; className?: string }) {
+export function AgentBadge({
+  program,
+  className,
+  tint,
+}: {
+  program: AgentProgram;
+  className?: string;
+  /** The agent's own color where it has one (a Council's seat), instead of its program's. */
+  tint?: string | undefined;
+}) {
   const Icon = PROGRAM_ICONS[program];
   return (
     <span
       className={cx("agent-badge", className)}
-      style={{ ["--agent-tint" as string]: PROGRAM_TINTS[program] }}
+      style={{ ["--agent-tint" as string]: tint ?? PROGRAM_TINTS[program] }}
       data-testid="agent-badge"
       data-program={program}
     >
@@ -85,9 +94,12 @@ export function AgentPicture({
   thinking = false,
   off = false,
   className,
+  tint,
 }: {
   image: EmberPictureId;
   program?: AgentProgram | undefined;
+  /** The agent's own color (a Council's seat), instead of its program's. */
+  tint?: string | undefined;
   size?: "sm" | "md" | "lg";
   /** Working right now: a soft ring around it. */
   thinking?: boolean;
@@ -102,7 +114,11 @@ export function AgentPicture({
       data-size={size}
       data-image={image}
       className={cx("agent-picture council-avatar", off && "opacity-40", className)}
-      style={program ? { ["--agent-tint" as string]: PROGRAM_TINTS[program] } : undefined}
+      style={
+        tint || program
+          ? { ["--agent-tint" as string]: tint ?? PROGRAM_TINTS[program!] }
+          : undefined
+      }
     >
       <img src={emberPictureSrc(image)} alt="" draggable={false} loading="lazy" />
     </span>
@@ -118,6 +134,7 @@ export function PicturePicker({
   onChange,
   taken,
   program,
+  tint,
   who,
   testId,
 }: {
@@ -126,6 +143,8 @@ export function PicturePicker({
   /** Pictures the other agents wear, with each wearer's name. */
   taken: Partial<Record<EmberPictureId, string>>;
   program?: AgentProgram | undefined;
+  /** The agent's own color (a Council's seat), instead of its program's. */
+  tint?: string | undefined;
   /** Whose picture this is, for the button's name. */
   who: string;
   testId?: string;
@@ -144,7 +163,7 @@ export function PicturePicker({
         onClick={() => setOpen((v) => !v)}
         data-testid={testId}
       >
-        <AgentPicture image={value} program={program} size="lg" />
+        <AgentPicture image={value} program={program} tint={tint} size="lg" />
       </button>
       {open && (
         <div

@@ -10,6 +10,7 @@ import {
   stepTeam,
   suggestAgentName,
   suggestEmberPicture,
+  teamFullReason,
   teamProblem,
   teamSeats,
   teamSize,
@@ -214,6 +215,17 @@ export function teamStatus(team: Readonly<CouncilTeam>): string {
   if (size >= COUNCIL_TEAM.max) return `${count}. Take one away to add another.`;
   if (size <= COUNCIL_TEAM.min) return `${count}. A team needs at least ${COUNCIL_TEAM.min}.`;
   return `${count}.`;
+}
+
+/**
+ * What to tell the owner when he presses a plus that cannot add a seat (12-25: "explain in plain
+ * words when he tries a 7th"), or null when one more fits.
+ */
+export function addRefusal(team: Readonly<CouncilTeam>, agent: CouncilAgent): string | null {
+  if (canAddSeat(team, agent)) return null;
+  return team[agent] >= COUNCIL_TEAM.perAgent
+    ? `Two ${councilSeat(agent).name} seats is the most.`
+    : teamFullReason();
 }
 
 /** Why the plus or the minus of one kind is switched off, for its tooltip. */

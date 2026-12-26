@@ -33,7 +33,7 @@ export interface CouncilRow {
   draftedBy: CouncilSeatId | null;
   running: boolean;
   stopped: string | null;
-  /** The seats of its team (two to four), each with how it joined. */
+  /** The seats of its team (two to six), each with how it joined. */
   seats: CouncilSeats;
   steps: CouncilStep[];
   actions: CouncilOutsideAction[];

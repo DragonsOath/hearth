@@ -2,7 +2,6 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Minus, Plus, User, UsersRound } from "lucide-react";
 import {
   COUNCIL_AGENTS,
-  canAddSeat,
   canRemoveSeat,
   cleanAgentName,
   councilSeat,
@@ -14,8 +13,9 @@ import { loadPastChats } from "../../data/council";
 import { cx } from "../ui";
 import { PastChatPicker } from "./PastChatPicker";
 import { AgentBadge, AgentNameField, KnowsMeSwitch, PicturePicker } from "../agents/AgentLook";
-import { PopNumber, speakerColor } from "./parts";
+import { PopNumber, seatTint, useShake } from "./parts";
 import {
+  addRefusal,
   seatNameProblem,
   setKnows,
   setSeatChat,
@@ -46,7 +46,7 @@ const CHOICES: { value: Agents; name: string; about: string; icon: typeof User }
     value: "team",
     name: "A team (Council)",
     about:
-      "Two to four agents each plan it, argue it out, agree on one plan, and do the work once you approve it.",
+      "Two to six agents each plan it, argue it out, agree on one plan, and do the work once you approve it.",
     icon: UsersRound,
   },
 ];
@@ -133,8 +133,9 @@ const link =
   "inline-flex min-h-11 items-center rounded-md text-[0.82rem] text-muted underline decoration-line-strong underline-offset-4 transition-colors duration-150 hover:text-gold hover:decoration-gold focus-visible:text-gold focus-visible:decoration-gold focus-visible:outline-none";
 
 /**
- * Who is on the team: a small stepper for each kind of agent (none, one or two; two to four seats
- * in all), then every seat by itself. Each seat has a name (a friendly one is suggested) and one
+ * Who is on the team: a small stepper for each kind of agent (none, one or two; two to six seats
+ * in all), then every seat by itself. A plus that cannot add a seat still answers when pressed: it
+ * says why in words (12-25, the owner: "explain when he tries a 7th"). Each seat has a name (a friendly one is suggested) and one
  * of Ember's pictures, no two the same. Any seat can join from a past chat, as a copy, and one of
  * those can be marked as the one that knows the owner.
  */
@@ -158,6 +159,13 @@ export function TeamSeats({
   );
   const seats = teamSeats(draft.team);
   const pickingLook = picking ? draft.looks[picking] : undefined;
+  // Why the last plus he pressed added nobody. Gone as soon as the team changes.
+  const [refusal, setRefusal] = useState<{ text: string; n: number } | null>(null);
+  const status = useShake<HTMLParagraphElement>(refusal?.n ?? 0);
+  const change = (next: TeamDraft) => {
+    setRefusal(null);
+    onChange(next);
+  };
 
   return (
     // (The War Room has a "grid" class of its own, so the tiles' grid has its own name.)
@@ -167,7 +175,10 @@ export function TeamSeats({
         {COUNCIL_AGENTS.map((a, i) => {
           const n = draft.team[a.agent];
           const h = health?.find((x) => x.agent === a.agent);
-          const color = speakerColor(a.id);
+          // A kind's tile takes the color of its first seat in this team.
+          const at = seats.indexOf(a.id);
+          const color = at >= 0 ? seatTint(at) : "var(--color-muted)";
+          const full = addRefusal(draft.team, a.agent);
           return (
             <li
               key={a.agent}
@@ -200,7 +211,7 @@ export function TeamSeats({
                     disabled={!canRemoveSeat(draft.team, a.agent)}
                     aria-label={`One fewer ${a.name}`}
                     title={stepHint(draft.team, a.agent, -1)}
-                    onClick={() => onChange(stepDraft(draft, a.agent, -1))}
+                    onClick={() => change(stepDraft(draft, a.agent, -1))}
                     data-testid={`team-less-${a.agent}`}
                   >
                     <Minus aria-hidden strokeWidth={1.75} className="h-4 w-4" />
@@ -213,13 +224,21 @@ export function TeamSeats({
                   >
                     <PopNumber value={n} />
                   </output>
+                  {/* Not switched off when the team is full: pressing it says why. */}
                   <button
                     type="button"
-                    className={step}
-                    disabled={!canAddSeat(draft.team, a.agent)}
+                    className={cx(
+                      step,
+                      full && "opacity-35 hover:border-line-strong hover:text-ink",
+                    )}
+                    aria-disabled={full ? true : undefined}
                     aria-label={`One more ${a.name}`}
                     title={stepHint(draft.team, a.agent, 1)}
-                    onClick={() => onChange(stepDraft(draft, a.agent, 1))}
+                    onClick={() =>
+                      full
+                        ? setRefusal({ text: full, n: (refusal?.n ?? 0) + 1 })
+                        : change(stepDraft(draft, a.agent, 1))
+                    }
                     data-testid={`team-more-${a.agent}`}
                   >
                     <Plus aria-hidden strokeWidth={1.75} className="h-4 w-4" />
@@ -237,6 +256,7 @@ export function TeamSeats({
         })}
       </ul>
       <p
+        ref={status}
         className="mt-2 text-[0.8rem] leading-relaxed text-faint"
         role="status"
         data-testid="team-status"
@@ -244,13 +264,24 @@ export function TeamSeats({
         {teamStatus(draft.team)}
         {pc ? ` They run on ${pc}, on your own Claude and ChatGPT sign-ins there.` : ""}
       </p>
+      {refusal && (
+        <p
+          className="council-reveal mt-1 text-[0.85rem] leading-snug text-amber"
+          role="alert"
+          data-testid="team-full"
+        >
+          {refusal.text}
+        </p>
+      )}
 
       <p className="mt-4 mb-2 text-[0.85rem] text-muted" id="team-names-label">
         Their names and pictures
       </p>
       <ul className="space-y-2" aria-labelledby="team-names-label" data-testid="team-chats">
-        {seats.map((id) => {
+        {seats.map((id, at) => {
           const seat = councilSeat(id);
+          // Each seat's own color, as its room will show it.
+          const tint = seatTint(at);
           const look = draft.looks[id];
           if (!look) return null;
           const chat = draft.chats[id];
@@ -268,6 +299,7 @@ export function TeamSeats({
                   onChange={(image) => onChange(setSeatPicture(draft, id, image))}
                   taken={takenPictures(draft, id)}
                   program={seat.agent}
+                  tint={tint}
                   who={shown}
                   testId={`seat-picture-${id}`}
                 />
@@ -278,7 +310,7 @@ export function TeamSeats({
                   invalid={Boolean(problem)}
                   testId={`seat-name-${id}`}
                 />
-                <AgentBadge program={seat.agent} />
+                <AgentBadge program={seat.agent} tint={tint} />
               </div>
               {problem && (
                 <p className="mt-1.5 text-[0.8rem] leading-snug text-bad" role="alert">

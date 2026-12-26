@@ -446,7 +446,9 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
       });
       expect(
         (
-          await phone.get(`/api/text-relay/outbox?paths=chat,sms&saw=${encodeURIComponent(saw)}`)
+          await phone.get("/api/text-relay/outbox?paths=chat,sms", {
+            headers: { "x-hearth-saw": Buffer.from(saw).toString("base64url") },
+          })
         ).ok(),
       ).toBe(true);
       const item = page.getByTestId("request-line-saw-item").first();

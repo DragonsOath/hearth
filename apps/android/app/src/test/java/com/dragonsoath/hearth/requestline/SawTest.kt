@@ -245,10 +245,15 @@ class SawTest {
         assertFalse(o.getBoolean("c"))
         assertEquals(10, o.getJSONArray("m").length())
         assertFalse(report.contains("Paddington"))
-        val path = Protocol.outboxPath(50, listOf("chat", "sms"), report)
-        assertTrue(path.startsWith("/api/text-relay/outbox?wait=50&paths=chat,sms&saw=%7B"))
-        assertTrue(path.length < 3000)
-        assertEquals("/api/text-relay/outbox?wait=0", Protocol.outboxPath(0, emptyList(), null))
+        // Never in the address (Hearth logs addresses): a header, base64url, that reads back.
+        assertEquals("/api/text-relay/outbox?wait=50&paths=chat,sms", Protocol.outboxPath(50, listOf("chat", "sms")))
+        assertEquals("/api/text-relay/outbox?wait=0", Protocol.outboxPath(0, emptyList()))
+        val header = Protocol.sawHeader(report)!!
+        assertTrue(Regex("^[A-Za-z0-9_-]+$").matches(header))
+        assertTrue(header.length <= Protocol.SAW_MAX)
+        assertEquals(report, String(java.util.Base64.getUrlDecoder().decode(header), Charsets.UTF_8))
+        assertNull(Protocol.sawHeader(null))
+        assertNull(Protocol.sawHeader("x".repeat(4000)))
     }
 
     @Test fun nonsenseIsAnEmptyList() {

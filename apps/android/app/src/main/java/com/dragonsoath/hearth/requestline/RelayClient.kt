@@ -17,7 +17,13 @@ class RelayClient(private val origin: String, private val key: String) {
     }
 
     @Throws(IOException::class)
-    private fun call(method: String, path: String, body: String?, readTimeoutMs: Int): Answer {
+    private fun call(
+        method: String,
+        path: String,
+        body: String?,
+        readTimeoutMs: Int,
+        headers: Map<String, String> = emptyMap(),
+    ): Answer {
         val c = URL(origin.trimEnd('/') + path).openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
@@ -25,6 +31,7 @@ class RelayClient(private val origin: String, private val key: String) {
             c.readTimeout = readTimeoutMs
             c.setRequestProperty("Authorization", "Bearer $key")
             c.setRequestProperty("Accept", "application/json")
+            for ((k, v) in headers) c.setRequestProperty(k, v)
             if (body != null) {
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
@@ -58,9 +65,10 @@ class RelayClient(private val origin: String, private val key: String) {
     @Throws(IOException::class)
     fun outbox(waitSeconds: Int, paths: List<String> = emptyList(), saw: String? = null): Answer = call(
         "GET",
-        Protocol.outboxPath(waitSeconds, paths, saw),
+        Protocol.outboxPath(waitSeconds, paths),
         null,
         (waitSeconds + 15) * 1000,
+        Protocol.sawHeader(saw)?.let { mapOf("X-Hearth-Saw" to it) } ?: emptyMap(),
     )
 
     /** Says what happened to a text Hearth asked this phone to send. */

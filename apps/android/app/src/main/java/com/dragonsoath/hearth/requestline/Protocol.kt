@@ -9,7 +9,7 @@ import org.json.JSONObject
  * without a phone.
  *
  * - POST /api/text-relay/incoming { from, body, ref, via?, thread?, group? } answers { ok, config }.
- * - GET /api/text-relay/outbox?wait=50&paths=chat,sms&saw=<Saw.report> answers
+ * - GET /api/text-relay/outbox?wait=50&paths=chat,sms (header X-Hearth-Saw: [sawHeader]) answers
  *   { config, messages: [{ id, to, body, picture?, thread? }] }.
  * - GET /api/text-relay/outbox/<id>/picture answers the picture of a text that has one.
  * - POST /api/text-relay/outbox/<id> { ok, error?, picture?, via? } says what happened to one text.
@@ -42,11 +42,24 @@ object Protocol {
         val thread: String? = null,
     )
 
-    /** The outbox question, with how the phone reads messages and what it saw lately. */
-    fun outboxPath(waitSeconds: Int, paths: List<String>, saw: String?): String =
+    /** The outbox question, with how the phone reads messages. */
+    fun outboxPath(waitSeconds: Int, paths: List<String>): String =
         "/api/text-relay/outbox?wait=$waitSeconds" +
-            (if (paths.isEmpty()) "" else "&paths=" + paths.joinToString(",")) +
-            (if (saw.isNullOrEmpty() || saw.length > 3000) "" else "&saw=" + java.net.URLEncoder.encode(saw, "UTF-8"))
+            (if (paths.isEmpty()) "" else "&paths=" + paths.joinToString(","))
+
+    /**
+     * What the phone saw lately ([Saw.report]) for the X-Hearth-Saw header: base64url JSON.
+     * A header, never the address, because addresses are written to Hearth's log and this
+     * holds people's names. Null when there is nothing or it is too long.
+     */
+    fun sawHeader(report: String?): String? {
+        if (report.isNullOrEmpty()) return null
+        val coded = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(report.toByteArray(Charsets.UTF_8))
+        return if (coded.length > SAW_MAX) null else coded
+    }
+
+    const val SAW_MAX = 4000
 
     /** The phone's key, as Hearth makes it. Anything else is not stored. */
     fun validKey(key: String): Boolean = Regex("^dcr_[A-Za-z0-9_-]{20,200}$").matches(key)

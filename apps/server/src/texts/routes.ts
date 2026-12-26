@@ -268,7 +268,7 @@ export function registerTextRequestRoutes(
     });
     return { ok: true, config: await texts.phoneConfig() };
   });
-  app.get<{ Querystring: { wait?: string; paths?: string; saw?: string } }>(
+  app.get<{ Querystring: { wait?: string; paths?: string } }>(
     "/api/text-relay/outbox",
     async (r) => {
       phone(r);
@@ -276,7 +276,10 @@ export function registerTextRequestRoutes(
       // How the phone reads messages right now (its notifications, plain texts), for the page.
       if (typeof r.query.paths === "string") texts.notePaths(r.query.paths.slice(0, 40).split(","));
       // The last messages it saw and why each was or was not passed on (names only, no words).
-      if (typeof r.query.saw === "string") texts.noteSaw(r.query.saw);
+      // In a header, never the address: addresses are written to the log, and this has names.
+      const saw = r.headers["x-hearth-saw"];
+      if (typeof saw === "string" && saw.length <= 4000 && /^[A-Za-z0-9_-]+$/.test(saw))
+        texts.noteSaw(Buffer.from(saw, "base64url").toString("utf8"));
       return texts.outbox(wait * 1000);
     },
   );

@@ -17521,13 +17521,12 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
         { t: "soon", r: "old" },
       ],
     });
-    const asked = await send(
-      "GET",
-      `/api/text-relay/outbox?paths=chat,sms&saw=${encodeURIComponent(saw)}`,
-      undefined,
-      undefined,
-      phone,
-    );
+    // In a header, never the address: Hearth's log writes addresses, and this has names.
+    const header = Buffer.from(saw).toString("base64url");
+    const asked = await send("GET", "/api/text-relay/outbox?paths=chat,sms", undefined, undefined, {
+      ...phone,
+      "x-hearth-saw": header,
+    });
     expect(asked.statusCode, asked.body).toBe(200);
     const seen = (await call("GET", "/api/text-requests")).json<RequestLineView>().phone?.saw;
     // Newest first; what the phone could not have meant is left out.
@@ -17544,15 +17543,31 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
         { at: new Date(1_800_000_000_000).toISOString(), reason: "passed", sender: "Mary" },
       ],
     });
-    // Nonsense changes nothing; an older app says nothing and the page keeps what it heard.
-    await send("GET", "/api/text-relay/outbox?saw=%7Bnot", undefined, undefined, phone);
+    // Nonsense changes nothing, nor does it in the address; an older app says nothing and the
+    // page keeps what it heard.
+    for (const odd of ["%%%", Buffer.from("{not").toString("base64url"), "A".repeat(4001)])
+      await send("GET", "/api/text-relay/outbox", undefined, undefined, {
+        ...phone,
+        "x-hearth-saw": odd,
+      });
+    await send(
+      "GET",
+      `/api/text-relay/outbox?saw=${encodeURIComponent(JSON.stringify({ m: [] }))}`,
+      undefined,
+      undefined,
+      phone,
+    );
     await send("GET", "/api/text-relay/outbox", undefined, undefined, phone);
     expect((await call("GET", "/api/text-requests")).json<RequestLineView>().phone?.saw).toEqual(
       seen,
     );
     // Only the phone's key says it.
     expect(
-      (await send("GET", `/api/text-relay/outbox?saw=${encodeURIComponent(saw)}`)).statusCode,
+      (
+        await send("GET", "/api/text-relay/outbox", undefined, undefined, {
+          "x-hearth-saw": header,
+        })
+      ).statusCode,
     ).toBe(401);
   });
 

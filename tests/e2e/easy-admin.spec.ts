@@ -76,10 +76,10 @@ test.beforeAll(async ({ browser }, info) => {
   });
   expect(signIn.status(), await signIn.text()).toBeLessThan(300);
   // The test AI answers (connected for this journey, put back as it was after).
-  const agents = (await (await context.request.get("/api/workspace")).json()) as {
-    agents: { id: string; status: string }[];
+  const ws = (await (await context.request.get("/api/workspace")).json()) as {
+    operator: { agentId?: string | null };
   };
-  aiWasConnected = agents.agents.some((a) => a.status === "connected");
+  aiWasConnected = Boolean(ws.operator.agentId);
   await context.request.post("/api/agent/providers/claude-code/connect", { data: {} });
   // A Hearth where nothing was ever turned on or asked, whatever ran before.
   expect((await context.request.post("/api/test/admin-rights-reset")).status()).toBe(204);
@@ -108,6 +108,14 @@ test.afterAll(async () => {
   for (const p of status.passkeys ?? [])
     await context.request.delete(`/api/auth/passkeys/${encodeURIComponent(p.id)}`);
   await context.request.post("/api/test/admin-rights-reset");
+  // ...and none of this journey's conversations in the list the other tests read.
+  const chats = (await (await context.request.get("/api/agent/conversations")).json()) as {
+    id: string;
+    title?: string;
+  }[];
+  for (const c of chats)
+    if (/root-owned compose file/i.test(c.title ?? ""))
+      await context.request.delete(`/api/agent/conversations/${encodeURIComponent(c.id)}`);
   if (!aiWasConnected) await context.request.post("/api/agent/disconnect", { data: {} });
   await context.close();
 });
@@ -433,11 +441,45 @@ test("a plan step that needs admin rights waits on every page, with how long it 
     "I need admin rights for this: Write a file: /srv/compose/sonarr/compose.yml.",
   );
   await expect(prompt).toContainText("then stops without changing anything");
+  // Checked once it has arrived (while it fades in, its words are fainter than they stay).
+  await prompt.evaluate((el) =>
+    Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined))),
+  );
   expect(await serious(fresh)).toEqual([]);
   await shot("plan-step", fresh);
   await prompt.getByTestId("admin-rights-no").click();
   await expect(prompt).toBeHidden();
   expect(declined).toBe(true);
+});
+
+test("a folder Ember asked for is offered, named as hers, and added only when you say so", async ({
+  page: fresh,
+}) => {
+  await fresh.route("**/api/admin/rights", (r) =>
+    r.fulfill({
+      json: {
+        ...asked({ surface: "lair", want: { root: "/etc/caddy" } }),
+        passkeys: [{ name: "Phone", idEnd: "abcd1234", addedAt: "2026-12-20", here: true }],
+        suggested: { roots: ["/srv/docker/compose"], units: [], groups: ["files", "drive-read"] },
+      },
+    }),
+  );
+  await fresh.goto("/settings?ask=req-1#admin-rights");
+  const section = fresh.getByTestId("admin-rights");
+  await section.getByRole("switch", { name: "Admin rights for Ember" }).click();
+  const includes = section.getByTestId("admin-rights-includes");
+  // What Hearth suggests, without her folder...
+  await expect(includes).toContainText("/srv/docker/compose");
+  await expect(includes).not.toContainText("/etc/caddy");
+  // ...which is offered beside it, marked as Ember's, for the owner to add.
+  const offer = section.getByTestId("admin-rights-offer");
+  await expect(offer).toContainText("Ember asked");
+  await expect(offer).toContainText("Also include the folder /etc/caddy?");
+  expect(await serious(fresh)).toEqual([]);
+  await shot("ember-asked", fresh);
+  await offer.getByTestId("admin-rights-offer-add").click();
+  await expect(includes).toContainText("/etc/caddy");
+  await expect(offer).toHaveCount(0);
 });
 
 test("on Windows the switch says Linux only for now, instead of a toggle that can't work", async ({

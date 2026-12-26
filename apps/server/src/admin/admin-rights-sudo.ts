@@ -15,15 +15,29 @@ import { existsSync } from "node:fs";
  * - The bytes are overwritten as soon as sudo has them. The caller overwrites its own copy too.
  * - Whatever sudo or the script prints has the password cut out before anyone sees it, in case
  *   a tool ever echoed it.
- * - The command is fixed: bash, a constant one-line wrapper, and the script with checked
- *   arguments. There is no shell string built from input.
+ * - The command is fixed: bash, a constant one-line wrapper, and checked arguments. There is no
+ *   shell string built from input.
+ * - The setup script is not read from disk as root. Its text, as it was when Hearth started, comes
+ *   from the server's memory on the same input, after the password line. Hearth's own folder
+ *   belongs to Hearth's account (which Ember's shell runs as), so a file changed there later is
+ *   never what root runs.
  */
 
 /** Printed by the wrapper once sudo has let it start: tells "sudo said no" from "the script failed". */
 export const STARTED_MARK = "hearth-admin-rights: started";
 
-/** Runs the script given as its arguments, after saying it started. A constant: nothing is spliced in. */
-const WRAPPER = `printf '%s\\n' '${STARTED_MARK}'; exec /bin/bash "$@"`;
+/**
+ * Written on the input just before the script. Everything up to it is dropped by the wrapper, so
+ * if sudo ever started without reading the password line (it needed none after all), that line is
+ * thrown away, never run as a command.
+ */
+export const SCRIPT_MARK = "#hearth-admin-rights: the script follows";
+
+/**
+ * Says it started, reads the script from its input (what is left after sudo took the password
+ * line), and runs it with the arguments. A constant: nothing is spliced into it.
+ */
+const WRAPPER = `printf '%s\\n' '${STARTED_MARK}'; script="$(cat)"; exec /bin/bash -c "\${script#*'${SCRIPT_MARK}'}" hearth-admin-rights "$@"`;
 
 const SUDO_PATHS = ["/usr/bin/sudo", "/bin/sudo", "/usr/local/bin/sudo"];
 
@@ -56,8 +70,8 @@ export type SudoOutcome =
   | "failed";
 
 /**
- * Runs `script args...` as root through sudo. `password` null means sudo is asked without one
- * (an account that may use sudo without a password); it then fails rather than wait.
+ * Runs the script (its text) with `args` as root through sudo. `password` null means sudo is asked
+ * without one (an account that may use sudo without a password); it then fails rather than wait.
  */
 export type SudoRunner = (
   script: string,
@@ -70,8 +84,8 @@ export function findSudo(exists: (p: string) => boolean = existsSync): string | 
   return SUDO_PATHS.find((p) => exists(p));
 }
 
-/** The exact command line sudo is started with. The password is never part of it. */
-export function sudoArgv(script: string, args: readonly string[], withPassword: boolean): string[] {
+/** The exact command line sudo is started with. Neither the password nor the script is part of it. */
+export function sudoArgv(args: readonly string[], withPassword: boolean): string[] {
   return [
     "-k",
     ...(withPassword ? ["-S", "-p", ""] : ["-n"]),
@@ -80,16 +94,21 @@ export function sudoArgv(script: string, args: readonly string[], withPassword: 
     "-c",
     WRAPPER,
     "hearth-admin-rights",
-    script,
     ...args,
   ];
 }
 
-/** Every copy of `secret` in `text` replaced, so output can be shown and logged. */
+/**
+ * Every copy of `secret` in `text` replaced, so output can be shown and logged. Compared as bytes:
+ * the password is never turned into a string here (a string can't be overwritten afterwards).
+ */
 export function withoutSecret(text: string, secret: Buffer | null): string {
   if (!secret || secret.length === 0) return text;
-  const s = secret.toString("utf8");
-  return s.length ? text.split(s).join("[removed]") : text;
+  const mark = Buffer.from("[removed]");
+  let bytes = Buffer.from(text, "utf8");
+  for (let at = bytes.indexOf(secret); at >= 0; at = bytes.indexOf(secret, at + mark.length))
+    bytes = Buffer.concat([bytes.subarray(0, at), mark, bytes.subarray(at + secret.length)]);
+  return bytes.toString("utf8");
 }
 
 export const realSudo: SudoRunner = (script, args, password, opts = {}) =>
@@ -99,7 +118,12 @@ export const realSudo: SudoRunner = (script, args, password, opts = {}) =>
       resolve({ started: false, code: null, out: "", err: "", spawnError: "ENOENT" });
       return;
     }
-    const child = spawn(sudo, sudoArgv(script, args, password !== null), {
+    // A password holding the mark itself would confuse the wrapper: no real one does.
+    if (password?.includes(SCRIPT_MARK)) {
+      resolve({ started: false, code: 1, out: "", err: "sudo: incorrect password" });
+      return;
+    }
+    const child = spawn(sudo, sudoArgv(args, password !== null), {
       env: ENV,
       cwd: opts.cwd,
       stdio: ["pipe", "pipe", "pipe"],
@@ -108,10 +132,13 @@ export const realSudo: SudoRunner = (script, args, password, opts = {}) =>
     let out = "";
     let err = "";
     let timedOut = false;
+    // Too long: asked to stop (sudo passes that on to the script), then stopped outright.
+    let hard: NodeJS.Timeout | undefined;
     const timer = setTimeout(
       () => {
         timedOut = true;
-        child.kill("SIGKILL");
+        child.kill("SIGTERM");
+        hard = setTimeout(() => child.kill("SIGKILL"), 5_000);
       },
       opts.timeoutMs ?? 4 * 60_000,
     );
@@ -130,10 +157,14 @@ export const realSudo: SudoRunner = (script, args, password, opts = {}) =>
       const line = Buffer.alloc(password.length + 1);
       password.copy(line);
       line[password.length] = 0x0a;
-      child.stdin.end(line, () => line.fill(0));
-    } else child.stdin.end();
+      child.stdin.write(line, () => line.fill(0));
+    }
+    // Then the script itself, after its mark, which the wrapper reads to the end.
+    child.stdin.end(`${SCRIPT_MARK}\n${script}`);
     const done = (code: number | null, spawnError?: string) => {
       clearTimeout(timer);
+      clearTimeout(hard);
+      // Scrubbed while the caller's copy of the password still exists (it is wiped after this).
       const clean = (s: string) => withoutSecret(s, password);
       const started = out.includes(STARTED_MARK);
       resolve({
@@ -155,11 +186,16 @@ export function classifySudo(r: SudoResult): SudoOutcome {
   if (r.started) return r.code === 0 ? "ok" : "script-failed";
   const e = r.err;
   if (/no new privileges/i.test(e)) return "locked-service";
-  if (/not in the sudoers file|is not allowed to (run|execute)|may not run sudo/i.test(e))
+  // The last one is sudo-rs's wording (the sudo of newer Ubuntu releases).
+  if (
+    /not in the sudoers file|is not allowed to (run|execute)|may not run sudo|i'm afraid i can't do that/i.test(
+      e,
+    )
+  )
     return "not-admin";
   if (/account.*(locked|expired)|temporarily locked|faillock/i.test(e)) return "account-locked";
   if (
-    /incorrect password|sorry, try again|no password was provided|a password is required|authentication fail/i.test(
+    /incorrect password|sorry, try again|no password was provided|a password is required|authentication fail|incorrect authentication/i.test(
       e,
     )
   )
@@ -170,6 +206,6 @@ export function classifySudo(r: SudoResult): SudoOutcome {
 
 /** Whether this account may use sudo without typing a password at all (nothing is then asked). */
 export async function sudoNeedsPassword(run: SudoRunner = realSudo): Promise<boolean> {
-  const r = await run("-c", ["true"], null, { timeoutMs: 15_000 });
+  const r = await run("true", [], null, { timeoutMs: 15_000 });
   return !(r.started && r.code === 0);
 }

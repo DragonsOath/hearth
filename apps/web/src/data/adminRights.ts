@@ -68,13 +68,22 @@ export async function tapForRights(
  * Carries the change out. The password travels as the request's own bytes (not inside JSON, so
  * nothing on the way parses or copies it as text) and this page keeps no copy.
  */
-export async function applyRights(ticket: string, password: string): Promise<RightsResult> {
+export async function applyRights(
+  ticket: string,
+  password: string,
+  /** The question of Ember's this answers (the owner came from its Yes): only it carries on by itself. */
+  answering?: string,
+): Promise<RightsResult> {
   const bytes = new TextEncoder().encode(password);
   let res: Response;
   try {
     res = await fetch("/api/admin/rights/apply", {
       method: "POST",
-      headers: { "content-type": "application/octet-stream", "x-hearth-ticket": ticket },
+      headers: {
+        "content-type": "application/octet-stream",
+        "x-hearth-ticket": ticket,
+        ...(answering ? { "x-hearth-ask": answering } : {}),
+      },
       body: bytes,
     });
   } catch {
@@ -124,12 +133,15 @@ export function useDeclineRights() {
   });
 }
 
-/** Whether this page is the one that tells the conversation to carry on (only one ever is). */
-export async function claimContinue(id: string): Promise<boolean> {
+/**
+ * Whether this page is the one that tells the conversation to carry on (only one ever is). By
+ * itself only for the question the owner answered; `pressed` is their Continue on any other.
+ */
+export async function claimContinue(id: string, pressed = false): Promise<boolean> {
   const r = await api<{ go: boolean }>(
     "POST",
     `/api/admin/rights/requests/${encodeURIComponent(id)}/continue`,
-    {},
+    pressed ? { pressed: true } : {},
   ).catch(() => ({ go: false }));
   return r.go;
 }

@@ -119,6 +119,8 @@ export interface RightsRequest {
   until?: string;
   status: "waiting" | "granted" | "declined";
   decidedAt?: string;
+  /** The owner turned admin rights on from this question's own Yes: it carries on by itself. */
+  answered?: boolean;
   /** The conversation was already told to carry on (once). */
   continued?: boolean;
 }

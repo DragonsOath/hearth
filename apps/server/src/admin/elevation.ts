@@ -120,6 +120,10 @@ export type RightsGate = (
   job: { id: string; seq: number },
 ) => Promise<{ granted: true } | { granted: false; why: string }>;
 
+/** Where the owner adds a folder, a system service or a kind of change (never a terminal). */
+const RIGHTS_CHANGE =
+  "Settings, Security, Admin rights for Ember, Change what's included (ask them with request_admin_rights, naming it)";
+
 /** What Ember and the owner read while admin rights are off: where the switch is, never a terminal. */
 export const RIGHTS_OFF_SUMMARY =
   "Admin rights for Ember are off, so changes that need administrator rights wait. Only the owner turns them on, with one switch: Settings, Security, Admin rights for Ember (it asks for their passkey, and their computer's password once).";
@@ -137,6 +141,11 @@ export class Elevation {
   private gate?: RightsGate;
   /** Installed only once its key file exists (Windows: noticed without restarting Hearth). */
   private detect: boolean;
+  /**
+   * Windows: the executor's scope is still changed at the machine (the switch in Settings is
+   * Linux only for now), so what is missing is said the way it always was.
+   */
+  private readonly byTerminal: boolean;
   /** Where the owner's passkey signs root actions (F31). */
   private approvals?: RootApprovals;
 
@@ -154,6 +163,7 @@ export class Elevation {
     this.keyFile = opts.keyFile ?? DEFAULT_KEY;
     this.key = opts.key;
     this.detect = opts.detect === true;
+    this.byTerminal = opts.detect === true;
     if (opts.transport) this.transport = opts.transport;
     else if (opts.enabled) this.transport = socketTransport(opts.socketPath ?? DEFAULT_SOCKET);
   }
@@ -287,13 +297,17 @@ export class Elevation {
       return {
         ok: false,
         scope: true,
-        why: `The elevated executor has ${op} switched off. The owner can switch it on in its scope file (deploy/linux/install-elevation.sh --operations).`,
+        why: this.byTerminal
+          ? `The elevated executor has ${op} switched off. The owner can switch it on in its scope file (deploy/linux/install-elevation.sh --operations).`
+          : `Admin rights for Ember don't include this kind of change yet (${op}). The owner can add it: ${RIGHTS_CHANGE}.`,
       };
     if (target && op === "unit.control" && !s.units.includes(target))
       return {
         ok: false,
         scope: true,
-        why: `${target} is not among the units the executor may control (${s.units.join(", ") || "none yet"}). The owner can add it (install-elevation.sh --add-unit ${target}).`,
+        why: this.byTerminal
+          ? `${target} is not among the units the executor may control (${s.units.join(", ") || "none yet"}). The owner can add it (install-elevation.sh --add-unit ${target}).`
+          : `Admin rights for Ember don't include the system service ${target} yet (they include ${s.units.join(", ") || "none"}). The owner can add it: ${RIGHTS_CHANGE}.`,
       };
     if (target && op !== "unit.control") {
       // The executor's own notion of paths: the machine's (it runs there).
@@ -302,7 +316,9 @@ export class Elevation {
         return {
           ok: false,
           scope: true,
-          why: `${target} is outside the executor's scope (${s.roots.join(", ") || "no folders"}). The owner can widen it (install-elevation.sh --add-root <folder>).`,
+          why: this.byTerminal
+            ? `${target} is outside the executor's scope (${s.roots.join(", ") || "no folders"}). The owner can widen it (install-elevation.sh --add-root <folder>).`
+            : `${target} is outside the folders admin rights for Ember include (${s.roots.join(", ") || "no folders"}). The owner can add its folder: ${RIGHTS_CHANGE}.`,
         };
     }
     return { ok: true };

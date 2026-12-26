@@ -44,7 +44,10 @@ Neither takes parameters from the request. It has no general command or shell, a
 approves every use: each request carries a signed authorization for exactly that request, single
 use, valid at most 15 minutes, and every request is logged to `/var/log/hearth/elevated.jsonl`.
 Other operations (file changes in folders the owner chooses, RAID) exist only if the owner adds
-them on the machine with `install-elevation.sh`. It refuses its own files and anything that hands
+them: on the machine with `install-elevation.sh`, or in Hearth with the switch **Settings,
+Security, Admin rights for Ember** (off by default; a passkey tap, then the computer's password
+once, given to `sudo -S` on its input and kept nowhere; `apps/server/src/admin/admin-rights.ts`).
+The AI can only ask for that switch; it can never turn it on or see the password. It refuses its own files and anything that hands
 out raw privilege (sudo, accounts, SSH keys), and the AI never sees its key, socket, or requests.
 Without the helper, Hearth shows the vendors' own install commands for the person to run. Either
 way, the `docker` group gives the account broad access to the machine through Docker.

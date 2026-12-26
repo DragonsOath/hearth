@@ -189,6 +189,10 @@ export function registerAdminRightsRoutes(app: FastifyInstance, admin: Admin) {
     const s = request.session;
     if (!s || !isFullSession(s) || request.key || s.id === "ember")
       throw new ForbiddenAuthError("Only you can do this, signed in to Hearth.");
+    // Reached through another Hearth's link: a computer's administrator rights are given at that
+    // computer's own Hearth, where its owner's passkey is.
+    if (s.id === "hub-link")
+      throw new ForbiddenAuthError("Open that PC's own Hearth to give Ember admin rights there.");
     return s;
   };
   app.get("/api/admin/rights", async (request) => {
@@ -242,7 +246,14 @@ export function registerAdminRightsRoutes(app: FastifyInstance, admin: Admin) {
         const ticket = request.headers["x-hearth-ticket"];
         if (typeof ticket !== "string" || !/^[A-Za-z0-9_-]{20,64}$/.test(ticket))
           throw new InvalidRequestError("Tap your passkey first.");
-        return await rights.apply(s.id, ticket, body && body.length ? body : null);
+        // The question of Ember's the owner is answering (they came from its Yes), if any.
+        const ask = request.headers["x-hearth-ask"];
+        return await rights.apply(
+          s.id,
+          ticket,
+          body && body.length ? body : null,
+          typeof ask === "string" && /^[A-Za-z0-9_-]{6,40}$/.test(ask) ? ask : undefined,
+        );
       } finally {
         body?.fill(0);
       }
@@ -265,7 +276,11 @@ export function registerAdminRightsRoutes(app: FastifyInstance, admin: Admin) {
     "/api/admin/rights/requests/:id/continue",
     async (request) => {
       owner(request);
-      return { go: await rights.claimContinue(request.params.id) };
+      const body = z
+        .object({ pressed: z.boolean().optional() })
+        .strict()
+        .parse(request.body ?? {});
+      return { go: await rights.claimContinue(request.params.id, body.pressed === true) };
     },
   );
 }

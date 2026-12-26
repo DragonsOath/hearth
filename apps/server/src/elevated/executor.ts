@@ -287,7 +287,7 @@ export async function setupProblems(
  * system runs on its own: services, timers, cron, shell start-up, the loader, kernel modules,
  * devices, system software): never targets, whatever the scope says.
  */
-const PRIVILEGE_PATHS = [
+export const PRIVILEGE_PATHS = [
   "/etc/sudoers",
   "/etc/sudoers.d",
   "/etc/sudo.conf",

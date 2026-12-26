@@ -46,10 +46,27 @@ export function AdminRightsAsk({
   const [resumed, setResumed] = useState(false);
   const claimed = useRef(false);
   const granted = request.status === "granted";
-  // Yes was given (in Settings): carry on here, unless another tab already did. Asked once per
-  // card (the ref), and the server lets only one page win.
+  const carryOn = (pressed: boolean) => {
+    if (claimed.current || !onContinue) return;
+    claimed.current = true;
+    void claimContinue(request.id, pressed).then((mine) => {
+      if (!mine) {
+        claimed.current = false;
+        refresh();
+        return;
+      }
+      setResumed(true);
+      onContinue(request);
+      refresh();
+    });
+  };
+  // Yes was given to this very question (in Settings): carry on here, unless another tab already
+  // did. Asked once per card (the ref), and the server lets only one page win. A question the
+  // owner's Yes was not about waits for their Continue instead: nothing is said in their name in
+  // a conversation they weren't answering.
+  const answered = request.answered === true;
   useEffect(() => {
-    if (!granted || request.continued || claimed.current || !onContinue) return;
+    if (!granted || !answered || request.continued || claimed.current || !onContinue) return;
     claimed.current = true;
     void claimContinue(request.id).then((mine) => {
       if (!mine) return;
@@ -57,7 +74,7 @@ export function AdminRightsAsk({
       onContinue(request);
       refresh();
     });
-  }, [granted, request, onContinue, refresh]);
+  }, [granted, answered, request, onContinue, refresh]);
 
   const until = request.until
     ? new Date(request.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
@@ -98,7 +115,7 @@ export function AdminRightsAsk({
           <div className="mt-3 flex flex-wrap gap-2 pl-7">
             <Link
               to={adminRightsHref(request, `${pathname}${search}`)}
-              className="inline-flex min-h-11 min-w-20 items-center justify-center rounded-lg border border-gold/60 bg-gold/15 px-5 text-[0.85rem] font-medium tracking-wide text-gold transition-colors duration-200 hover:bg-gold/25"
+              className="dc-primary inline-flex min-h-11 min-w-20 items-center justify-center rounded-lg px-5 text-[0.85rem] font-medium tracking-wide transition-colors duration-200"
               data-testid="admin-rights-yes"
             >
               Yes
@@ -119,15 +136,26 @@ export function AdminRightsAsk({
           )}
         </>
       ) : granted ? (
-        <p role="status" className="text-live" data-testid="admin-rights-granted">
-          <span key={String(resumed || request.continued)} className="tr-swap">
-            {request.surface === "plan"
-              ? "Admin rights are on. The step is carrying on."
-              : resumed || request.continued
-                ? "Admin rights are on. Ember is carrying on."
-                : "Admin rights are on."}
-          </span>
-        </p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p role="status" className="text-live" data-testid="admin-rights-granted">
+            <span key={String(resumed || request.continued)} className="tr-swap">
+              {request.surface === "plan"
+                ? "Admin rights are on. The step is carrying on."
+                : resumed || request.continued
+                  ? "Admin rights are on. Ember is carrying on."
+                  : "Admin rights are on."}
+            </span>
+          </p>
+          {request.surface !== "plan" &&
+            !answered &&
+            !resumed &&
+            !request.continued &&
+            onContinue && (
+              <Button onClick={() => carryOn(true)} data-testid="admin-rights-continue">
+                Continue this
+              </Button>
+            )}
+        </div>
       ) : (
         <p role="status" className="leading-relaxed text-muted" data-testid="admin-rights-declined">
           No admin rights, so this stopped here: {request.reason}. Nothing was changed. Ask again
@@ -217,7 +245,7 @@ export function AdminRightsStepPrompt() {
     <div
       role="alertdialog"
       aria-label="A step of your plan needs admin rights"
-      className="fixed inset-x-4 bottom-24 z-50 mx-auto max-w-lg rounded-2xl bg-raised shadow-2xl backdrop-blur-xl md:bottom-6"
+      className="fixed inset-x-4 bottom-24 z-50 mx-auto max-w-lg rounded-2xl bg-raised shadow-2xl md:bottom-6"
       data-testid="admin-rights-step"
     >
       <AdminRightsAsk request={first} />

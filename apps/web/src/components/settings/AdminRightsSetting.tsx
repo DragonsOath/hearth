@@ -259,21 +259,42 @@ function ScopeEditor({
   );
 }
 
-/** The scope a flow starts from: what is set now (or suggested), plus what Ember asked for. */
-function startScope(view: AdminRightsView, want?: RightsRequest["want"]): RightsScope {
+/**
+ * The scope a flow starts from: what is set now, or what Hearth suggests. What Ember asked for is
+ * never added by itself: it is offered beside the list, named as hers, for the owner to add.
+ */
+function startScope(view: AdminRightsView): RightsScope {
   const from = view.scope ?? view.suggested;
-  const scope: RightsScope = {
-    roots: [...from.roots],
-    groups: [...from.groups],
-    units: [...from.units],
+  return { roots: [...from.roots], groups: [...from.groups], units: [...from.units] };
+}
+
+/** What Ember asked to include that the scope lacks, in words, with the scope it would make. */
+function emberOffer(
+  scope: RightsScope,
+  want?: RightsRequest["want"],
+): { what: string; next: RightsScope } | undefined {
+  if (!want) return undefined;
+  const next: RightsScope = {
+    roots: [...scope.roots],
+    groups: [...scope.groups],
+    units: [...scope.units],
   };
-  if (want?.root && !scope.roots.includes(want.root)) {
-    scope.roots.push(want.root);
-    if (!scope.groups.includes("files")) scope.groups.push("files");
+  const what: string[] = [];
+  if (want.root && !next.roots.includes(want.root)) {
+    next.roots.push(want.root);
+    if (!next.groups.includes("files")) next.groups.push("files");
+    what.push(`the folder ${want.root}`);
   }
-  if (want?.unit && !scope.units.includes(want.unit)) scope.units.push(want.unit);
-  if (want?.group && !scope.groups.includes(want.group)) scope.groups.push(want.group);
-  return scope;
+  if (want.unit && !next.units.includes(want.unit)) {
+    next.units.push(want.unit);
+    what.push(`the system service ${want.unit}`);
+  }
+  if (want.group && !next.groups.includes(want.group)) {
+    next.groups.push(want.group);
+    const g = RIGHTS_GROUPS.find((x) => x.id === want.group);
+    what.push(g ? `"${g.label}"` : want.group);
+  }
+  return what.length ? { what: what.join(" and "), next } : undefined;
 }
 
 export function AdminRightsSetting() {
@@ -298,6 +319,8 @@ export function AdminRightsSetting() {
   const linked = hash === "#admin-rights";
   const view = q.data;
   const asked = view?.requests.find((r) => r.id === params.get("ask"));
+  // Only a question that is still waiting is "answered" by what happens here.
+  const answering = asked?.status === "waiting" ? asked.id : undefined;
   const from = params.get("from");
   const back = from && from.startsWith("/") && !from.startsWith("//") ? from : undefined;
 
@@ -363,7 +386,7 @@ export function AdminRightsSetting() {
         return;
       }
       setFlow({ step: "working", action });
-      finish(await applyRights(t.ticket, ""), action, scope);
+      finish(await applyRights(t.ticket, "", answering), action, scope);
     } catch (e) {
       setProblem({ text: passkeyProblem(e) });
       setFlow({ step: "review", action, ...(scope ? { scope } : {}) });
@@ -383,7 +406,7 @@ export function AdminRightsSetting() {
       const ticket = flow.ticket ?? (await tapForRights(action, scope)).ticket;
       setPassword("");
       setFlow({ step: "working", action });
-      finish(await applyRights(ticket, typed), action, scope);
+      finish(await applyRights(ticket, typed, answering), action, scope);
     } catch (err) {
       setProblem({ text: passkeyProblem(err) });
       setFlow({ step: "password", action, ...(scope ? { scope } : {}) });
@@ -402,7 +425,7 @@ export function AdminRightsSetting() {
     setFlow({
       step: "review",
       action: "on",
-      ...(view.state === "off" ? { scope: startScope(view, asked?.want) } : {}),
+      ...(view.state === "off" ? { scope: startScope(view) } : {}),
     });
   };
   const scopeNow = view.scope ?? view.suggested;
@@ -413,6 +436,7 @@ export function AdminRightsSetting() {
   if (flow.step === "review") {
     const { action, scope } = flow;
     const resume = action === "on" && view.state === "paused";
+    const offer = scope && !resume ? emberOffer(scope, asked?.want) : undefined;
     panel = (
       <div className="ar-rise space-y-3 rounded-xl border border-gold/30 bg-bg/60 p-4 sm:p-5">
         {action === "remove" ? (
@@ -423,7 +447,7 @@ export function AdminRightsSetting() {
         ) : action === "repair" ? (
           <p className="text-[0.88rem] leading-relaxed text-muted">
             This sets the admin helper up again as it is: it gets this release&apos;s version and
-            trusts your passkeys if none is trusted yet.
+            trusts the passkey you use now if none is trusted yet.
           </p>
         ) : resume ? (
           <p className="text-[0.88rem] leading-relaxed text-muted">
@@ -434,6 +458,21 @@ export function AdminRightsSetting() {
             <h4 className="text-[0.92rem] text-ink">
               {action === "on" ? "What admin rights will include" : "What admin rights include"}
             </h4>
+            {offer && (
+              <p
+                className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-gold/40 bg-gold/10 px-3 py-2 text-[0.86rem] leading-relaxed text-ink"
+                data-testid="admin-rights-offer"
+              >
+                <Tag tone="gold">Ember asked</Tag>
+                <span className="min-w-0 break-words">Also include {offer.what}?</span>
+                <Button
+                  onClick={() => setFlow({ step: "review", action, scope: offer.next })}
+                  data-testid="admin-rights-offer-add"
+                >
+                  Add it
+                </Button>
+              </p>
+            )}
             {editing ? (
               <ScopeEditor
                 scope={scope}
@@ -491,6 +530,11 @@ export function AdminRightsSetting() {
         )}
         {!resume && view.needsPassword && view.passkeys.length > 0 && (
           <p className="text-[0.8rem] text-muted">Then your computer&apos;s password, once.</p>
+        )}
+        {action === "on" && !resume && view.passkeys.length > 1 && (
+          <p className="text-[0.8rem] leading-relaxed text-muted" data-testid="admin-rights-which">
+            The passkey you use now is the one that approves admin steps afterwards.
+          </p>
         )}
       </div>
     );
@@ -735,7 +779,7 @@ export function AdminRightsSetting() {
                   setFlow({
                     step: "review",
                     action: "change",
-                    scope: startScope(view, asked?.want),
+                    scope: startScope(view),
                   });
                 }}
                 data-testid="admin-rights-change"

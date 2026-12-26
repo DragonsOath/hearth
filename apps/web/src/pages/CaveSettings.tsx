@@ -1,6 +1,7 @@
 import { useClaudeStatus } from "../data/agent";
 import { AddonSlot, PremiumCard } from "../components/AddonSlot";
 import { FullAccessSetting } from "../components/settings/FullAccessSetting";
+import { ShowCommandsSetting } from "../components/settings/ShowCommandsSetting";
 import { OllamaSetting } from "../components/settings/OllamaSetting";
 import { useState } from "react";
 import { CLAUDE_MODELS, DEFAULT_AI_NAME } from "@dragon-control/core";
@@ -301,6 +302,9 @@ export function CaveSettings() {
       </Section>
       <Section title="Ember: What it asks before acting" id="full-access">
         <FullAccessSetting />
+      </Section>
+      <Section title="Ember: how approvals look" id="approvals">
+        <ShowCommandsSetting />
       </Section>
       <Section title="Ember: Ollama (free AI on your own hardware)" id="ollama">
         <OllamaSetting />

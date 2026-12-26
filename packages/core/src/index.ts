@@ -48,6 +48,7 @@ export * from "./memory";
 export * from "./relevance";
 export * from "./cave";
 export * from "./jobs";
+export * from "./approval-words";
 export * from "./apps";
 export * from "./pcs";
 export * from "./projects";

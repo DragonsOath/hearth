@@ -34,6 +34,9 @@ test("an approval proposed in a chat renders in that chat, and the result follow
   await expect(card).toBeVisible();
   await expect(card).toContainText("Plan:");
   await expect(card.getByRole("button", { name: "Decline" })).toBeVisible();
+  // One honest line about what approving does, from Hearth's own steps (12-25).
+  await expect(card.getByTestId("approval-effect")).toHaveAttribute("data-effect", "changes");
+  await expect(card.getByTestId("approval-effect")).toContainText("Changes: stop");
   // It is on screen, so no second copy slides in.
   await expect(page.getByTestId("approval-dock")).toHaveCount(0);
   await card.screenshot({

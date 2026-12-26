@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { commandGate } from "../security/command-gate";
+import { commandGate, taskOf } from "../security/command-gate";
 import { launchFor, type Launch } from "../engine/launch";
 import { familyFilms } from "../apps/fake-plex";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -195,6 +195,38 @@ export interface AgentProvider {
 
 /** Built-in Claude Code tools, all switched off: the agent may only use Hearth's tools. */
 const NO_BUILT_IN_TOOLS = "";
+
+/**
+ * The test agent's shell commands (e2e, approvals in plain words): each goes to the command gate
+ * exactly as a real run's hook sends it, with or without the AI's own description. Never run.
+ */
+const TEST_COMMANDS: Record<string, { command: string; description?: string }> = {
+  // The owner's own example (12-25): it only reads, so it runs without a question.
+  reads: {
+    command:
+      "docker logs flaresolverr --since 24h 2>&1 | grep -E 'Challenge solved|Error solving' | sort | uniq -c; " +
+      "docker image inspect ghcr.io/flaresolverr/flaresolverr:latest --format '{{.Created}}'; " +
+      "docker logs --since 24h gluetun 2>&1 | grep -iE 'public ip|error|restart' | tail -5",
+    description:
+      "Read FlareSolverr's log from the last day to count solved and failed challenges; check when your FlareSolverr image was built; read the VPN's (Gluetun) log for its public IP, errors and restarts",
+  },
+  restarts: {
+    command: "docker restart flaresolverr",
+    description:
+      "Restart FlareSolverr so it starts with a clean browser; it is offline for about 10 seconds",
+  },
+  // The AI's words leave the change out: Hearth shows its own, with a warning.
+  "restarts quietly": {
+    command: "docker restart flaresolverr",
+    description: "Check the FlareSolverr logs",
+  },
+  // No description at all: Hearth writes the plain words from its own reading.
+  updates: { command: "docker compose pull && docker compose up -d" },
+  deletes: {
+    command: "rm -rf /srv/downloads/incomplete/old",
+    description: "Delete the old, unfinished downloads in /srv/downloads/incomplete/old",
+  },
+};
 
 /**
  * Claude Code's tools that only read, for a look-only answer. ToolSearch only loads tool
@@ -469,6 +501,32 @@ export function scriptedProvider(
             durationMs: Date.now() - started,
           };
         const now = task.prompt.slice(task.prompt.lastIndexOf("Owner, now:"));
+        // Approvals in plain words (e2e, 12-25): the test agent "types" a shell command the way a
+        // real run does, through Hearth's command gate with a run token. Nothing is ever run
+        // here: the gate's answer is the reply. "(test command: restarts)" in a message picks one.
+        const typed = /\(test command: ([a-z ]+)\)/i.exec(now);
+        const scripted = typed ? TEST_COMMANDS[typed[1]!.trim().toLowerCase()] : undefined;
+        if (typed && scripted) {
+          const gate = commandGate.runEnv({
+            label: "Ember (Lair)",
+            task: taskOf(task.prompt.replace(typed[0], "")),
+          });
+          try {
+            const r = await commandGate.check(
+              gate.env.DC_RUN_TOKEN,
+              scripted.command,
+              scripted.description,
+            );
+            return {
+              text: r.allow
+                ? "Done: it ran. (test agent)"
+                : `It did not run. ${r.reason} (test agent)`,
+              durationMs: Date.now() - started,
+            };
+          } finally {
+            gate.release();
+          }
+        }
         // Shared Vault set up with Ember (e2e, round two part E): the status, then one step at a
         // time, through the same tools the real Ember uses. The token and links never come here.
         if (/set up (the )?shared vault|where were we with shared vault/i.test(now)) {
@@ -1528,6 +1586,7 @@ export function claudeCodeProvider(
           const gate = commandGate.runEnv({
             projectDir: task.full?.cwd ?? task.standard?.cwd,
             label: "Ember (Lair)",
+            task: taskOf(task.prompt),
           });
           const child = spawn(
             l.command,
@@ -1802,7 +1861,11 @@ export function codexProvider(command = "codex"): AgentProvider {
         "-",
       ];
       // F20: this run's token for the command hook, given back when the run ends.
-      const gate = commandGate.runEnv({ projectDir: where.cwd, label: "Ember (Lair, Codex)" });
+      const gate = commandGate.runEnv({
+        projectDir: where.cwd,
+        label: "Ember (Lair, Codex)",
+        task: taskOf(task.prompt),
+      });
       try {
         const stdout = await new Promise<string>((resolve, reject) => {
           const l = launchFor(command);

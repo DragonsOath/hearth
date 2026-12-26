@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { commandGate } from "../security/command-gate";
+import { COMMAND_WORDS_NOTE, commandGate, taskOf } from "../security/command-gate";
 import { launchFor } from "./launch";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -27,7 +27,8 @@ export const SYSTEM_NOTE =
   "folder, and continue the conversation naturally. You can't ask questions mid-run, so make sensible choices " +
   "and say what you assumed; if you genuinely need the owner's decision, ask it at the end of your reply and " +
   "stop. If a command is refused, skip that step, finish the rest, and say what was skipped. Keep the final " +
-  "reply short and plain: what you did, and which file to open to see it.";
+  "reply short and plain: what you did, and which file to open to see it. " +
+  COMMAND_WORDS_NOTE;
 
 /**
  * Hearth's own guide for the AI (docs/HEARTH_FOR_AI.md): its pages, buttons and settings, so
@@ -344,7 +345,11 @@ export abstract class StreamRunner implements Runner {
     const res = emptyResult();
     let child: ChildProcess;
     // F20: this run's token for the command hook (security/command-gate.ts), given back at the end.
-    const gate = commandGate.runEnv({ projectDir: o.cwd, label: "Ember (War Room)" });
+    const gate = commandGate.runEnv({
+      projectDir: o.cwd,
+      label: "Ember (War Room)",
+      task: taskOf(o.prompt),
+    });
     try {
       // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
       const l = launchFor(this.binary);

@@ -6,6 +6,8 @@ import { WithWorkspace } from "../components/WithWorkspace";
 import { EmptyState, PageHeader, RowLink, Rows, Section, Segmented, cx } from "../components/ui";
 import { serviceDot } from "../components/shell/Sidebar";
 import { useAudit } from "../data/api";
+import { useShowCommands } from "../data/approvalStyle";
+import { AuditCommand, isEmberCommand } from "../components/jobs/AuditCommand";
 import { ago, publicHref } from "../lib/format";
 import { BackupsSection } from "./BackupsSection";
 
@@ -168,6 +170,7 @@ function NetworkContent({ ws }: { ws: Workspace }) {
 function LogsContent({ ws }: { ws: Workspace }) {
   const [view, setView] = useState<"changes" | "activity">("changes");
   const audit = useAudit(100);
+  const showCommands = useShowCommands();
   const tone = { good: "text-live", neutral: "text-faint", attention: "text-amber" };
   const who = { you: "You", "dragon-control": "Hearth", agent: "The AI" } as const;
   return (
@@ -193,7 +196,11 @@ function LogsContent({ ws }: { ws: Workspace }) {
           {(audit.data ?? []).map((a) => (
             <li key={a.id} className="flex flex-col gap-0.5 py-3 sm:flex-row sm:gap-4">
               <span className="w-32 shrink-0 text-[0.78rem] text-faint">{who[a.actor]}</span>
-              <span className="flex-1 text-[0.9rem] text-ink">{a.action}</span>
+              {isEmberCommand(a) ? (
+                <AuditCommand a={a} showCode={showCommands} />
+              ) : (
+                <span className="flex-1 text-[0.9rem] text-ink">{a.action}</span>
+              )}
               <span className="shrink-0 text-[0.76rem] text-faint tabular">{ago(a.at)}</span>
             </li>
           ))}

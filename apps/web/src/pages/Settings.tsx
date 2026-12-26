@@ -11,6 +11,7 @@ import { PlayersSettings } from "../components/settings/PlayersSettings";
 import { RequestLine } from "../components/texts/RequestLine";
 import { WebUiVia } from "../components/settings/WebUiVia";
 import { HomelabRules } from "../components/settings/HomelabRules";
+import { commandSummary, isEmberCommand } from "../components/jobs/AuditCommand";
 import { CaveSettings } from "./CaveSettings";
 import { useHealth } from "../useHealth";
 import {
@@ -146,7 +147,7 @@ function RecentChanges() {
         <li key={r.id} className="flex min-h-12 items-center gap-4 py-3" data-testid="audit-row">
           <span className="flex-1 text-[0.9rem] text-ink">
             <span className="text-muted">{who[r.actor]} · </span>
-            {r.action}
+            {isEmberCommand(r) ? commandSummary(r) : r.action}
           </span>
           <span className="text-[0.78rem] whitespace-nowrap text-faint">{ago(r.at)}</span>
         </li>
@@ -477,6 +478,7 @@ const SECTION_TABS: Record<string, SettingsTab> = {
   players: "general",
   ollama: "cave",
   "full-access": "cave",
+  approvals: "cave",
   "show-and-tell": "cave",
   blueprint: "backups",
 };

@@ -9151,8 +9151,13 @@ export async function buildApp({
             actor: "agent",
             action: "ember-command",
             target: e.run,
-            detail: { command: e.command, kind: e.kind, outcome: e.outcome },
+            // The plain words as they were shown, beside the code itself (the Logs page leads
+            // with the words; the code is one tap away).
+            detail: { command: e.command, kind: e.kind, outcome: e.outcome, plain: e.plain },
           }),
+        // Where "Needs your attention" goes (Discord, ntfy and the rest): the plain words, never
+        // the code. A notice that fails is logged by the notifier and never holds the question.
+        held: (p) => void notifier.announceCommandApproval(p).catch(() => undefined),
       });
     } catch (e) {
       app.log.warn({ err: (e as Error).message }, "The command hook could not be written");
@@ -9165,14 +9170,49 @@ export async function buildApp({
       return reply.code(403).send({ allow: false, reason: "Only from this machine." });
     const token = request.headers["x-hearth-run"];
     const body = z
-      .object({ command: z.string().max(100_000) })
+      .object({
+        command: z.string().max(100_000),
+        // The AI's own plain words for it. Optional: Hearth writes its own when there are none.
+        description: z.string().max(2_000).optional(),
+      })
       .strict()
       .parse(request.body ?? {});
-    return commandGate.check(typeof token === "string" ? token : undefined, body.command);
+    return commandGate.check(
+      typeof token === "string" ? token : undefined,
+      body.command,
+      body.description,
+    );
   });
   app.get("/api/agent/command-approvals", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    return { pending: commandGate.list() };
+    return {
+      pending: commandGate.list(),
+      showCommands: (await getSetting(db, "approval_show_commands")) === true,
+    };
+  });
+  // Settings, Ember, "Show commands (for developers)": only how approvals look. What needs an
+  // approval, and who may give it, are not touched by it.
+  app.get("/api/agent/approval-style", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return { showCommands: (await getSetting(db, "approval_show_commands")) === true };
+  });
+  app.put("/api/agent/approval-style", async (request) => {
+    const session = request.session;
+    if (!session || !isFullSession(session) || request.key)
+      throw new ForbiddenAuthError("Only you can change this, in Hearth.");
+    const { showCommands } = z
+      .object({ showCommands: z.boolean() })
+      .strict()
+      .parse(request.body ?? {});
+    await setSetting(db, "approval_show_commands", showCommands);
+    await recordAudit(db, {
+      actor: "you",
+      action: showCommands
+        ? "Turned on Show commands (for developers)"
+        : "Turned off Show commands (for developers)",
+      target: "approvals",
+    });
+    return { showCommands };
   });
   app.post<{ Params: { id: string } }>("/api/agent/command-approvals/:id", async (request) => {
     const session = request.session;

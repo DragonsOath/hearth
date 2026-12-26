@@ -34,6 +34,8 @@ Hearth is a homelab control center that lives on your PC (Linux or Windows). In 
   more) with keys from your Secure Vault, never shown to it.
 - It proposes changes as plans you approve, or does them directly, asking you first as you chose
   (**What it asks before acting**).
+- When it asks, it asks in plain words: what it will do, why, and whether it changes anything.
+  The code is one tap away (**Show the command**).
 - Choose its brain: **Claude Code**, **Codex**, or **Ollama** (free, on your own hardware).
 - It remembers your homelab: projects, decisions, fixes, wins, and how you like things done.
 - Give it a name, a look, a voice and a personality.
@@ -783,6 +785,10 @@ acting**, or the **asks** picker in the War Room's footer, the same setting:
 
 With the first two, a War Room message with words like "delete" or "sudo" also waits for your
 approval before it starts. It never gives itself sudo rights. Only you change this setting.
+
+Next to it, Settings, Ember, **How approvals look**: **Show commands (for developers)**, off by
+default. What an approval says, and what this switch does, is under Security, **Approvals in
+plain words**.
 
 <!-- feature: ember-mark -->
 
@@ -3443,13 +3449,32 @@ Tabs: **General**, **PCs and devices**, **Request line**, **Ember**, **Security*
   When a step only learns what it will do while running, **A step of your plan needs your
   passkey** appears with what it will do: **Approve with your passkey** or **Decline** (nothing
   changes). A plan for another PC is approved in that PC's own Hearth.
-- **Ember's commands go through Hearth first**: when Ember (Claude Code, in the Lair or the War
-  Room) wants to type a shell command, Hearth checks it before it runs. Reading always runs.
-  Changes follow your **asks** setting: every change waits for you, only risky ones do, or (Full
-  access) none do. **Ember wants to run a command** shows the command with **Allow** and
-  **Decline**; no answer within 10 minutes is Decline. Commands that touch Hearth's own data,
-  keys or backups, or the Docker socket directly, are always refused. Every command is in the
-  audit trail.
+- **Ember's commands go through Hearth first**: when Ember (Claude Code or Codex, in the Lair,
+  the War Room or a Council) wants to type a shell command, Hearth checks it before it runs.
+  Reading always runs. Changes follow your **asks** setting: every change waits for you, only
+  risky ones do, or (Full access) none do. A command that waits asks you in plain words, with
+  **Allow** and **Decline**; no answer within 10 minutes is Decline. Commands that touch
+  Hearth's own data, keys or backups, or the Docker socket directly, are always refused. Every
+  command is in the audit trail (Systems, Logs), in the same plain words.
+
+<!-- feature: plain-approvals -->
+
+- **Approvals in plain words**: an approval never leads with code. It says **what** it will do
+  ("Restart FlareSolverr so it starts with a clean browser"), **why** (your own request), and
+  one honest line about its effect: **Only looks. Changes nothing.**, **Changes: ...** (what,
+  and that an app is offline for a moment), **Can't be undone: ...** (what is deleted), or
+  **May change something** when Hearth can't tell from the command alone. The heading says the
+  same: **Ember wants to change something**, **Ember wants to do something that can't be
+  undone**. The effect line is always Hearth's own reading of the command, never Ember's
+  say-so. Ember describes each command; when its words leave out a change Hearth found, Hearth
+  shows its own words and says so. With no description, Hearth writes the plain words itself.
+  The code is behind **Show the command** (and **Hide the command**). **Settings, Ember, How
+  approvals look, Show commands (for developers)** (off by default) opens the code under the
+  plain words everywhere; it never changes what needs an approval. A plan's card has the same
+  effect line above **Approve and run**, and a request to an app's own API is behind **Show the
+  request**. Claude Code's own questions in Remote Control read the same way. A command that
+  waits also goes to **Needs your attention** (Discord, ntfy and the rest) in plain words,
+  never the code; you answer it in Hearth.
 - **Reached from the internet**: if a device on the internet connects to Hearth directly, with
   no proxy in between, Home and the bell say **Hearth was reached straight from the internet**,
   with the time and what to close on your router.

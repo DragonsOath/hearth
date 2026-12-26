@@ -247,6 +247,11 @@ export interface SettingValues {
   update_announced: string;
   /** Check for updates (Settings, About); off: Hearth never asks GitHub on its own. */
   update_check_auto: boolean;
+  /**
+   * Settings, Ember, "Show commands (for developers)": approvals show the code under their plain
+   * words without being asked. Off (and unset): the code waits behind "Show the command".
+   */
+  approval_show_commands: boolean;
   /** Release channel (Settings, About): stable (releases marked stable) or fast (every release). */
   update_channel: "stable" | "fast";
   /** Ember: AI budget and models, and the day the budget warning last went out. */

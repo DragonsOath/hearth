@@ -24,6 +24,31 @@ describe("remoteQuestion", () => {
     ]);
   });
 
+  it("carries Hearth's plain words for the question, and drops a shape it doesn't know", () => {
+    const plain = {
+      what: ["Restart the FlareSolverr container"],
+      by: "ember",
+      effect: "changes",
+      effectLine: "Changes: restarts flaresolverr (offline for a moment while it restarts).",
+      command: "docker restart flaresolverr",
+    };
+    const note = (extra: string) =>
+      [
+        "Claude Code is asking: Bash command",
+        "> docker restart flaresolverr",
+        "> Restart the FlareSolverr container",
+        extra,
+        "Do you want to proceed?",
+        "1. Yes",
+        "2. No",
+      ].join("\n");
+    const q = remoteQuestion(note(`@plain ${JSON.stringify(plain)}`));
+    expect(q?.plain).toEqual(plain);
+    expect(q?.question).toBe("Do you want to proceed?");
+    expect(remoteQuestion(note('@plain {"what":"x","effect":"harmless"}'))?.plain).toBeUndefined();
+    expect(remoteQuestion(note("@plain not json"))?.plain).toBeUndefined();
+  });
+
   it("leaves other notes alone", () => {
     expect(remoteQuestion("Starting Remote Control for this conversation…")).toBeUndefined();
     expect(remoteQuestion("Claude Code is asking: something with no answers")).toBeUndefined();

@@ -1023,6 +1023,36 @@ html[data-theme="hearth"] .stroke-bg {
 
 /* ---------- The Request line (docs/design/TEXT_REQUESTS.md, "Motion") ---------- */
 
+/* An approval that waits for the owner rises in from the edge it sits on (12-25). */
+.approval-rise {
+  animation: approval-rise 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes approval-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+/* A question about a change is never read through the page behind it: solid under every theme,
+   and under the Hearth theme's smoked glass a near-solid dark pane with the page blurred away. */
+.approval-card {
+  background: linear-gradient(var(--color-raised), var(--color-raised)), var(--color-bg);
+  backdrop-filter: blur(24px);
+}
+html[data-theme="hearth"] .approval-card {
+  background: linear-gradient(var(--color-raised), var(--color-raised)), rgb(7 4 3 / 0.92);
+}
+/* The code behind an approval, when it is asked for: it settles in under its link. */
+.plain-code {
+  animation: fade-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .approval-rise,
+  .plain-code {
+    animation: none;
+  }
+}
+
 /* A button's label changing state (Approve, Approving, Approved): the new words rise in. */
 .tr-swap {
   display: inline-flex;

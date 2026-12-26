@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Check, ChevronDown, Clock3, Eye, Minus, X } from "lucide-react";
-import type { CaveActivity, Job, JobStep } from "@dragon-control/core";
+import { planEffect, type CaveActivity, type Job, type JobStep } from "@dragon-control/core";
 import { cx } from "../ui";
+import { EffectLine, ShowCode } from "../jobs/PlainWords";
+import { useShowCommands } from "../../data/approvalStyle";
 import { useJob, useJobDecision, useJobs } from "../../data/jobs";
 import { useOnScreen } from "../jobs/onScreen";
 import { useDesk, usePanelHref } from "../desk/links";
@@ -26,6 +28,9 @@ const isRowsPlan = (j: Job) =>
   j.steps.some(
     (s) => s.kind === "app-plex-control" && /^home-(row|layout)-/.test(String(s.params?.op ?? "")),
   );
+
+/** A step whose "exact change" is a raw request to an app's own API (method, path and body). */
+const isRawRequest = (s: JobStep) => s.kind === "app-api-call";
 
 type Tone = "running" | "done" | "failed" | "waiting" | "stopped" | "pending";
 
@@ -143,6 +148,7 @@ export function JobCard({
 }) {
   // This plan's approval is on screen here, so the approval prompt leaves it alone.
   useOnScreen(id, !dock);
+  const showCommands = useShowCommands();
   const job = useJob(id);
   const decide = useJobDecision();
   const j: Job | undefined = job.data;
@@ -173,6 +179,8 @@ export function JobCard({
   };
   const guarded = j.steps.some((s) => s.params?.protected === "yes");
   const shown = !beside ? fallback?.show : undefined;
+  // What approving does, in one honest line, from the steps themselves (12-25).
+  const effect = planEffect(j.steps);
   return (
     <div
       className={cx(
@@ -256,7 +264,16 @@ export function JobCard({
                     · Verified by reading it back
                   </span>
                 )}
-                {s.change && (
+                {s.change && isRawRequest(s) && (
+                  // A request to an app's own API is code: the step's plain words lead, and the
+                  // request itself is one tap away (open already for developers).
+                  <ShowCode
+                    what="request"
+                    open={showCommands}
+                    code={s.change.settings.map((c) => `${c.name}\n${c.after}`).join("\n\n")}
+                  />
+                )}
+                {s.change && !isRawRequest(s) && (
                   <span
                     className="mt-1 block space-y-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]"
                     data-testid="step-change"
@@ -312,6 +329,9 @@ export function JobCard({
       )}
       {waiting && j.approval && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          <EffectLine effect={effect.effect} className="w-full" small>
+            {effect.effectLine}
+          </EffectLine>
           <p className="w-full text-[0.78rem] text-amber">
             Nothing has run. It waits for your approval of exactly these steps.
             {guarded && " It changes a protected system, so you'll confirm it's you."}

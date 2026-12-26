@@ -69,7 +69,7 @@ Full screen: the AI conversation, projects, and Hearth's panels.
   them, iPhones use Immich. To set it up, follow vault_setup_status.
 - **Projects**: each keeps its own conversation. Right-click to edit or delete.
 - **AI tabs** (top): **Claude Code**, **Codex**, and **Ollama**. Ollama is free AI on the
-  owner's hardware: the same Claude Code with an Ollama model as its brain (same tools, Full
+  owner's hardware: the same Claude Code run by an Ollama model (same tools, Full
   access, guide, memory). Set it up in Settings, Ember, Ollama; a model needs tool support and a
   32k memory window ("Make a Hearth copy" makes one). Slower; small models err more. The Lair can use Ollama too (AI Agent page). Each tab keeps its own conversation per
   project. Codex gets Hearth's memory tools when Claude Code has the Hearth add-on, and the Lair
@@ -78,18 +78,19 @@ Full screen: the AI conversation, projects, and Hearth's panels.
   Codex chat on that PC; the original stays.
 - **Message box**: request type, model, **asks**, **approve first** (hold changes), paperclip, mic.
 - **asks** (also Settings, Ember): **every change** (default), **risky steps**, or **only serious
-  steps**. Hearth checks each shell command first and holds what needs you. No sudo; admin steps
-  need a passkey. No step cap (a daily limit applies), up to an hour per message.
+  steps**. Hearth checks each shell command and holds what needs you, in plain words (code:
+  **Show the command**). No sudo; admin steps need a passkey. No step cap (a daily limit
+  applies); up to an hour a message.
 - **Inside any app**: the AI can send any request to a connected app's API with its Secure Vault
   key (never shown), asking first as the owner chose. Changes need the key's "changes you
   approve" setting.
-- **Mic**: dictation into the box as you speak; sending turns it off.
+- **Mic**: dictation into the box; sending turns it off.
 - **Voice chat** (waveform): talk back and forth. The **ear** button: off means it cannot hear
-  you but still speaks; after a long silence listening pauses, tap the ear to resume.
+  you but still speaks; after a long silence it pauses; tap the ear to resume.
 - **Play button** on a reply: reads it aloud.
 - **Lair panels**: three beside the chat at most; more queue, arrows top right slide them.
   Phone chat: **+** (attach, Forge, voice), menu (status, AI, panels, chats).
-- **GitHub** (top bar): repos, pull requests, commits, checks and diffs (read only, gh).
+- **GitHub** (top bar): repos, pull requests, commits, checks and diffs (read only).
 - **Terminal view**: a real terminal for the project.
 - **/rc** (War Room or Lair): the chat, live in the Claude app ("Hearth • PC • Lair • Main");
   again turns it off. **/login** signs Claude Code back in from the chat.

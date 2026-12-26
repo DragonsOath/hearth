@@ -5,6 +5,9 @@ import path from "node:path";
 import xtermHeadless from "@xterm/headless";
 import { hearthGuideFile, SYSTEM_NOTE, warmPool } from "./runners";
 import type { Term, Terminals } from "./terminal";
+import type { PlainApproval } from "@dragon-control/core";
+import { plainPermission } from "../agent/command-plain";
+import { commandGate } from "../security/command-gate";
 
 /**
  * Remote Control (/rc), ported from EMBER: the project's Claude Code conversation, opened as a live
@@ -44,6 +47,11 @@ export interface Prompt {
   details: string[];
   question: string;
   options: { key: string; label: string }[];
+  /**
+   * The same box in plain words (12-25), when Hearth can read it: what it will do and Hearth's own
+   * honest effect line. The card leads with these and keeps the code behind "Show the command".
+   */
+  plain?: PlainApproval & { command: string };
   /** A menu that waits for Enter after the number (Claude Code's one-time warnings). */
   enter?: boolean;
 }
@@ -348,6 +356,10 @@ export class Remote {
         if (this.closed) return;
         const shown = this.lines();
         const p = findPrompt(shown) ?? findBypassWarning(shown);
+        // Claude Code's own question, read for the owner: plain words first (the answer still
+        // goes to Claude Code exactly as before; this changes what is shown, not what is allowed).
+        const plain = p && !p.enter ? plainPermission(p, commandGate.context(this.cwd)) : undefined;
+        if (p && plain) p.plain = plain;
         const sig = p ? JSON.stringify(p) : null;
         steady = sig && sig === last ? steady + 1 : 0;
         last = sig;

@@ -85,6 +85,7 @@ import {
   type Tile,
 } from "./engine";
 import { Orb, orbLabel, type OrbState } from "./sphere";
+import { useShowCommands } from "../../data/approvalStyle";
 import { EmberVoice } from "./voice";
 import { EmberTerminal, type TerminalHandle } from "./Terminal";
 import { Dictation, canDictate, hearOnce, joinDictation } from "./dictation";
@@ -114,6 +115,7 @@ import type { PastChatList } from "@dragon-control/core";
 import {
   CopyButton,
   FilesList,
+  PermPlain,
   QueueList,
   queueSummary,
   Skills,
@@ -169,6 +171,8 @@ interface AskMeta {
   question?: string;
   details?: string[];
   options?: { key: string; label: string }[];
+  /** The same question in plain words, when Hearth could read it (engine/remote.ts). */
+  plain?: { what: string[]; effect: string; effectLine: string; warning?: string; command: string };
 }
 
 const parseMeta = (m: EmberMessage): AskMeta => {
@@ -234,6 +238,8 @@ function Msg({
 }) {
   const featureLink = useFeatureLink();
   const hearth = (id: string) => featureLink(id)?.href;
+  // Settings, Ember, Show commands (for developers): the code open under the plain words.
+  const showCommands = useShowCommands();
   // The War Room's agents (none in the Lair, where every message is Ember's).
   const agents = useRoomAgents();
   switch (item.k) {
@@ -404,7 +410,9 @@ function Msg({
                 <small>{meta.title ?? ""}</small>
               </div>
             </div>
-            {meta.details?.length ? (
+            {meta.plain?.what?.length ? (
+              <PermPlain plain={meta.plain} showCode={showCommands} />
+            ) : meta.details?.length ? (
               <pre className="perm-body">{meta.details.join("\n")}</pre>
             ) : null}
             <div className="perm-q">{meta.question || "Do you want to proceed?"}</div>

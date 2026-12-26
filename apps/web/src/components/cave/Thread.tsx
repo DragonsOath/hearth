@@ -3,8 +3,16 @@ import { captureLabel } from "../capture/AttachedImages";
 import { Fragment, useState, type ReactNode } from "react";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { Link } from "react-router";
-import type { CaveAnswerMeta, CaveEvidence, CaveMessage } from "@dragon-control/core";
+import {
+  APPROVAL_EFFECTS,
+  type CaveAnswerMeta,
+  type CaveEvidence,
+  type CaveMessage,
+  type PlainApproval,
+} from "@dragon-control/core";
 import { cx } from "../ui";
+import { PlainWords } from "../jobs/PlainWords";
+import { useShowCommands } from "../../data/approvalStyle";
 import { ago } from "../../lib/format";
 import { inlineMarks } from "../../lib/inlineMarks";
 import { usePanelHref } from "../desk/links";
@@ -260,13 +268,34 @@ export function remoteQuestion(text: string) {
   const details: string[] = [];
   const options: { key: string; label: string }[] = [];
   let question = "";
+  let plain: (PlainApproval & { command: string }) | undefined;
   for (const line of lines.slice(1)) {
     const opt = /^(\d+)\. (.+)$/.exec(line);
     if (line.startsWith("> ")) details.push(line.slice(2));
+    else if (line.startsWith("@plain ")) plain = readPlain(line.slice("@plain ".length));
     else if (opt) options.push({ key: opt[1]!, label: opt[2]! });
     else if (!options.length && !question) question = line;
   }
-  return options.length ? { title, details, question, options } : undefined;
+  return options.length ? { title, details, question, options, plain } : undefined;
+}
+
+/** The question in plain words, as Hearth wrote it beside the note (never trusted for its shape). */
+function readPlain(json: string): (PlainApproval & { command: string }) | undefined {
+  try {
+    const p = JSON.parse(json) as Partial<PlainApproval & { command: string }>;
+    if (!Array.isArray(p.what) || typeof p.effectLine !== "string" || !p.effect) return undefined;
+    if (!APPROVAL_EFFECTS.includes(p.effect)) return undefined;
+    return {
+      what: p.what.map(String),
+      by: p.by === "ember" ? "ember" : "hearth",
+      effect: p.effect,
+      effectLine: p.effectLine,
+      ...(typeof p.warning === "string" ? { warning: p.warning } : {}),
+      command: typeof p.command === "string" ? p.command : "",
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function RemoteQuestion({
@@ -276,18 +305,28 @@ function RemoteQuestion({
   q: NonNullable<ReturnType<typeof remoteQuestion>>;
   onAnswer?: (key: string) => void;
 }) {
+  const showCommands = useShowCommands();
   return (
     <li
       className="mx-auto w-full max-w-xl rounded-xl border border-gold/50 bg-gold/5 p-3 text-[0.86rem]"
       data-testid="rc-question"
     >
       <p className="text-[0.7rem] tracking-[0.12em] text-gold uppercase">Remote Control</p>
-      <p className="mt-1 font-semibold text-ink">{q.title}</p>
-      {q.details.map((d, i) => (
-        <p key={i} className="mt-1 text-muted">
-          {d}
-        </p>
-      ))}
+      {q.plain ? (
+        // Plain words first (12-25); what Claude Code printed is behind "Show the command".
+        <div className="mt-1">
+          <PlainWords plain={q.plain} code={q.plain.command} showCode={showCommands} />
+        </div>
+      ) : (
+        <>
+          <p className="mt-1 font-semibold text-ink">{q.title}</p>
+          {q.details.map((d, i) => (
+            <p key={i} className="mt-1 text-muted">
+              {d}
+            </p>
+          ))}
+        </>
+      )}
       {q.question && <p className="mt-2 text-ink">{q.question}</p>}
       {onAnswer ? (
         <div className="mt-2 flex flex-wrap gap-2">

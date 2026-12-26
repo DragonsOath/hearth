@@ -16777,7 +16777,7 @@ describe("routes refuse fields they don't take (security checklist F17)", () => 
 
 describe("Ember's shell commands go through Hearth first (security checklist F20, part A)", () => {
   // The real hook script, run as Claude Code runs it: the tool call on stdin, the answer on stdout.
-  const hook = async (env: Record<string, string>, command: string) => {
+  const hook = async (env: Record<string, string>, command: string, description?: string) => {
     const { spawn } = await import("node:child_process");
     const { HOOK_SCRIPT } = await import("./security/command-gate");
     return new Promise<{ decision: string; reason: string }>((resolve) => {
@@ -16793,7 +16793,12 @@ describe("Ember's shell commands go through Hearth first (security checklist F20
         };
         resolve({ decision: r.permissionDecision, reason: r.permissionDecisionReason });
       });
-      child.stdin.end(JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+      child.stdin.end(
+        JSON.stringify({
+          tool_name: "Bash",
+          tool_input: { command, ...(description ? { description } : {}) },
+        }),
+      );
     });
   };
 
@@ -16822,15 +16827,32 @@ describe("Ember's shell commands go through Hearth first (security checklist F20
           .decision,
       ).toBe("deny");
       // A risky command (no War Room here: the strictest level) waits for the owner.
-      const held = hook(run.env, "docker restart jellyfin");
-      let pending: { id: string; command: string }[] = [];
+      // The AI's own description comes with it (Claude Code's description field), and the owner
+      // is asked in plain words: the description, checked, and Hearth's own effect line (12-25).
+      const held = hook(
+        run.env,
+        "docker restart jellyfin",
+        "Restart Jellyfin so it loads the new setting",
+      );
+      type Waiting = {
+        id: string;
+        command: string;
+        plain: { what: string[]; by: string; effect: string; effectLine: string };
+      };
+      let pending: Waiting[] = [];
       for (let i = 0; i < 50 && !pending.length; i++) {
         await new Promise((r) => setTimeout(r, 100));
         pending = (await app.call("GET", "/api/agent/command-approvals")).json<{
-          pending: { id: string; command: string }[];
+          pending: Waiting[];
         }>().pending;
       }
       expect(pending[0]!.command).toBe("docker restart jellyfin");
+      expect(pending[0]!.plain).toMatchObject({
+        what: ["Restart Jellyfin so it loads the new setting"],
+        by: "ember",
+        effect: "changes",
+        effectLine: "Changes: restarts jellyfin (offline for a moment while it restarts).",
+      });
       expect(
         (await app.call("POST", `/api/agent/command-approvals/${pending[0]!.id}`, { allow: true }))
           .statusCode,
@@ -16844,6 +16866,34 @@ describe("Ember's shell commands go through Hearth first (security checklist F20
       // Everything is in the audit trail.
       const log = (await app.call("GET", "/api/audit")).json<AuditRecord[]>();
       expect(log.some((a) => a.action === "ember-command")).toBe(true);
+      // ...with the plain words it was shown in, and the first read recorded as only looking.
+      const commands = log.filter((a) => a.action === "ember-command");
+      expect(
+        commands.some(
+          (a) =>
+            a.detail?.outcome === "allowed by you" &&
+            (a.detail.plain as { effect: string }).effect === "changes",
+        ),
+      ).toBe(true);
+      expect(
+        commands.some(
+          (a) =>
+            a.detail?.outcome === "ran" &&
+            (a.detail.plain as { effectLine: string }).effectLine ===
+              "Only looks. Changes nothing.",
+        ),
+      ).toBe(true);
+      // Show commands (for developers): off until the owner turns it on; it is only how it looks.
+      expect(
+        (await app.call("GET", "/api/agent/approval-style")).json<{ showCommands: boolean }>(),
+      ).toEqual({ showCommands: false });
+      expect(
+        (await app.call("PUT", "/api/agent/approval-style", { showCommands: true })).statusCode,
+      ).toBe(200);
+      expect(
+        (await app.call("GET", "/api/agent/command-approvals")).json<{ showCommands: boolean }>()
+          .showCommands,
+      ).toBe(true);
     } finally {
       run.release();
     }

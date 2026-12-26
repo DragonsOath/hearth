@@ -516,3 +516,46 @@ export function TaskDetail({
     </>
   );
 }
+
+/**
+ * Claude Code's own permission question in plain words (12-25): what it will do and Hearth's
+ * honest line about its effect lead the card; what Claude Code printed (the command) is behind
+ * "Show the command", open already with Settings, Ember, Show commands (for developers).
+ */
+export function PermPlain({
+  plain,
+  showCode,
+}: {
+  plain: { what: string[]; effect: string; effectLine: string; warning?: string; command: string };
+  showCode: boolean;
+}) {
+  const [chosen, setChosen] = useState<boolean>();
+  const open = chosen ?? showCode;
+  return (
+    <div className="perm-plain" data-testid="perm-plain">
+      <ul className="perm-what">
+        {plain.what.map((w) => (
+          <li key={w}>{w}.</li>
+        ))}
+      </ul>
+      <p className={`perm-effect ${plain.effect}`} data-testid="perm-effect">
+        {plain.effectLine}
+      </p>
+      {plain.warning && <p className="perm-warning">{plain.warning}</p>}
+      <button
+        type="button"
+        className="perm-show"
+        aria-expanded={open}
+        onClick={() => setChosen(!open)}
+        data-testid="perm-show-code"
+      >
+        {open ? "Hide the command" : "Show the command"}
+      </button>
+      {open && (
+        <pre className="perm-body" data-testid="perm-code">
+          {plain.command}
+        </pre>
+      )}
+    </div>
+  );
+}

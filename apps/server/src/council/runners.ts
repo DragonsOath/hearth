@@ -5,7 +5,7 @@ import {
   type CouncilSeatId,
   councilSeat,
 } from "@dragon-control/core";
-import { commandGate } from "../security/command-gate";
+import { COMMAND_WORDS_NOTE, commandGate } from "../security/command-gate";
 import { launchFor } from "../engine/launch";
 import {
   ClaudeCode,
@@ -97,7 +97,12 @@ export class CouncilClaudeCode extends ClaudeCode {
     if (this.turn.mode === "outside") {
       // The owner approved this one action: the agent as the War Room runs it with Full access,
       // with the owner's own add-ons, and each shell command still checked by Hearth (F20).
-      a.push("--permission-mode", "bypassPermissions", "--append-system-prompt", DOER_NOTE);
+      a.push(
+        "--permission-mode",
+        "bypassPermissions",
+        "--append-system-prompt",
+        `${DOER_NOTE} ${COMMAND_WORDS_NOTE}`,
+      );
     } else {
       const tools = this.turn.mode === "work" ? WORK_TOOLS : TALK_TOOLS;
       // Writing files in the project folder needs no question while working; talking writes nothing.

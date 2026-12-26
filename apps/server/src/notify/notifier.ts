@@ -13,6 +13,7 @@ import { withTransaction } from "../db/tx";
 import { recordAudit } from "../store/audit";
 import { InvalidRequestError, NotFoundError } from "../store/errors";
 import { getSetting, setSetting, SETTING_DEFAULTS } from "../store/settings";
+import { commandApprovalMessage } from "../agent/command-plain";
 import type { Vault } from "../auth/vault";
 import { SUPPORTED_CHANNELS } from "./catalog";
 import {
@@ -1581,6 +1582,22 @@ export class Notifier {
         );
       } else await this.sendTo(row.id, notice.message, "text-request");
     }
+  }
+
+  /**
+   * A shell command Ember wants to run that waits for the owner (security/command-gate.ts), on the
+   * "Needs your attention" destinations: what it will do, why, and Hearth's honest effect line, in
+   * plain words. Never the code, which stays on the owner's machine, and never a button: it is
+   * answered in Hearth, signed in. Logged like any send.
+   */
+  async announceCommandApproval(pending: {
+    run: string;
+    plain: import("@dragon-control/core").PlainApproval;
+  }): Promise<void> {
+    const appUrl = await getSetting(this.db, "app_url");
+    const message = commandApprovalMessage(pending, appUrl ?? undefined);
+    for (const row of await this.needsYouChannels())
+      await this.sendTo(row.id, message, "command-approval");
   }
 
   /**

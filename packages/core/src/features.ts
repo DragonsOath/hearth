@@ -907,6 +907,47 @@ export const FEATURES: Feature[] = [
     ownerOnly: "This is Ember's own permission: only you choose it, on the screen.",
   },
   {
+    id: "plain-approvals",
+    name: "Approvals in plain words",
+    summary:
+      "Every approval leads with what it will do, why, and Hearth's own honest line about its effect (only looks, changes, can't be undone); the code is behind Show the command, or open already with Show commands (for developers).",
+    aliases: [
+      "show the command",
+      "show commands",
+      "for developers",
+      "it's just code",
+      "what does this command do",
+      "plain words",
+      "layman's terms",
+      "only looks",
+      "can't be undone",
+      "allow or decline",
+      "how approvals look",
+    ],
+    where: {
+      route: "/settings#approvals",
+      path: "Settings, Ember, How approvals look (the approval itself appears wherever you are)",
+    },
+    labels: [
+      "Show commands (for developers)",
+      "Ember wants to change something",
+      "Ember wants to do something that can't be undone",
+    ],
+    status: "working",
+    evidence: [
+      {
+        file: E2E("plain-approvals.spec.ts"),
+        test: "a command that changes something asks in plain words, with the code one tap away",
+      },
+      {
+        file: E2E("plain-approvals.spec.ts"),
+        test: "Show commands (for developers): off by default; on, the code is open under the words",
+      },
+    ],
+    ownerOnly:
+      "How approvals look, and every Allow or Decline, are yours: only you choose them, on the screen.",
+  },
+  {
     id: "voice",
     name: "Voice",
     summary:

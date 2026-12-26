@@ -100,6 +100,8 @@ export class LairRemotes {
           [
             `Claude Code is asking: ${p.title}`,
             ...p.details.map((d) => `> ${d}`),
+            // The same box in plain words, for the card (12-25): one line the chat reads back.
+            ...(p.plain ? [`@plain ${JSON.stringify(p.plain)}`] : []),
             p.question,
             ...p.options.map((o) => `${o.key}. ${o.label}`),
             // The one-time warning comes before the session reaches the Claude app, so only

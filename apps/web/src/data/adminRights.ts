@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   AdminRightsView,
   RightsAction,
-  RightsRequest,
   RightsScope,
 } from "@dragon-control/core";
 import { api, ApiError, useWorkspace } from "./api";
@@ -124,11 +123,7 @@ export function useDeclineRights() {
   const refresh = useRightsRefresh();
   return useMutation({
     mutationFn: (id: string) =>
-      api<RightsRequest>(
-        "POST",
-        `/api/admin/rights/requests/${encodeURIComponent(id)}/decline`,
-        {},
-      ),
+      api<void>("POST", `/api/admin/rights/requests/${encodeURIComponent(id)}/decline`, {}),
     onSettled: () => refresh(),
   });
 }

@@ -183,6 +183,13 @@ export function registerAdminRoutes(
  * never an access key, never Ember (these addresses are on her never-list too), and every change
  * starts with a tap of their passkey over exactly that change.
  */
+/** A question's id as Hearth makes them (letters, digits, - and _), or the request is refused. */
+export function requestId(id: string): string {
+  if (!/^[A-Za-z0-9_-]{6,40}$/.test(id))
+    throw new InvalidRequestError("That is not one of Ember's questions.");
+  return id;
+}
+
 export function registerAdminRightsRoutes(app: FastifyInstance, admin: Admin) {
   const rights = admin.rights;
   const owner = (request: FastifyRequest) => {
@@ -264,11 +271,14 @@ export function registerAdminRightsRoutes(app: FastifyInstance, admin: Admin) {
     owner(request);
     return rights.switchOff();
   });
+  // The answer is "done", nothing more: the page reads the list again, and nothing the request
+  // named or Ember wrote is sent back in this reply.
   app.post<{ Params: { id: string } }>(
     "/api/admin/rights/requests/:id/decline",
-    async (request) => {
+    async (request, reply) => {
       owner(request);
-      return rights.decline(request.params.id);
+      await rights.decline(requestId(request.params.id));
+      return reply.code(204).send();
     },
   );
   // A granted question's conversation carries on, once (whichever page asks first).
@@ -280,7 +290,8 @@ export function registerAdminRightsRoutes(app: FastifyInstance, admin: Admin) {
         .object({ pressed: z.boolean().optional() })
         .strict()
         .parse(request.body ?? {});
-      return { go: await rights.claimContinue(request.params.id, body.pressed === true) };
+      const go = await rights.claimContinue(requestId(request.params.id), body.pressed === true);
+      return { go };
     },
   );
 }

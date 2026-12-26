@@ -24,6 +24,13 @@ const SEARCH =
 /** Reads that reach the drives themselves (Drive Health's SMART): counted as heavy work. */
 const DRIVES = /^GET \/api\/storage-center\/(drive-health|smart)$/;
 
+/**
+ * Admin rights for Ember: each step that can end in sudo (a passkey request, its check, the
+ * password itself) is heavy work, and the reads that look at the admin helper count like searches.
+ */
+const RIGHTS_STEPS = /^POST \/api\/admin\/rights\/(begin|confirm|apply)$/;
+const RIGHTS_READS = /^GET \/api\/admin\/(rights|elevation)$/;
+
 export const LIMITS = {
   heavy: { max: 30, ms: MINUTE },
   search: { max: 60, ms: MINUTE },
@@ -37,8 +44,8 @@ export function limitFor(
 ): keyof typeof LIMITS | undefined {
   if (!route?.startsWith("/api/") || route.startsWith("/api/test/")) return undefined;
   const key = `${method === "HEAD" ? "GET" : method} ${route}`;
-  if (HEAVY.test(key) || DRIVES.test(key)) return "heavy";
-  if (SEARCH.test(key)) return "search";
+  if (HEAVY.test(key) || DRIVES.test(key) || RIGHTS_STEPS.test(key)) return "heavy";
+  if (SEARCH.test(key) || RIGHTS_READS.test(key)) return "search";
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") return "change";
   return undefined;
 }

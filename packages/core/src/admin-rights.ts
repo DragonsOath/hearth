@@ -195,8 +195,26 @@ export type RightsAction = "on" | "change" | "remove" | "repair";
  * question, and up front that the computer's password will be asked for once.
  */
 export function adminRightsQuestion(reason: string): string {
-  const why = reason.trim().replace(/[.\s]+$/, "");
+  const why = adminRightsReason(reason);
   return `I need admin rights for this: ${why}. Give me admin rights? You'll be asked for your computer's password once.`;
+}
+
+/** The longest reason kept or shown. */
+export const ADMIN_RIGHTS_REASON_MAX = 300;
+
+/**
+ * A reason as it is shown: at most 300 characters, without the full stops and spaces at its end
+ * (the sentence around it supplies them). One pass from the end, so however long or oddly
+ * spaced the text an agent sends, the work is proportional to its length.
+ */
+export function adminRightsReason(reason: string): string {
+  const text = reason.slice(0, ADMIN_RIGHTS_REASON_MAX);
+  let start = 0;
+  let end = text.length;
+  const space = (c: string) => c === " " || c === "\t" || c === "\n" || c === "\r";
+  while (start < end && space(text.charAt(start))) start++;
+  while (end > start && (text.charAt(end - 1) === "." || space(text.charAt(end - 1)))) end--;
+  return text.slice(start, end);
 }
 
 /** The same note beside the switch in Settings. */
@@ -215,7 +233,7 @@ export function adminRightsHref(request?: { id: string }, from?: string): string
  * A line an agent without Hearth's tools (a Council seat) writes to ask for admin rights. Read
  * by the server (council/service.ts), which then asks the owner; the line grants nothing.
  */
-export const ADMIN_RIGHTS_MARKER = /^\s*ADMIN RIGHTS NEEDED:\s*(.{3,300})$/m;
+export const ADMIN_RIGHTS_MARKER = /^[ \t]*ADMIN RIGHTS NEEDED:[ \t]*(.{3,300})$/m;
 export function adminRightsMarker(reply: string): string | undefined {
   return ADMIN_RIGHTS_MARKER.exec(reply)?.[1]?.trim();
 }

@@ -34,6 +34,8 @@ Hearth is a homelab control center that lives on your PC (Linux or Windows). In 
   more) with keys from your Secure Vault, never shown to it.
 - It proposes changes as plans you approve, or does them directly, asking you first as you chose
   (**What it asks before acting**).
+- When a change needs administrator rights, it asks, and one switch gives them (**Admin rights
+  for Ember**, Linux): no terminal, and every change still needs your approval and passkey.
 - Choose its brain: **Claude Code**, **Codex**, or **Ollama** (free, on your own hardware).
 - It remembers your homelab: projects, decisions, fixes, wins, and how you like things done.
 - Give it a name, a look, a voice and a personality.
@@ -3466,13 +3468,16 @@ Tabs: **General**, **PCs and devices**, **Request line**, **Ember**, **Security*
   **Change what's included** adds or removes folders, system services, drive tests, installing
   Docker and Tailscale, and RAID. Turning it off is instant and asks nothing (the helper stays
   on the computer, unused; on again needs only your passkey); **Remove the helper from this
-  computer** uninstalls it. Three wrong passwords pause tries for 15 minutes. On Windows it says
+  computer** uninstalls it. Two wrong passwords pause tries for 15 minutes. The passkey you
+  tapped to turn it on is the one that approves admin steps afterwards. On Windows it says
   **Linux only for now**; in Docker, or where Hearth's service is locked, it says why and shows
   the one command to run instead.
 - **Ember asks for admin rights**: when her work needs them she says "I need admin rights for
   this: ... Give me admin rights? You'll be asked for your computer's password once." with
   **Yes** and **No** (in the Lair, the War Room, a Council, and Home's needs-you list). **Yes**
-  opens the switch, highlighted; once it is on, Ember carries on by herself. **No** leaves the
+  opens the switch, highlighted; once it is on, Ember carries on by herself in the conversation
+  you answered (anything else that was waiting shows **Continue this**). A folder or service she
+  asked for is offered there marked **Ember asked**, for you to add or not. **No** leaves the
   work stopped and says so. A plan step that needs them waits up to 15 minutes the same way.
   Ember can never turn the switch on or see the password.
 

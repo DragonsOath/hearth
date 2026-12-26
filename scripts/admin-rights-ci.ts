@@ -6,6 +6,8 @@
  *
  * - a wrong password is refused and the setup script never starts;
  * - the right password runs the bundled setup, with --no-restart leaving the service running;
+ * - the setup is the text handed over on sudo's input (as Hearth holds it in memory), not a file
+ *   root opens, and a helper program that is not the one expected is refused;
  * - the password never appears in any process's arguments while that happens;
  * - sudo keeps no session afterwards (nothing else the account starts can ride on it);
  * - removing the helper works the same way.
@@ -18,15 +20,23 @@
  * Node runs this TypeScript directly.
  */
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import {
   classifySudo,
   realSudo,
   sudoNeedsPassword,
 } from "../apps/server/src/admin/admin-rights-sudo.ts";
 
-const [script, service, folder, passwordFile] = process.argv.slice(2);
+const [scriptFile, service, folder, passwordFile] = process.argv.slice(2);
 const password = passwordFile ? fs.readFileSync(passwordFile, "utf8") : "";
+// As Hearth does at start: the script's text and the helper's fingerprint, held in memory.
+const script = scriptFile ? fs.readFileSync(scriptFile, "utf8") : "";
+const helper = scriptFile
+  ? path.resolve(scriptFile, "../../../apps/server/dist-elevated/hearth-elevated.js")
+  : "";
+const helperSha = helper ? createHash("sha256").update(fs.readFileSync(helper)).digest("hex") : "";
 if (!script || !service || !folder || !password) {
   console.log("usage: admin-rights-ci.ts <script> <service> <folder> <password file>");
   process.exit(2);
@@ -73,7 +83,25 @@ const args = [
   "--operations",
   "file.write,revert,drive.health.read,drive.health.list",
   "--no-restart",
+  "--helper-sha256",
+  helperSha,
+  // No passkey to trust here: the flag's own path still runs (and must change nothing).
+  "--trust-passkey-json",
+  "[]",
 ];
+
+// A helper that is not the one Hearth started with is never installed.
+const swapped = await realSudo(
+  script,
+  [...args.slice(0, -3), "0".repeat(64), "--trust-passkey-json", "[]"],
+  bytes(),
+);
+if (classifySudo(swapped) !== "script-failed" || fs.existsSync("/etc/hearth/elevation.json"))
+  fail(`a helper with another fingerprint was not refused: ${JSON.stringify(swapped)}`);
+if (!/not the one this Hearth started with/.test(`${swapped.out}${swapped.err}`))
+  fail(`the refusal did not say why: ${JSON.stringify(swapped)}`);
+pass("a helper program that is not the expected one is refused, and nothing is installed");
+
 let leaked: string | undefined;
 const watching = setInterval(() => {
   leaked ??= seenInProcesses(password);

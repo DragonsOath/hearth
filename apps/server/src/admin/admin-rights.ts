@@ -31,7 +31,10 @@ import {
   type SudoOutcome,
   type SudoRunner,
 } from "./admin-rights-sudo";
+import { PRIVILEGE_PATHS } from "../elevated/executor";
+import type { OwnerKey } from "../elevated/protocol";
 import { RIGHTS_OFF_SUMMARY, type Elevation, type RightsGate } from "./elevation";
+import { ownerKeyOf, type PasskeyRow } from "./root-passkeys";
 
 /**
  * Admin rights for Ember: the owner's one switch (Settings, Security) that sets up, pauses and
@@ -57,8 +60,16 @@ import { RIGHTS_OFF_SUMMARY, type Elevation, type RightsGate } from "./elevation
 /** How long a passkey tap is good for (time to type a password on a phone). */
 export const TICKET_MS = 5 * 60_000;
 /** Wrong computer passwords allowed in a quarter of an hour, then no more tries until it passes. */
-export const MAX_WRONG = 3;
+export const MAX_WRONG = 2;
 export const WRONG_WINDOW_MS = 15 * 60_000;
+/**
+ * The admin helper checks a passkey's signature with Node's own crypto (ES256, EdDSA, RS256).
+ * A passkey of another kind can sign in to Hearth but can't approve an admin step.
+ */
+const UNCHECKABLE_PASSKEY =
+  "That passkey is of a kind the admin helper can't check yet, so it couldn't approve admin steps. Use another passkey (add one in Passkeys, further down this page). Nothing was changed.";
+/** After a No, how long before the same conversation may ask again. */
+export const ASK_AGAIN_MS = 10 * 60_000;
 /** How long a running plan step waits for the owner's answer. */
 export const ASK_WAIT_MS = 15 * 60_000;
 
@@ -97,6 +108,8 @@ export interface Probe {
   read(p: string): string | undefined;
   isDir(p: string): boolean;
   real(p: string): string | undefined;
+  /** A file's SHA-256, in hexadecimal. */
+  sha256(p: string): string | undefined;
 }
 
 export const realProbe: Probe = {
@@ -118,6 +131,13 @@ export const realProbe: Probe = {
   real: (p) => {
     try {
       return realpathSync(p);
+    } catch {
+      return undefined;
+    }
+  },
+  sha256: (p) => {
+    try {
+      return createHash("sha256").update(readFileSync(p)).digest("hex");
     } catch {
       return undefined;
     }
@@ -171,6 +191,10 @@ export function rootProblem(p: unknown, probe: Probe, own: readonly string[]): s
     return `${p} is a whole system folder. Choose the folder inside it that your apps use (like /etc/caddy).`;
   if (NEVER_INSIDE.some((r) => under(p, r)))
     return `${p} is part of the system itself, so it stays out.`;
+  // What the helper itself never touches (accounts, sudo, logins, services, cron, SSH): a folder
+  // there would make it refuse everything, so it is refused here first, in plain words.
+  if (PRIVILEGE_PATHS.some((d) => under(p, d) || under(d, p)))
+    return `${p} holds settings that decide who is administrator on this computer or what the system runs by itself, so admin rights never include it.`;
   for (const o of own)
     if (o && (under(p, o) || under(o, p)))
       return `${p} holds Hearth itself, which admin rights never cover.`;
@@ -325,6 +349,11 @@ interface Intent {
   needsPassword: boolean;
   /** No sudo at all: the helper is installed and only Hearth's own switch is off. */
   resume: boolean;
+  /**
+   * The passkey that signed this change, as the server verified it (set at the tap). On a first
+   * setup it is the one passkey the helper is told to trust: never a list read back from disk.
+   */
+  signedBy?: OwnerKey;
 }
 
 export interface ApplyResult {
@@ -356,6 +385,10 @@ export interface RightsDeps {
   exportPasskeys?: () => Promise<void>;
   /** The folders Hearth already manages (homelab folders, where Compose projects live). */
   suggestedRoots?: () => Promise<string[]>;
+  /** Tests and demos: how a stored passkey becomes the key the helper is told to trust. */
+  keyOf?: (row: PasskeyRow) => OwnerKey | undefined;
+  /** Tests: the setup script and helper fingerprint, instead of reading them from `appDir`. */
+  sealed?: { script: string; helperSha: string; nodeSha?: string };
   /** After a setup: how Hearth reaches the helper (a stand-in in tests and demos). */
   connect?: () => void;
   account?: string;
@@ -379,6 +412,13 @@ export class AdminRights {
   /** sudo said this account may not become administrator (shown until a try works). */
   private notAdmin = false;
   private passwordless?: { at: number; needs: boolean };
+  /**
+   * The setup script's text and the helper program's fingerprint, as they were when this Hearth
+   * started. Root is only ever given these: Hearth's folder belongs to Hearth's account, so a
+   * file changed there while Hearth runs (by anything running as that account) is never used.
+   */
+  private sealed?: { script: string; helperSha: string; nodeSha?: string };
+  private offered?: { at: number; scope: RightsScope };
 
   constructor(private d: RightsDeps) {}
 
@@ -420,22 +460,32 @@ export class AdminRights {
     this.loaded = true;
     this.stored = (await getSetting(this.d.handle.db, "admin_rights")) ?? {};
     this.d.elevation.setOff(this.stored.off === true);
+    this.seal();
     // A plan step that was waiting ended with the restart (its plan was interrupted).
     const before = this.stored.requests ?? [];
     const kept = before.filter((r) => !(r.surface === "plan" && r.status === "waiting"));
     if (kept.length !== before.length) await this.save({ requests: kept });
   }
 
+  /** Reads the setup script and the helper's fingerprint once (at start). */
+  private seal() {
+    if (this.sealed || this.platform !== "linux") return;
+    const script = this.d.sealed?.script ?? this.probe.read(this.script);
+    const helperSha = this.d.sealed?.helperSha ?? this.probe.sha256(this.built);
+    // One argument to bash may be at most 128 KB; the script is a fraction of that.
+    if (!script || !helperSha || script.length >= 100_000) return;
+    // Node.js too, where it lives in the account's own folder (the helper then gets root's copy).
+    const nodeSha = this.d.sealed ? this.d.sealed.nodeSha : this.probe.sha256(process.execPath);
+    this.sealed = { script, helperSha, ...(nodeSha ? { nodeSha } : {}) };
+  }
+
   private async save(change: Partial<Stored>) {
     const day = 24 * 60 * 60_000;
     const requests = (change.requests ?? this.stored.requests ?? [])
-      // Answered questions stay a day (the conversation shows what was decided), waiting ones a week.
-      .filter(
-        (r) =>
-          this.now() - Date.parse(r.decidedAt ?? r.createdAt) <
-          (r.status === "waiting" ? 7 * day : day),
-      )
-      .slice(0, 30);
+      // A question stays a day, answered or not: an old one is never answered by a later Yes.
+      .filter((r) => this.now() - Date.parse(r.decidedAt ?? r.createdAt) < day)
+      // The newest thirty, and always every plan step that is waiting on its answer right now.
+      .filter((r, i) => i < 30 || this.waiters.has(r.id));
     this.stored = { ...this.stored, ...change, requests };
     await setSetting(this.d.handle.db, "admin_rights", this.stored);
     this.d.onChange?.();
@@ -485,7 +535,8 @@ export class AdminRights {
       .filter((a) => a !== "--no-restart")
       .map((a) => (/^[A-Za-z0-9_.,/@:=-]+$/.test(a) ? a : JSON.stringify(a)))
       .join(" ")}`;
-    if (!this.probe.exists(this.script) || !this.probe.exists(this.built))
+    this.seal();
+    if (!this.sealed)
       return {
         kind: "no-helper-build",
         title: "This Hearth has no admin helper to set up",
@@ -535,6 +586,15 @@ export class AdminRights {
   }
 
   private async suggested(): Promise<RightsScope> {
+    // Remembered a minute: finding where Compose projects live asks Docker, and the page and
+    // every waiting question read this view.
+    if (this.offered && this.now() - this.offered.at < 60_000) return this.offered.scope;
+    const scope = await this.suggestNow();
+    this.offered = { at: this.now(), scope };
+    return scope;
+  }
+
+  private async suggestNow(): Promise<RightsScope> {
     const offered = (await this.d.suggestedRoots?.().catch(() => [])) ?? [];
     const own = this.ownDirs();
     const roots = [...new Set(offered)]
@@ -553,8 +613,9 @@ export class AdminRights {
 
   private async needsPassword(): Promise<boolean> {
     if (this.platform !== "linux") return true;
-    // Asked of sudo itself (it answers at once, with nothing typed), and remembered a minute.
-    if (this.passwordless && this.now() - this.passwordless.at < 60_000)
+    // Asked of sudo itself (it answers at once, with nothing typed), and remembered ten minutes
+    // so an open page does not keep asking.
+    if (this.passwordless && this.now() - this.passwordless.at < 10 * 60_000)
       return this.passwordless.needs;
     const needs = await sudoNeedsPassword(this.d.sudo ?? realSudo).catch(() => true);
     this.passwordless = { at: this.now(), needs };
@@ -572,7 +633,9 @@ export class AdminRights {
   async view(where?: RequestOrigin): Promise<AdminRightsView> {
     await this.load();
     const el = this.d.elevation;
-    const st = await el.state(true);
+    // The helper's own answer is remembered half a minute (a change here asks it afresh), so an
+    // open page or a waiting question does not start the helper every few seconds.
+    const st = await el.state();
     const s = st.status;
     const suggested = await this.suggested();
     const blocked = this.block(suggested);
@@ -608,9 +671,10 @@ export class AdminRights {
       ...(blocked && state !== "on" && state !== "paused" ? { blocked } : {}),
       account: this.account,
       computer: this.d.computer ?? os.hostname(),
-      // Paused: switching back on installs nothing, so nothing is typed.
-      needsPassword:
-        state === "paused" ? false : blocked || !rows.length ? true : await this.needsPassword(),
+      // Paused: switching back on installs nothing, so nothing is typed. Otherwise a password
+      // is expected unless sudo already said this account needs none. sudo itself is only ever
+      // asked once the owner starts a change (begin), never because a page is open.
+      needsPassword: state === "paused" ? false : (this.passwordless?.needs ?? true),
       passkeys: rows.map((p) => ({
         name: p.name,
         idEnd: p.id.slice(-8),
@@ -769,7 +833,21 @@ export class AdminRights {
     const ticket = randomBytes(24).toString("base64url");
     for (const [k, v] of this.tickets) if (v.exp < this.now()) this.tickets.delete(k);
     const exp = this.now() + TICKET_MS;
-    this.tickets.set(ticket, { intent: pending.intent, exp });
+    // The passkey just verified, kept with the ticket: what a first setup tells the helper to trust.
+    const signedBy = (this.d.keyOf ?? ownerKeyOf)({
+      id: row.id,
+      name: row.name,
+      publicKey: row.publicKey,
+      rpId: row.rpId,
+      createdAt: row.createdAt,
+    });
+    // Said now, before any password is typed: this passkey could never approve an admin step.
+    if (!signedBy && pending.intent.action === "on" && !pending.intent.resume)
+      throw new InvalidRequestError(UNCHECKABLE_PASSKEY);
+    this.tickets.set(ticket, {
+      intent: { ...pending.intent, ...(signedBy ? { signedBy } : {}) },
+      exp,
+    });
     return {
       ticket,
       needsPassword: pending.intent.needsPassword,
@@ -781,7 +859,13 @@ export class AdminRights {
    * Carries out the change the ticket was given for. `password` is the owner's computer password
    * as bytes (or null when none is needed); it is overwritten before this returns, whatever happens.
    */
-  async apply(sessionId: string, ticket: string, password: Buffer | null): Promise<ApplyResult> {
+  async apply(
+    sessionId: string,
+    ticket: string,
+    password: Buffer | null,
+    /** The question of Ember's this is the answer to (the owner came from its Yes), if any. */
+    answering?: string,
+  ): Promise<ApplyResult> {
     try {
       const held = this.tickets.get(ticket);
       // One try per tap: the ticket is spent whether or not the password turns out right.
@@ -789,7 +873,7 @@ export class AdminRights {
       if (!held || held.exp < this.now() || held.intent.sessionId !== sessionId)
         throw new ConflictError("Your passkey tap expired. Tap it again, then type the password.");
       const { intent } = held;
-      if (intent.resume) return await this.resume();
+      if (intent.resume) return await this.resume(answering);
       const locked = this.lockedUntil();
       if (locked)
         return {
@@ -808,7 +892,7 @@ export class AdminRights {
         throw new ConflictError("Hearth is already working on this. Give it a moment.");
       this.busy = true;
       try {
-        return await this.run(intent, intent.needsPassword ? password : null);
+        return await this.run(intent, intent.needsPassword ? password : null, answering);
       } finally {
         this.busy = false;
       }
@@ -818,11 +902,11 @@ export class AdminRights {
   }
 
   /** Paused, and now on again: nothing is installed, so there is nothing for sudo to do. */
-  private async resume(): Promise<ApplyResult> {
+  private async resume(answering?: string): Promise<ApplyResult> {
     this.d.elevation.setOff(false);
     await this.save({ off: false });
     await this.audit("Turned on admin rights for Ember (the admin helper was already set up)");
-    await this.grantAll();
+    await this.grantAll(answering);
     return {
       ok: true,
       message: "Admin rights are on.",
@@ -830,12 +914,41 @@ export class AdminRights {
     };
   }
 
-  private async run(intent: Intent, password: Buffer | null): Promise<ApplyResult> {
+  private async run(
+    intent: Intent,
+    password: Buffer | null,
+    answering?: string,
+  ): Promise<ApplyResult> {
     const { action, args } = intent;
     const el = this.d.elevation;
-    // The setup step trusts the passkeys Hearth lists: make the list current first.
-    if (action !== "remove") await this.d.exportPasskeys?.();
-    const r = await (this.d.sudo ?? realSudo)(this.script, args, password, {
+    const sealed = this.sealed;
+    if (!sealed)
+      return {
+        ok: false,
+        problem: "failed",
+        message: "This Hearth has no admin helper to set up. Nothing was changed.",
+        view: await this.view(),
+      };
+    const extra: string[] = [];
+    if (action !== "remove") {
+      // The list the terminal's own setup step reads stays current too.
+      await this.d.exportPasskeys?.();
+      // Root checks its own copy of the helper against the one this Hearth started with.
+      extra.push("--helper-sha256", sealed.helperSha);
+      if (sealed.nodeSha) extra.push("--node-sha256", sealed.nodeSha);
+      if (action === "on" && !intent.signedBy)
+        return {
+          ok: false,
+          problem: "failed",
+          message: UNCHECKABLE_PASSKEY,
+          view: await this.view(),
+        };
+      // Trusted only when no passkey is trusted yet: the one the owner just used, from memory.
+      // Always given, so this path never reads the list in Hearth's data folder.
+      extra.push("--trust-passkey-json", JSON.stringify(intent.signedBy ? [intent.signedBy] : []));
+    }
+    // The script's text as it was when Hearth started, never the file as it is now.
+    const r = await (this.d.sudo ?? realSudo)(sealed.script, [...args, ...extra], password, {
       cwd: this.d.appDir,
     });
     let outcome = classifySudo(r);
@@ -936,7 +1049,7 @@ export class AdminRights {
         ...(view.problems?.length ? { detail: view.problems.join("\n") } : {}),
         view,
       };
-    await this.grantAll();
+    await this.grantAll(answering);
     return {
       ok: true,
       message:
@@ -1006,8 +1119,20 @@ export class AdminRights {
   async ask(
     reason: string,
     from: Pick<RightsRequest, "surface" | "conversationId" | "roomId" | "want">,
-  ): Promise<{ request: RightsRequest } | { already: true } | { blocked: RightsBlock }> {
+  ): Promise<
+    { request: RightsRequest } | { already: true } | { blocked: RightsBlock } | { declined: true }
+  > {
     await this.load();
+    // The owner said no here a moment ago: asking again at once would only be nagging.
+    const no = this.requests().find(
+      (r) =>
+        r.status === "declined" &&
+        r.surface === from.surface &&
+        r.conversationId === from.conversationId &&
+        r.roomId === from.roomId &&
+        this.now() - Date.parse(r.decidedAt ?? r.createdAt) < ASK_AGAIN_MS,
+    );
+    if (no) return { declined: true };
     const st = await this.d.elevation.state(true);
     if (st.available && !this.wants(from.want, st.status)) return { already: true };
     // Paused (installed, switched off in Hearth) can always be switched back on.
@@ -1072,10 +1197,14 @@ export class AdminRights {
     await this.save({ requests: [request, ...this.requests()] });
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        void this.decline(
-          request.id,
-          `Hearth waited ${Math.round(wait / 60_000)} minutes for admin rights, so this step stopped. Nothing was changed.`,
-        ).catch(() => undefined);
+        const why = `Hearth waited ${Math.round(wait / 60_000)} minutes for admin rights, so this step stopped. Nothing was changed.`;
+        // The step is let go whatever becomes of the record: it must never wait for ever.
+        void this.decline(request.id, why)
+          .catch(() => undefined)
+          .finally(() => {
+            this.waiters.delete(request.id);
+            resolve({ granted: false, why });
+          });
       }, wait);
       timer.unref?.();
       this.waiters.set(request.id, { resolve, timer });
@@ -1108,14 +1237,25 @@ export class AdminRights {
     return done;
   }
 
-  /** Admin rights are on: every waiting question has its Yes, and waiting steps carry on. */
-  private async grantAll() {
+  /**
+   * Admin rights are on: every waiting question has its Yes, and waiting steps carry on. Only
+   * the question the owner was answering (`answering`) carries its conversation on by itself;
+   * any other waits for the owner to press Continue where it was asked.
+   */
+  private async grantAll(answering?: string) {
     const at = new Date(this.now()).toISOString();
     const waiting = this.requests().filter((r) => r.status === "waiting");
     if (!waiting.length) return;
     await this.save({
       requests: this.requests().map((r) =>
-        r.status === "waiting" ? { ...r, status: "granted" as const, decidedAt: at } : r,
+        r.status === "waiting"
+          ? {
+              ...r,
+              status: "granted" as const,
+              decidedAt: at,
+              ...(r.id === answering ? { answered: true } : {}),
+            }
+          : r,
       ),
     });
     for (const r of waiting) {
@@ -1129,12 +1269,14 @@ export class AdminRights {
 
   /**
    * The conversation a granted question came from is told to carry on, once: the first page that
-   * asks gets true, every other tab and later visit false.
+   * asks gets true, every other tab and later visit false. By itself only for the question the
+   * owner answered; for any other, only when they pressed Continue there (`pressed`).
    */
-  async claimContinue(id: string): Promise<boolean> {
+  async claimContinue(id: string, pressed = false): Promise<boolean> {
     await this.load();
     const r = this.requests().find((x) => x.id === id);
     if (!r || r.status !== "granted" || r.continued || r.surface === "plan") return false;
+    if (!r.answered && !pressed) return false;
     // Marked before the await, so two tabs asking at the same moment can't both win.
     r.continued = true;
     await this.save({});

@@ -20,8 +20,14 @@ import {
   type Probe,
   type RightsDeps,
 } from "./admin-rights";
-import { SAMPLE_PASSWORD, sampleRights } from "./admin-rights-sample";
 import {
+  SAMPLE_HELPER_SHA,
+  SAMPLE_PASSWORD,
+  SAMPLE_SCRIPT,
+  sampleRights,
+} from "./admin-rights-sample";
+import {
+  SCRIPT_MARK,
   STARTED_MARK,
   classifySudo,
   sudoArgv,
@@ -81,7 +87,7 @@ async function harness(over: Partial<RightsDeps> = {}, opts: { passkey?: boolean
   /** Everything sudo was started with, and the password as it was at that moment. */
   const sudoCalls: { script: string; args: string[]; password: string | null }[] = [];
   const sudo: SudoRunner = async (script, args, password, o) => {
-    if (script !== "-c")
+    if (script !== "true")
       sudoCalls.push({
         script,
         args: [...args],
@@ -121,11 +127,13 @@ async function harness(over: Partial<RightsDeps> = {}, opts: { passkey?: boolean
     action: Parameters<AdminRights["begin"]>[2],
     password: string | null,
     scope?: unknown,
+    /** The question of Ember's the owner is answering, when they came from its Yes. */
+    answering?: string,
   ) => {
     const b = await rights.begin(SESSION, WHERE, action, scope);
     const { ticket } = await rights.confirm(SESSION, WHERE, await tap(b.options.challenge));
     const bytes = password === null ? null : Buffer.from(password, "utf8");
-    const result = await rights.apply(SESSION, ticket, bytes);
+    const result = await rights.apply(SESSION, ticket, bytes, answering);
     return { result, bytes, ticket };
   };
   return { handle, rights, elevation, sample, sudoCalls, passkey, tap, attempt, exported };
@@ -182,7 +190,7 @@ describe("Admin rights for Ember: the switch", () => {
       // The stand-in sudo accepts one password; here it is given characters a shell would act on.
       h.rights.use({
         sudo: async (script, args, password, o) => {
-          if (script !== "-c")
+          if (script !== "true")
             h.sudoCalls.push({ script, args: [...args], password: password!.toString("utf8") });
           return h.sample.sudo!(
             script,
@@ -205,7 +213,8 @@ describe("Admin rights for Ember: the switch", () => {
     // sudo got the fixed script, checked arguments, and the password on its input only.
     expect(h.sudoCalls).toHaveLength(1);
     const call = h.sudoCalls[0]!;
-    expect(call.script).toBe("/home/sam/hearth/app/deploy/linux/install-elevation.sh");
+    // The script is the text this Hearth started with, from memory: never a path root would open.
+    expect(call.script).toBe(SAMPLE_SCRIPT);
     expect(call.args).toEqual([
       "--service",
       "hearth",
@@ -217,10 +226,26 @@ describe("Admin rights for Ember: the switch", () => {
       "--operations",
       "file.write,file.restore,file.permissions,file.remove,file.rename,file.copy,dir.create,dir.remove,compose.apply,compose.down,revert,drive.health.read,drive.health.list",
       "--no-restart",
+      // Root checks its own copy of the helper against the one this Hearth started with...
+      "--helper-sha256",
+      SAMPLE_HELPER_SHA,
+      // ...and is told to trust exactly the passkey the owner just used, nothing read from disk.
+      "--trust-passkey-json",
+      expect.any(String),
+    ]);
+    expect(JSON.parse(call.args.at(-1)!)).toEqual([
+      {
+        id: h.passkey.key.id,
+        name: "Phone",
+        rpId: WHERE.rpId,
+        alg: -7,
+        jwk: expect.objectContaining({ kty: "EC", crv: "P-256", x: h.passkey.key.jwk.x }),
+        addedAt: "2026-12-20T00:00:00.000Z",
+      },
     ]);
     expect(call.password).toBe(TRICKY);
     expect(JSON.stringify(call.args)).not.toContain("p'a");
-    expect(sudoArgv(call.script, call.args, true).join(" ")).not.toContain("p'a");
+    expect(sudoArgv(call.args, true).join(" ")).not.toContain("p'a");
     // Overwritten in memory as soon as it was used.
     expect(bytes!.every((b) => b === 0)).toBe(true);
     // Not in the audit trail, the settings, a plan, the answer, or anything logged.
@@ -284,7 +309,18 @@ describe("Admin rights for Ember: the switch", () => {
     ).rejects.toThrow(/Your passkeys work at hearth\.example/);
   });
 
-  it("says so plainly when the password is wrong, and stops trying after three", async () => {
+  it("says at the tap, before any password, when that passkey could never approve an admin step", async () => {
+    // A passkey of a kind the helper's own crypto can't check (a newer algorithm): it signs in
+    // to Hearth, but turning admin rights on with it would leave nobody able to approve a step.
+    const h = await harness({ keyOf: () => undefined });
+    await expect(h.attempt("on", SAMPLE_PASSWORD)).rejects.toThrow(
+      /of a kind the admin helper can't check yet.*Use another passkey/,
+    );
+    expect(h.sudoCalls).toHaveLength(0);
+    expect((await h.rights.view()).state).toBe("off");
+  });
+
+  it("says so plainly when the password is wrong, and stops trying after two", async () => {
     const h = await harness();
     for (let i = 1; i <= MAX_WRONG; i++) {
       const { result, bytes } = await h.attempt("on", `wrong guess ${i}`);
@@ -297,7 +333,7 @@ describe("Admin rights for Ember: the switch", () => {
     }
     expect((await h.rights.view()).lockedUntil).toBeDefined();
     // Locked: not even the passkey step starts, so the right password is never tried either.
-    await expect(h.rights.begin(SESSION, WHERE, "on")).rejects.toThrow(/wrong 3 times/);
+    await expect(h.rights.begin(SESSION, WHERE, "on")).rejects.toThrow(/wrong 2 times/);
     expect((await h.rights.view()).state).toBe("off");
     // Each wrong try is in the audit trail, without what was typed.
     const audit = JSON.stringify(await listAudit(h.handle.db, 10));
@@ -309,7 +345,7 @@ describe("Admin rights for Ember: the switch", () => {
     let now = Date.parse("2026-12-25T10:00:00Z");
     const h = await harness({ now: () => now });
     for (let i = 0; i < MAX_WRONG; i++) await h.attempt("on", "nope");
-    await expect(h.rights.begin(SESSION, WHERE, "on")).rejects.toThrow(/wrong 3 times/);
+    await expect(h.rights.begin(SESSION, WHERE, "on")).rejects.toThrow(/wrong 2 times/);
     now += 16 * 60_000;
     const { result } = await h.attempt("on", SAMPLE_PASSWORD);
     expect(result.ok).toBe(true);
@@ -326,7 +362,7 @@ describe("Admin rights for Ember: the switch", () => {
   it("says what to do when the account may not become administrator", async () => {
     const h = await harness({
       sudo: async (script) =>
-        script === "-c"
+        script === "true"
           ? { started: false, code: 1, out: "", err: "sudo: a password is required\n" }
           : {
               started: false,
@@ -350,7 +386,7 @@ describe("Admin rights for Ember: the switch", () => {
     const secret = "hunter2 is my password";
     const h = await harness({
       sudo: async (script, _args, password) =>
-        script === "-c"
+        script === "true"
           ? { started: false, code: 1, out: "", err: "sudo: a password is required\n" }
           : {
               started: true,
@@ -375,11 +411,14 @@ describe("Admin rights for Ember: the switch", () => {
     const h = await harness();
     h.rights.use({
       sudo: async (script, args, password, o) => {
-        if (script === "-c") return { started: true, code: 0, out: "", err: "" };
+        if (script === "true") return { started: true, code: 0, out: "", err: "" };
         calls.push(password ? "bytes" : null);
         return h.sample.sudo!(script, args, Buffer.from(SAMPLE_PASSWORD), o);
       },
     });
+    // Looking at the page never starts sudo; starting the change asks it, once.
+    expect((await h.rights.view(WHERE)).needsPassword).toBe(true);
+    expect((await h.rights.begin(SESSION, WHERE, "on")).needsPassword).toBe(false);
     expect((await h.rights.view(WHERE)).needsPassword).toBe(false);
     const { result } = await h.attempt("on", null);
     expect(result.ok).toBe(true);
@@ -438,6 +477,12 @@ describe("Admin rights for Ember: the switch", () => {
       "docker.install",
       "--add-operation",
       "tailscale.install",
+      // A change may bring the helper up to this release: checked the same way. The passkey just
+      // used rides along (it counts only if none is trusted yet), so no list is read from disk.
+      "--helper-sha256",
+      SAMPLE_HELPER_SHA,
+      "--trust-passkey-json",
+      expect.any(String),
     ]);
     expect(changed.result.view.scope).toMatchObject({
       roots: ["/srv/docker/compose", "/etc/caddy"],
@@ -504,6 +549,7 @@ describe("Admin rights for Ember: what may be included", () => {
     read: () => undefined,
     isDir: (p) => !p.includes("missing"),
     real: (p) => (p === "/srv/link" ? "/mnt/real" : p),
+    sha256: () => "0".repeat(64),
   };
   const own = ["/home/sam/hearth/app", "/home/sam/hearth/data"];
 
@@ -528,6 +574,14 @@ describe("Admin rights for Ember: what may be included", () => {
       "/home/sam",
       "/srv/missing",
       "/srv/link",
+      // What decides who is administrator, or what the system runs by itself: never, as the
+      // helper itself would refuse everything with such a folder in its list.
+      "/etc/ssh",
+      "/etc/systemd/system",
+      "/etc/sudoers.d",
+      "/etc/cron.d",
+      "/etc/docker",
+      "/var/spool/cron/crontabs",
       42,
     ])
       expect(rootProblem(bad, probe, own), String(bad)).toBeTypeOf("string");
@@ -644,6 +698,10 @@ describe("Admin rights for Ember: Ember asks, the owner answers", () => {
     expect((await listAudit(h.handle.db, 5)).map((x) => x.action)).toContain(
       "Said no to Ember's request for admin rights",
     );
+    // Asking again at once is refused: the owner just said no.
+    expect(
+      await h.rights.ask("updating Sonarr", { surface: "lair", conversationId: "c1" }),
+    ).toEqual({ declined: true });
     // Asking is all Ember can do: nothing was installed or switched on.
     expect(h.sudoCalls).toHaveLength(0);
     expect((await h.rights.view()).state).toBe("off");
@@ -653,13 +711,25 @@ describe("Admin rights for Ember: Ember asks, the owner answers", () => {
     const h = await harness();
     const a = await h.rights.ask("moving a root-owned folder", { surface: "war-room" });
     const id = "request" in a ? a.request.id : "";
+    // Another question, asked days of chat ago in a Council, that this Yes was not about.
+    const o = await h.rights.ask("an older question", { surface: "council", roomId: "room-1" });
+    const other = "request" in o ? o.request.id : "";
     expect(await h.rights.claimContinue(id)).toBe(false);
-    await h.attempt("on", SAMPLE_PASSWORD);
-    expect(h.rights.requests()[0]).toMatchObject({ status: "granted" });
+    await h.attempt("on", SAMPLE_PASSWORD, undefined, id);
+    expect(h.rights.requests().find((r) => r.id === id)).toMatchObject({
+      status: "granted",
+      answered: true,
+    });
     // Two tabs ask at the same moment: one carries on, the other does not.
     const both = await Promise.all([h.rights.claimContinue(id), h.rights.claimContinue(id)]);
     expect(both.filter(Boolean)).toHaveLength(1);
     expect(await h.rights.claimContinue(id)).toBe(false);
+    // The other question has its Yes too, but nothing is said in its room until the owner
+    // presses Continue there: one Yes never speaks for them in every conversation.
+    expect(h.rights.requests().find((r) => r.id === other)).toMatchObject({ status: "granted" });
+    expect(await h.rights.claimContinue(other)).toBe(false);
+    expect(await h.rights.claimContinue(other, true)).toBe(true);
+    expect(await h.rights.claimContinue(other, true)).toBe(false);
     // Once on, there is nothing to ask.
     expect(await h.rights.ask("something else", { surface: "lair" })).toEqual({ already: true });
     // ...unless the work needs a folder that isn't included yet.
@@ -727,20 +797,28 @@ describe("Admin rights for Ember: Ember asks, the owner answers", () => {
 
 describe("Admin rights for Ember: how sudo is started", () => {
   it("gives sudo the password on its input, never in the command, and keeps no sudo session", () => {
-    const argv = sudoArgv("/app/deploy/linux/install-elevation.sh", ["--service", "hearth"], true);
+    const argv = sudoArgv(["--service", "hearth"], true);
     // -k: ask every time and remember nothing; -S: read the password from input; no prompt text.
     expect(argv.slice(0, 5)).toEqual(["-k", "-S", "-p", "", "--"]);
     expect(argv.slice(5, 7)).toEqual(["/bin/bash", "-c"]);
-    // The wrapper is a constant: the script and its arguments follow as separate words.
-    expect(argv[7]).toBe(`printf '%s\\n' '${STARTED_MARK}'; exec /bin/bash "$@"`);
-    expect(argv.slice(8)).toEqual([
-      "hearth-admin-rights",
-      "/app/deploy/linux/install-elevation.sh",
-      "--service",
-      "hearth",
-    ]);
+    // The wrapper is a constant. It reads the script from its input (what follows the password
+    // line), so no file in Hearth's own folder is opened as root; arguments are separate words.
+    expect(argv[7]).toBe(
+      `printf '%s\\n' '${STARTED_MARK}'; script="$(cat)"; exec /bin/bash -c "\${script#*'${SCRIPT_MARK}'}" hearth-admin-rights "$@"`,
+    );
+    expect(argv.slice(8)).toEqual(["hearth-admin-rights", "--service", "hearth"]);
+    expect(argv.join(" ")).not.toContain("install-elevation.sh");
     // Without a password sudo is told not to wait for one.
-    expect(sudoArgv("/x.sh", [], false).slice(0, 3)).toEqual(["-k", "-n", "--"]);
+    expect(sudoArgv([], false).slice(0, 3)).toEqual(["-k", "-n", "--"]);
+  });
+
+  it("cuts the password out of anything printed, comparing bytes (no string copy of it)", () => {
+    const secret = Buffer.from("päss wörd", "utf8");
+    expect(withoutSecret("said päss wörd twice: päss wörd.", secret)).toBe(
+      "said [removed] twice: [removed].",
+    );
+    expect(withoutSecret("nothing here", secret)).toBe("nothing here");
+    expect(withoutSecret("kept", null)).toBe("kept");
   });
 
   it("reads sudo's own words: wrong password, no rights, a locked service, a missing sudo", () => {
@@ -770,6 +848,11 @@ describe("Admin rights for Ember: how sudo is started", () => {
     ).toBe("locked-service");
     expect(classifySudo(r({ err: "sudo: a terminal is required to read the password\n" }))).toBe(
       "needs-terminal",
+    );
+    // sudo-rs (the sudo of newer Ubuntu releases) says these its own way.
+    expect(classifySudo(r({ err: "sudo: I'm afraid I can't do that\n" }))).toBe("not-admin");
+    expect(classifySudo(r({ err: "sudo: Incorrect authentication attempt\n" }))).toBe(
+      "wrong-password",
     );
     expect(classifySudo(r({ code: null, spawnError: "ENOENT" }))).toBe("no-sudo");
     expect(classifySudo(r({ err: "something else entirely\n" }))).toBe("failed");

@@ -5183,6 +5183,11 @@ export function registerTools(
           ...(r.blocked.command ? { ownerRunsOnce: r.blocked.command } : {}),
           next: "Tell the owner this plainly, with the one fix. Do not offer the switch: it cannot work here.",
         });
+      if ("declined" in r)
+        return text({
+          adminRights: "the owner said no a few minutes ago",
+          next: "Do not ask again now. Leave this work stopped, say plainly that it needs admin rights the owner chose not to give, and carry on only if they bring it up.",
+        });
       consulted({
         label: "Asked you for admin rights",
         ref: `admin-rights:${r.request.id}`,

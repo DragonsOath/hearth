@@ -407,7 +407,9 @@ describe("protected changes through the elevated executor", () => {
     const { admin } = await setup({ elevated: true });
     const c = await admin.elevation.covers("file.write", "/etc/caddy/Caddyfile");
     expect(c).toMatchObject({ ok: false, scope: true });
-    expect(!c.ok && c.why).toMatch(/--add-root/);
+    // Where the owner adds the folder: the switch in Settings, never a terminal command.
+    expect(!c.ok && c.why).toMatch(/Admin rights for Ember, Change what's included/);
+    expect(!c.ok && c.why).not.toMatch(/install-elevation|--add-root/);
     expect(await admin.elevation.covers("unit.control", "caddy.service")).toMatchObject({
       ok: false,
     });

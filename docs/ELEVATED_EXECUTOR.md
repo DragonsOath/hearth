@@ -59,8 +59,8 @@ and until when (at most an hour). Each signed operation runs once.
   15 minutes, the step stops and nothing is changed.
 - **Which passkeys count** is decided only at the machine, as root: the setup step lists the
   passkeys you have in Hearth (by name, date and the end of their id, which Settings, Security
-  also shows) and you type the numbers to trust (the switch in Settings trusts the passkeys you have at that
-moment). They are kept in `/etc/hearth/owner-keys.json`
+  also shows) and you type the numbers to trust (the switch in Settings trusts the one passkey you
+  tapped to turn it on). They are kept in `/etc/hearth/owner-keys.json`
   (on Windows, `owner-keys.json` beside the scope), owned by root. Hearth's account can offer
   passkeys but never trust one: without a terminal (Hearth's Install button), the list is trusted
   only when none is trusted yet.
@@ -103,20 +103,31 @@ with your passkey.
   Docker and Tailscale, and RAID, with the same tap and password. A whole system folder (`/etc`,
   `/usr`, `/home`), anything under `/proc`, `/sys`, `/dev`, `/run`, `/boot` or `/usr`, a link, and
   Hearth's own folders are refused here; a narrower folder inside (`/etc/caddy`) is fine.
-- **Which passkeys approve its changes**: the ones in Hearth at the moment you turn it on. One
-  added later counts after **Remove the helper from this computer** and turning it on again (or
-  the `--trust-passkeys` command below).
+- **Which passkey approves its changes**: the one you tapped to turn it on, and only that one
+  (the page lists it afterwards). Hearth hands it to the setup from its own memory; the list in
+  Hearth's data folder is not read on this path. To trust another passkey, use the
+  `--trust-passkeys` command below, or **Remove the helper from this computer** and turn it on
+  again with the other passkey. The executor checks ES256, EdDSA and RS256 passkeys; one of
+  a newer kind (some browsers now make post-quantum ones) signs in to Hearth but can't approve
+  admin steps, and the switch says so at the tap, before any password is typed.
 - **Turning it off** takes effect at once and asks for nothing: Hearth stops asking the executor
   for anything, reads included. The program stays on the computer, unused. Turning it back on
-  then needs only your passkey. **Remove the helper from this computer** uninstalls it (tap and
+  then needs only your passkey. Off is Hearth's own switch, not a lock on the helper: what keeps
+  the helper from acting without you is still your passkey, which only root's list decides.
+  To be rid of the helper itself, remove it. **Remove the helper from this computer** uninstalls it (tap and
   password); its log, state and backups are kept.
 - **Ember asks, you answer**: when Ember's work needs admin rights and they are off, or a folder
   or kind of change is not included, she says "I need admin rights for this: (what she was
   doing). Give me admin rights? You'll be asked for your computer's password once." with **Yes**
   and **No**, in the Lair, the War Room and a Council, and in Home's "needs you" list. Yes opens
-  the switch. Once it is on, the conversation is told to carry on, once; a waiting plan step
-  carries on by itself. No leaves the work stopped with a plain note. Ember can only ask
-  (`request_admin_rights`): she can't turn the switch, read its page, or see the password.
+  the switch. Once it is on, the conversation whose Yes you pressed is told to carry on, once; a
+  waiting plan step carries on by itself. Any other question that was waiting shows **Continue
+  this** where it was asked, so one Yes never speaks for you in another conversation. A question
+  nobody answers lapses after a day. No leaves the work stopped with a plain note, and that
+  conversation can't ask again for ten minutes. A folder, service or kind of change Ember asked
+  for is offered beside the list, marked **Ember asked**, for you to add: it is never added by
+  itself. Ember can only ask (`request_admin_rights`): she can't turn the switch, read its page,
+  or see the password.
 
 How the password is handled (`apps/server/src/admin/admin-rights-sudo.ts`):
 
@@ -127,10 +138,18 @@ How the password is handled (`apps/server/src/admin/admin-rights-sudo.ts`):
   https, as for signing in.)
 - `sudo -k` asks every time and keeps no session afterwards, so nothing else Hearth's account
   starts (Ember's shell included) can ride on it.
-- The command is fixed: bash, a constant wrapper, this release's script, and arguments built from
-  checked values. Nothing typed into the page reaches a shell.
-- Every try needs its own passkey tap, and three wrong passwords stop all tries for a quarter of
-  an hour. Only a signed-in owner session may do any of it: no access key, and not Ember.
+- The command is fixed: bash, a constant wrapper, and arguments built from checked values.
+  Nothing typed into the page reaches a shell.
+- Root is never given a file from Hearth's own folder to run. That folder belongs to Hearth's
+  account, which Ember's shell also runs as, so: the script's text is read once when Hearth
+  starts and handed to sudo from memory (on its input, after the password line); the helper
+  program and, where Hearth brought its own, Node.js are copied to root's folder first and
+  installed only if that copy has the SHA-256 Hearth read at start. On an installed Hearth,
+  Ember's file tools and shell are also refused anything under `deploy/` and
+  `apps/server/dist-elevated/` (`admin/setup-programs.ts`).
+- Every try needs its own passkey tap, and two wrong passwords stop all tries for a quarter of
+  an hour (below the three that lock an account on some systems). Only a signed-in owner session
+  may do any of it: no access key, no linked PC, and not Ember.
 - Typing your computer's password into Hearth trusts Hearth for that moment, the way Cockpit's
   "Administrative access" does. If you would rather not, the terminal steps below do the same.
 

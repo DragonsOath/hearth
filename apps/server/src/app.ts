@@ -332,6 +332,7 @@ import { keyImportOperations } from "./credentials/import-step";
 import { runnerOperations } from "./jobs/operations";
 import { createAdmin, registerAdminRightsRoutes, registerAdminRoutes, type Admin } from "./admin";
 import { sampleRights } from "./admin/admin-rights-sample";
+import { setupProgramNames } from "./admin/setup-programs";
 import { homelabRootsFrom } from "./admin/compose";
 import { composeRoot } from "./admin/compose-ops";
 import { GapError } from "./admin/scope";
@@ -9188,6 +9189,9 @@ export async function buildApp({
         protectedPaths: () => [
           ...agentSecretPaths(),
           ...[config.dataDir, config.keyDir].filter((x): x is string => Boolean(x)),
+          // The programs the owner's computer password sets up as root (Admin rights for Ember):
+          // named however the command spells their path.
+          ...setupProgramNames(),
         ],
         denyRules: () => secretDenyRules(),
         audit: (e) =>

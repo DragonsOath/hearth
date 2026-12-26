@@ -2,6 +2,7 @@ import type { SudoRunner } from "./admin-rights-sudo";
 import type { Probe, RightsDeps } from "./admin-rights";
 import type { Elevation, ElevationTransport } from "./elevation";
 import { PROTOCOL_VERSION, type OperationName } from "../elevated/protocol";
+import { ownerKeyOf } from "./root-passkeys";
 
 /**
  * A simulated Linux machine for Admin rights for Ember (browser tests and the demo,
@@ -12,6 +13,10 @@ import { PROTOCOL_VERSION, type OperationName } from "../elevated/protocol";
 
 /** The only password the stand-in sudo accepts. */
 export const SAMPLE_PASSWORD = "the computer's password";
+
+/** The simulated setup script and helper: named, so tests can see they are what sudo was given. */
+export const SAMPLE_SCRIPT = "#!/usr/bin/env bash\n# the simulated install-elevation.sh\n";
+export const SAMPLE_HELPER_SHA = "ab".repeat(32);
 
 const FOLDERS = ["/srv/docker/compose", "/srv/docker/config", "/mnt/media", "/etc/caddy"];
 const SCRIPT_DIR = "/home/sam/hearth/app";
@@ -38,6 +43,8 @@ export function sampleRights(
   | "suggestedRoots"
   | "env"
   | "fallbackTarget"
+  | "sealed"
+  | "keyOf"
 > & { installed: () => boolean; reset: () => void; calls: string[][] } {
   let scope: Scope | undefined;
   let trusted: { id: string; name: string; rpId: string }[] = [];
@@ -53,12 +60,13 @@ export function sampleRights(
           : undefined,
     isDir: (p) => FOLDERS.includes(p),
     real: (p) => (FOLDERS.includes(p) ? p : undefined),
+    sha256: () => SAMPLE_HELPER_SHA,
   };
   const values = (args: readonly string[], flag: string) =>
     args.flatMap((a, i) => (a === flag && args[i + 1] !== undefined ? [args[i + 1]!] : []));
   const sudo: SudoRunner = async (script, args, password) => {
     // The check "does this account need a password at all": it does.
-    if (script === "-c")
+    if (script === "true")
       return { started: false, code: 1, out: "", err: "sudo: a password is required\n" };
     if (!password || password.toString("utf8") !== SAMPLE_PASSWORD)
       return {
@@ -94,7 +102,18 @@ export function sampleRights(
       "--remove-operation",
     ).filter((o) => o !== "unit.control");
     if (next.units.length) next.operations.push("unit.control");
-    if (!scope || !trusted.length) trusted = await passkeys();
+    // As the real setup does: with nothing trusted yet, the one passkey it was handed (the one
+    // the owner just used); otherwise Hearth's list, as at a terminal.
+    if (!scope || !trusted.length) {
+      const handed = values(args, "--trust-passkey-json")[0];
+      trusted = handed
+        ? (JSON.parse(handed) as { id: string; name: string; rpId: string }[]).map((k) => ({
+            id: k.id,
+            name: k.name,
+            rpId: k.rpId,
+          }))
+        : await passkeys();
+    }
     scope = next;
     return {
       started: true,
@@ -138,6 +157,18 @@ export function sampleRights(
     account: "sam",
     computer: "homeserver",
     appDir: SCRIPT_DIR,
+    sealed: { script: SAMPLE_SCRIPT, helperSha: SAMPLE_HELPER_SHA },
+    // The browser tests' stand-in authenticator may make a kind of passkey the real helper
+    // can't check; the simulated helper checks nothing, so any passkey stands for itself here.
+    keyOf: (row) =>
+      ownerKeyOf(row) ?? {
+        id: row.id,
+        name: row.name,
+        rpId: row.rpId,
+        addedAt: row.createdAt,
+        alg: -7,
+        jwk: { kty: "EC", crv: "P-256", x: "simulated", y: "simulated" },
+      },
     fallbackTarget: { service: "hearth", userService: true },
     suggestedRoots: async () => ["/srv/docker/compose", "/srv/docker/config"],
     installed: () => Boolean(scope),

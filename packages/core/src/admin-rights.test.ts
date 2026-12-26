@@ -4,6 +4,7 @@ import {
   adminRightsHref,
   adminRightsMarker,
   adminRightsQuestion,
+  adminRightsReason,
 } from "./admin-rights";
 
 describe("Admin rights for Ember: the words and links everything shares", () => {
@@ -12,6 +13,24 @@ describe("Admin rights for Ember: the words and links everything shares", () => 
       "I need admin rights for this: updating Sonarr's Compose file. Give me admin rights? You'll be asked for your computer's password once.",
     );
     expect(adminRightsQuestion("  moving a folder  ")).toContain("for this: moving a folder. Give");
+  });
+
+  it("trims a reason in one pass and keeps it short, however long or oddly spaced it is", () => {
+    expect(adminRightsReason("  moving a folder. . \t\n")).toBe("moving a folder");
+    expect(adminRightsReason("v1.2 of the file")).toBe("v1.2 of the file");
+    expect(adminRightsReason(" .. ")).toBe("");
+    // The shape that makes a careless pattern crawl: a long run of spaces that is not the end.
+    const hostile = `fix${"\t".repeat(400_000)}x`;
+    const started = Date.now();
+    const out = adminRightsReason(hostile);
+    expect(Date.now() - started).toBeLessThan(200);
+    expect(out).toBe("fix");
+    expect(adminRightsQuestion(hostile).length).toBeLessThan(450);
+    // The line a Council seat writes is matched without crossing lines, so it stays quick too.
+    const lines = `${"\n".repeat(200_000)}ADMIN RIGHTS NEEDED: move /etc/caddy`;
+    const t0 = Date.now();
+    expect(adminRightsMarker(lines)).toBe("move /etc/caddy");
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 
   it("Yes goes to the switch itself, remembering what asked and only a page of Hearth to return to", () => {

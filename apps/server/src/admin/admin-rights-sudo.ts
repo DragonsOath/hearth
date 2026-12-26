@@ -111,6 +111,12 @@ export function withoutSecret(text: string, secret: Buffer | null): string {
   return bytes.toString("utf8");
 }
 
+/** The password and a line end, in a new buffer (the caller overwrites it after use). */
+export function passwordLine(password: Buffer): Buffer {
+  return Buffer.concat([password, NEWLINE]);
+}
+const NEWLINE = Buffer.from([0x0a]);
+
 export const realSudo: SudoRunner = (script, args, password, opts = {}) =>
   new Promise<SudoResult>((resolve) => {
     const sudo = findSudo();
@@ -153,10 +159,8 @@ export const realSudo: SudoRunner = (script, args, password, opts = {}) =>
     // sudo may exit before reading (no sudo rights at all, a locked service): not an error here.
     child.stdin.on("error", () => undefined);
     if (password !== null) {
-      // One line, as sudo -S reads it. Built in its own buffer so it can be overwritten.
-      const line = Buffer.alloc(password.length + 1);
-      password.copy(line);
-      line[password.length] = 0x0a;
+      // One line, as sudo -S reads it. Its own buffer, so it can be overwritten once written.
+      const line = passwordLine(password);
       child.stdin.write(line, () => line.fill(0));
     }
     // Then the script itself, after its mark, which the wrapper reads to the end.

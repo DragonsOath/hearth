@@ -17613,6 +17613,41 @@ describe("Admin rights for Ember belong to the owner", () => {
     ]);
   });
 
+  it("No answers with nothing but 'done': what Ember wrote and what the address named are never sent back", async () => {
+    const handle = await freshDb();
+    const markup = "<img src=x onerror=alert(1)>";
+    await setSetting(handle.db, "admin_rights", {
+      requests: [
+        {
+          id: "req-abc123",
+          reason: markup,
+          surface: "lair",
+          createdAt: new Date().toISOString(),
+          status: "waiting",
+        },
+      ],
+    });
+    const { call } = await simulated({ handle, scenario: "calm" });
+    const no = await call("POST", "/api/admin/rights/requests/req-abc123/decline", {});
+    expect(no.statusCode).toBe(204);
+    expect(no.body).toBe("");
+    // It was declined, and the list (JSON, read by the page as data) says so.
+    const view = await call("GET", "/api/admin/rights");
+    expect(view.headers["content-type"]).toMatch(/^application\/json/);
+    expect(view.json<AdminRightsView>().requests).toMatchObject([
+      { id: "req-abc123", status: "declined" },
+    ]);
+    // An id that is not one of Hearth's is refused, and not repeated in the answer.
+    for (const url of [
+      "/api/admin/rights/requests/%3Cscript%3Ealert(1)%3C%2Fscript%3E/decline",
+      "/api/admin/rights/requests/%3Cscript%3Ealert(1)%3C%2Fscript%3E/continue",
+    ]) {
+      const bad = await call("POST", url, {});
+      expect(bad.statusCode, url).toBe(400);
+      expect(bad.body, url).not.toMatch(/script|alert/);
+    }
+  });
+
   it("nothing runs without the passkey tap, and the password is never logged", async () => {
     const log: string[] = [];
     const { call, app, send } = await simulated({

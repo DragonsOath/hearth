@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
@@ -13,8 +15,10 @@ import {
   changeArgs,
   checkScope,
   detectTarget,
+  fileProbe,
   groupsOf,
   installArgs,
+  realProbe,
   removeArgs,
   rootProblem,
   type Probe,
@@ -30,6 +34,7 @@ import {
   SCRIPT_MARK,
   STARTED_MARK,
   classifySudo,
+  passwordLine,
   sudoArgv,
   withoutSecret,
   type SudoResult,
@@ -812,6 +817,18 @@ describe("Admin rights for Ember: how sudo is started", () => {
     expect(sudoArgv([], false).slice(0, 3)).toEqual(["-k", "-n", "--"]);
   });
 
+  it("builds the password line in a buffer of its own, which can be wiped without touching the caller's", () => {
+    const password = Buffer.from("p\u00e4ss 1", "utf8");
+    const line = passwordLine(password);
+    expect(line.length).toBe(password.length + 1);
+    expect(line.subarray(0, password.length).equals(password)).toBe(true);
+    expect(line[line.length - 1]).toBe(0x0a);
+    line.fill(0);
+    expect(password.toString("utf8")).toBe("p\u00e4ss 1");
+    // An empty password is still exactly one line.
+    expect([...passwordLine(Buffer.alloc(0))]).toEqual([0x0a]);
+  });
+
   it("cuts the password out of anything printed, comparing bytes (no string copy of it)", () => {
     const secret = Buffer.from("päss wörd", "utf8");
     expect(withoutSecret("said päss wörd twice: päss wörd.", secret)).toBe(
@@ -868,5 +885,105 @@ describe("Admin rights for Ember: how sudo is started", () => {
       "echo [removed] and [removed] again",
     );
     expect(withoutSecret("nothing here", null)).toBe("nothing here");
+  });
+});
+
+describe("Admin rights for Ember: the only files Hearth's side opens", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const folder = () => {
+    const d = mkdtempSync(path.join(os.tmpdir(), "hearth-probe-"));
+    dirs.push(d);
+    return d;
+  };
+
+  it("reads and fingerprints a file on its list, and nothing else however the path is spelled", () => {
+    const app = folder();
+    const script = path.join(app, "install-elevation.sh");
+    const secret = path.join(app, "secret.txt");
+    writeFileSync(script, "#!/usr/bin/env bash\n");
+    writeFileSync(secret, "not for reading");
+    mkdirSync(path.join(app, "sub"));
+    const probe = fileProbe(() => [script, path.join(app, "sub")]);
+    expect(probe.read(script)).toBe("#!/usr/bin/env bash\n");
+    expect(probe.sha256(script)).toMatch(/^[0-9a-f]{64}$/);
+    // Not on the list: never opened, by any spelling, including one that climbs back in.
+    for (const p of [
+      secret,
+      path.join(app, "sub", "..", "secret.txt"),
+      // Even the listed file itself, reached by a roundabout spelling: only exact names count.
+      `${app}/sub/../install-elevation.sh`,
+      `${path.join(app, "sub")}/../secret.txt`,
+      `${script}/../secret.txt`,
+      "/etc/shadow",
+      "",
+    ]) {
+      expect(probe.read(p), p).toBeUndefined();
+      expect(probe.sha256(p), p).toBeUndefined();
+    }
+    // On the list but a folder: refused.
+    expect(probe.read(path.join(app, "sub"))).toBeUndefined();
+    // With no list of its own, only Hearth's two /proc files could ever be read.
+    expect(realProbe.read(script)).toBeUndefined();
+    expect(realProbe.sha256(script)).toBeUndefined();
+  });
+
+  it("refuses a listed name that is a link to somewhere else", (ctx) => {
+    const app = folder();
+    const target = path.join(app, "elsewhere.txt");
+    const link = path.join(app, "install-elevation.sh");
+    writeFileSync(target, "someone else's file");
+    try {
+      symlinkSync(target, link);
+    } catch {
+      // This account may not make links (Windows without developer mode): nothing to check.
+      ctx.skip();
+      return;
+    }
+    const probe = fileProbe(() => [link]);
+    expect(probe.read(link)).toBeUndefined();
+    expect(probe.sha256(link)).toBeUndefined();
+  });
+
+  it("reads the setup files once, at start, and never again because a page or a request asked", async () => {
+    const reads: string[] = [];
+    const probe: Probe = {
+      exists: () => true,
+      isDir: () => true,
+      real: (p) => p,
+      read: (p) => {
+        reads.push(p);
+        if (p === "/proc/self/cgroup")
+          return "0::/user.slice/user-1000.slice/user@1000.service/app.slice/hearth.service\n";
+        if (p === "/proc/self/status") return "NoNewPrivs:\t0\n";
+        return p.endsWith("install-elevation.sh") ? "#!/usr/bin/env bash\n" : undefined;
+      },
+      sha256: (p) => {
+        reads.push(p);
+        return "cd".repeat(32);
+      },
+    };
+    // Never sealed (as if the files were missing at start): the switch says so, and looking at
+    // the page does not go and read them later.
+    const cold = await harness({ probe, sealed: undefined });
+    expect((await cold.rights.view(WHERE)).blocked?.kind).toBe("no-helper-build");
+    expect(reads.filter((p) => !p.startsWith("/proc/"))).toEqual([]);
+
+    const h = await harness({ probe, sealed: undefined });
+    h.rights.sealAtStart();
+    const atStart = reads.filter((p) => !p.startsWith("/proc/"));
+    expect(atStart).toHaveLength(3);
+    expect(atStart[0]).toMatch(/deploy\/linux\/install-elevation\.sh$/);
+    expect(atStart[1]).toMatch(/dist-elevated\/hearth-elevated\.js$/);
+    expect((await h.rights.view(WHERE)).blocked).toBeUndefined();
+    await h.attempt("on", SAMPLE_PASSWORD);
+    h.rights.sealAtStart();
+    // The page, a whole turn-on and a second call: nothing more was opened.
+    expect(reads.filter((p) => !p.startsWith("/proc/"))).toEqual(atStart);
+    // And what sudo was given is what was read at start.
+    expect(h.sudoCalls.at(-1)!.script).toBe("#!/usr/bin/env bash\n");
+    expect(h.sudoCalls.at(-1)!.args).toContain("cd".repeat(32));
   });
 });

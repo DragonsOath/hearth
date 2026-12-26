@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -112,37 +112,66 @@ export interface Probe {
   sha256(p: string): string | undefined;
 }
 
-export const realProbe: Probe = {
-  exists: (p) => existsSync(p),
-  read: (p) => {
+/** The two files of its own Hearth reads to see how it was started. */
+const PROC_FILES: readonly string[] = ["/proc/self/cgroup", "/proc/self/status"];
+
+/**
+ * How Hearth looks at the machine for this switch. `read` and `sha256` open only files on a
+ * short allowlist: the two /proc entries above and the ones `own` names (this release's setup
+ * script, the helper build, Node.js itself). Any other path, however it is spelled (a "..", a
+ * link to somewhere else), is simply not on the list and is never opened; a listed name that
+ * turns out to be a link or a folder is refused too.
+ */
+export function fileProbe(own: () => readonly string[] = () => []): Probe {
+  /** The listed file `p` names (the list's own copy of the name, never the caller's), or none. */
+  const listed = (p: string): string | undefined => {
+    const file = [...PROC_FILES, ...own()].find((f) => f === p);
+    if (file === undefined) return undefined;
     try {
-      return readFileSync(p, "utf8");
+      return lstatSync(file).isFile() ? file : undefined;
     } catch {
       return undefined;
     }
-  },
-  isDir: (p) => {
-    try {
-      return statSync(p).isDirectory();
-    } catch {
-      return false;
-    }
-  },
-  real: (p) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return undefined;
-    }
-  },
-  sha256: (p) => {
-    try {
-      return createHash("sha256").update(readFileSync(p)).digest("hex");
-    } catch {
-      return undefined;
-    }
-  },
-};
+  };
+  return {
+    exists: (p) => existsSync(p),
+    read: (p) => {
+      const file = listed(p);
+      if (file === undefined) return undefined;
+      try {
+        return readFileSync(file, "utf8");
+      } catch {
+        return undefined;
+      }
+    },
+    isDir: (p) => {
+      try {
+        return statSync(p).isDirectory();
+      } catch {
+        return false;
+      }
+    },
+    real: (p) => {
+      try {
+        return realpathSync(p);
+      } catch {
+        return undefined;
+      }
+    },
+    sha256: (p) => {
+      const file = listed(p);
+      if (file === undefined) return undefined;
+      try {
+        return createHash("sha256").update(readFileSync(file)).digest("hex");
+      } catch {
+        return undefined;
+      }
+    },
+  };
+}
+
+/** With no files of a Hearth's own: enough to see how this process was started. */
+export const realProbe: Probe = fileProbe();
 
 /** The Hearth installation the helper serves: its systemd service, and whose service that is. */
 export interface RightsTarget {
@@ -417,7 +446,8 @@ export class AdminRights {
    * started. Root is only ever given these: Hearth's folder belongs to Hearth's account, so a
    * file changed there while Hearth runs (by anything running as that account) is never used.
    */
-  private sealed?: { script: string; helperSha: string; nodeSha?: string };
+  private read?: { script: string; helperSha: string; nodeSha?: string };
+  private files?: Probe;
   private offered?: { at: number; scope: RightsScope };
 
   constructor(private d: RightsDeps) {}
@@ -431,7 +461,9 @@ export class AdminRights {
     return this.d.now?.() ?? Date.now();
   }
   private get probe() {
-    return this.d.probe ?? realProbe;
+    return (
+      this.d.probe ?? (this.files ??= fileProbe(() => [this.script, this.built, process.execPath]))
+    );
   }
   private get platform() {
     return this.d.platform ?? process.platform;
@@ -460,23 +492,31 @@ export class AdminRights {
     this.loaded = true;
     this.stored = (await getSetting(this.d.handle.db, "admin_rights")) ?? {};
     this.d.elevation.setOff(this.stored.off === true);
-    this.seal();
     // A plan step that was waiting ended with the restart (its plan was interrupted).
     const before = this.stored.requests ?? [];
     const kept = before.filter((r) => !(r.surface === "plan" && r.status === "waiting"));
     if (kept.length !== before.length) await this.save({ requests: kept });
   }
 
-  /** Reads the setup script and the helper's fingerprint once (at start). */
-  private seal() {
-    if (this.sealed || this.platform !== "linux") return;
-    const script = this.d.sealed?.script ?? this.probe.read(this.script);
-    const helperSha = this.d.sealed?.helperSha ?? this.probe.sha256(this.built);
+  /**
+   * Reads the setup script and the fingerprints of the helper and Node.js, once, when Hearth
+   * starts (app.ts calls it then, outside any request). Never again: what root is given later is
+   * what was here at start, and no request ever makes Hearth open these files.
+   */
+  sealAtStart() {
+    if (this.read || this.d.sealed || this.platform !== "linux") return;
+    const script = this.probe.read(this.script);
+    const helperSha = this.probe.sha256(this.built);
     // One argument to bash may be at most 128 KB; the script is a fraction of that.
     if (!script || !helperSha || script.length >= 100_000) return;
     // Node.js too, where it lives in the account's own folder (the helper then gets root's copy).
-    const nodeSha = this.d.sealed ? this.d.sealed.nodeSha : this.probe.sha256(process.execPath);
-    this.sealed = { script, helperSha, ...(nodeSha ? { nodeSha } : {}) };
+    const nodeSha = this.probe.sha256(process.execPath);
+    this.read = { script, helperSha, ...(nodeSha ? { nodeSha } : {}) };
+  }
+
+  /** What was read at start (or handed in by a test or demo). */
+  private get sealed(): { script: string; helperSha: string; nodeSha?: string } | undefined {
+    return this.d.sealed ?? this.read;
   }
 
   private async save(change: Partial<Stored>) {
@@ -535,7 +575,6 @@ export class AdminRights {
       .filter((a) => a !== "--no-restart")
       .map((a) => (/^[A-Za-z0-9_.,/@:=-]+$/.test(a) ? a : JSON.stringify(a)))
       .join(" ")}`;
-    this.seal();
     if (!this.sealed)
       return {
         kind: "no-helper-build",

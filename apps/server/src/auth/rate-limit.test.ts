@@ -13,6 +13,13 @@ describe("security checklist (F4): limits on heavy work", () => {
     expect(limitFor("HEAD", "/api/memory/search")).toBe("search");
     expect(limitFor("PATCH", "/api/settings")).toBe("change");
     expect(limitFor("GET", "/api/workspace")).toBeUndefined();
+    // Admin rights for Ember: every step that can end in sudo is heavy work, and the reads that
+    // look at the admin helper are counted too.
+    for (const step of ["begin", "confirm", "apply"])
+      expect(limitFor("POST", `/api/admin/rights/${step}`)).toBe("heavy");
+    expect(limitFor("GET", "/api/admin/rights")).toBe("search");
+    expect(limitFor("GET", "/api/admin/elevation")).toBe("search");
+    expect(limitFor("POST", "/api/admin/rights/off")).toBe("change");
     // Not by the raw address: an unmatched request has no route here.
     expect(limitFor("POST", undefined)).toBeUndefined();
     expect(limitFor("GET", "/assets/index.js")).toBeUndefined();

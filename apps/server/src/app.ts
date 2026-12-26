@@ -1647,6 +1647,8 @@ export async function buildApp({
       return reply.code(204).send();
     });
   }
+  // The setup script and the helper's fingerprint are read now, at start, and never by a request.
+  admin.rights.sealAtStart();
   app.addHook("onReady", () => admin.rights.load());
 
   // Security checklist F8: the owner's own network facts, for the "from the internet" test.

@@ -3,6 +3,7 @@ import type { CaveActivity } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { withTransaction } from "../db/tx";
+import { secretMask } from "../security/secret-mask";
 
 /**
  * Live progress for Ember. Each row is written when the work starts
@@ -49,9 +50,10 @@ export class Activity {
         conversationId: turn.conversationId,
         messageId: turn.messageId,
         kind,
-        label: label.slice(0, 200),
+        // The mask (security/secret-mask.ts): a step's words are kept without keys.
+        label: secretMask.text(label).slice(0, 200),
         status,
-        detail: opts.detail?.slice(0, 400) ?? null,
+        detail: opts.detail ? secretMask.text(opts.detail).slice(0, 400) : null,
         ref: opts.ref ?? null,
         show: opts.show ?? null,
         at,
@@ -83,10 +85,12 @@ export class Activity {
       .set({
         status,
         finishedAt: new Date().toISOString(),
-        ...(opts.detail !== undefined ? { detail: opts.detail.slice(0, 400) } : {}),
-        ...(opts.label !== undefined ? { label: opts.label.slice(0, 200) } : {}),
+        ...(opts.detail !== undefined
+          ? { detail: secretMask.text(opts.detail).slice(0, 400) }
+          : {}),
+        ...(opts.label !== undefined ? { label: secretMask.text(opts.label).slice(0, 200) } : {}),
         ...(opts.show !== undefined ? { show: opts.show } : {}),
-        ...(opts.evidence !== undefined ? { evidence: opts.evidence } : {}),
+        ...(opts.evidence !== undefined ? { evidence: secretMask.deep(opts.evidence) } : {}),
       })
       .where(eq(t.conversationActivity.id, id));
   }

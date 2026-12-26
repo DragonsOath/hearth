@@ -815,6 +815,49 @@ acting**, or the **asks** picker in the War Room's footer, the same setting:
 With the first two, a War Room message with words like "delete" or "sudo" also waits for your
 approval before it starts. It never gives itself sudo rights. Only you change this setting.
 
+Under the choices, **What the AI can see** says it honestly. When Ember reads an app's data, that
+app's answer is sent to the AI service you connected (Ollama stays on your own machine). Hearth
+hides your saved keys, and anything that looks like a key or password, before Ember sees it. An
+app can still show a secret in a form Hearth doesn't recognise. If that happens, change that key.
+
+What Hearth hides, before the AI sees it and before Hearth keeps it:
+
+- Every key, token and password in the Secure Vault that Hearth uses on its own, wherever an app
+  shows it, also URL-encoded. It reads `[hidden: Prowlarr key]`.
+- Anything built like a secret, which reads `[hidden]`: `apikey=`, `api_key=`, `token=`,
+  `access_token=`, `passkey=`, `password=` and the like in an address (indexer and download
+  links), `X-Api-Key`, `X-Plex-Token`, `Authorization` and cookie headers, a torrent tracker's
+  passkey in its announce address, Jellyfin's `api_key`, the `<ApiKey>` in a Sonarr, Radarr or
+  Prowlarr `config.xml`, and `SOMETHING_KEY=`, `_TOKEN=`, `_SECRET=`, `_PASSWORD=` lines.
+
+Where: everything Hearth's own tools hand Ember (any app's API, logs, files, the text of pages in
+Ember's Browser), what Hearth gathers for a question, Curator and the other suggestions, the War
+Room and the Council. With Claude Code (and Ollama, which runs through it) also the output of
+commands Ember runs itself, files it reads and pages it fetches. Conversations, Council messages,
+the War Room's log, the steps under an answer and the audit log are kept with the same hiding.
+When something was hidden for an answer, a small note under it says **Ember read a key here.
+Hearth hid it.**
+
+What it does not cover, so you know:
+
+- A secret in a form Hearth doesn't recognise: a key in the middle of an address's path, a
+  password written in a sentence, a picture of a page. Change a key that was shown this way.
+- **Codex**: the output of commands Codex runs itself is not checked (Codex gives Hearth no way to
+  yet). What Hearth's own tools hand Codex is hidden the same as for the others.
+- **Claude Code** needs a recent version for its own command output to be checked (tested on
+  2.1.330). An older one gives the AI the output as it was.
+- Protected vault entries (the ones only you can open) are known to Hearth only after you saved,
+  used or viewed them since it last started. Their shapes are hidden all the same.
+- What you type to Ember is hidden by the same rules before it is sent, so a key pasted into the
+  chat does not reach the AI. Keys belong in the Secure Vault or the app's panel.
+
+**Keys shown before this existed.** The first time Hearth starts with this version it goes through
+what it stored (conversations, Council messages, the War Room, steps, the audit log) once and
+hides keys there too. It makes a backup first (Settings, Backups lists it), rewrites the text in
+place and never deletes a conversation; Logs says how many it hid. Backups made before that still
+hold the old text, and the AI service already received what Ember read at the time: change any
+key Ember was shown.
+
 Next to it, Settings, Ember, **How approvals look**: **Show commands (for developers)**, off by
 default. What an approval says, and what this switch does, is under Security, **Approvals in
 plain words**.

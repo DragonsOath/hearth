@@ -65,7 +65,14 @@ export class WarmPool {
   ask(
     key: string,
     resume: string | null,
-    start: () => { binary: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv },
+    start: () => {
+      binary: string;
+      args: string[];
+      cwd: string;
+      env: NodeJS.ProcessEnv;
+      /** Called once when the process has ended (its command-hook token is given back). */
+      onEnd?: () => void;
+    },
     message: string,
     turn: WarmTurn,
     onStart?: (pid: number) => void,
@@ -123,7 +130,7 @@ export class WarmPool {
   private spawn(
     key: string,
     resume: string | null,
-    s: { binary: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv },
+    s: { binary: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; onEnd?: () => void },
   ): Warm {
     // Never through a shell (F3): a Windows .cmd launcher's script is started directly.
     const l = launchFor(s.binary);
@@ -164,6 +171,7 @@ export class WarmPool {
       }
     });
     child.on("close", () => {
+      s.onEnd?.();
       if (this.warm.get(key) === w) this.warm.delete(key);
       clearTimeout(w.idle);
       const t = w.turn;
@@ -171,6 +179,7 @@ export class WarmPool {
       t?.done({ ended: true, stderr: w.stderr.join("") });
     });
     child.on("error", () => {
+      s.onEnd?.();
       if (this.warm.get(key) === w) this.warm.delete(key);
     });
     return w;

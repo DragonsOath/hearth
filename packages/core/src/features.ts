@@ -904,8 +904,13 @@ export const FEATURES: Feature[] = [
     id: "full-access",
     name: "What Ember asks before acting",
     summary:
-      "The AI is always the full Claude Code, Codex, or Ollama; the owner chooses what it asks first: every change, risky steps, or only serious ones.",
+      "The AI is always the full Claude Code, Codex, or Ollama; the owner chooses what it asks first: every change, risky steps, or only serious ones. The same place says what the AI can see: an app's answer goes to the connected AI service with saved keys and anything shaped like a key or password hidden first; a secret in a form Hearth doesn't recognise can still show, and Codex's own command output is not checked.",
     aliases: [
+      "what can the ai see",
+      "did ember see my key",
+      "hidden key",
+      "masked",
+      "api key leaked",
       "full access",
       "permissions",
       "stop asking me",
@@ -920,7 +925,12 @@ export const FEATURES: Feature[] = [
       route: "/settings#full-access",
       path: "Settings, Ember, What it asks before acting (or the picker in the War Room's footer)",
     },
-    labels: ["Ask before every change", "Ask before risky steps", "Ask only before serious steps"],
+    labels: [
+      "Ask before every change",
+      "Ask before risky steps",
+      "Ask only before serious steps",
+      "What the AI can see",
+    ],
     status: "working",
     evidence: [
       {

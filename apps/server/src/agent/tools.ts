@@ -48,6 +48,7 @@ import { GapError } from "../admin/scope";
 import { DIAGNOSTICS } from "../admin/host";
 import { checkMySetup } from "../investigation/sweep";
 import { hearthHelp } from "./help";
+import { secretMask } from "../security/secret-mask";
 import { describeSettings } from "../admin/recyclarr";
 
 /** One step of a plan, as the AI may propose it (propose_job, propose_workspace_plan). */
@@ -1806,6 +1807,11 @@ export interface AgentContext {
    */
   full?: boolean;
   /**
+   * How many keys and passwords Hearth hid in what this run read (tool answers and command
+   * output), counted on the server by the mask (security/secret-mask.ts) so the owner can be told.
+   */
+  hidden?: number;
+  /**
    * Studio (12-10): a video the owner asked Ember to watch, set by the server. watch_video shows
    * her its stills and what was heard in it; nothing else about the video reaches her.
    */
@@ -2433,6 +2439,45 @@ export function registerTools(
   const name = async (serviceId: string) =>
     (await db.select().from(t.services).where(eq(t.services.id, serviceId)).get())?.name ??
     serviceId;
+
+  // The mask (security/secret-mask.ts): every tool's answer passes it before the AI sees it and
+  // before any of it is kept (12-25: Prowlarr's history showed two indexer keys in its download
+  // links). Innermost, so the steps, evidence and citations recorded around a call are masked
+  // too, and add-ons' tools get it like Hearth's own.
+  {
+    type Out = { content?: { type: string; text?: string }[]; structuredContent?: unknown };
+    type Reg = (
+      n: string,
+      c: { inputSchema?: unknown },
+      cb: (...a: unknown[]) => unknown,
+    ) => unknown;
+    const inner = server.registerTool.bind(server) as unknown as Reg;
+    (server as unknown as { registerTool: Reg }).registerTool = (n, c, cb) =>
+      inner(n, c, async (...a: unknown[]) => {
+        await secretMask.fresh();
+        const count = { n: 0 };
+        const before = ctx.consulted?.length ?? 0;
+        try {
+          const out = (await cb(...a)) as Out | undefined;
+          // In place: the evidence card is kept by the result object itself.
+          for (const part of out?.content ?? [])
+            if (part.type === "text" && typeof part.text === "string")
+              part.text = secretMask.deep(part.text, count);
+          if (out?.structuredContent !== undefined)
+            out.structuredContent = secretMask.deep(out.structuredContent, count);
+          const card = out ? EVIDENCE.get(out) : undefined;
+          if (out && card) EVIDENCE.set(out, secretMask.deep(card));
+          return out;
+        } catch (error) {
+          if (error instanceof Error) error.message = secretMask.deep(error.message, count);
+          throw error;
+        } finally {
+          const list = ctx.consulted;
+          if (list) for (let i = before; i < list.length; i++) list[i] = secretMask.deep(list[i]!);
+          if (count.n) ctx.hidden = (ctx.hidden ?? 0) + count.n;
+        }
+      });
+  }
 
   // Claude Code hides most MCP tools behind a tool search until the model asks for them. Claude
   // does that search; local models through Ollama never do, so they saw none of Hearth's tools

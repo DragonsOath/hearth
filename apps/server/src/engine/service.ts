@@ -67,6 +67,7 @@ import {
 } from "./session-picker";
 import type { CouncilCli, PastChatList } from "@dragon-control/core";
 import { GitHub, GitHubError, fakeGhApi, ghApi, repoOfRemote } from "./github";
+import { secretMask } from "../security/secret-mask";
 
 /** Names a preview never serves, besides hidden files: keys, credentials, secrets, databases. */
 const PREVIEW_SECRET =
@@ -804,7 +805,8 @@ export class Engine {
         }
       });
       child.on("error", () => resolve("Claude Code couldn't be started."));
-      child.stdin.end(text);
+      // The mask (security/secret-mask.ts), like every other message to an AI.
+      child.stdin.end(secretMask.text(text));
     });
   }
 

@@ -951,10 +951,10 @@ test("the to-do list: add an item, filter it, read its history, and resolve it",
   const row = page.getByTestId("todo-row").filter({ hasText: title });
   await expect(row).toBeVisible();
 
-  // Kind filter: it is a task, not an idea.
-  await page.getByRole("radio", { name: /^Ideas/ }).click();
+  // Kind filter (a chip that lights up): it is a task, not an idea.
+  await page.getByRole("button", { name: /^Ideas/ }).click();
   await expect(row).toHaveCount(0);
-  await page.getByRole("radio", { name: /^Tasks/ }).click();
+  await page.getByRole("button", { name: /^Tasks/ }).click();
   await expect(row).toBeVisible();
   expect(page.url()).toContain("category=task");
 
@@ -969,10 +969,10 @@ test("the to-do list: add an item, filter it, read its history, and resolve it",
     .getByRole("dialog", { name: /To-do #/ })
     .getByRole("button", { name: "Close" })
     .click();
-  // Resolved items leave the "to deal with" view and appear under Resolved.
+  // Resolved items leave Now and appear under the Done tab.
   await expect(row).toHaveCount(0);
-  await page.getByLabel("Status").selectOption("resolved");
-  await expect(page).toHaveURL(/view=resolved/);
+  await page.getByRole("tab", { name: /^Done/ }).click();
+  await expect(page).toHaveURL(/view=done/);
   await expect(row).toBeVisible();
 });
 

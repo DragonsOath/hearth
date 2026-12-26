@@ -1,7 +1,8 @@
-import { useAiName } from "../data/api";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router";
-import { Lightbulb } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Lightbulb, SlidersHorizontal, X } from "lucide-react";
 import {
   TODO_CATEGORIES,
   TODO_CATEGORY_LABEL,
@@ -20,14 +21,31 @@ import {
   EmptyState,
   LinkButton,
   PageHeader,
-  Rows,
-  Section,
   Segmented,
   Sheet,
+  Skeleton,
   Tag,
   cx,
 } from "../components/ui";
-import { useWorkspace } from "../data/api";
+import { tintOf } from "../components/command/ProjectCard";
+import { KIND_DOT } from "../components/todos/parts";
+import { TodoRow, type RowContext } from "../components/todos/TodoRow";
+import {
+  TODO_PAGE,
+  TUCKED_VIEWS,
+  extraFilters,
+  inView,
+  matches,
+  nextPage,
+  rowsFor,
+  tabsFor,
+  viewCounts,
+  viewFromParam,
+  type QuickStatus,
+  type TodoFilters,
+  type TodoView,
+} from "../components/todos/todoViews";
+import { useAiName, useWorkspace } from "../data/api";
 import { useProjects } from "../data/projects";
 import {
   useAddTodo,
@@ -42,36 +60,23 @@ import { ago } from "../lib/format";
 import { FormError } from "./auth/AuthFrame";
 
 /**
- * Issues & ideas: what we need to fix, what there is to do, and what would be
- * worth building. Ember notices things as it works; they are only
- * suggestions until you add them. Filters live in the address, so a filtered
- * list can be bookmarked or opened beside something else.
+ * To-do: what there is to fix, to do, and what would be worth building. Ember notices things as
+ * it works; they are only suggestions until you add them.
+ *
+ * Built to be read at a glance (the owner, 12-25: "too much on screen, too much scrolling"): each
+ * item is one line, the views are tabs with their counts (Now, Later, Done), a view shows ten rows
+ * and more on a click, and everything about an item opens in its sheet. What is rarely wanted
+ * (the other filters, Dismissed, Everything) is one step away under Filters. The view and the
+ * filters live in the address, so a filtered list can be bookmarked or opened beside something.
  */
 
 const field =
   "min-h-11 w-full rounded-lg border border-line-strong bg-bg px-3 text-[0.9rem] text-ink focus:border-gold/60 focus:outline-none";
 
-const VIEWS: Record<string, { label: string; statuses: TodoStatus[] }> = {
-  active: { label: "To deal with", statuses: ["open", "investigating", "waiting-approval"] },
-  deferred: { label: "Deferred", statuses: ["deferred"] },
-  resolved: { label: "Resolved", statuses: ["resolved"] },
-  dismissed: { label: "Dismissed", statuses: ["dismissed"] },
-  all: {
-    label: "Everything",
-    statuses: ["open", "investigating", "waiting-approval", "deferred", "resolved", "dismissed"],
-  },
-};
-
 const CHECK_TEXT: Record<TodoCheck["state"], { label: string; cls: string }> = {
   active: { label: "Still happening", cls: "text-warn" },
   "looks-resolved": { label: "Looks resolved", cls: "text-live" },
   unverified: { label: "Not verified", cls: "text-faint" },
-};
-
-const PRIORITY_DOT: Record<TodoPriority, string> = {
-  high: "bg-amber",
-  medium: "bg-gold/70",
-  low: "bg-line-strong",
 };
 
 function statusTag(status: TodoStatus) {
@@ -94,74 +99,139 @@ function systemNames(ids: string[], services: Service[]) {
   return ids.map((id) => services.find((s) => s.id === id)?.name ?? id);
 }
 
-function Suggestions({ items }: { items: TodoItem[] }) {
-  const aiName = useAiName();
-  const save = useSaveSuggestion();
-  const update = useUpdateTodo();
-  if (!items.length) return null;
-  const busy = save.isPending || update.isPending;
+/** What each view is called on its tab. */
+function viewLabel(view: TodoView, aiName: string): string {
+  switch (view) {
+    case "now":
+      return "Now";
+    case "ember":
+      return `With ${aiName}`;
+    case "later":
+      return "Later";
+    case "noticed":
+      return "Noticed";
+    case "done":
+      return "Done";
+    case "dismissed":
+      return "Dismissed";
+    case "all":
+      return "Everything";
+  }
+}
+
+/** What an empty view says, in its own words. */
+function emptyText(view: TodoView, aiName: string): string {
+  switch (view) {
+    case "now":
+      return "Nothing to deal with right now.";
+    case "ember":
+      return `${aiName} is not working on anything from the list.`;
+    case "later":
+      return "Nothing saved for later.";
+    case "noticed":
+      return `${aiName} has not noticed anything new.`;
+    case "done":
+      return "Nothing done yet.";
+    case "dismissed":
+      return "Nothing dismissed.";
+    case "all":
+      return "Nothing on the list.";
+  }
+}
+
+/** A filter in a row that wraps: lit while it is on, and a second click turns it off. */
+function Chip({
+  active,
+  onClick,
+  children,
+  dot,
+  dotColor,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  /** A class for the leading dot (the kinds' own colors). */
+  dot?: string;
+  /** Or its color (a project's own). */
+  dotColor?: string;
+}) {
   return (
-    <Section title={`Noticed by ${aiName}, not saved`}>
-      <ul
-        className="divide-y divide-line rounded-xl border border-line"
-        data-testid="todo-suggestions"
-      >
-        {items.map((t) => (
-          <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-            <Lightbulb strokeWidth={1.5} className="h-4 w-4 shrink-0 text-gold" aria-hidden />
-            <div className="min-w-0 flex-1">
-              <p className="text-[0.92rem] text-ink">
-                <span className="text-faint">#{t.number} </span>
-                {t.title}
-              </p>
-              <p className="text-[0.76rem] text-faint">
-                {TODO_CATEGORY_LABEL[t.category]} · noticed {ago(t.createdAt).toLowerCase()}
-                {t.conversationId ? (
-                  <>
-                    {" · "}
-                    <Link to={`/ask/${t.conversationId}`} className="underline underline-offset-4">
-                      where
-                    </Link>
-                  </>
-                ) : null}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                className="min-h-10 px-3.5"
-                tone="primary"
-                disabled={busy}
-                onClick={() => save.mutate({ id: t.id })}
-                aria-label={`Add #${t.number} to the list`}
-              >
-                Add
-              </Button>
-              <Button
-                className="min-h-10 px-3.5"
-                disabled={busy}
-                onClick={() => save.mutate({ id: t.id, deferred: true })}
-                aria-label={`Save #${t.number} for later`}
-              >
-                Later
-              </Button>
-              <Button
-                className="min-h-10 px-3.5"
-                tone="quiet"
-                disabled={busy}
-                onClick={() => update.mutate({ id: t.id, status: "dismissed" })}
-                aria-label={`Ignore #${t.number}`}
-              >
-                Ignore
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </Section>
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cx(
+        "inline-flex min-h-10 items-center gap-1.5 rounded-full border px-2.5 text-[0.8rem] transition-colors duration-150 sm:px-3 pointer-fine:min-h-9",
+        active
+          ? "border-gold/60 bg-gold/10 text-gold"
+          : "border-line text-muted hover:border-line-strong hover:text-ink",
+      )}
+    >
+      {(dot || dotColor) && (
+        <span
+          aria-hidden
+          className={cx("h-2 w-2 shrink-0 rounded-full", dot)}
+          style={dotColor ? { background: dotColor } : undefined}
+        />
+      )}
+      {children}
+    </button>
   );
 }
 
-function AddItem({ services, onClose }: { services: Service[]; onClose: () => void }) {
+function FilterGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-1.5">
+      <span className="w-16 shrink-0 text-[0.76rem] text-faint">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+/** What just happened after a quick action, with a way back. It leaves by itself. */
+interface Notice {
+  key: number;
+  text: string;
+  undo?: () => void;
+  /** An item to open from the notice (the one just added). */
+  open?: string;
+}
+
+function useNotice() {
+  const [notice, setNotice] = useState<Notice & { leaving?: boolean }>();
+  // One holder, never replaced, so the cleanup below clears the timers that are really pending.
+  const timers = useRef<{ hide?: number; drop?: number }>({});
+  const clear = (t: { hide?: number; drop?: number }) => {
+    window.clearTimeout(t.hide);
+    window.clearTimeout(t.drop);
+  };
+  useEffect(() => {
+    const t = timers.current;
+    return () => clear(t);
+  }, []);
+  const hide = () => {
+    clear(timers.current);
+    setNotice((n) => (n ? { ...n, leaving: true } : n));
+    timers.current.drop = window.setTimeout(() => setNotice(undefined), 180);
+  };
+  const show = (n: Omit<Notice, "key">) => {
+    clear(timers.current);
+    setNotice({ ...n, key: Date.now() });
+    timers.current.hide = window.setTimeout(hide, 7000);
+  };
+  return { notice, show, hide };
+}
+
+function AddItem({
+  services,
+  onClose,
+  onAdded,
+}: {
+  services: Service[];
+  onClose: () => void;
+  /** Says where the new item went, since it may not be on the page being shown. */
+  onAdded: (item: TodoItem) => void;
+}) {
   const add = useAddTodo();
   const projects = useProjects();
   const [draft, setDraft] = useState<TodoDraft>({
@@ -172,7 +242,13 @@ function AddItem({ services, onClose }: { services: Service[]; onClose: () => vo
   const [system, setSystem] = useState("");
   const set = (patch: Partial<TodoDraft>) => setDraft((d) => ({ ...d, ...patch }));
   return (
-    <Sheet label="Add to the to-do list" eyebrow="To-do" title="Add an item" onClose={onClose}>
+    <Sheet
+      label="Add to the to-do list"
+      eyebrow="To-do"
+      title="Add an item"
+      onClose={onClose}
+      solid
+    >
       <form
         className="grid gap-4"
         onSubmit={(e) => {
@@ -185,7 +261,12 @@ function AddItem({ services, onClose }: { services: Service[]; onClose: () => vo
               services: system ? [system] : undefined,
               projectId: draft.projectId || undefined,
             },
-            { onSuccess: onClose },
+            {
+              onSuccess: (item) => {
+                onAdded(item);
+                onClose();
+              },
+            },
           );
         }}
       >
@@ -326,6 +407,7 @@ function ItemSheet({
       title={d?.title ?? "Loading"}
       onClose={onClose}
       wide
+      solid
     >
       {d && (
         <div className="grid gap-6" data-testid="todo-detail">
@@ -527,21 +609,54 @@ function ItemSheet({
   );
 }
 
+/** What a quick action says once it is done. */
+const SAID: Record<QuickStatus, string> = {
+  resolved: "marked done",
+  deferred: "saved for later",
+  dismissed: "dismissed",
+  open: "is back in Now",
+};
+
+/** Long enough for the tick to draw and the row to settle out before the list closes over it. */
+const SETTLE_MS = 340;
+
+const settle = () =>
+  new Promise<void>((done) => {
+    const still =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.setTimeout(done, still ? 0 : SETTLE_MS);
+  });
+
 export function TodoPage() {
   const aiName = useAiName();
   const [params, setParams] = useSearchParams();
+  const queryClient = useQueryClient();
   const todos = useTodos({ suggestions: true });
   const ws = useWorkspace();
   const projects = useProjects();
+  const update = useUpdateTodo();
+  const save = useSaveSuggestion();
+  const { notice, show, hide } = useNotice();
   const [adding, setAdding] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  /** Touch screens: the row whose actions are open under it. */
+  const [menu, setMenu] = useState<string>();
+  /** Rows just dealt with, and where each is going, while the list catches up. */
+  const [leaving, setLeaving] = useState<Record<string, TodoStatus>>({});
+  const [failed, setFailed] = useState<string>();
+  /** Added on this visit: they lead their view, so a new item is never on a later page. */
+  const [fresh, setFresh] = useState<string[]>([]);
   const services = [...(ws.data?.services ?? []), ...(ws.data?.inactiveServices ?? [])].sort(
     (a, b) => a.name.localeCompare(b.name),
   );
-  const category = (params.get("category") ?? "all") as TodoCategory | "all";
-  const view = params.get("view") && VIEWS[params.get("view")!] ? params.get("view")! : "active";
-  const priority = (params.get("priority") ?? "") as TodoPriority | "";
-  const project = params.get("project") ?? "";
-  const system = params.get("system") ?? "";
+  const view = viewFromParam(params.get("view"));
+  const filters: TodoFilters = {
+    category: (params.get("category") ?? "all") as TodoCategory | "all",
+    priority: (params.get("priority") ?? "") as TodoPriority | "",
+    project: params.get("project") ?? "",
+    system: params.get("system") ?? "",
+  };
   const open = params.get("item") ?? undefined;
   // From the address as it is now, not as this render saw it: the sheet's close event
   // arrives asynchronously and can land after a filter change.
@@ -551,36 +666,135 @@ export function TodoPage() {
     else next.delete(key);
     setParams(next, { replace: key !== "item" });
   };
+  const clearFilters = () => {
+    const next = new URLSearchParams(window.location.search);
+    for (const key of ["category", "priority", "project", "system"]) next.delete(key);
+    setParams(next, { replace: true });
+  };
 
   const all = todos.data ?? [];
-  const suggestions = all.filter((t) => t.status === "suggested");
-  const saved = all.filter((t) => t.savedAt);
-  const inView = saved.filter(
-    (t) =>
-      VIEWS[view]!.statuses.includes(t.status) &&
-      (!priority || t.priority === priority) &&
-      (!project || t.projectId === project) &&
-      (!system || t.services.includes(system)),
+  const counts = viewCounts(all, filters);
+  const rows = rowsFor(all, view, filters, fresh);
+  // A page at a time. Changing the view or a filter starts again from the first page.
+  const pageKey = [view, filters.category, filters.priority, filters.project, filters.system].join(
+    "|",
   );
-  const shown = inView.filter((t) => category === "all" || t.category === category);
-  const rank: Record<TodoPriority, number> = { high: 0, medium: 1, low: 2 };
-  shown.sort(
-    (a, b) => rank[a.priority] - rank[b.priority] || b.updatedAt.localeCompare(a.updatedAt),
+  const [paged, setPaged] = useState({ key: pageKey, shown: TODO_PAGE });
+  const shown = paged.key === pageKey ? paged.shown : TODO_PAGE;
+  const visible = rows.slice(0, shown);
+  const more = nextPage(rows.length, shown);
+
+  const onList = all.filter((t) => t.savedAt || t.status === "suggested");
+  const inThisView = onList.filter((t) => inView(t, view));
+  const kindCount = (c: TodoCategory) =>
+    inThisView.filter((t) => matches(t, filters, "category") && t.category === c).length;
+  const usedSystems = services.filter((s) => onList.some((t) => t.services.includes(s.id)));
+  const usedProjects = (projects.data ?? []).filter((p) =>
+    onList.some((t) => t.projectId === p.id),
   );
-  const active = saved.filter((t) => VIEWS.active!.statuses.includes(t.status));
-  const usedSystems = services.filter((s) => saved.some((t) => t.services.includes(s.id)));
-  const usedProjects = (projects.data ?? []).filter((p) => saved.some((t) => t.projectId === p.id));
+  const extras = extraFilters(filters);
+  const filtered = filters.category !== "all" || extras > 0;
+  const tabs = tabsFor(counts, view);
+
+  const contextOf = (t: TodoItem): RowContext | undefined => {
+    const project = t.projectId ? projects.data?.find((p) => p.id === t.projectId) : undefined;
+    if (project) return { label: project.name, tint: tintOf(project) };
+    if (t.services.length) {
+      const names = systemNames(t.services, services);
+      return { label: names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0]! };
+    }
+    if (t.source === "agent") return { label: `From ${aiName}` };
+    return undefined;
+  };
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["todos"] });
+  const stay = (id: string) =>
+    setLeaving((l) => {
+      const rest = { ...l };
+      delete rest[id];
+      return rest;
+    });
+
+  /**
+   * With the keyboard, the row that was dealt with takes the focus away with it: hand it to the
+   * row that moved into its place, so the next one is a key press away. Not for a mouse or a
+   * finger, where a row lighting up by itself would only be confusing.
+   */
+  const keepPlace = () => {
+    const at = document.activeElement;
+    if (!(at instanceof HTMLElement) || !at.matches(":focus-visible")) return () => undefined;
+    const row = at.closest("li");
+    const list = row?.parentElement;
+    const index = row && list ? [...list.children].indexOf(row) : -1;
+    return () =>
+      window.requestAnimationFrame(() => {
+        if (index < 0 || !list?.isConnected || document.activeElement !== document.body) return;
+        const next = list.children[Math.min(index, list.children.length - 1)];
+        next?.querySelector<HTMLElement>("button, a")?.focus();
+      });
+  };
+
+  const setStatus = (t: TodoItem, to: QuickStatus) => {
+    const from = t.status;
+    const refocus = keepPlace();
+    setMenu(undefined);
+    setFailed(undefined);
+    setLeaving((l) => ({ ...l, [t.id]: to }));
+    Promise.all([update.mutateAsync({ id: t.id, status: to }), settle()])
+      .then(refresh)
+      .then(refocus)
+      .then(() =>
+        show({
+          text: `#${t.number} ${from === "suggested" ? "ignored" : SAID[to]}.`,
+          undo:
+            from === "suggested"
+              ? undefined
+              : () => {
+                  hide();
+                  update
+                    .mutateAsync({ id: t.id, status: from })
+                    .then(refresh)
+                    .catch((e: Error) => setFailed(e.message));
+                },
+        }),
+      )
+      .catch((e: Error) => setFailed(e.message))
+      .finally(() => stay(t.id));
+  };
+
+  const saveSuggestion = (t: TodoItem, deferred?: boolean) => {
+    setFailed(undefined);
+    setLeaving((l) => ({ ...l, [t.id]: deferred ? "deferred" : "open" }));
+    Promise.all([save.mutateAsync({ id: t.id, deferred }), settle()])
+      .then(refresh)
+      .then(() =>
+        show({
+          text: `#${t.number} ${deferred ? "saved for later" : "added to Now"}.`,
+          open: t.id,
+        }),
+      )
+      .catch((e: Error) => setFailed(e.message))
+      .finally(() => stay(t.id));
+  };
+
+  const onTabKey = (e: React.KeyboardEvent) => {
+    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = tabs[(tabs.indexOf(view) + step + tabs.length) % tabs.length]!;
+    setParam("view", next === "now" ? "" : next);
+    window.requestAnimationFrame(() => document.getElementById(`todo-tab-${next}`)?.focus());
+  };
+
+  const nothingYet = !onList.length && !filtered;
 
   return (
     <>
       <PageHeader
+        compact
         eyebrow="Plan"
         title="To-do"
-        subtitle={
-          active.length
-            ? `${active.length} to deal with. Problems to fix, things to do, and ideas worth building, kept with Ember so you do not have to remember them.`
-            : "Problems to fix, things to do, and ideas worth building, kept with Ember so you do not have to remember them."
-        }
+        subtitle={`Kept with ${aiName}, so you do not have to remember it all.`}
         actions={
           <Button tone="primary" onClick={() => setAdding(true)}>
             Add an item
@@ -588,144 +802,291 @@ export function TodoPage() {
         }
       />
 
-      <Suggestions items={suggestions} />
-
-      <div className="mb-6 grid gap-4">
-        <Segmented
-          label="Kind"
-          value={category}
-          options={[
-            { value: "all", label: "All", count: inView.length },
-            ...TODO_CATEGORIES.map((c) => ({
-              value: c,
-              label: `${TODO_CATEGORY_LABEL[c]}s`,
-              count: inView.filter((t) => t.category === c).length,
-            })),
-          ]}
-          onChange={(v) => setParam("category", v === "all" ? "" : v)}
-        />
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div>
-            <label htmlFor="todo-filter-view" className="mb-1 block text-[0.78rem] text-faint">
-              Status
-            </label>
-            <select
-              id="todo-filter-view"
-              value={view}
-              onChange={(e) => setParam("view", e.target.value === "active" ? "" : e.target.value)}
-              className={field}
+      <div
+        role="tablist"
+        aria-label="Which items"
+        onKeyDown={onTabKey}
+        className="mb-3 flex flex-wrap border-b border-line sm:gap-x-1"
+        data-testid="todo-views"
+      >
+        {tabs.map((v) => {
+          const active = v === view;
+          return (
+            <button
+              key={v}
+              id={`todo-tab-${v}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls="todo-list"
+              tabIndex={active ? 0 : -1}
+              onClick={() => setParam("view", v === "now" ? "" : v)}
+              className={cx(
+                "-mb-px inline-flex min-h-11 items-center gap-1.5 border-b-2 px-2.5 text-[0.9rem] transition-colors duration-150 sm:px-3",
+                active
+                  ? "border-gold font-medium text-gold"
+                  : "border-transparent text-muted hover:text-ink",
+              )}
             >
-              {Object.entries(VIEWS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="todo-filter-priority" className="mb-1 block text-[0.78rem] text-faint">
-              Priority
-            </label>
-            <select
-              id="todo-filter-priority"
-              value={priority}
-              onChange={(e) => setParam("priority", e.target.value)}
-              className={field}
-            >
-              <option value="">Any</option>
-              {TODO_PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {TODO_PRIORITY_LABEL[p]}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="todo-filter-project" className="mb-1 block text-[0.78rem] text-faint">
-              Project
-            </label>
-            <select
-              id="todo-filter-project"
-              value={project}
-              onChange={(e) => setParam("project", e.target.value)}
-              className={field}
-            >
-              <option value="">Any</option>
-              {usedProjects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="todo-filter-system" className="mb-1 block text-[0.78rem] text-faint">
-              System
-            </label>
-            <select
-              id="todo-filter-system"
-              value={system}
-              onChange={(e) => setParam("system", e.target.value)}
-              className={field}
-            >
-              <option value="">Any</option>
-              {usedSystems.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+              {v === "noticed" && (
+                <Lightbulb strokeWidth={1.6} className="h-3.5 w-3.5" aria-hidden />
+              )}
+              {viewLabel(v, aiName)}{" "}
+              <span
+                key={counts[v]}
+                className={cx(
+                  "todo-pop text-[0.78rem] font-normal tabular",
+                  active ? "text-gold" : "text-faint",
+                )}
+              >
+                {counts[v]}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {shown.length === 0 && !todos.isLoading ? (
-        <EmptyState title={saved.length ? "Nothing matches" : "Nothing on the list yet"}>
-          {saved.length
-            ? "Try another status or filter."
-            : `Add something here, or tell ${aiName} "add it to the list" when it spots something worth keeping.`}
-        </EmptyState>
-      ) : (
-        <Rows>
-          {shown.map((t) => (
-            <li key={t.id}>
-              <button
-                type="button"
-                onClick={() => setParam("item", t.id)}
-                className="flex w-full items-center gap-4 px-5 py-4 text-left transition-colors duration-200 hover:bg-panel-2/60 focus-visible:bg-panel-2/60"
-                data-testid="todo-row"
+      <div className="mb-2 grid gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div role="group" aria-label="Kind" className="flex flex-wrap gap-1.5">
+            {TODO_CATEGORIES.map((c) => (
+              <Chip
+                key={c}
+                dot={KIND_DOT[c]}
+                active={filters.category === c}
+                onClick={() => setParam("category", filters.category === c ? "" : c)}
               >
-                <span
-                  aria-hidden
-                  className={cx("h-2 w-2 shrink-0 rounded-full", PRIORITY_DOT[t.priority])}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[0.95rem] text-ink">
-                    <span className="text-faint">#{t.number} </span>
-                    {t.title}
-                    <span className="sr-only">, {TODO_PRIORITY_LABEL[t.priority]} priority</span>
-                  </p>
-                  <p className="mt-0.5 flex flex-wrap gap-x-2 text-[0.78rem] text-faint">
-                    <span>{TODO_CATEGORY_LABEL[t.category]}</span>
-                    {t.services.length > 0 && (
-                      <span>· {systemNames(t.services, services).join(", ")}</span>
-                    )}
-                    <span>· {ago(t.updatedAt)}</span>
-                    {t.check && (
-                      <span>
-                        · <CheckLine check={t.check} />
-                      </span>
-                    )}
-                  </p>
-                </div>
-                <div className="hidden sm:block">{statusTag(t.status)}</div>
-              </button>
-            </li>
-          ))}
-        </Rows>
+                {TODO_CATEGORY_LABEL[c]}s <span className="text-faint tabular">{kindCount(c)}</span>
+              </Chip>
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls="todo-more-filters"
+            onClick={() => setFiltersOpen((o) => !o)}
+            className={cx(
+              "inline-flex min-h-10 items-center gap-1.5 rounded-full px-2.5 text-[0.8rem] transition-colors duration-150 sm:px-3 pointer-fine:min-h-9",
+              filtersOpen || extras ? "text-gold" : "text-muted hover:text-ink",
+            )}
+          >
+            <SlidersHorizontal strokeWidth={1.6} className="h-4 w-4" aria-hidden />
+            {/* A phone keeps the kinds and this on one line: the icon alone, named for readers. */}
+            <span className="max-sm:sr-only">Filters</span>
+            {extras > 0 && <span className="tabular">{extras}</span>}
+          </button>
+          {filtered && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex min-h-10 items-center gap-1 rounded-full px-2 text-[0.8rem] text-muted transition-colors duration-150 hover:text-ink pointer-fine:min-h-9"
+            >
+              <X strokeWidth={1.6} className="h-3.5 w-3.5" aria-hidden />
+              Clear
+            </button>
+          )}
+        </div>
+        {filtersOpen && (
+          <div
+            id="todo-more-filters"
+            className="grid gap-2 rounded-xl border border-line px-3 py-2.5"
+            data-testid="todo-more-filters"
+          >
+            <FilterGroup label="Priority">
+              {TODO_PRIORITIES.map((p) => (
+                <Chip
+                  key={p}
+                  active={filters.priority === p}
+                  onClick={() => setParam("priority", filters.priority === p ? "" : p)}
+                >
+                  {TODO_PRIORITY_LABEL[p]}
+                </Chip>
+              ))}
+            </FilterGroup>
+            {usedProjects.length > 0 && (
+              <FilterGroup label="Project">
+                {usedProjects.map((p) => (
+                  <Chip
+                    key={p.id}
+                    dotColor={tintOf(p)}
+                    active={filters.project === p.id}
+                    onClick={() => setParam("project", filters.project === p.id ? "" : p.id)}
+                  >
+                    {p.name}
+                  </Chip>
+                ))}
+              </FilterGroup>
+            )}
+            {usedSystems.length > 0 && (
+              <FilterGroup label="System">
+                {usedSystems.map((s) => (
+                  <Chip
+                    key={s.id}
+                    active={filters.system === s.id}
+                    onClick={() => setParam("system", filters.system === s.id ? "" : s.id)}
+                  >
+                    {s.name}
+                  </Chip>
+                ))}
+              </FilterGroup>
+            )}
+            <FilterGroup label="Lists">
+              {TUCKED_VIEWS.map((v) => (
+                <Chip
+                  key={v}
+                  active={view === v}
+                  onClick={() => setParam("view", view === v ? "" : v)}
+                >
+                  {viewLabel(v, aiName)} <span className="text-faint tabular">{counts[v]}</span>
+                </Chip>
+              ))}
+            </FilterGroup>
+          </div>
+        )}
+      </div>
+
+      {failed && (
+        <p role="alert" className="mb-3 text-[0.84rem] text-bad">
+          That did not save: {failed} Try again.
+        </p>
       )}
 
-      {adding && <AddItem services={services} onClose={() => setAdding(false)} />}
+      <div
+        id="todo-list"
+        role="tabpanel"
+        aria-labelledby={`todo-tab-${view}`}
+        className="@container"
+      >
+        {todos.isLoading ? (
+          <div className="todo-skeleton grid gap-2" aria-busy="true" aria-label="Loading the list">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <Skeleton key={i} className="h-10" />
+            ))}
+          </div>
+        ) : todos.error && !todos.data ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-[0.9rem] text-bad">
+            Could not load the list: {todos.error.message}
+            <Button onClick={() => void todos.refetch()}>Try again</Button>
+          </div>
+        ) : nothingYet ? (
+          <EmptyState title="Nothing on the list yet">
+            {`Add something here, or tell ${aiName} "add it to the list" when it spots something worth keeping.`}
+          </EmptyState>
+        ) : rows.length === 0 ? (
+          <div
+            className="flex flex-wrap items-center justify-center gap-3 rounded-xl border border-dashed border-line-strong px-5 py-8 text-center text-[0.9rem] text-muted"
+            data-testid="todo-empty"
+          >
+            {filtered ? "Nothing here matches these filters." : emptyText(view, aiName)}
+            {filtered && <Button onClick={clearFilters}>Clear the filters</Button>}
+          </div>
+        ) : (
+          <>
+            <ul
+              className="divide-y divide-line"
+              data-testid={view === "noticed" ? "todo-suggestions" : "todo-rows"}
+            >
+              {visible.map((t) => (
+                <TodoRow
+                  key={t.id}
+                  item={t}
+                  view={view}
+                  aiName={aiName}
+                  context={contextOf(t)}
+                  leaving={leaving[t.id]}
+                  menuOpen={menu === t.id}
+                  busy={Boolean(leaving[t.id])}
+                  onMenu={() => setMenu((m) => (m === t.id ? undefined : t.id))}
+                  onOpen={() => setParam("item", t.id)}
+                  onStatus={(to) => setStatus(t, to)}
+                  onSave={(deferred) => saveSuggestion(t, deferred)}
+                />
+              ))}
+            </ul>
+            <div className="mt-2 flex min-h-11 flex-wrap items-center justify-between gap-3 border-t border-line pt-2">
+              <p className="text-[0.8rem] text-faint tabular" data-testid="todo-shown">
+                {visible.length} of {rows.length}
+              </p>
+              {more > 0 && (
+                <Button
+                  className="min-h-10 px-4"
+                  onClick={() => setPaged({ key: pageKey, shown: shown + TODO_PAGE })}
+                  data-testid="todo-more"
+                >
+                  {more === rows.length - shown && more < TODO_PAGE
+                    ? `Show the last ${more}`
+                    : `Show ${more} more`}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* On the page itself, not inside the route's wrapper: its entrance animation makes it
+          the box that "fixed" is measured from, which would pin this to the end of the list. */}
+      {notice &&
+        createPortal(
+          <div
+            className="pointer-events-none fixed inset-x-0 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-4 md:bottom-6"
+            role="status"
+            aria-live="polite"
+          >
+            <div
+              key={notice.key}
+              data-leaving={notice.leaving ? "true" : undefined}
+              className="todo-toast pointer-events-auto flex max-w-full items-center gap-3 sheet-solid rounded-xl border border-line-strong py-1.5 pr-1.5 pl-4 text-[0.86rem] text-ink shadow-[0_10px_30px_-8px_rgb(0_0_0/0.7)]"
+              data-testid="todo-notice"
+            >
+              <span className="min-w-0">{notice.text}</span>
+              {notice.undo && (
+                <button
+                  type="button"
+                  onClick={notice.undo}
+                  className="min-h-9 rounded-lg px-2.5 font-medium text-gold hover:bg-gold/10"
+                >
+                  Undo
+                </button>
+              )}
+              {notice.open && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = notice.open!;
+                    hide();
+                    setParam("item", id);
+                  }}
+                  className="min-h-9 rounded-lg px-2.5 font-medium text-gold hover:bg-gold/10"
+                >
+                  Open
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Close this notice"
+                onClick={hide}
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:text-ink"
+              >
+                <X strokeWidth={1.6} className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {adding && (
+        <AddItem
+          services={services}
+          onClose={() => setAdding(false)}
+          onAdded={(t) => {
+            setFresh((f) => [...f, t.id]);
+            show({
+              text: `#${t.number} ${t.status === "deferred" ? "saved for later" : "added to Now"}.`,
+              open: t.id,
+            });
+          }}
+        />
+      )}
       {open && <ItemSheet id={open} services={services} onClose={() => setParam("item", "")} />}
     </>
   );

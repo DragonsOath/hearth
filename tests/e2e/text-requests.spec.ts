@@ -436,6 +436,27 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
       await reading.scrollIntoViewIfNeeded();
       await page.waitForTimeout(400);
       await page.screenshot({ path: `${shots}/text-requests-reading.png` });
+
+      // The phone says which messages it saw and why one was not passed on (a contact's name it
+      // could not put a number to): the page says so in words, with the fix next to it.
+      const saw = JSON.stringify({
+        l: true,
+        c: true,
+        m: [{ t: Date.now() - 30_000, r: "sender", s: "Jon Spare" }],
+      });
+      expect(
+        (
+          await phone.get(`/api/text-relay/outbox?paths=chat,sms&saw=${encodeURIComponent(saw)}`)
+        ).ok(),
+      ).toBe(true);
+      const item = page.getByTestId("request-line-saw-item").first();
+      await expect(item).toContainText("From Jon Spare: kept on the phone.", { timeout: 20_000 });
+      await item.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `${shots}/text-requests-saw.png` });
+      await item.getByRole("button", { name: 'Add "Jon Spare" to Who can ask' }).click();
+      await expect(page.getByTestId("text-person-name")).toHaveValue("Jon Spare");
+      await expect(page.getByTestId("text-person-phone")).toBeFocused();
     } finally {
       await phone.dispose();
       await request.delete("/api/text-requests/phone");

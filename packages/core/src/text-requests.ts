@@ -266,6 +266,163 @@ export interface RequestLinePhone {
    * only). Missing: an older Hearth app, which reads plain texts only.
    */
   paths?: ("chat" | "sms")[];
+  /** What the phone saw lately and why each message was or was not passed on. Missing: an older app. */
+  saw?: PhoneSaw;
+}
+
+/**
+ * Why the phone did or did not pass a message on. `passed`: it did. `sender`: nobody it could put
+ * a number to (a contact's name not on the list, and contacts not allowed). `not_request`: not a
+ * request (the own-phone rules). `old`: from before the line was on, or a while ago. `repeat`:
+ * already passed on. `no_words`: nothing in the notification could be read. `not_message`: a
+ * notice from the messaging app that is not a message. `other_app`: a message in another app.
+ * `blocked`: from a blocked number. `off`: Hearth had not told the phone who may text yet.
+ */
+export const PHONE_SAW_REASONS = [
+  "passed",
+  "sender",
+  "not_request",
+  "old",
+  "repeat",
+  "no_words",
+  "not_message",
+  "other_app",
+  "blocked",
+  "off",
+] as const;
+export type PhoneSawReason = (typeof PHONE_SAW_REASONS)[number];
+
+/** One message notification the phone saw. Never what was said. */
+export interface PhoneSawMessage {
+  at: string;
+  reason: PhoneSawReason;
+  /** Who it was from, as the phone's messaging app names them. */
+  sender?: string;
+  /** The app it came from (another app's message only). */
+  app?: string;
+  /** Seen this many times in a row. */
+  count?: number;
+}
+
+export interface PhoneSaw {
+  /** Android has Hearth's notification reader running (allowed is not always running). */
+  listening: boolean;
+  /** The phone may read contacts, to put a number to a name. */
+  contacts: boolean;
+  /** Newest first. */
+  messages: PhoneSawMessage[];
+}
+
+/**
+ * The phone's report as it sends it with the outbox question (`saw=`, compact JSON:
+ * `{ l, c, m: [{ t, r, s?, a?, n? }] }`, oldest first). Anything unreadable is left out;
+ * nonsense is undefined.
+ */
+export function readPhoneSaw(raw: string): PhoneSaw | undefined {
+  if (raw.length > 4000) return undefined;
+  let o: unknown;
+  try {
+    o = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return undefined;
+  const r = o as { l?: unknown; c?: unknown; m?: unknown };
+  const clean = (v: unknown, max: number) =>
+    typeof v === "string"
+      ? v
+          .replace(/\p{Cc}/gu, " ")
+          .replace(/\p{Cf}/gu, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, max) || undefined
+      : undefined;
+  const messages: PhoneSawMessage[] = [];
+  for (const e of Array.isArray(r.m) ? r.m.slice(-10) : []) {
+    if (!e || typeof e !== "object") continue;
+    const x = e as { t?: unknown; r?: unknown; s?: unknown; a?: unknown; n?: unknown };
+    if (typeof x.t !== "number" || !Number.isFinite(x.t) || x.t <= 0) continue;
+    if (!PHONE_SAW_REASONS.includes(x.r as PhoneSawReason)) continue;
+    const at = new Date(x.t);
+    if (Number.isNaN(at.getTime())) continue;
+    const sender = clean(x.s, 40);
+    const app = clean(x.a, 60);
+    const count = typeof x.n === "number" && x.n > 1 ? Math.min(Math.floor(x.n), 999) : undefined;
+    messages.push({
+      at: at.toISOString(),
+      reason: x.r as PhoneSawReason,
+      ...(sender ? { sender } : {}),
+      ...(app ? { app } : {}),
+      ...(count ? { count } : {}),
+    });
+  }
+  return { listening: r.l === true, contacts: r.c === true, messages: messages.reverse() };
+}
+
+/** What can fix a dropped message, for a button next to it. */
+export type PhoneSawFix =
+  { kind: "contacts" } | { kind: "add"; name: string } | { kind: "listener" };
+
+/** One line of "Last messages the phone saw", in plain words, with the fix when there is one. */
+export function phoneSawWords(
+  m: PhoneSawMessage,
+  saw: Pick<PhoneSaw, "contacts">,
+): { text: string; ok: boolean; fix?: PhoneSawFix } {
+  const who = m.sender ? `From ${m.sender}` : "A message";
+  switch (m.reason) {
+    case "passed":
+      return { ok: true, text: `${who}: passed on to Hearth.` };
+    case "sender":
+      if (!saw.contacts)
+        return {
+          ok: false,
+          text: `${who}: kept on the phone. The messaging app showed a name, not a number, and the phone may not read contacts to look the number up. Allow contacts${
+            m.sender ? `, or add "${m.sender}" to Who can ask with that exact name` : ""
+          }.`,
+          fix: { kind: "contacts" },
+        };
+      return {
+        ok: false,
+        text: `${who}: kept on the phone. Nobody on Who can ask has that name, and no contact with that name has a number on the list.${
+          m.sender ? ` Add "${m.sender}" to Who can ask with their number.` : ""
+        }`,
+        ...(m.sender ? { fix: { kind: "add" as const, name: m.sender } } : {}),
+      };
+    case "not_request":
+      return {
+        ok: false,
+        text: `${who}: kept on the phone. It did not look like a request (on your own phone, a request mentions getting, adding, a movie or a show).`,
+      };
+    case "old":
+      return {
+        ok: false,
+        text: `${who}: kept on the phone. The message was older than 15 minutes, or from before the Request line was turned on.`,
+      };
+    case "repeat":
+      return { ok: true, text: `${who}: already passed on, so not again.` };
+    case "no_words":
+      return {
+        ok: false,
+        text: `${who}: kept on the phone. Hearth could not read who sent it and what it says (a picture with no words, or a notification with its content hidden).`,
+      };
+    case "not_message":
+      return {
+        ok: true,
+        text: "A notice from the messaging app that is not a message (sending, or not sent).",
+      };
+    case "other_app":
+      return {
+        ok: false,
+        text: `A message in ${m.app ?? "another app"}. Only the phone's messaging app is read.`,
+      };
+    case "blocked":
+      return { ok: true, text: `${who}: kept on the phone. That number is blocked.` };
+    case "off":
+      return {
+        ok: false,
+        text: `${who}: kept on the phone. The phone had not heard from Hearth yet who may text. It will on its next check.`,
+      };
+  }
 }
 
 export interface RequestLineView {

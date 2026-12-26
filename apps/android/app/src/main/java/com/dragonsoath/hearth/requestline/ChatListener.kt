@@ -60,23 +60,51 @@ class ChatListener : NotificationListenerService() {
         } catch (e: Exception) {
             // Only that it failed and how: never who wrote or what they said.
             Log.w(TAG, "A message notification could not be read (${e.javaClass.simpleName})")
+            try {
+                val store = LineStore(this)
+                if (store.on && Chat.fromMessagingApp(sbn.packageName, defaultApp(this)))
+                    store.saw(Saw.Entry(System.currentTimeMillis(), Saw.NO_WORDS))
+            } catch (_: Exception) {
+            }
         }
     }
 
     private fun read(sbn: StatusBarNotification, passOn: Boolean) {
         val store = LineStore(this)
         if (!store.on) return
-        val defaultApp = try { Telephony.Sms.getDefaultSmsPackage(this) } catch (_: Exception) { null }
-        if (!Chat.fromMessagingApp(sbn.packageName, defaultApp)) return
-        val note = ChatReader.read(sbn) ?: return
+        val now = System.currentTimeMillis()
+        val n = sbn.notification ?: return
+        if (!Chat.fromMessagingApp(sbn.packageName, defaultApp(this))) {
+            // Another app's message (WhatsApp, Signal): never read, but said, so the owner knows
+            // why a message there did not arrive. Only which app, nothing from the notification.
+            if (passOn && n.category == Notification.CATEGORY_MESSAGE &&
+                n.flags and Notification.FLAG_GROUP_SUMMARY == 0
+            ) store.saw(Saw.Entry(now, Saw.OTHER_APP, app = appName(sbn.packageName)))
+            return
+        }
+        val read = ChatReader.read(sbn)
+        if (read == null) {
+            if (passOn && n.flags and Notification.FLAG_ONGOING_EVENT == 0 &&
+                n.flags and Notification.FLAG_GROUP_SUMMARY == 0
+            ) store.saw(Saw.Entry(now, Saw.NOT_MESSAGE))
+            return
+        }
+        // A stack's summary stands for the notifications under it. When the app posted it alone
+        // (no notification under it is showing), it is the only place the message is: read it.
+        val note = if (read.summary && !hasChildren(sbn)) read.copy(summary = false) else read
         // Where a reply to this conversation goes, kept while the app is running.
-        ChatReader.replyAction(sbn.notification)?.let { replies[Chat.threadOf(note)] = it }
+        ChatReader.replyAction(n)?.let { replies[Chat.threadOf(note)] = it }
         if (!passOn) return
+        // A stack's summary only repeats its children, which are read (and listed) on their own.
+        if (note.summary && note.lines.isEmpty()) return
+        if (note.ongoing) return
         val config = store.config
         val contacts = contactsLookup(this)
-        val found = store.withSeen { seen ->
-            Chat.toForward(note, config, config.people, contacts, seen, System.currentTimeMillis(), store.since)
+        val review = store.withSeen { seen ->
+            Chat.review(note, config, config.people, contacts, seen, now, store.since)
         }
+        store.saw(Saw.Entry(now, review.outcome.reason, review.outcome.sender))
+        val found = review.forward
         if (found.isEmpty()) return
         for (m in found) {
             store.enqueue(m)
@@ -95,6 +123,22 @@ class ChatListener : NotificationListenerService() {
         }
     }
 
+    /** Whether any notification in this one's stack is showing besides it. */
+    private fun hasChildren(sbn: StatusBarNotification): Boolean = try {
+        (activeNotifications ?: emptyArray()).any {
+            it.key != sbn.key && it.packageName == sbn.packageName && it.groupKey == sbn.groupKey &&
+                (it.notification?.flags ?: 0) and Notification.FLAG_GROUP_SUMMARY == 0
+        }
+    } catch (_: Exception) {
+        true
+    }
+
+    private fun appName(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) {
+        pkg
+    }
+
     companion object {
         private const val TAG = "HearthRequestLine"
 
@@ -108,6 +152,23 @@ class ChatListener : NotificationListenerService() {
 
         /** The newest one-to-one conversation with each number (its last ten digits). */
         private val latest = ConcurrentHashMap<String, String>()
+
+        private fun defaultApp(context: Context): String? =
+            try { Telephony.Sms.getDefaultSmsPackage(context) } catch (_: Exception) { null }
+
+        /**
+         * Asks Android to start the notification reader again when it is allowed but not
+         * running. Android sometimes leaves it stopped after the app is updated, and then
+         * messages are missed with no sign of it.
+         */
+        fun wake(context: Context) {
+            if (connected || !allowed(context)) return
+            try {
+                requestRebind(ComponentName(context, ChatListener::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "The notification reader could not be restarted (${e.javaClass.simpleName})")
+            }
+        }
 
         /** Whether the owner allowed Hearth to read notifications (Android's own setting). */
         fun allowed(context: Context): Boolean {
@@ -161,6 +222,7 @@ class ChatListener : NotificationListenerService() {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) !=
                 PackageManager.PERMISSION_GRANTED
             ) emptyList()
+            else if (name.startsWith("content://")) numbersAt(context, name)
             else {
                 val out = ArrayList<String>()
                 context.contentResolver.query(
@@ -174,6 +236,26 @@ class ChatListener : NotificationListenerService() {
                 }
                 out
             }
+        }
+
+        /** The numbers of the contact a messaging app linked to ("content://com.android.contacts/..."). */
+        private fun numbersAt(context: Context, link: String): List<String> {
+            val uri = android.net.Uri.parse(link)
+            if (uri.authority != ContactsContract.AUTHORITY) return emptyList()
+            val id = context.contentResolver.query(
+                uri, arrayOf(ContactsContract.Contacts._ID), null, null, null,
+            )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null } ?: return emptyList()
+            val out = ArrayList<String>()
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                arrayOf(id.toString()),
+                null,
+            )?.use { c ->
+                while (c.moveToNext() && out.size < 8) c.getString(0)?.let { out.add(it) }
+            }
+            return out
         }
     }
 }
@@ -189,9 +271,12 @@ object ChatReader {
     fun read(sbn: StatusBarNotification): Chat.Note? {
         val n = sbn.notification ?: return null
         val extras = n.extras ?: return null
+        // Some messaging apps leave out the "message" category: a notification that lists
+        // messages, or that offers a typed Reply, is a message all the same.
         val isMessage = n.category == Notification.CATEGORY_MESSAGE ||
             extras.containsKey(Notification.EXTRA_MESSAGES) ||
-            extras.containsKey(Notification.EXTRA_TEXT_LINES)
+            extras.containsKey(Notification.EXTRA_TEXT_LINES) ||
+            replyAction(n) != null
         if (!isMessage) return null
         val style = try {
             NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
@@ -199,12 +284,19 @@ object ChatReader {
             null
         }
         val me = style?.user?.name?.toString()
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val group = style?.isGroupConversation ?: extras.getBoolean(EXTRA_IS_GROUP, false)
         val messages = style?.messages.orEmpty().map { m ->
             val who = m.person
-            // No sender, or the phone's own user: the owner wrote it.
-            val mine = who == null || (me != null && who.name?.toString() == me)
             Chat.Line(
-                sender = if (mine) null else who?.name?.toString(),
+                sender = Chat.senderOf(
+                    hasPerson = who != null,
+                    name = who?.name?.toString(),
+                    me = me,
+                    isGroup = group,
+                    conversationTitle = style?.conversationTitle?.toString(),
+                    title = title,
+                ),
                 text = m.text?.toString().orEmpty(),
                 time = m.timestamp,
                 senderUri = who?.uri,
@@ -219,8 +311,8 @@ object ChatReader {
             messages = messages,
             groupTitle = style?.conversationTitle?.toString()
                 ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString(),
-            isGroup = style?.isGroupConversation ?: extras.getBoolean(EXTRA_IS_GROUP, false),
-            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            isGroup = group,
+            title = title,
             text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
                 ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString(),
             lines = lines,

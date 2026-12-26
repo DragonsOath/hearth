@@ -9,7 +9,7 @@ import org.json.JSONObject
  * without a phone.
  *
  * - POST /api/text-relay/incoming { from, body, ref, via?, thread?, group? } answers { ok, config }.
- * - GET /api/text-relay/outbox?wait=50&paths=chat,sms answers
+ * - GET /api/text-relay/outbox?wait=50&paths=chat,sms&saw=<Saw.report> answers
  *   { config, messages: [{ id, to, body, picture?, thread? }] }.
  * - GET /api/text-relay/outbox/<id>/picture answers the picture of a text that has one.
  * - POST /api/text-relay/outbox/<id> { ok, error?, picture?, via? } says what happened to one text.
@@ -41,6 +41,12 @@ object Protocol {
         /** The conversation the request came from: the reply goes back into it when it can. */
         val thread: String? = null,
     )
+
+    /** The outbox question, with how the phone reads messages and what it saw lately. */
+    fun outboxPath(waitSeconds: Int, paths: List<String>, saw: String?): String =
+        "/api/text-relay/outbox?wait=$waitSeconds" +
+            (if (paths.isEmpty()) "" else "&paths=" + paths.joinToString(",")) +
+            (if (saw.isNullOrEmpty() || saw.length > 3000) "" else "&saw=" + java.net.URLEncoder.encode(saw, "UTF-8"))
 
     /** The phone's key, as Hearth makes it. Anything else is not stored. */
     fun validKey(key: String): Boolean = Regex("^dcr_[A-Za-z0-9_-]{20,200}$").matches(key)

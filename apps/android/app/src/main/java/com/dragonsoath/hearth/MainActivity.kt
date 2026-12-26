@@ -90,6 +90,8 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Request line is on.", Toast.LENGTH_LONG).show()
                 // Most messages today are chat messages, which only show up as notifications.
                 if (!ChatListener.allowed(this)) askForChatMessages()
+                // Chat messages were allowed before: contacts are still needed to know who wrote.
+                else if (!canReadContacts()) explainContacts()
             } else {
                 Toast.makeText(
                     this,
@@ -101,6 +103,7 @@ class MainActivity : ComponentActivity() {
 
     private val contactsPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            prefs.edit().putBoolean("contactsAsked", true).apply()
             Toast.makeText(
                 this,
                 if (granted) "Hearth can now match a contact's name to their number."
@@ -108,6 +111,49 @@ class MainActivity : ComponentActivity() {
                 Toast.LENGTH_LONG,
             ).show()
         }
+
+    /** Says why contacts help, then asks. */
+    private fun explainContacts() {
+        AlertDialog.Builder(this)
+            .setTitle("Match names to numbers?")
+            .setMessage(
+                "Your messaging app's notifications show a contact's name, like \"Mom\", not " +
+                    "their number. To know a message is from someone on your Hearth list, Hearth " +
+                    "looks that name up in your contacts.\n\n" +
+                    "Contacts are read only on this phone, only for that, and never leave it. " +
+                    "Without them, only people whose name on your Hearth list matches the name in " +
+                    "your messaging app exactly are recognized.",
+            )
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Allow contacts") { _, _ -> askForContacts() }
+            .show()
+    }
+
+    /**
+     * Asks to read contacts, to put a number to the name a message notification shows. Once
+     * Android stops showing its question (asked and refused before), opens the app's own page
+     * in Android's settings instead, where Contacts can be allowed.
+     */
+    private fun askForContacts() {
+        if (canReadContacts()) {
+            Toast.makeText(this, "Hearth can already match a contact's name to their number.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val refusedForGood = prefs.getBoolean("contactsAsked", false) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)
+        if (!refusedForGood) {
+            contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+            return
+        }
+        Toast.makeText(this, "Tap Permissions, then Contacts, then Allow.", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)),
+            )
+        } catch (_: Exception) {
+            Toast.makeText(this, "Open Settings, Apps, Hearth, Permissions, Contacts, and choose Allow.", Toast.LENGTH_LONG).show()
+        }
+    }
 
     private val pickFiles =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -515,6 +561,8 @@ class MainActivity : ComponentActivity() {
             .put("chat", ChatListener.allowed(this@MainActivity))
             .put("sms", canText())
             .put("contacts", canReadContacts())
+            // Android has Hearth's notification reader running (allowed is not always running).
+            .put("listening", ChatListener.connected)
             .put("phone", listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }
                 .joinToString(" ").replaceFirstChar { it.uppercase() }.take(60))
             .toString()
@@ -544,7 +592,7 @@ class MainActivity : ComponentActivity() {
         /** Lets Hearth match a contact's name to their number (asked only from the page). */
         @JavascriptInterface
         fun requestLineContacts() {
-            runOnUiThread { contactsPermission.launch(Manifest.permission.READ_CONTACTS) }
+            runOnUiThread { askForContacts() }
         }
     }
 
@@ -610,7 +658,7 @@ class MainActivity : ComponentActivity() {
         awaitingChatAccess = false
         if (ChatListener.allowed(this)) {
             Toast.makeText(this, "Chat messages are on.", Toast.LENGTH_LONG).show()
-            if (!canReadContacts()) contactsPermission.launch(Manifest.permission.READ_CONTACTS)
+            if (!canReadContacts()) askForContacts()
         }
     }
 

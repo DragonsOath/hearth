@@ -10,11 +10,13 @@ import {
   TEXT_REQUEST_WORDING_NAMES,
   arrivalText,
   fillWording,
+  phoneSawWords,
   readingWords,
   serverNameHint,
   isPersonNumber,
   showPhone,
   textRequestTitle,
+  type PhoneSaw,
   type RequestLineView,
   type TextLogEntry,
   type TextRequest,
@@ -23,6 +25,8 @@ import {
   type TextRequestWording,
 } from "@dragon-control/core";
 import {
+  type AppLineStatus,
+  type HearthAppRequestLine,
   appLineStatus,
   arrivalPreview,
   hearthAppLine,
@@ -238,6 +242,109 @@ function UseHomeAddress({ phone }: { phone: string }) {
   );
 }
 
+/** "Add 'Mom' to Who can ask" from the phone's list: fills in the name there. */
+const ADD_PERSON_EVENT = "hearth:text-person-prefill";
+
+/**
+ * "Last messages the phone saw": who each message notification was from and why it was or was
+ * not passed on, as the phone said with its last check. Never what anyone said. A fix sits next
+ * to a message when there is one.
+ */
+function PhoneSawList({
+  saw,
+  chat,
+  app,
+  status,
+}: {
+  saw: PhoneSaw;
+  /** Notification access is allowed on the phone. */
+  chat: boolean;
+  /** The Hearth app on the phone itself, with the line on: fixes there are one tap. */
+  app?: HearthAppRequestLine;
+  status?: AppLineStatus;
+}) {
+  // The app's own answer is newer than the phone's last check.
+  const contacts = status?.contacts ?? saw.contacts;
+  const listening = status?.listening ?? saw.listening;
+  return (
+    <div className="mt-4 border-t border-line pt-4" data-testid="request-line-saw">
+      {chat && !listening && (
+        <div
+          className="mb-3 rounded-lg border border-warn/40 bg-warn/5 p-3"
+          data-testid="request-line-not-listening"
+        >
+          <p className="text-[0.82rem] leading-relaxed text-ink">
+            Notification access is on, but Android has not started Hearth's message reader, so no
+            message is seen. On the phone, turn notification access for Hearth off and on again.
+          </p>
+          {app?.requestLineChat && (
+            <Button tone="outline" className="mt-2" onClick={() => app.requestLineChat?.()}>
+              Open notification access
+            </Button>
+          )}
+        </div>
+      )}
+      <p className="text-[0.86rem] text-ink">Last messages the phone saw</p>
+      {saw.messages.length === 0 ? (
+        <p className="mt-1 text-[0.8rem] leading-relaxed text-faint">
+          None yet. Send this phone a message from another phone, and it shows up here within a
+          minute.
+        </p>
+      ) : (
+        <ul className="mt-1 divide-y divide-line" data-testid="request-line-saw-list">
+          {saw.messages.map((m) => {
+            const w = phoneSawWords(m, { contacts });
+            return (
+              <li
+                key={`${m.at}-${m.reason}-${m.sender ?? ""}`}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+                data-testid="request-line-saw-item"
+              >
+                <p
+                  className={cx(
+                    "min-w-0 flex-1 text-[0.8rem] leading-relaxed",
+                    w.ok ? "text-faint" : "text-ink",
+                  )}
+                >
+                  <span className="text-faint tabular">{shortAgo(m.at)} ago</span>
+                  {" · "}
+                  {w.text}
+                  {m.count && m.count > 1 ? ` (${m.count} times)` : ""}
+                  {w.fix?.kind === "contacts" && !app?.requestLineContacts && (
+                    <span className="text-faint">
+                      {" "}
+                      To allow contacts, open this page in the Hearth app on the phone.
+                    </span>
+                  )}
+                </p>
+                {w.fix?.kind === "contacts" && app?.requestLineContacts && (
+                  <Button tone="outline" onClick={() => app.requestLineContacts?.()}>
+                    Allow contacts
+                  </Button>
+                )}
+                {w.fix?.kind === "add" && (
+                  <Button
+                    tone="outline"
+                    onClick={() => {
+                      const name = (w.fix as { name: string }).name;
+                      window.dispatchEvent(new CustomEvent(ADD_PERSON_EVENT, { detail: name }));
+                    }}
+                  >
+                    Add "{w.fix.name}" to Who can ask
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="mt-1 text-[0.74rem] text-faint">
+        Who each message was from and what happened to it. What they said is never shown here.
+      </p>
+    </div>
+  );
+}
+
 function PhoneSection({ view }: { view: RequestLineView }) {
   const auth = useAuthStatus();
   // On the internet address the phone's key could never be used: say so before, not after.
@@ -329,6 +436,14 @@ function PhoneSection({ view }: { view: RequestLineView }) {
           )}
         </div>
 
+        {view.phone?.saw && (
+          <PhoneSawList
+            saw={view.phone.saw}
+            chat={Boolean(view.phone.paths?.includes("chat"))}
+            app={app && status?.on ? app : undefined}
+            status={status}
+          />
+        )}
         {app && status?.on && status.chat === false && app.requestLineChat && (
           <div className="mt-4 border-t border-line pt-4" data-testid="request-line-chat-off">
             <p className="mb-1 text-[0.86rem] text-ink">Chat messages are not being caught yet</p>
@@ -502,6 +617,22 @@ function PeopleSection({ view }: { view: RequestLineView }) {
   const [problem, setProblem] = useState<{ field: "name" | "phone"; text: string }>();
   const [shake, setShake] = useState(0);
   const ids = useId();
+
+  // "Add 'Mom' to Who can ask" from the phone's list: the name is filled in, the number is next.
+  useEffect(() => {
+    const prefill = (e: Event) => {
+      const n = (e as CustomEvent<unknown>).detail;
+      if (typeof n !== "string" || !n) return;
+      setName(n.slice(0, 60));
+      setVaultPersonId(undefined);
+      setProblem(undefined);
+      const field = document.getElementById(`${ids}-phone`);
+      field?.scrollIntoView({ block: "center", behavior: "smooth" });
+      field?.focus({ preventScroll: true });
+    };
+    window.addEventListener(ADD_PERSON_EVENT, prefill);
+    return () => window.removeEventListener(ADD_PERSON_EVENT, prefill);
+  }, [ids]);
 
   const submit = () => {
     const bad: typeof problem = !name.trim()

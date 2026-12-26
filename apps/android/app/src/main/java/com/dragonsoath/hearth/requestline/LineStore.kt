@@ -54,6 +54,15 @@ class LineStore(context: Context) {
         return out
     }
 
+    /** What happened to the last message notifications the phone saw ([Saw]): never their words. */
+    @Synchronized
+    fun saw(entry: Saw.Entry) {
+        prefs.edit().putString("saw", Saw.add(prefs.getString("saw", null), entry)).apply()
+    }
+
+    @Synchronized
+    fun sawJson(): String? = prefs.getString("saw", null)
+
     /** Turns the line off and forgets the key and everything waiting. */
     fun stop() {
         prefs.edit().clear().apply()

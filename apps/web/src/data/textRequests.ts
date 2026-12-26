@@ -260,6 +260,8 @@ export interface AppLineStatus {
   sms?: boolean;
   /** Contacts may be read, to put a number to the name a notification shows. */
   contacts?: boolean;
+  /** Android has the notification reader running (allowed is not always running). */
+  listening?: boolean;
 }
 
 /** The app's Request line, when this page is open inside a version of the app that has it. */
@@ -287,6 +289,7 @@ export function appLineStatus(app: HearthAppRequestLine | undefined): AppLineSta
       ...(typeof s.chat === "boolean" ? { chat: s.chat } : {}),
       ...(typeof s.sms === "boolean" ? { sms: s.sms } : {}),
       ...(typeof s.contacts === "boolean" ? { contacts: s.contacts } : {}),
+      ...(typeof s.listening === "boolean" ? { listening: s.listening } : {}),
     };
   } catch {
     return undefined;

@@ -52,12 +52,13 @@ class RelayClient(private val origin: String, private val key: String) {
     /**
      * Asks for texts to send, waiting up to [waitSeconds] for one to appear. [paths]: how this
      * phone is reading messages right now ("chat", "sms"), so Hearth's page can say so.
+     * [saw]: the last message notifications the phone saw and why each was or was not passed
+     * on ([Saw.report]), so the page can say why a message never arrived.
      */
     @Throws(IOException::class)
-    fun outbox(waitSeconds: Int, paths: List<String> = emptyList()): Answer = call(
+    fun outbox(waitSeconds: Int, paths: List<String> = emptyList(), saw: String? = null): Answer = call(
         "GET",
-        "/api/text-relay/outbox?wait=$waitSeconds" +
-            (if (paths.isEmpty()) "" else "&paths=" + paths.joinToString(",")),
+        Protocol.outboxPath(waitSeconds, paths, saw),
         null,
         (waitSeconds + 15) * 1000,
     )

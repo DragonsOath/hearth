@@ -65,6 +65,12 @@ object Chat {
         val group: String?,
     )
 
+    /**
+     * A time in milliseconds. Some apps give a message's time in seconds: anything before
+     * 1973 in milliseconds is read as seconds.
+     */
+    fun millis(t: Long): Long = if (t in 1 until 100_000_000_000L) t * 1000 else t
+
     /** The messaging apps whose notifications are read. Nothing else on the phone ever is. */
     val MESSAGING_APPS = setOf(
         "com.google.android.apps.messaging",
@@ -95,6 +101,25 @@ object Chat {
     )
 
     /**
+     * Who wrote one message of a "messaging style" notification. No sender at all, or the phone's
+     * own user: the owner wrote it (null). A sender the app gave no name (Samsung Messages does
+     * this in a one-to-one chat): the conversation is named after them, so its title.
+     */
+    fun senderOf(
+        hasPerson: Boolean,
+        name: String?,
+        me: String?,
+        isGroup: Boolean,
+        conversationTitle: String?,
+        title: String?,
+    ): String? {
+        if (!hasPerson) return null
+        if (me != null && name == me) return null
+        return name?.takeIf { it.isNotBlank() }
+            ?: if (isGroup) null else (conversationTitle?.takeIf { it.isNotBlank() } ?: title?.takeIf { it.isNotBlank() })
+    }
+
+    /**
      * A folded line as the app wrote it: "Mary: can you get Dune" or "Mary  can you get Dune".
      * The reader passes the sender separately when the app marks it; this is for when it does not.
      */
@@ -121,7 +146,8 @@ object Chat {
             val sender = squash(l.sender ?: return null)
             val text = l.text.trim()
             if (sender.isEmpty() || text.isEmpty() || NO_WORDS.matches(text)) return null
-            return Arrived(sender, l.senderUri, text.take(2000), if (l.time > 0) l.time else fallbackTime, thread, group)
+            val time = millis(l.time).takeIf { it > 0 } ?: millis(fallbackTime)
+            return Arrived(sender, l.senderUri, text.take(2000), time, thread, group)
         }
         // The app lists the messages one by one: the best case, with who said each and when.
         if (note.messages.isNotEmpty()) return note.messages.mapNotNull { make(it, note.time) }
@@ -146,7 +172,11 @@ object Chat {
     /** Someone on Hearth's list, by the name the owner gave them. */
     data class Person(val name: String, val phone: String)
 
-    private fun nameKey(s: String): String = squash(s).lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), "")
+    private fun nameKey(s: String): String =
+        squash(s.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " "))
+
+    /** The same name however it is spaced or punctuated: "Jon-Spare", "jon spare", "JonSpare". */
+    private fun tightKey(s: String): String = nameKey(s).replace(" ", "")
 
     /** A number written as a notification writes it: "+1 (555) 010-2233", or a "tel:" address. */
     fun numberIn(text: String?): String? {
@@ -173,11 +203,14 @@ object Chat {
         numberIn(sender)?.let { return it }
         val want = nameKey(sender)
         if (want.isEmpty()) return null
-        val byName = people.filter { nameKey(it.name) == want }
+        val byName = people.filter { tightKey(it.name) == tightKey(sender) }
         if (byName.size == 1) return byName[0].phone
-        val found = try { contacts(sender) } catch (_: Exception) { emptyList() }
-            .mapNotNull { numberIn(it) }
-        found.firstOrNull { n -> allowed.any { Rules.samePhone(it, n) } }?.let { return it }
+        fun look(q: String): List<String> = try { contacts(q) } catch (_: Exception) { emptyList() }
+        // The app's own link to the contact ("content://com.android.contacts/..."), then the name.
+        val byUri = if (senderUri?.startsWith("content://") == true) look(senderUri) else emptyList()
+        val found = (byUri + look(sender)).mapNotNull { numberIn(it) }
+        // A number on the list, as the list writes it.
+        found.firstNotNullOfOrNull { n -> allowed.firstOrNull { Rules.samePhone(it, n) } }?.let { return it }
         if (found.isNotEmpty()) return found[0]
         // The owner calls them "Mary" and the phone calls them "Mary Smith": one such person only.
         val first = people.filter { nameKey(it.name).split(" ")[0] == want.split(" ")[0] }
@@ -258,17 +291,48 @@ object Chat {
         now: Long,
         /** When the Request line was turned on: nothing said before that is passed on. */
         since: Long = 0,
-    ): List<Protocol.Incoming> {
-        if (!config.enabled) return emptyList()
+    ): List<Protocol.Incoming> = review(note, config, people, contacts, seen, now, since).forward
+
+    /**
+     * What happened to one notification, for the phone's short "last messages seen" list: why
+     * its newest message was not passed on, or that one was. Never what anyone said.
+     * [sender]: who it was from, as the notification names them.
+     */
+    data class Outcome(val reason: String, val sender: String? = null)
+
+    /** What goes to Hearth from one notification, and what happened to it ([Outcome]). */
+    data class Review(val forward: List<Protocol.Incoming>, val outcome: Outcome)
+
+    /** Like [toForward], and says why when nothing goes. */
+    fun review(
+        note: Note,
+        config: Rules.Config,
+        people: List<Person>,
+        contacts: (String) -> List<String>,
+        seen: Seen,
+        now: Long,
+        since: Long = 0,
+    ): Review {
+        if (!config.enabled) return Review(emptyList(), Outcome(Saw.OFF))
+        val all = arrived(note)
+        if (all.isEmpty()) return Review(emptyList(), Outcome(Saw.NO_WORDS, note.title?.let(::squash)?.take(40)))
         val out = ArrayList<Protocol.Incoming>()
-        for (a in arrived(note)) {
+        var newest: Outcome? = null
+        var passedFrom: Outcome? = null
+        for (a in all) {
+            fun why(reason: String) = Outcome(reason, a.sender.take(40)).also { newest = it }
             // A notification repeats the conversation's earlier messages: only what just arrived
-            // counts, never something from before the line was on or from a while ago.
-            if (a.time > 0 && (a.time < since || a.time < now - STALE_MS)) continue
-            val number = numberOf(a.sender, a.senderUri, people, config.allowed, contacts) ?: continue
-            if (!Rules.shouldForward(number, a.text, config)) continue
-            val time = if (a.time > 0) a.time else now
-            if (!seen.isNew(number, a.text, time)) continue
+            // counts, never something from before the line was on or from a while ago. A time a
+            // little ahead of this phone's clock (the sender's clock) is now.
+            val at = if (a.time > now) now else a.time
+            if (at > 0 && (at < since || at < now - STALE_MS)) { why(Saw.OLD); continue }
+            val number = numberOf(a.sender, a.senderUri, people, config.allowed, contacts)
+            if (number == null) { why(Saw.SENDER); continue }
+            if (config.blocked.any { Rules.samePhone(it, number) }) { why(Saw.BLOCKED); continue }
+            if (!Rules.shouldForward(number, a.text, config)) { why(Saw.NOT_REQUEST); continue }
+            val time = if (at > 0) at else now
+            if (!seen.isNew(number, a.text, time)) { why(Saw.REPEAT); continue }
+            passedFrom = why(Saw.PASSED)
             out.add(
                 Protocol.Incoming(
                     from = number,
@@ -280,6 +344,6 @@ object Chat {
                 ),
             )
         }
-        return out
+        return Review(out, passedFrom ?: newest ?: Outcome(Saw.NO_WORDS))
     }
 }

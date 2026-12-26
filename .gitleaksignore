@@ -58,3 +58,8 @@
 5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:generic-api-key:130
 5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:generic-api-key:186
 5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:generic-api-key:187
+
+# PR 129 squash-merged as fecbd36: the same made-up test values and comment as above
+fecbd36f0047b43122cef02ac1b76a4143eb78fa:apps/server/src/security/secret-mask.test.ts:generic-api-key:188
+fecbd36f0047b43122cef02ac1b76a4143eb78fa:apps/server/src/security/secret-mask.test.ts:generic-api-key:189
+fecbd36f0047b43122cef02ac1b76a4143eb78fa:apps/server/src/security/secret-mask.ts:private-key:186

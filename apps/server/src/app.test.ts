@@ -17664,6 +17664,73 @@ describe("the Request line's doors (docs/design/TEXT_REQUESTS.md)", () => {
     ]);
   });
 
+  it("the phone says which messages it saw and why each was not passed on, never their words", async () => {
+    const { call, send } = await makeApp({ scenario: "calm" });
+    await call("PUT", "/api/text-requests/settings", { enabled: true, mode: "own" });
+    const { key } = (await call("POST", "/api/text-requests/phone", { name: "SM-S948U" })).json<{
+      key: string;
+    }>();
+    const phone = { authorization: `Bearer ${key}` };
+    const saw = JSON.stringify({
+      l: true,
+      c: false,
+      m: [
+        { t: 1_800_000_000_000, r: "passed", s: "Mary" },
+        { t: 1_800_000_060_000, r: "sender", s: "Jon Spare", n: 2 },
+        { t: 1_800_000_070_000, r: "made-up", s: "Nobody" },
+        { t: "soon", r: "old" },
+      ],
+    });
+    // In a header, never the address: Hearth's log writes addresses, and this has names.
+    const header = Buffer.from(saw).toString("base64url");
+    const asked = await send("GET", "/api/text-relay/outbox?paths=chat,sms", undefined, undefined, {
+      ...phone,
+      "x-hearth-saw": header,
+    });
+    expect(asked.statusCode, asked.body).toBe(200);
+    const seen = (await call("GET", "/api/text-requests")).json<RequestLineView>().phone?.saw;
+    // Newest first; what the phone could not have meant is left out.
+    expect(seen).toEqual({
+      listening: true,
+      contacts: false,
+      messages: [
+        {
+          at: new Date(1_800_000_060_000).toISOString(),
+          reason: "sender",
+          sender: "Jon Spare",
+          count: 2,
+        },
+        { at: new Date(1_800_000_000_000).toISOString(), reason: "passed", sender: "Mary" },
+      ],
+    });
+    // Nonsense changes nothing, nor does it in the address; an older app says nothing and the
+    // page keeps what it heard.
+    for (const odd of ["%%%", Buffer.from("{not").toString("base64url"), "A".repeat(4001)])
+      await send("GET", "/api/text-relay/outbox", undefined, undefined, {
+        ...phone,
+        "x-hearth-saw": odd,
+      });
+    await send(
+      "GET",
+      `/api/text-relay/outbox?saw=${encodeURIComponent(JSON.stringify({ m: [] }))}`,
+      undefined,
+      undefined,
+      phone,
+    );
+    await send("GET", "/api/text-relay/outbox", undefined, undefined, phone);
+    expect((await call("GET", "/api/text-requests")).json<RequestLineView>().phone?.saw).toEqual(
+      seen,
+    );
+    // Only the phone's key says it.
+    expect(
+      (
+        await send("GET", "/api/text-relay/outbox", undefined, undefined, {
+          "x-hearth-saw": header,
+        })
+      ).statusCode,
+    ).toBe(401);
+  });
+
   it("only the owner, signed in, opens the list or decides: no access key, and never Ember", async () => {
     const { call, send, workspace } = await makeApp({ scenario: "calm" });
     const { key } = (

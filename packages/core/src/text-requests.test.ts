@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  PHONE_SAW_REASONS,
   REQUEST_LINE_DEFAULTS,
   TEXT_REQUEST_APPROVED_QUIET,
   TEXT_REQUEST_PICTURES,
@@ -11,6 +12,8 @@ import {
   tidyTitle,
   isPersonNumber,
   normalizePhone,
+  phoneSawWords,
+  readPhoneSaw,
   samePhone,
   showPhone,
   textRequestTitle,
@@ -169,5 +172,68 @@ describe("the Request line's defaults", () => {
     expect(REQUEST_LINE_DEFAULTS.enabled).toBe(false);
     expect(REQUEST_LINE_DEFAULTS.approveByText).toBe(false);
     expect(REQUEST_LINE_DEFAULTS.ownerPhone).toBe("");
+  });
+});
+
+describe("what the phone saw", () => {
+  const t = 1_800_000_000_000;
+
+  it("reads the phone's short report, newest first, and leaves out what it cannot have meant", () => {
+    const saw = readPhoneSaw(
+      JSON.stringify({
+        l: false,
+        c: true,
+        m: [
+          { t, r: "passed", s: "Mary" },
+          { t: t + 1, r: "other_app", a: "WhatsApp" },
+          { t: t + 2, r: "sender", s: "  Mom\u202e\n\u2764 ", n: 3 },
+          { t: t + 3, r: "deleted" },
+          { r: "old" },
+          "x",
+        ],
+      }),
+    );
+    expect(saw).toEqual({
+      listening: false,
+      contacts: true,
+      messages: [
+        { at: new Date(t + 2).toISOString(), reason: "sender", sender: "Mom ❤", count: 3 },
+        { at: new Date(t + 1).toISOString(), reason: "other_app", app: "WhatsApp" },
+        { at: new Date(t).toISOString(), reason: "passed", sender: "Mary" },
+      ],
+    });
+    expect(readPhoneSaw("{nope")).toBeUndefined();
+    expect(readPhoneSaw("[]")).toBeUndefined();
+    expect(readPhoneSaw("x".repeat(5000))).toBeUndefined();
+    expect(readPhoneSaw(JSON.stringify({ m: [] }))).toEqual({
+      listening: false,
+      contacts: false,
+      messages: [],
+    });
+  });
+
+  it("says why in plain words, with the fix when there is one", () => {
+    const at = new Date(t).toISOString();
+    const noContacts = phoneSawWords(
+      { at, reason: "sender", sender: "Jon Spare" },
+      { contacts: false },
+    );
+    expect(noContacts.ok).toBe(false);
+    expect(noContacts.fix).toEqual({ kind: "contacts" });
+    expect(noContacts.text).toContain('add "Jon Spare" to Who can ask');
+    const withContacts = phoneSawWords(
+      { at, reason: "sender", sender: "Jon Spare" },
+      { contacts: true },
+    );
+    expect(withContacts.fix).toEqual({ kind: "add", name: "Jon Spare" });
+    expect(phoneSawWords({ at, reason: "passed", sender: "Mary" }, { contacts: true })).toEqual({
+      ok: true,
+      text: "From Mary: passed on to Hearth.",
+    });
+    for (const reason of PHONE_SAW_REASONS) {
+      const w = phoneSawWords({ at, reason, sender: "Mary" }, { contacts: true });
+      expect(w.text.length).toBeGreaterThan(10);
+      expect(w.text).not.toMatch(/\u2014/);
+    }
   });
 });

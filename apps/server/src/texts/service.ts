@@ -11,11 +11,13 @@ import {
   fillWording,
   isPersonNumber,
   normalizePhone,
+  readPhoneSaw,
   samePhone,
   showPhone,
   textRequestTitle,
   tidyTitle,
   type Job,
+  type PhoneSaw,
   type RequestLineSettings,
   type RequestLineView,
   type ServerNameDetected,
@@ -521,6 +523,7 @@ export class TextRequests {
                 Date.parse(phone.lastUsedAt) > this.now().getTime() - 2 * 60_000,
               ),
               ...(this.phonePaths ? { paths: this.phonePaths } : {}),
+              ...(this.phoneSaw ? { saw: this.phoneSaw } : {}),
             },
           }
         : {}),
@@ -882,6 +885,20 @@ export class TextRequests {
     const clean = (["chat", "sms"] as const).filter((p) => paths.includes(p));
     if (clean.join() === this.phonePaths?.join()) return;
     this.phonePaths = clean;
+    this.changed();
+  }
+
+  /**
+   * What the phone saw lately and why each message was or was not passed on, as it said when it
+   * last asked for texts to send. Kept in memory only: names, never what anyone said.
+   */
+  private phoneSaw?: PhoneSaw;
+
+  noteSaw(raw: string) {
+    const saw = readPhoneSaw(raw);
+    if (!saw) return;
+    if (JSON.stringify(saw) === JSON.stringify(this.phoneSaw)) return;
+    this.phoneSaw = saw;
     this.changed();
   }
 

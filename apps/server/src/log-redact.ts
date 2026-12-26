@@ -1,5 +1,5 @@
 const SECRET_PARAMS =
-  /^(code|token|access_token|refresh_token|id_token|state|key|api_key|apikey|password|secret|auth)$/i;
+  /^(code|token|access_token|refresh_token|id_token|state|key|api_key|apikey|password|secret|auth|saw)$/i;
 
 /** A request as the log shows it: secret-looking query values replaced. */
 export function logRequest(req: { method?: string; url?: string; hostname?: string; ip?: string }) {

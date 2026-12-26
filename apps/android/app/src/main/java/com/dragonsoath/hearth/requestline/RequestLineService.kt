@@ -130,7 +130,8 @@ class RequestLineService : Service() {
             if (c == null || !store.on) break
             try {
                 if (!flush(this, store, c)) break
-                val answer = c.outbox(patience, paths(this))
+                ChatListener.wake(this)
+                val answer = c.outbox(patience, paths(this), saw(this, store))
                 patience = 50
                 if (answer.disconnected) {
                     turnOff()
@@ -330,6 +331,14 @@ class RequestLineService : Service() {
                 PackageManager.PERMISSION_GRANTED
             ) add("sms")
         }
+
+        /** What the phone saw lately, for Hearth's page ([Saw.report]). */
+        fun saw(context: Context, store: LineStore): String = Saw.report(
+            store.sawJson(),
+            listening = ChatListener.connected,
+            contacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
 
         fun flush(context: Context, store: LineStore, client: RelayClient): Boolean {
             for (text in store.queue()) {

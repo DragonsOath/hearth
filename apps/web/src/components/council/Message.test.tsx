@@ -237,7 +237,11 @@ describe("a message in the Council", () => {
     expect(markup).toMatch(/data-seat="claude-code"[^>]*>Ash</);
     expect(markup).toMatch(/var\(--color-seat-4\)[^>]*data-testid="council-mention"[^>]*>Kindle</);
     // The words themselves are all still there, in order.
-    expect(markup.replace(/<[^>]+>/g, "")).toContain("I agree with Ash, not with Kindle.");
+    const text = markup
+      .split("<")
+      .map((part, i) => (i === 0 ? part : part.slice(part.indexOf(">") + 1)))
+      .join("");
+    expect(text).toContain("I agree with Ash, not with Kindle.");
   });
 
   it("on top of a round his message is one strip, kept short, with Show more when it is long", () => {

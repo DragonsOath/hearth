@@ -1,6 +1,6 @@
 /**
  * The Council (docs/design/COUNCIL.md): a room where the owner and a team of AI agents (two to
- * four of them) work on one task. Claude Code and Codex can do work in the Council's project
+ * six of them) work on one task. Claude Code and Codex can do work in the Council's project
  * folder; Claude and ChatGPT only talk, with no tools. They each propose a plan, debate it with one
  * devil's advocate per round, agree on one plan the owner approves, then carry it out.
  *
@@ -85,8 +85,12 @@ export const COUNCIL_AGENTS: readonly CouncilSeat[] = [
 
 export const COUNCIL_AGENT_IDS: readonly CouncilAgent[] = COUNCIL_AGENTS.map((s) => s.agent);
 
-/** How many of one kind may sit in a Council, and how big a team is. */
-export const COUNCIL_TEAM = { perAgent: 2, min: 2, max: 4 } as const;
+/**
+ * How many of one kind may sit in a Council, and how big a team is. Six at most (12-25, the
+ * owner): six answers still fit one screen as cards, three across and two down, and each seat
+ * keeps a color of its own that can be told apart (index.css, the seat colors).
+ */
+export const COUNCIL_TEAM = { perAgent: 2, min: 2, max: 6 } as const;
 
 /**
  * Every seat there can be, in speaking order: a kind's second seat follows its first. The order
@@ -154,9 +158,13 @@ export function teamProblem(team: Readonly<CouncilTeam>): string | null {
   }
   const size = teamSize(team);
   if (size < COUNCIL_TEAM.min) return `A team needs at least ${COUNCIL_TEAM.min} agents.`;
-  if (size > COUNCIL_TEAM.max) return `A team has at most ${COUNCIL_TEAM.max} agents.`;
+  if (size > COUNCIL_TEAM.max) return teamFullReason();
   return null;
 }
+
+/** What to say when one more agent is asked for than a team can hold. */
+export const teamFullReason = (): string =>
+  `A team has at most ${COUNCIL_TEAM.max} agents. Take one away to add another.`;
 
 /** Whether one more of this kind fits (two of a kind at most, and the team's size). */
 export const canAddSeat = (team: Readonly<CouncilTeam>, agent: CouncilAgent): boolean =>
@@ -409,7 +417,7 @@ export interface CouncilView extends CouncilSummary {
   task: string;
   background: string;
   folder: string;
-  /** The seats of this Council (its team): two to four, each with how it joined. */
+  /** The seats of this Council (its team): two to six, each with how it joined. */
   seats: CouncilSeats;
   steps: CouncilStep[];
   /** Who drafted the plan now shown. */

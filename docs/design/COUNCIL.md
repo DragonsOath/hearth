@@ -46,9 +46,12 @@ single agent multiple agents and then if you want multiple agents how many of wh
 
 ## The team
 
-A team has two to four seats: none, one or two of each kind (`COUNCIL_TEAM` in
+A team has two to six seats: none, one or two of each kind (`COUNCIL_TEAM` in
 `packages/core/src/council.ts`). One of each is where the pickers start, and what a Council made
-without a team gets.
+without a team gets. Six is the most (12-25): six answers still fit one screen as cards, and six
+colors can still be told apart. The server refuses a seventh ("A team has at most 6 agents. Take
+one away to add another."), and a picker's plus on a full team is not switched off: pressing it
+adds nobody and says the same words (`addRefusal` in `components/council/team.ts`).
 
 - The first seat of a kind carries the kind's own id (`claude-code`); a second ends in `-2`
   (`claude-code-2`) and is shown as "Claude Code 2", with a small 2 on its icon. It is the same
@@ -260,8 +263,9 @@ The chosen chat joins as a copy made by the program itself, so the original is u
 
 ## On a phone
 
-One column. Each agent has its own picture, name and badge. The message box is sticky above the
-tab bar. The room refreshes itself every second or so while agents are working.
+One agent's card at a time, under a wrapped row of the agents' chips in their colors, with
+Previous agent and Next agent (a swipe does the same). The message box is sticky above the tab
+bar. The room refreshes itself every second or so while agents are working.
 
 Motion (the owner's standing palette, used sparingly): words that shimmer only while an agent is
 working, a ring around the seat that is thinking, a short rise for each arriving message, button
@@ -286,10 +290,9 @@ What the owner asked for after using it, and how it was done.
   which keeps the phone layout (the War Room's page is for a tablet or computer). A Council is not
   one of the War Room's project tabs: those are views of one engine project, in a toolbar that is
   full. Not built: a tab for it.
-- **No doom scrolling.** Each round is one block (`components/council/rounds.ts`, `RoundBlock`):
-  columns of equal width on a tablet or computer, compact cards on a phone, the newest open and
-  older ones folded to one line. Chronological, so the newest round is at the foot by the message
-  box, not on top. The page does not move while he reads further up; "N new messages" goes down.
+- **No doom scrolling.** First built as one block per round with folded older rounds. Replaced
+  on 12-25 by one round at a time (see "The room, 12-25"). The "N new messages" chip of that
+  version never showed: its count was read after it had been reset, so it was always 0.
 - **Stop in reach.** Stop and Continue sit in the sticky message box with a line saying where
   the team is (`runLine.ts`). Stop also ends agents answering him.
 - **Read aloud.** `PlayMessage` (the Lair's) on every agent message; Play round reads a round in
@@ -303,6 +306,57 @@ What the owner asked for after using it, and how it was done.
   never run. Not built: sending one step back by itself.
 - **The same box as the Lair's.** `MicButton` and `sendsOnEnter` (`components/cave/MicButton.tsx`)
   are shared by the Lair's chat box and the Council's; the paperclip adds files to Documents.
+
+## The room, 12-25: one round at a time
+
+The owner, after using the round blocks: "I need a button that takes me to the bottom. It should
+default to the bottom. I'm still not liking the look and feel of navigating 4 agents. It should be
+like 4 columns or something, it needs to be easier." Then: easy reading first, "I would rather
+click than scroll", and the plan "takes too much space, it needs to be smaller, out of sight".
+
+- **Pages** (`components/council/pages.ts`, nothing in it touches the screen). The transcript is
+  cut into pages: the briefing, each round, each draft of the plan with what was said against it,
+  each step of the work, and the answers to each thing the owner said. His words wait for the
+  page they start and sit on top of it once (`lead`); a word in the middle of a round does not
+  split the round. Hearth's notes go under the page they happened on. Agents at work are put on
+  the page they are writing for, which is made if it is not there yet, so a round shows the
+  moment it starts and its cards fill. A page's key does not change while it fills.
+- **Cards** (`components/council/Rounds.tsx`). One card per agent, in speaking order, each in the
+  seat's own color (header, name, badge, chip). A round has a card for every seat; other pages
+  only for who spoke. Up to four side by side, five or six as three across and two down, and on a
+  tablet held upright four become two and two (`gridShape`). The cards are sized from the window
+  (`useFitToScreen` measures what is above and below them), so a round fits the screen with no
+  scrolling in the War Room's frame; on a phone the round fits from its Previous and Next down to
+  the message box.
+- **Clicks, not scrolling.** Previous, Next, Latest and a list of every page; the arrow keys too.
+  "Read full answer" turns the page into one agent's whole answer with the agents' chips and
+  Previous agent / Next agent (arrow keys, Escape). It is a view of the page, not a dialog, so
+  the message box stays usable while he reads. A phone always shows one card under the chips.
+- **He is never moved.** The page he is on is kept by its key. A new page lights Latest with a
+  dot. The room goes to a new page by itself only right after something he did that makes one
+  (sending a message, Start, approving the plan or sending it back).
+- **Out of sight until asked for.** The plan is one line with a count of the steps that need him
+  (`planLine` in `plan.ts`), and Questions and Task and files are a button each; each opens the
+  shared side sheet. Approving or sending back puts the plan away again.
+- **Whole conversation.** The other way to read, remembered per device: every page under the one
+  before, opening at the newest message and staying there, with Latest above the message box
+  whenever he is not at the bottom, and Copy all.
+- **Six colors** (`SEAT_COLORS` in `lib/theme.ts`, `--color-seat-1..6`). One per seat by its
+  place in the speaking order, not per kind, so two Claude Codes differ. Picked with the data-viz
+  palette check for all pairs: told apart with protanopia and deuteranopia (worst pair 10.2,
+  target 8), with full color vision (17.4, floor 15), 3:1 on every theme's surfaces. A second
+  list of the same hues is used on a light surface. Names in color are leaned toward the theme's
+  ink so small text keeps its contrast, and color is never the only sign.
+
+Taken from the owner's older Crew app (he liked how it read): every agent in one steady color
+with its name in that color; a teammate's name inside a message in that teammate's color; Copy all;
+Copy that also works on a plain http address; Hearth's own notes kept off the answers (one quiet
+line, the rest behind a tap); opening at the newest message. Left out: a chat list per agent (a
+Council is one shared room, and the cards already give each agent its own place), per-agent
+voices (voice profiles are the owner's own characters; a voice per seat needs a picker of its
+own), the Pause-all bar (Stop is already always in reach and ends every agent), long-press to
+reorder (seats keep speaking order, which also decides the devil's advocate), the Usage tab and
+phone alerts (both are Hearth-wide features, not the room's).
 
 ## Choices the owner may want to change
 
@@ -319,7 +373,8 @@ What the owner asked for after using it, and how it was done.
 - A Council on another PC of the account (seats run on the PC Hearth runs on).
 - Changing the team, the task or the background after the Council is made (a seat's chat can
   be changed; adding or removing a seat cannot).
-- Three or more of one kind, or more than four seats.
+- Three or more of one kind, or more than six seats.
+- A voice of its own for each seat, and a bell notice when an agent asks the owner something.
 - Voice, and a bell notice when the plan is ready.
 - Documents for a War Room project that lives on another PC.
 - Changing a seat's name or picture after the Council has started.

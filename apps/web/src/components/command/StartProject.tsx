@@ -32,7 +32,7 @@ const inputClass =
  * with Hearth's live tools and approvals) or the War Room (building something: Claude Code, Codex
  * or Ollama in a project folder). Then its name, what it is, and which PC. Both kinds show on Home.
  *
- * A War Room project is one agent, or a team (12-23): a Council of two to four agents, how many of
+ * A War Room project is one agent, or a team (12-23): a Council of two to six agents, how many of
  * each kind chosen here. Its name is the Council's title and its description the task, and the
  * Council's room opens, not yet started (docs/design/COUNCIL.md, "Starting one").
  *
@@ -172,8 +172,8 @@ export function StartProject({ onClose }: { onClose: () => void }) {
             ? "Homelab work: your apps, drives, media and settings. Ember in the Lair does it, with live Hearth tools, and asks before anything risky."
             : teamCard
               ? disabled
-                ? "Two to four AI agents plan it together and do the work. They can't start right now: see below."
-                : "Two to four AI agents each plan it, argue it out, agree on one plan, and do the work once you approve it. They work on the PC Hearth runs on; you follow along here."
+                ? "Two to six AI agents plan it together and do the work. They can't start right now: see below."
+                : "Two to six AI agents each plan it, argue it out, agree on one plan, and do the work once you approve it. They work on the PC Hearth runs on; you follow along here."
               : disabled
                 ? "Building something: an app, a website, a script. The War Room isn't answering on this Hearth right now, so neither one agent nor a team can start: see below."
                 : "Building something: an app, a website, a script. Claude Code, Codex or Ollama work in its own project folder."}

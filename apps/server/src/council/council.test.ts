@@ -1057,7 +1057,9 @@ describe("a team with more than one seat of a kind", () => {
       w.council.create({ ...garden, team, ...(seats ? { seats } : {}) });
     expect(make({ "claude-code": 1 })).toThrow("A team needs at least 2 agents.");
     expect(make({})).toThrow("A team needs at least 2 agents.");
-    expect(make({ "claude-code": 2, claude: 2, codex: 1 })).toThrow("A team has at most 4 agents.");
+    expect(make({ "claude-code": 2, claude: 2, codex: 2, chatgpt: 1 })).toThrow(
+      "A team has at most 6 agents. Take one away to add another.",
+    );
     expect(make({ codex: 3 })).toThrow("A team has at most 2 of each agent.");
     expect(make({ gemini: 2 })).toThrow("Say how many of each agent you want: 0, 1 or 2.");
     expect(make("two of each")).toThrow("Say how many of each agent you want: 0, 1 or 2.");
@@ -1080,6 +1082,23 @@ describe("a team with more than one seat of a kind", () => {
       "That seat is not in this Council.",
     );
     expect(Object.keys((await w.council.view(d.id)).seats)).toEqual(["claude", "chatgpt"]);
+  });
+
+  it("a team of six is a team: every seat plans, and each is told there are six", async () => {
+    const w = await world();
+    w.answer((t) => scripted(t, { agree: true }));
+    const six = { "claude-code": 2, claude: 2, codex: 1, chatgpt: 1 };
+    const c = w.council.create({ ...garden, maxRounds: 2, team: six });
+    w.council.start(c.id);
+    await w.council.idle();
+    const view = await w.council.view(c.id);
+    expect(Object.keys(view.seats)).toHaveLength(6);
+    // Six plans in round 1, one from each seat.
+    const plans = view.messages.filter((m) => m.kind === "proposal");
+    expect(new Set(plans.map((m) => m.author)).size).toBe(6);
+    expect(w.calls.find((t) => t.seat === "chatgpt")!.prompt).toContain(
+      "one of six AI agents in a Council",
+    );
   });
 
   it("a team of chat seats cannot act outside: what it asks for is the owner's to do", async () => {

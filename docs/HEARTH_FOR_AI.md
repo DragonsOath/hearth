@@ -39,10 +39,10 @@ button they click. Write no other links to Hearth pages, and never say you opene
   Backups, Monitoring, Systems, Premium, About (version, **Update now**; also the top bar). A link like `/settings#cave`
   opens a tab directly. General, Themes, **Service panels**: Minimal (default), Service branding
   (five apps so far) or Hearth branding.
-- **Council** (More on a phone): the owner and 2 to 4 agents (Claude Code, Claude, Codex,
+- **Council** (More on a phone): the owner and 2 to 6 agents (Claude Code, Claude, Codex,
   ChatGPT, up to two of each) on one task: plans, debate, one plan to approve, then the work.
   Also from **Start a project** (a phone: its own card) or **New project**: **A team
-  (Council)**. Rounds side by side, **Reply**, per-step **Skip**/**Change**, **Play round**.
+  (Council)**. One round at a time, **Reply**, per-step **Skip**/**Change**, **Play round**.
   Every seat has a name, an Ember picture and a badge for what it runs on; one seat resumed
   from a past chat can be **Knows me**. The War Room's **Agents** panel names its agents the
   same way. **Documents** (a Council's room; the War Room's right column): files and folders

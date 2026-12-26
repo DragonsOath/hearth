@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Flame, User } from "lucide-react";
 import {
+  COUNCIL_ALL_SEAT_IDS,
   councilProfiles,
   councilSeat,
   type CouncilSeatId,
@@ -22,9 +23,9 @@ import { OwnerAvatar } from "../shell/OwnerAvatar";
 import { cx } from "../ui";
 
 /**
- * The Council's small parts: who is who (Ember's picture, the name the owner gave, and a color for
- * what each runs on, so the voices never blur together), and the room's few moments of motion
- * (docs/design/COUNCIL.md, "Motion").
+ * The Council's small parts: who is who (Ember's picture, the name the owner gave, and a color of
+ * its own for every seat, so the voices never blur together), and the room's few moments of
+ * motion (docs/design/COUNCIL.md, "Motion").
  */
 
 const isSeat = (who: Speaker): who is CouncilSeatId =>
@@ -67,13 +68,35 @@ export function useSpeakerName(): (who: Speaker) => string {
         : (profiles.find((p) => p.id === who)?.name ?? councilSeat(who).name);
 }
 
-/** A speaker's color: a seat's own tint, the accent for the owner, muted for Hearth's notes. */
-export const speakerColor = (who: Speaker): string =>
-  who === "owner" || who === "you"
-    ? "var(--color-accent)"
-    : who === "system"
-      ? "var(--color-muted)"
-      : `var(--color-${councilSeat(who).color})`;
+/**
+ * A seat's own color (12-25, the owner: "each agent gets its own distinct color"): the first seat
+ * in speaking order takes the first of six, and so on. The six are theme tokens picked to be told
+ * apart with every kind of color blindness (index.css, lib/theme.ts). Color is never the only
+ * sign: the picture and the name are always there too.
+ */
+export const seatTint = (index: number): string =>
+  `var(--color-seat-${(Math.max(index, 0) % 6) + 1})`;
+
+/**
+ * A seat's color for words (its name, its name inside a message): the color leaned toward the
+ * theme's own ink, so small text keeps its contrast on every theme, light or dark.
+ */
+export const tintInk = (color: string): string =>
+  `color-mix(in oklab, ${color} 55%, var(--color-ink))`;
+
+/**
+ * A speaker's color in this room: a seat's own, the accent for the owner, muted for Hearth's
+ * notes. Outside a room (a seat drawn on its own) a seat still gets a steady color.
+ */
+export function useSpeakerColor(): (who: Speaker) => string {
+  const profiles = useContext(SeatsContext);
+  return (who) => {
+    if (who === "owner" || who === "you") return "var(--color-accent)";
+    if (who === "system") return "var(--color-muted)";
+    const at = profiles.findIndex((p) => p.id === who);
+    return seatTint(at >= 0 ? at : COUNCIL_ALL_SEAT_IDS.indexOf(who));
+  };
+}
 
 export function SeatAvatar({
   who,
@@ -89,6 +112,7 @@ export function SeatAvatar({
   off?: boolean;
 }) {
   const seat = useSeatProfile(who);
+  const color = useSpeakerColor()(who);
   // The owner's own picture (Settings), as beside his messages in the Lair and the War Room
   // (12-24); the plain person icon only when he has not set one.
   const ownPicture = Boolean(useWorkspace().data?.ownerAvatarAt);
@@ -108,13 +132,13 @@ export function SeatAvatar({
       <AgentPicture
         image={seat.image}
         program={seat.agent}
+        tint={color}
         size={size}
         thinking={thinking}
         off={off}
       />
     );
   const Icon = who === "system" ? Flame : User;
-  const color = speakerColor(who);
   return (
     <span
       aria-hidden
@@ -136,15 +160,15 @@ export function SeatAvatar({
 
 /** A small chip naming a step's owner, in that owner's color. */
 export function OwnerChip({ owner }: { owner: CouncilStepOwner }) {
-  const color = speakerColor(owner);
+  const color = useSpeakerColor()(owner);
   const name = useSpeakerName();
   return (
     <span
       className="inline-flex items-center rounded-full border px-2 py-0.5 text-[0.72rem] leading-none font-medium whitespace-nowrap"
       style={{
-        color,
-        borderColor: `color-mix(in srgb, ${color} 40%, transparent)`,
-        background: `color-mix(in srgb, ${color} 10%, transparent)`,
+        color: tintInk(color),
+        borderColor: `color-mix(in srgb, ${color} 55%, transparent)`,
+        background: `color-mix(in srgb, ${color} 14%, transparent)`,
       }}
     >
       {name(owner)}

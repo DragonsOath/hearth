@@ -120,12 +120,10 @@ const pathLike = (v: string) => /^(?:\.{0,2}\/|~\/|[A-Za-z]:[\\/]|https?:\/\/[^@
 interface Compiled {
   /** Every way the value may be written, longest first. */
   forms: string[];
-  /** Short values are only replaced as a whole word. */
-  word?: RegExp;
+  /** A short value, which is only replaced where it stands as a whole word. */
+  word?: string;
   label: string;
 }
-
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A label with nothing in it that could break JSON or look like markup. */
 const cleanLabel = (s: string) =>
@@ -151,20 +149,85 @@ function compile(k: KnownSecret): Compiled | undefined {
   return {
     forms: all,
     label: label ? `[hidden: ${label}]` : HIDDEN,
-    ...(value.length < 8
-      ? { word: new RegExp(`(?<![A-Za-z0-9])${escapeRe(value)}(?![A-Za-z0-9])`, "g") }
-      : {}),
+    ...(value.length < 8 ? { word: value } : {}),
   };
+}
+
+const wordChar = (c: string | undefined) => c !== undefined && /[A-Za-z0-9]/.test(c);
+
+/**
+ * Replaces a short value only where it stands as a whole word. A plain search: no pattern is
+ * ever built from a secret's text.
+ */
+function replaceWord(text: string, value: string, label: string, count: { n: number }): string {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(value, from);
+    if (at < 0) break;
+    const end = at + value.length;
+    if (wordChar(text[at - 1]) || wordChar(text[end])) {
+      // Inside a longer word ("summertime"): left as it is.
+      out += text.slice(from, at + 1);
+      from = at + 1;
+      continue;
+    }
+    out += text.slice(from, at) + label;
+    from = end;
+    count.n++;
+  }
+  return out + text.slice(from);
+}
+
+/** Where a key block's BEGIN or END line stops, when the line names a private key. */
+function keyBlockLine(text: string, at: number, lead: string): number | undefined {
+  const start = at + lead.length;
+  const close = text.indexOf("-----", start);
+  // A real line is short: "-----BEGIN ENCRYPTED PRIVATE KEY-----".
+  if (close < 0 || close - start > 60) return undefined;
+  const kind = text.slice(start, close);
+  return kind.endsWith("PRIVATE KEY") && /^[A-Z ]+$/.test(kind) ? close + 5 : undefined;
+}
+
+/**
+ * Private key blocks, from their BEGIN line to their END line (or to the end of a text that was
+ * cut short). Found by plain search, moving
+ * forward only, so the work stays in step with the text's length whatever the text is.
+ */
+function maskKeyBlocks(text: string, count: { n: number }): string {
+  if (!text.includes("PRIVATE KEY-----")) return text;
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const begin = text.indexOf("-----BEGIN ", from);
+    if (begin < 0) break;
+    const body = keyBlockLine(text, begin, "-----BEGIN ");
+    if (body === undefined) {
+      out += text.slice(from, begin + 1);
+      from = begin + 1;
+      continue;
+    }
+    let end: number | undefined;
+    for (let search = body; end === undefined;) {
+      const at = text.indexOf("-----END ", search);
+      if (at < 0) break;
+      end = keyBlockLine(text, at, "-----END ");
+      search = at + 1;
+    }
+    // No END line (the text was cut short): everything after BEGIN is the key, so all of it goes.
+    out += `${text.slice(from, begin)}[hidden private key]`;
+    from = end ?? text.length;
+    count.n++;
+    if (end === undefined) break;
+  }
+  return out + text.slice(from);
 }
 
 function maskKnown(text: string, known: Compiled[], count: { n: number }): string {
   let out = text;
   for (const k of known) {
     if (k.word) {
-      out = out.replace(k.word, () => {
-        count.n++;
-        return k.label;
-      });
+      out = replaceWord(out, k.word, k.label, count);
       continue;
     }
     for (const form of k.forms) {
@@ -189,14 +252,7 @@ function maskShapes(text: string, count: { n: number }, learn?: (value: string) 
   };
   let out = text;
 
-  // Private key blocks.
-  out = out.replace(
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-    () => {
-      count.n++;
-      return "[hidden private key]";
-    },
-  );
+  out = maskKeyBlocks(out, count);
 
   // A sign-in inside an address: scheme://user:password@host.
   out = out.replace(
@@ -438,17 +494,20 @@ export class SecretMasker {
     }
     if (Array.isArray(value)) return value.map((v) => this.deep(v, count)) as unknown as T;
     if (value && typeof value === "object") {
-      const out: Record<string, unknown> = {};
       const fieldName = String((value as { name?: unknown }).name ?? "");
-      for (const [k, v] of Object.entries(value)) {
-        const named = SECRET_FIELD.test(k) || (k === "value" && SECRET_FIELD.test(fieldName));
-        if (named && typeof v === "string" && !standIn(v)) {
-          if (count) count.n++;
-          if (keyLike(v)) this.learn(v);
-          out[k] = HIDDEN;
-        } else out[k] = this.deep(v, count);
-      }
-      return out as T;
+      // Built from pairs, never by assigning to a name an app chose: a field called
+      // "__proto__" stays an ordinary field of the copy.
+      return Object.fromEntries(
+        Object.entries(value).map(([k, v]): [string, unknown] => {
+          const named = SECRET_FIELD.test(k) || (k === "value" && SECRET_FIELD.test(fieldName));
+          if (named && typeof v === "string" && !standIn(v)) {
+            if (count) count.n++;
+            if (keyLike(v)) this.learn(v);
+            return [k, HIDDEN];
+          }
+          return [k, this.deep(v, count)];
+        }),
+      ) as T;
     }
     return value;
   }

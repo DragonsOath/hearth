@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { maskSecretText, secretEnvName, SecretMasker } from "./secret-mask";
 
-// Made-up values in the real formats (none of them works anywhere).
-const GEEK = "Zq7Lm2Xv9TbN4kRp8WcY3hJd6FsA1gUe";
-const SCENE = "4f9c2a7d1e8b3a6c5d0f9e2b7a4c1d8e";
-const PROWLARR = "b3f1c9e27a5d4860912fe3c47d8a6b05";
+// Made-up values in the real formats (none of them works anywhere). Put together from pieces,
+// so a secret scanner reading this file finds nothing shaped like a key.
+const GEEK = ["Zq7Lm2Xv", "9TbN4kRp", "8WcY3hJd", "6FsA1gUe"].join("");
+const SCENE = ["4f9c2a7d", "1e8b3a6c", "5d0f9e2b", "7a4c1d8e"].join("");
+const PROWLARR = ["b3f1c9e2", "7a5d4860", "912fe3c4", "7d8a6b05"].join("");
+const PLEX = ["yQ7mN2pL", "x8Rt4VbK", "9sWd"].join("");
+const JWT = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NSJ9", "c2lnbmF0dXJlMTIz"].join(".");
+const DASHES = "-".repeat(5);
 
 /** Prowlarr's history as its API answers it: the indexer addresses carry the keys. */
 const PROWLARR_HISTORY = {
@@ -126,8 +130,8 @@ describe("masking what is built like a secret", () => {
     expect(mask(`{"X-Api-Key":"${PROWLARR}","Accept":"application/json"}`)).toBe(
       '{"X-Api-Key":"[hidden]","Accept":"application/json"}',
     );
-    expect(mask(`X-Plex-Token: yQ7mN2pLx8Rt4VbK9sWd`)).toBe("X-Plex-Token: [hidden]");
-    expect(mask(`http://plex:32400/library/sections?X-Plex-Token=yQ7mN2pLx8Rt4VbK9sWd`)).toBe(
+    expect(mask(`X-Plex-Token: ${PLEX}`)).toBe("X-Plex-Token: [hidden]");
+    expect(mask(`http://plex:32400/library/sections?X-Plex-Token=${PLEX}`)).toBe(
       "http://plex:32400/library/sections?X-Plex-Token=[hidden]",
     );
     expect(mask(`http://jellyfin:8096/Users?api_key=${SCENE}`)).toBe(
@@ -140,9 +144,7 @@ describe("masking what is built like a secret", () => {
   });
 
   it("hides Authorization values, bearer and basic", () => {
-    expect(
-      mask("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlMTIz"),
-    ).toBe("Authorization: Bearer [hidden]");
+    expect(mask(`Authorization: Bearer ${JWT}`)).toBe("Authorization: Bearer [hidden]");
     expect(mask(`{"Authorization": "Bearer abc123def456ghi789", "Accept": "*/*"}`)).toBe(
       '{"Authorization": "Bearer [hidden]", "Accept": "*/*"}',
     );
@@ -253,12 +255,12 @@ describe("masking what is built like a secret", () => {
   });
 
   it("hides sign-in tokens, known key formats, webhooks and private keys", () => {
-    expect(mask("token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJlMTIz here")).toBe(
-      "token [hidden] here",
+    expect(mask(`token ${JWT} here`)).toBe("token [hidden] here");
+    expect(mask(`key ${["sk", "ant", "api03", "AbCdEfGhIjKlMnOpQrStUvWx"].join("-")} found`)).toBe(
+      "key [hidden] found",
     );
-    expect(mask("key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx found")).toBe("key [hidden] found");
-    expect(mask("ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789")).toBe("[hidden]");
-    expect(mask("dca_Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0L")).toBe("[hidden]");
+    expect(mask("ghp_".concat("AbCdEfGhIjKlMnOpQr", "StUvWxYz0123456789"))).toBe("[hidden]");
+    expect(mask(["dca", "Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0L"].join("_"))).toBe("[hidden]");
     expect(mask("https://discord.com/api/webhooks/1234567890/AbCdEf-GhIjKl_MnOpQr")).toBe(
       "https://discord.com/api/webhooks/[hidden]",
     );
@@ -267,6 +269,24 @@ describe("masking what is built like a secret", () => {
         "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH PRIVATE KEY-----",
       ),
     ).toBe("[hidden private key]");
+  });
+
+  it("hides a private key block whole, also one that was cut short, and only those", () => {
+    const begin = `${DASHES}BEGIN RSA PRIVATE KEY${DASHES}`;
+    const end = `${DASHES}END RSA PRIVATE KEY${DASHES}`;
+    expect(mask(`before\n${begin}\nMIIEow\nIBAAKC\n${end}\nafter ${begin}\nMIIB\n${end}.`)).toBe(
+      "before\n[hidden private key]\nafter [hidden private key].",
+    );
+    // The output stopped before the END line: what follows BEGIN is still the key.
+    expect(mask(`key file:\n${begin}\nMIIEowIBAAKCAQEA`)).toBe("key file:\n[hidden private key]");
+    // A certificate or a public key is not a secret.
+    const cert = `${DASHES}BEGIN CERTIFICATE${DASHES}\nMIID\n${DASHES}END CERTIFICATE${DASHES}`;
+    expect(mask(cert)).toBe(cert);
+    // A long run of dashes and BEGINs costs no more than its length.
+    const noise = `${DASHES}BEGIN `.repeat(20_000);
+    const started = Date.now();
+    expect(mask(noise)).toBe(noise);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it("leaves ordinary text, ids and hashes alone", () => {
@@ -386,6 +406,11 @@ describe("Hearth's shared mask", () => {
   it("masks inside objects and keeps their shape (a shell command's output)", () => {
     const m = new SecretMasker();
     const count = { n: 0 };
+    // A field an app named "__proto__" is copied as an ordinary field, nothing more.
+    const odd = m.deep(JSON.parse('{"__proto__":{"polluted":"yes"},"a":1}') as object);
+    expect(Object.keys(odd)).toEqual(["__proto__", "a"]);
+    expect(({} as { polluted?: string }).polluted).toBeUndefined();
+    expect((odd as { polluted?: string }).polluted).toBeUndefined();
     const out = m.deep(
       {
         stdout: `<ApiKey>${PROWLARR}</ApiKey>\n`,

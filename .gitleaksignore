@@ -41,3 +41,13 @@
 6d09f8e4311f985c9e40059191a407163dccbc3d:tests/e2e/komga-panel.spec.ts:generic-api-key:8
 # browser test: a made-up "e2e-...-key" for a stand-in app
 6d09f8e4311f985c9e40059191a407163dccbc3d:tests/e2e/navidrome-panel.spec.ts:generic-api-key:8
+# unit test: a made-up key value
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/app.test.ts:generic-api-key:10379
+# unit test: a made-up key value
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/app.test.ts:generic-api-key:10380
+# unit test: a made-up key value
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/app.test.ts:generic-api-key:16997
+# unit test: a made-up key value
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:jwt:144
+# unit test: a made-up key value
+5ec2ac5030616ac9d57c70cf079cbeaccbbcf501:apps/server/src/security/secret-mask.test.ts:jwt:256

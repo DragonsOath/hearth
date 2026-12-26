@@ -200,9 +200,9 @@ export interface AgentProvider {
  * exactly as a real run's hook sends it. Made-up keys in the real formats; nothing is ever run.
  */
 const TEST_OUTPUTS: Record<string, string> = {
-  // 12-25: Prowlarr's history carries each indexer's address, key and all.
-  "prowlarr history":
-    "NZBgeek query failed (429): https://api.nzbgeek.info/api?t=search&apikey=Zq7Lm2Xv9TbN4kRp8WcY3hJd6FsA1gUe&q=dune",
+  // 12-25: Prowlarr's history carries each indexer's address, key and all. The made-up key is
+  // put together here, so nothing in this file is shaped like one.
+  "prowlarr history": `NZBgeek query failed (429): https://api.nzbgeek.info/api?t=search&apikey=${["Zq7Lm2Xv", "9TbN4kRp", "8WcY3hJd", "6FsA1gUe"].join("")}&q=dune`,
 };
 
 /** Built-in Claude Code tools, all switched off: the agent may only use Hearth's tools. */

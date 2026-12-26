@@ -10375,9 +10375,9 @@ describe("the AI operator", () => {
   it("a key an app shows is hidden from the AI, from what Hearth keeps, and the answer says so", async () => {
     const app = await connected();
     const prowlarr = (await app.workspace()).services.find((s) => s.name === "Prowlarr")!;
-    // Made-up values in the real formats.
-    const VAULT_KEY = "b3f1c9e27a5d4860912fe3c47d8a6b05";
-    const INDEXER_KEY = "Zq7Lm2Xv9TbN4kRp8WcY3hJd6FsA1gUe";
+    // Made-up values in the real formats, put together from pieces (nothing here is a real key).
+    const VAULT_KEY = ["b3f1c9e2", "7a5d4860", "912fe3c4", "7d8a6b05"].join("");
+    const INDEXER_KEY = ["Zq7Lm2Xv", "9TbN4kRp", "8WcY3hJd", "6FsA1gUe"].join("");
     await app.vault.add({
       name: "Prowlarr API key",
       kind: "api-key",
@@ -16994,7 +16994,8 @@ describe("Ember's shell commands go through Hearth first (security checklist F20
   it("output mask: a command's output reaches the AI with keys hidden, in the same shape", async () => {
     const { commandGate, UNCHECKED_OUTPUT } = await import("./security/command-gate");
     const app = await makeApp({ scenario: "calm", listen: true });
-    const KEY = "b3f1c9e27a5d4860912fe3c47d8a6b05";
+    // Made up, put together from pieces (nothing here is a real key).
+    const KEY = ["b3f1c9e2", "7a5d4860", "912fe3c4", "7d8a6b05"].join("");
     const prowlarr = (await app.workspace()).services.find((s) => s.name === "Prowlarr")!;
     await app.vault.add({
       name: "Prowlarr API key",

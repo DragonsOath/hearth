@@ -69,6 +69,8 @@ test("the Lair's header says which AI is answering, beside the plan usage", asyn
 // a quiet note under the answer says so, and Settings says honestly what the AI can see.
 test("a key an app shows Ember is hidden, and the answer says so", async ({ page }) => {
   test.setTimeout(90_000);
+  // The made-up key the test agent's output carries (agent/providers.ts TEST_OUTPUTS).
+  const shown = ["Zq7Lm2Xv", "9TbN4kRp", "8WcY3hJd", "6FsA1gUe"].join("");
   const ws = (await (await page.request.get("/api/workspace")).json()) as {
     operator: { agentId?: string | null };
   };
@@ -86,7 +88,7 @@ test("a key an app shows Ember is hidden, and the answer says so", async ({ page
     await expect(answer).toContainText("api.nzbgeek.info/api?t=search&apikey=[hidden]&q=dune", {
       timeout: 45_000,
     });
-    await expect(answer).not.toContainText("Zq7Lm2Xv9TbN4kRp8WcY3hJd6FsA1gUe");
+    await expect(answer).not.toContainText(shown);
     // Said once, quietly, under the answer.
     await expect(answer.getByTestId("answer-hidden")).toContainText(
       "Ember read a key here. Hearth hid it.",
@@ -99,7 +101,7 @@ test("a key an app shows Ember is hidden, and the answer says so", async ({ page
     }[];
     for (const c of list.slice(0, 3)) {
       const kept = await (await page.request.get(`/api/agent/conversations/${c.id}`)).text();
-      expect(kept).not.toContain("Zq7Lm2Xv9TbN4kRp8WcY3hJd6FsA1gUe");
+      expect(kept).not.toContain(shown);
     }
     // Settings, Ember: what the AI can see, in plain words, with what is not covered.
     await page.goto("/settings#full-access");

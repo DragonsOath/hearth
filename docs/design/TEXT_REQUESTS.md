@@ -118,7 +118,10 @@ fresh one-time code. One phone at a time; **Disconnect** ends the key at once.
 3. The title is looked up with the request app's search. Exactly one title called that is the
    answer. Several get **one** short question by text; the reply picks one by number, year or
    kind. There is never a second question: a still unclear answer becomes Ember's best guess,
-   marked as a guess on the card.
+   marked as a guess on the card. Nobody needs the exact title (owner 12-27): where it streams
+   ("on HBO") and unsure words ("idk", "maybe") are left out, and when nothing matches, shorter
+   searches are tried, then Ember's AI reads the whole text. A title found that way is a guess.
+   Only then is the person asked what it is called ("Close is fine").
 4. Already in the library, or already requested: said instead of asked (automatically, or left
    for the owner when that switch is off).
 5. Otherwise one plan waits for the owner.

@@ -34,6 +34,12 @@ const GREETING = /^(hey|hi|hello|yo|hiya|heya|sup|morning|good morning|evening)\
 const NAME_CALL = /^[a-z]{2,12},\s+/;
 const SERVER = /\b(on|to|in|onto|from)\s+(the\s+)?(plex|jellyfin|emby|server|library|nas)\b/g;
 const SERVER_NAMED = /\b(on|to|in|onto|from)\s+(the\s+)?(plex|jellyfin|emby|server|library|nas)\b/;
+/** "on HBO", "from Netflix": where it streams says nothing about its title. */
+const STREAMER =
+  /\b(?:on|from|at|in)\s+(?:the\s+)?(?:hbo(?:\s*max)?|max|netflix|hulu|disney(?:\s*\+|\s+plus)?|prime(?:\s+video)?|amazon(?:\s+prime)?(?:\s+video)?|apple(?:\s+tv)?(?:\s*\+|\s+plus)?|peacock|paramount(?:\s*\+|\s+plus)?|showtime|starz|amc(?:\s*\+)?|crunchyroll|fx|bbc|itv|tubi|youtube|cable|tv)(?![a-z0-9])/g;
+/** "idk Harry Potter", "maybe Dune?": the unsure words before an answer are not the title. */
+const UNSURE =
+  /^(?:(?:idk|i dunno|dunno|i don'?t know|not sure|no idea|maybe|probably|i think(?: it'?s)?|i guess|i believe|just|um+|uh+|hmm+)[\s,.]+)+/;
 const MEDIA_WORD =
   /\b(movie|movies|film|show|series|season|seasons|episode|episodes|anime|documentary|docuseries|miniseries|plex|jellyfin|emby)\b/;
 
@@ -193,8 +199,10 @@ const EMPTY_TITLES = new Set([
 function cleanQuery(s: string): string {
   return s
     .replace(/["“”]/g, "")
+    .replace(UNSURE, "")
     .replace(POLITE, " ")
     .replace(SERVER, " ")
+    .replace(STREAMER, " ")
     .replace(/\b(yet|now|soon|too|also|again|already|tonight|today|this weekend)\s*$/g, " ")
     .replace(/[?!.,;:]+(\s|$)/g, " ")
     .replace(/^\s*(?:of|for|called|named|titled|about)\s+/, "")
@@ -253,6 +261,29 @@ export function parseAsk(text: string): Ask | undefined {
     ...(type.alt && !quoted ? { alt: type.alt } : {}),
     confidence: media || Boolean(quoted) ? "strong" : "weak",
   };
+}
+
+/**
+ * Shorter searches to try when nothing is called what they wrote (owner 12-27: "it shouldn't
+ * need to be the exact title"): without a leading "the", without words that only say what kind
+ * it is, then dropping words from the end, never below one real word.
+ */
+export function looserQueries(query: string): string[] {
+  const out: string[] = [];
+  const add = (q: string) => {
+    const t = q.replace(/\s+/g, " ").trim();
+    if (t && t !== query && !out.includes(t) && !EMPTY_TITLES.has(t)) out.push(t);
+  };
+  let q = query.replace(/^(?:the|a|an|that|this)\s+(?=\S)/, "");
+  add(q);
+  q = q.replace(/\b(?:tv\s+)?(?:show|series|movie|film|documentary|miniseries|one)\b/g, " ").trim();
+  add(q);
+  const words = q.split(" ").filter(Boolean);
+  for (let n = words.length - 1; n >= 1; n--) {
+    const cut = words.slice(0, n).join(" ");
+    if (cut.replace(/[^a-z0-9]/g, "").length >= 3) add(cut);
+  }
+  return out.slice(0, 4);
 }
 
 /** Small talk that is never a title, for a line where a bare title counts as a request. */

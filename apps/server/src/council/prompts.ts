@@ -317,6 +317,13 @@ const OUTSIDE_FORM = [
   "Hearth turns that into a plan step the owner approves.",
 ].join("\n");
 
+/** Work that needs administrator rights: asked for in one line, never with a password or sudo. */
+export const ADMIN_FORM = [
+  "If this step needs administrator rights on this computer (sudo, a root-owned file, a system service), do not try sudo, do not ask for a password, and do not tell the owner to open a terminal. Do what you can without them, then add one line:",
+  "ADMIN RIGHTS NEEDED: what you need them for, in plain words",
+  "Hearth asks the owner (Yes or No). The change itself is then made by Hearth's own assistant, Ember, as a plan the owner approves, so say exactly what should be changed.",
+].join("\n");
+
 export function workPrompt(t: TurnContext, step: CouncilStep): string {
   return [
     header(t),
@@ -327,6 +334,7 @@ export function workPrompt(t: TurnContext, step: CouncilStep): string {
     step.outside
       ? `This step reaches outside this computer, so you prepare it and the owner approves it.\n${OUTSIDE_FORM}`
       : OUTSIDE_FORM,
+    ADMIN_FORM,
     "Finish with a short report: what you did, and which file to open to see it. The agents who review it may not be able to open files, so quote the lines that matter (the whole thing when it is under about 20 lines).",
   ].join("\n\n");
 }

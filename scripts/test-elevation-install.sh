@@ -155,3 +155,43 @@ bash "$repo/deploy/linux/install-elevation.sh" --service "$svc" --uninstall
 [[ ! -e /run/hearth/elevated.sock ]] || fail "socket still there"
 [[ -f /var/log/hearth/elevated.jsonl ]] || fail "log not kept"
 pass "uninstalled, log kept"
+
+echo "== Admin rights for Ember: Hearth's own switch, through a real sudo"
+# Settings, Security, Admin rights for Ember runs this same setup with the password of the account
+# Hearth runs as. Here: an account with a password and sudo rights, and the very code the switch
+# uses to start sudo (apps/server/src/admin/admin-rights-sudo.ts), against the real thing.
+# This part makes an account that may use sudo. Only ever on a CI machine that is thrown away
+# afterwards: on anything else it is skipped, so no real computer is left with such an account.
+if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
+  echo "skipped: the real-sudo check makes a sudo account, so it runs on GitHub's CI machines only"
+  exit 0
+fi
+admin=hearth-ci-admin
+password_file=""
+# Whatever happens next, the account, its sudo rights and its password file are gone at the end.
+admin_cleanup() {
+  rm -f /etc/sudoers.d/hearth-ci-admin "${password_file:-}"
+  pkill -KILL -u "$admin" 2>/dev/null || true
+  userdel --remove "$admin" 2>/dev/null || true
+}
+trap admin_cleanup EXIT
+# A password nobody knows, new each run, with characters a shell would act on: it must reach sudo
+# exactly as typed.
+admin_password="ci $(head -c 18 /dev/urandom | base64) \"\$(id)\" \`w0rd\` \\ end"
+id "$admin" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$admin"
+printf '%s:%s\n' "$admin" "$admin_password" | chpasswd
+printf '%s ALL=(ALL) ALL\n' "$admin" >/etc/sudoers.d/hearth-ci-admin
+chmod 0440 /etc/sudoers.d/hearth-ci-admin
+chmod -R o+rX "$repo/apps/server/src/admin" "$repo/apps/server/dist-elevated" "$repo/deploy"
+[[ ! -e /etc/hearth/elevation.json ]] || fail "the executor should be uninstalled before this part"
+# The test is handed the password in a file only that account can read: never in an argument or
+# the environment, which is exactly what it then checks for.
+password_file="$(mktemp)"
+printf '%s' "$admin_password" >"$password_file"
+chown "$admin" "$password_file"
+chmod 0600 "$password_file"
+runuser -u "$admin" -- "$node_bin" "$repo/scripts/admin-rights-ci.ts" \
+  "$repo/deploy/linux/install-elevation.sh" "$svc" "$base/compose" "$password_file" \
+  || fail "Hearth's switch through a real sudo"
+[[ ! -e /run/hearth/elevated.sock ]] || fail "socket still there after the switch removed the helper"
+pass "the switch's own sudo path: wrong password refused, right one installs and removes, nothing restarted"

@@ -59,7 +59,8 @@ and until when (at most an hour). Each signed operation runs once.
   15 minutes, the step stops and nothing is changed.
 - **Which passkeys count** is decided only at the machine, as root: the setup step lists the
   passkeys you have in Hearth (by name, date and the end of their id, which Settings, Security
-  also shows) and you type the numbers to trust. They are kept in `/etc/hearth/owner-keys.json`
+  also shows) and you type the numbers to trust (the switch in Settings trusts the one passkey you
+  tapped to turn it on). They are kept in `/etc/hearth/owner-keys.json`
   (on Windows, `owner-keys.json` beside the scope), owned by root. Hearth's account can offer
   passkeys but never trust one: without a terminal (Hearth's Install button), the list is trusted
   only when none is trusted yet.
@@ -83,6 +84,85 @@ machine through Docker. The executor does not change that. What it adds is that 
 reaches the AI, root work goes through a reviewed catalog instead of arbitrary commands,
 every change is checked a second time by separate code, and its record and backups are out of
 Hearth's reach.
+
+## Turning it on from Hearth: Admin rights for Ember
+
+**Settings, Security, Admin rights for Ember** is one switch, off until you turn it on. It sets
+the executor up, pauses it and removes it without a terminal, from any device, a phone included.
+Everything above still holds once it is on: every change is a step of a plan you approved, signed
+with your passkey.
+
+- **Turning it on**: the page shows what admin rights will include (below), then asks for a tap
+  of one of your passkeys, then for **your computer's password** once: the password of the account
+  Hearth runs as on that computer (the page names both). Hearth uses it to run this release's
+  `deploy/linux/install-elevation.sh` through `sudo`, the same script as "Setting it up" below,
+  then forgets it. Hearth is not restarted, so plans that are running carry on.
+- **What it includes at first**: file and Compose changes inside the folders Hearth already
+  manages (`DC_HOMELAB_ROOTS`, and where your Compose projects are), and reading drive health.
+  **Change what's included** adds or removes folders, system services, drive tests, installing
+  Docker and Tailscale, and RAID, with the same tap and password. A whole system folder (`/etc`,
+  `/usr`, `/home`), anything under `/proc`, `/sys`, `/dev`, `/run`, `/boot` or `/usr`, a link, and
+  Hearth's own folders are refused here; a narrower folder inside (`/etc/caddy`) is fine.
+- **Which passkey approves its changes**: the one you tapped to turn it on, and only that one
+  (the page lists it afterwards). Hearth hands it to the setup from its own memory; the list in
+  Hearth's data folder is not read on this path. To trust another passkey, use the
+  `--trust-passkeys` command below, or **Remove the helper from this computer** and turn it on
+  again with the other passkey. The executor checks ES256, EdDSA and RS256 passkeys; one of
+  a newer kind (some browsers now make post-quantum ones) signs in to Hearth but can't approve
+  admin steps, and the switch says so at the tap, before any password is typed.
+- **Turning it off** takes effect at once and asks for nothing: Hearth stops asking the executor
+  for anything, reads included. The program stays on the computer, unused. Turning it back on
+  then needs only your passkey. Off is Hearth's own switch, not a lock on the helper: what keeps
+  the helper from acting without you is still your passkey, which only root's list decides.
+  To be rid of the helper itself, remove it. **Remove the helper from this computer** uninstalls it (tap and
+  password); its log, state and backups are kept.
+- **Ember asks, you answer**: when Ember's work needs admin rights and they are off, or a folder
+  or kind of change is not included, she says "I need admin rights for this: (what she was
+  doing). Give me admin rights? You'll be asked for your computer's password once." with **Yes**
+  and **No**, in the Lair, the War Room and a Council, and in Home's "needs you" list. Yes opens
+  the switch. Once it is on, the conversation whose Yes you pressed is told to carry on, once; a
+  waiting plan step carries on by itself. Any other question that was waiting shows **Continue
+  this** where it was asked, so one Yes never speaks for you in another conversation. A question
+  nobody answers lapses after a day. No leaves the work stopped with a plain note, and that
+  conversation can't ask again for ten minutes. A folder, service or kind of change Ember asked
+  for is offered beside the list, marked **Ember asked**, for you to add: it is never added by
+  itself. Ember can only ask (`request_admin_rights`): she can't turn the switch, read its page,
+  or see the password.
+
+How the password is handled (`apps/server/src/admin/admin-rights-sudo.ts`):
+
+- It is sent as the request's own bytes, not inside JSON, and is given to `sudo -S` on its
+  standard input. It is never an argument, an environment variable, a log line, an audit record,
+  a setting, part of a plan, or anything an AI reads. The bytes are overwritten once sudo has
+  them. (The page, the browser and any proxy in front of Hearth still see it in transit: use
+  https, as for signing in.)
+- `sudo -k` asks every time and keeps no session afterwards, so nothing else Hearth's account
+  starts (Ember's shell included) can ride on it.
+- The command is fixed: bash, a constant wrapper, and arguments built from checked values.
+  Nothing typed into the page reaches a shell.
+- Root is never given a file from Hearth's own folder to run. That folder belongs to Hearth's
+  account, which Ember's shell also runs as, so: the script's text is read once when Hearth
+  starts and handed to sudo from memory (on its input, after the password line); the helper
+  program and, where Hearth brought its own, Node.js are copied to root's folder first and
+  installed only if that copy has the SHA-256 Hearth read at start. On an installed Hearth,
+  Ember's file tools and shell are also refused anything under `deploy/` and
+  `apps/server/dist-elevated/` (`admin/setup-programs.ts`).
+- Every try needs its own passkey tap, and two wrong passwords stop all tries for a quarter of
+  an hour (below the three that lock an account on some systems). Only a signed-in owner session
+  may do any of it: no access key, no linked PC, and not Ember.
+- Typing your computer's password into Hearth trusts Hearth for that moment, the way Cockpit's
+  "Administrative access" does. If you would rather not, the terminal steps below do the same.
+
+Where the switch can't work, it says so with the one fix instead of a broken toggle:
+
+- **Windows**: "Linux only for now". The Windows executor (Storage Spaces only) is still set up
+  in PowerShell, below.
+- **Hearth in Docker**: the executor lives on the computer itself; a container can't install it.
+- **A locked service** (`deploy/linux/install.sh` sets `NoNewPrivileges=yes`, so nothing Hearth
+  starts can become root): run the setup once at the computer; the page shows the exact command.
+  Hearth installed with `get.sh` (a user service) is not locked this way.
+- **The account can't use sudo**: an administrator allows it once
+  (`sudo usermod -aG sudo <account>`; `wheel` on Fedora).
 
 ## Setting it up
 
@@ -116,6 +196,7 @@ sudo bash deploy/linux/install-elevation.sh --service hearth --remove-root /etc/
 ```
 
 `--status` shows the scope and checks the log; Settings > Ember > Administration shows the same.
+The same changes are in Settings, Security, Admin rights for Ember (**Change what's included**).
 
 ### Drive Health (drive.health.read, drive.health.list, drive.test, drive.speed, drive.monitor)
 
@@ -246,8 +327,9 @@ runs Storage Spaces end to end on virtual drives.
 sudo bash deploy/linux/install-elevation.sh --service hearth --uninstall
 ```
 
-The program, units, scope, key, and drop-in are removed; the log, its state, and its backups are
-kept. Protected changes then go back to being possible only for files Hearth's own account may
+Or **Remove the helper from this computer** in Settings, Security, Admin rights for Ember.
+`--no-restart` (which that switch uses) leaves Hearth running. The program, units, scope, key,
+and drop-in are removed; the log, its state, and its backups are kept. Protected changes then go back to being possible only for files Hearth's own account may
 write.
 
 ## Adding an operation

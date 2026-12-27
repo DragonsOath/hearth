@@ -11,6 +11,8 @@ on:
       - "apps/server/src/storage/**"
       - "deploy/**"
       - "scripts/test-elevation-install.sh"
+      - "scripts/admin-rights-ci.ts"
+      - "apps/server/src/admin/admin-rights-sudo.ts"
       - "scripts/windows-elevation-ci.ts"
       - "apps/server/tsup.config.ts"
       - "pnpm-lock.yaml"

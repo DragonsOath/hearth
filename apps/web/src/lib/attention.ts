@@ -23,6 +23,8 @@ export function attentionItems(ws: Workspace, briefing: DashboardBriefing | unde
   const textJobs = new Set(ws.textRequests?.jobIds ?? []);
   const jobs = ws.pendingJobs.filter((j) => !linkedJobs.has(j.id) && !textJobs.has(j.id));
   const texts = ws.textRequests?.waiting ?? 0;
+  // Ember asked "Give me admin rights?" and waits for Yes or No.
+  const adminRights = ws.adminRights?.waiting ?? 0;
   return {
     incidents,
     byIncident,
@@ -30,6 +32,8 @@ export function attentionItems(ws: Workspace, briefing: DashboardBriefing | unde
     jobs,
     /** How many text requests wait on the owner (their cards are read from /api/text-requests). */
     texts,
-    count: incidents.length + findings.length + jobs.length + texts,
+    /** How many of Ember's requests for admin rights wait (read from /api/admin/rights). */
+    adminRights,
+    count: incidents.length + findings.length + jobs.length + texts + adminRights,
   };
 }

@@ -560,6 +560,7 @@ export function scriptedProvider(
           } finally {
             gate.release();
           }
+        }
         // Admin rights for Ember (e2e): work that needs them asks through the real tool, says
         // the question as returned, and carries on once the owner has turned them on.
         if (/root-owned compose file|admin rights are on now/i.test(now)) {

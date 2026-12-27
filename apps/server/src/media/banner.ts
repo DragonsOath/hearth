@@ -29,6 +29,67 @@ export interface BannerInput {
   cancelled?: boolean;
   poster?: Buffer;
   backdrop?: Buffer;
+  /**
+   * Along the bottom, instead of the foot: a badge for each link that goes with the picture (the
+   * trailer, where to watch), each in its app's own colour, so a text's two links read as two.
+   */
+  badges?: { kind: "youtube" | "plex" | "jellyfin" | "emby" | "other"; label: string }[];
+}
+
+/** Each app's colour: the badge's mark and its words. */
+const BADGE_COLOUR: Record<NonNullable<BannerInput["badges"]>[number]["kind"], string> = {
+  youtube: "#ff3b3b",
+  plex: "#ebaf00",
+  jellyfin: "#b57edc",
+  emby: "#52b54b",
+  other: "#ff8a1f",
+};
+
+/**
+ * The app's mark, drawn (never a copied logo file): a red rounded box with a white play triangle
+ * for YouTube, Plex's chevron, and a coloured play triangle for the others. `x`, `y`: its top left.
+ */
+function drawMark(
+  ctx: import("@napi-rs/canvas").SKRSContext2D,
+  kind: NonNullable<BannerInput["badges"]>[number]["kind"],
+  x: number,
+  y: number,
+) {
+  const colour = BADGE_COLOUR[kind];
+  if (kind === "youtube") {
+    roundRect(ctx, x, y + 3, 40, 28, 8);
+    ctx.fillStyle = "#ff0033";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x + 16, y + 10);
+    ctx.lineTo(x + 28, y + 17);
+    ctx.lineTo(x + 16, y + 24);
+    ctx.closePath();
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    return 40;
+  }
+  if (kind === "plex") {
+    ctx.beginPath();
+    ctx.moveTo(x + 4, y + 2);
+    ctx.lineTo(x + 16, y + 2);
+    ctx.lineTo(x + 30, y + 17);
+    ctx.lineTo(x + 16, y + 32);
+    ctx.lineTo(x + 4, y + 32);
+    ctx.lineTo(x + 18, y + 17);
+    ctx.closePath();
+    ctx.fillStyle = colour;
+    ctx.fill();
+    return 30;
+  }
+  ctx.beginPath();
+  ctx.moveTo(x + 6, y + 4);
+  ctx.lineTo(x + 30, y + 17);
+  ctx.lineTo(x + 6, y + 30);
+  ctx.closePath();
+  ctx.fillStyle = colour;
+  ctx.fill();
+  return 30;
 }
 
 export const BANNER_W = 1200;
@@ -272,8 +333,31 @@ export async function makeBanner(b: BannerInput, jpeg?: number): Promise<Buffer 
     ctx.fillText(when, x + 44, y + 38);
   }
 
+  // Along the bottom: the links' badges, each in its app's colour, side by side.
+  const badges = b.badges ?? [];
+  if (badges.length) {
+    let bx = x;
+    const by = BANNER_H - 96;
+    ctx.font = `700 24px "${FONT}"`;
+    for (const badge of badges) {
+      const label = fit(ctx, badge.label, 260);
+      const w = 22 + 40 + 14 + ctx.measureText(label).width + 24;
+      if (bx + w > x + textWidth) break;
+      roundRect(ctx, bx, by, w, 58, 14);
+      ctx.fillStyle = "rgba(8,6,10,0.72)";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = BADGE_COLOUR[badge.kind];
+      ctx.stroke();
+      const mw = drawMark(ctx, badge.kind, bx + 22, by + 12);
+      ctx.fillStyle = BADGE_COLOUR[badge.kind];
+      ctx.fillText(label, bx + 22 + mw + 14, by + 38);
+      bx += w + 18;
+    }
+  }
+
   // Along the bottom: the note first (bold), then spots and where to watch.
-  const foot = b.foot.filter(Boolean);
+  const foot = badges.length ? [] : b.foot.filter(Boolean);
   if (foot.length) {
     let fx = x;
     const fy = BANNER_H - 48;

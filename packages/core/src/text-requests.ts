@@ -528,20 +528,36 @@ export function textRequestTitle(title: TextRequestTitle, seasons?: number[] | "
 }
 
 /**
+ * The coloured dot before each link in a text, in the app's own colour, the same colour as its
+ * badge on the picture: red for YouTube, orange for Plex, purple for Jellyfin, green for Emby.
+ */
+export const TRAILER_MARK = "🔴";
+export function watchMark(app: string): string {
+  const a = app.toLowerCase();
+  return a === "plex" ? "🟠" : a === "jellyfin" ? "🟣" : a === "emby" ? "🟢" : "▶️";
+}
+/** The line between two links, so they read as two different links. */
+export const LINK_DIVIDER = "━━━━━━━━━━━━";
+
+/**
  * The whole arrival text: the owner's sentence, then the trailer and where to watch it, each only
- * when there is a link, and each on a line of its own so a phone shows the links cleanly:
- * "New on Sample Plex: Dune (2021), your request." / "Watch the trailer: https://..." /
- * "Watch on Plex: https://..."
+ * when there is a link. A text cannot be coloured, so (owner 12-27: "separate the trailer link
+ * and the Plex link", "a line that clearly says this is two different links") each link is its
+ * own block with a coloured dot and its label above the address, and a line runs between them:
+ * "New on Sample Plex: Dune (2021), your request." / "" / "🔴 Trailer on YouTube" /
+ * "https://..." / "" / "━━━━" / "" / "🟠 Watch on Plex" / "https://..."
  */
 export function arrivalText(
   sentence: string,
   links: { trailer?: string; watch?: { app: string; url: string }[] },
 ): string {
-  return [
-    sentence.trim(),
-    ...(links.trailer ? [`Watch the trailer: ${links.trailer}`] : []),
-    ...(links.watch ?? []).map((w) => `Watch on ${w.app}: ${w.url}`),
-  ].join("\n");
+  const blocks = [
+    ...(links.trailer ? [`${TRAILER_MARK} Trailer on YouTube\n${links.trailer}`] : []),
+    ...(links.watch ?? []).map((w) => `${watchMark(w.app)} Watch on ${w.app}\n${w.url}`),
+  ];
+  return [sentence.trim(), ...(blocks.length ? [blocks.join(`\n\n${LINK_DIVIDER}\n\n`)] : [])].join(
+    "\n\n",
+  );
 }
 
 /**

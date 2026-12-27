@@ -143,6 +143,21 @@ export interface ArrivalBanner {
   when: string;
   poster?: Buffer;
   backdrop?: Buffer;
+  /** A badge for each link in the text, in the app's colour: the trailer, then where to watch. */
+  badges?: LinkBadge[];
+}
+
+/** A link's badge on the picture: YouTube red, Plex orange, Jellyfin purple, Emby green. */
+export interface LinkBadge {
+  kind: "youtube" | "plex" | "jellyfin" | "emby" | "other";
+  label: string;
+}
+
+/** The badge for a watch link's app. */
+export function watchBadge(app: string): LinkBadge {
+  const a = app.toLowerCase();
+  const kind = a === "plex" || a === "jellyfin" || a === "emby" ? a : "other";
+  return { kind, label: `Watch on ${app}` };
 }
 
 /** A message for the owner, with the Discord version when a bot can carry buttons. */
@@ -770,14 +785,16 @@ export class TextRequests {
       picture?: Buffer;
     },
   ) {
-    // One line, except the arrival text, which keeps its links on lines of their own.
+    // One line, except the arrival text, which keeps its links on lines of their own with one
+    // blank line between them (never more, never at either end).
     const text = (
       opts.long
         ? body
             .split("\n")
             .map((l) => l.replace(/\s+/g, " ").trim())
-            .filter(Boolean)
             .join("\n")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim()
         : body.replace(/\s+/g, " ").trim()
     ).slice(0, opts.long ? 700 : 320);
     if (!text) return;
@@ -1483,13 +1500,22 @@ export class TextRequests {
     const links = watch.flatMap((w) =>
       w.url?.startsWith("https://") ? [{ app: w.app, url: w.url }] : [],
     );
+    const trailer =
+      details.trailer && /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
+        ? details.trailer
+        : undefined;
+    const watchLinks = links
+      .filter((w, i) => links.findIndex((x) => x.app === w.app) === i)
+      .slice(0, 2);
     const text = arrivalText(await this.wordingFor(row, kind, landed), {
-      ...(details.trailer &&
-      /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
-        ? { trailer: details.trailer }
-        : {}),
-      watch: links.filter((w, i) => links.findIndex((x) => x.app === w.app) === i).slice(0, 2),
+      ...(trailer ? { trailer } : {}),
+      watch: watchLinks,
     });
+    // The picture shows the same links as coloured badges, so the two read as two at a glance.
+    const badges: LinkBadge[] = [
+      ...(trailer ? [{ kind: "youtube" as const, label: "Trailer" }] : []),
+      ...watchLinks.map((w) => watchBadge(w.app)),
+    ];
     if (!settings.readyPicture || !this.deps.banner) return { text };
     const [poster, backdrop] = await Promise.all([
       title.poster ? this.deps.art?.(title.poster, "poster").catch(() => undefined) : undefined,
@@ -1520,6 +1546,7 @@ export class TextRequests {
       when: (await this.wordingFor(row, words.label, landed)).slice(0, 40),
       ...(poster ? { poster } : {}),
       ...(backdrop ? { backdrop } : {}),
+      ...(badges.length ? { badges } : {}),
     };
     // Small enough for any carrier: drawn again at a lower quality until it is.
     for (const quality of [82, 68, 52, 38]) {

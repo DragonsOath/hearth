@@ -465,7 +465,7 @@ describe("what Hearth already has", () => {
     expect(await l.out()).toEqual([
       {
         to: MARY,
-        body: `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+        body: `Good news: Harbor Lights (2019) is already on Plex.\n\n🔴 Trailer on YouTube\n${TRAILER}\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\n${PLEX_LINK}`,
         status: "queued",
       },
     ]);
@@ -523,7 +523,7 @@ describe("what Hearth already has", () => {
     own.media.control({ have: { tmdbId: HARBOR, on: true } });
     await own.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
     expect((await own.out())[0]!.body).toBe(
-      `Mary, Harbor Lights (2019) is here already.\nWatch the trailer: ${TRAILER}\nWatch on Jellyfin: https://watch.example/web/#/details?id=9`,
+      `Mary, Harbor Lights (2019) is here already.\n\n🔴 Trailer on YouTube\n${TRAILER}\n\n━━━━━━━━━━━━\n\n🟣 Watch on Jellyfin\nhttps://watch.example/web/#/details?id=9`,
     );
     expect(own.banners[0]).toMatchObject({
       eyebrow: "Waiting for you on homeserver",
@@ -593,7 +593,7 @@ describe("what Hearth already has", () => {
     expect(l.notices[0]!.message.lines[0]).toMatch(/already in your library/);
     await l.texts.tell(waiting!.id, true);
     expect((await l.out()).map((m) => m.body)).toEqual([
-      `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+      `Good news: Harbor Lights (2019) is already on Plex.\n\n🔴 Trailer on YouTube\n${TRAILER}\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\n${PLEX_LINK}`,
     ]);
     expect(await l.texts.waiting()).toEqual([]);
   });
@@ -611,7 +611,7 @@ describe("what Hearth already has", () => {
     await l.texts.tick();
     expect((await l.requests())[0]!.state).toBe("ready");
     expect((await l.out()).at(-1)!.body).toBe(
-      `New on The Den: Harbor Lights (2019), your request.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+      `New on The Den: Harbor Lights (2019), your request.\n\n🔴 Trailer on YouTube\n${TRAILER}\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\n${PLEX_LINK}`,
     );
     // The same banner Discord gets, with the owner's own name for the server on it.
     expect(l.banners).toHaveLength(1);
@@ -665,7 +665,7 @@ describe("what Hearth already has", () => {
     l.media.control({ have: { tmdbId: SIGNAL, on: true } });
     await l.texts.tick();
     expect((await l.out()).at(-1)!.body).toBe(
-      `New on Plex: Signal Hill (2018), season 2, your request.\nWatch on Plex: ${PLEX_LINK}`,
+      `New on Plex: Signal Hill (2018), season 2, your request.\n\n🟠 Watch on Plex\n${PLEX_LINK}`,
     );
     expect(l.banners[0]!.meta).toBe("Season 2");
 
@@ -777,10 +777,21 @@ describe("what Hearth already has", () => {
     expect((await plex.texts.view()).serverDetected).toEqual({ name: "Sample Plex", from: "plex" });
     expect(await land(plex)).toEqual([
       "New on Sample Plex: Harbor Lights (2019), your request.",
-      `Watch the trailer: ${TRAILER}`,
-      `Watch on Plex: ${PLEX_LINK}`,
+      "",
+      "🔴 Trailer on YouTube",
+      TRAILER,
+      "",
+      "━━━━━━━━━━━━",
+      "",
+      "🟠 Watch on Plex",
+      PLEX_LINK,
     ]);
     expect(plex.banners[0]!.eyebrow).toBe("New on Sample Plex");
+    // The picture carries the same two links as coloured badges.
+    expect(plex.banners[0]!.badges).toEqual([
+      { kind: "youtube", label: "Trailer" },
+      { kind: "plex", label: "Watch on Plex" },
+    ]);
 
     // Only Jellyfin has it: Jellyfin's name, though Plex is listed first.
     const jf = await line({
@@ -802,8 +813,14 @@ describe("what Hearth already has", () => {
     });
     expect(await land(both)).toEqual([
       "New on Sample Plex: Harbor Lights (2019), your request.",
-      `Watch the trailer: ${TRAILER}`,
-      `Watch on Plex: ${PLEX_LINK}`,
+      "",
+      "🔴 Trailer on YouTube",
+      TRAILER,
+      "",
+      "━━━━━━━━━━━━",
+      "",
+      "🟠 Watch on Plex",
+      PLEX_LINK,
     ]);
 
     // The owner's own name wins everywhere, and clearing it goes back to the server's name.
@@ -1563,7 +1580,7 @@ describe("the phone", () => {
       {
         id: expect.any(Number),
         to: MARY,
-        body: `Good news: Harbor Lights (2019) is already on Plex.\nWatch the trailer: ${TRAILER}\nWatch on Plex: ${PLEX_LINK}`,
+        body: `Good news: Harbor Lights (2019) is already on Plex.\n\n🔴 Trailer on YouTube\n${TRAILER}\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\n${PLEX_LINK}`,
         picture: true,
       },
     ]);

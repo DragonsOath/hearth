@@ -83,11 +83,11 @@ describe("the text when a title lands", () => {
         watch: [{ app: "Plex", url: "https://app.plex.tv/x" }],
       }),
     ).toBe(
-      "New on The Den: Dune (2021), your request.\nWatch the trailer: https://www.youtube.com/watch?v=abcdefghijk\nWatch on Plex: https://app.plex.tv/x",
+      "New on The Den: Dune (2021), your request.\n\n🔴 Trailer on YouTube\nhttps://www.youtube.com/watch?v=abcdefghijk\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\nhttps://app.plex.tv/x",
     );
     expect(
       arrivalText(sentence, { watch: [{ app: "Jellyfin", url: "https://jf.example/x" }] }),
-    ).toBe(`${sentence}\nWatch on Jellyfin: https://jf.example/x`);
+    ).toBe(`${sentence}\n\n🟣 Watch on Jellyfin\nhttps://jf.example/x`);
     expect(arrivalText(sentence, {})).toBe(sentence);
   });
 });

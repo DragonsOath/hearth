@@ -62,19 +62,19 @@ export function UpdateNotice() {
   return (
     <div
       role="status"
-      className="fixed inset-x-0 bottom-0 z-50 flex flex-wrap items-center justify-center gap-3 border-t border-gold/50 bg-raised px-4 py-2.5 text-[0.86rem] text-ink shadow-lg"
+      className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-50 flex md:bottom-0 flex-wrap items-center justify-center gap-3 border-t border-gold/50 bg-raised px-4 py-2.5 text-[0.86rem] text-ink shadow-lg"
       data-testid="update-notice"
     >
       <span>
         {waiting
           ? "Hearth is restarting with the new version..."
-          : "A new version of Hearth is ready. It loads by itself when you move to another page or step away, or press Reload now."}
+          : "Hearth has updated. Tap Reload, or it reloads by itself when you change page."}
       </span>
       <button
         type="button"
         disabled={waiting}
         onClick={() => void reloadWhenReady(served, () => setWaiting(true))}
-        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-gold px-3 text-gold hover:bg-gold/10"
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-gold px-3 text-gold hover:bg-gold/10"
       >
         <RefreshCw className="h-4 w-4" aria-hidden /> Reload
       </button>

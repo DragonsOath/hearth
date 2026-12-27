@@ -963,12 +963,58 @@ describe("an unclear text", () => {
     expect((await l.out()).filter((m) => m.body.includes("?"))).toHaveLength(1);
   });
 
-  it("stops when they say it was none of those", async () => {
+  it("asks for the name when it was none of those, keeps listening, and stops on never mind", async () => {
     const l = await line();
     await l.texts.incoming({ from: MARY, body: "can you get the movie harbor" });
     await l.texts.incoming({ from: MARY, body: "neither" });
+    expect((await l.requests())[0]!.state).toBe("asking");
+    expect((await l.out()).at(-1)!.body).toBe("No problem. What's it called? Close is fine.");
+    // The phone keeps passing on their next text: it is the answer.
+    expect((await l.texts.phoneConfig()).answering).toEqual([MARY]);
+    await l.texts.incoming({ from: MARY, body: "never mind" });
     expect((await l.requests())[0]!.state).toBe("dismissed");
+    expect((await l.out()).at(-1)!.body).toBe("No problem.");
     expect(l.posted).toEqual([]);
+  });
+
+  it("after a no, the name they send is the request", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get the movie harbor" });
+    await l.texts.incoming({ from: MARY, body: "no" });
+    await l.texts.incoming({ from: MARY, body: "Harbor Lights" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
+  });
+
+  it("never offers a title that only mentions their words, and finds the show they named (owner 12-27)", async () => {
+    const l = await line({
+      search: [
+        {
+          tmdbId: 901,
+          mediaType: "movie",
+          title: "John Williams: The Berlin Concert",
+          year: 2021,
+          status: "not requested",
+        },
+        {
+          tmdbId: 902,
+          mediaType: "tv",
+          title: "Harry Potter",
+          year: 2026,
+          status: "not requested",
+        },
+        {
+          tmdbId: 903,
+          mediaType: "movie",
+          title: "Harry Potter and the Philosopher's Stone",
+          year: 2001,
+          status: "not requested",
+        },
+      ],
+    });
+    await l.texts.incoming({ from: MARY, body: "Can you get the Harry Potter movie on HBO?" });
+    const asked = (await l.out()).at(-1)!.body;
+    expect(asked).not.toContain("Berlin");
+    expect(asked).toBe("Did you mean Harry Potter, the 2026 show? Reply yes or no.");
   });
 
   it("guesses without asking when questions are turned off", async () => {

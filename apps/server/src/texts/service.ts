@@ -1240,7 +1240,9 @@ export class TextRequests {
         type: ask.alt.type,
         ...(ask.year ? { year: ask.year } : {}),
       });
-      if (second.winner || !pick.options.length) pick = second;
+      // The shorter reading wins when it names the title exactly ("Harry Potter", the show)
+      // and the first only found titles that merely mention those words.
+      if (second.winner || !pick.options.length || (second.exact && !pick.exact)) pick = second;
     }
     // Still nothing (owner 12-27: "have it search, that should be enough information", "it
     // shouldn't need to be the exact title"): shorter searches first, then Ember's own reading of
@@ -1311,14 +1313,23 @@ export class TextRequests {
     settings: RequestLineSettings,
   ): Promise<IncomingResult> {
     const candidates = row.candidates ?? [];
+    // Asked for the name and told "never mind": that is the end of it.
+    if (
+      !candidates.length &&
+      /^\s*(?:no|nope|nah|never ?mind|nvm|stop|cancel|forget it)\b/i.test(body)
+    ) {
+      await this.set(row.id, { state: "dismissed", note: "They said never mind." });
+      await this.send(row.phone, "No problem.", { requestId: row.id, test: row.test });
+      return { outcome: "ignored", requestId: row.id };
+    }
     const picked = parseAnswer(body, candidates);
     if (picked === "none") {
-      await this.set(row.id, { state: "dismissed", note: "They said it was none of those." });
-      await this.send(row.phone, "No problem. Send me the name whenever you like.", {
-        requestId: row.id,
-        test: row.test,
-      });
-      return { outcome: "ignored", requestId: row.id };
+      // None of those: what is it called? Hearth keeps listening for the answer (owner 12-27:
+      // after "No", the next texts were the real title, and were never read).
+      const question = "No problem. What's it called? Close is fine.";
+      await this.set(row.id, { state: "asking", question, candidates: [] });
+      await this.send(row.phone, question, { requestId: row.id, test: row.test });
+      return { outcome: "asked", requestId: row.id };
     }
     const app = await this.deps.requestApp().catch(() => undefined);
     if (typeof picked === "number" && app)
@@ -2233,6 +2244,25 @@ export class TextRequests {
 
 /* ---------- pure helpers ---------- */
 
+/** Words that say what kind of title it is, never which one. */
+const KIND_WORDS = new Set([
+  "the",
+  "a",
+  "an",
+  "of",
+  "and",
+  "movie",
+  "film",
+  "show",
+  "series",
+  "tv",
+  "season",
+]);
+const titleWords = (s: string) =>
+  plainTitle(s)
+    .split(" ")
+    .filter((w) => w && !KIND_WORDS.has(w));
+
 /**
  * Which search hit an ask means. One winner when exactly one title matches what was typed (after
  * the kind and year they named narrowed it); otherwise the closest few, for one question.
@@ -2240,8 +2270,8 @@ export class TextRequests {
 export function choose(
   hits: TitleHit[],
   ask: Pick<Ask, "query" | "type" | "year">,
-): { winner?: TextRequestTitle; options: TextRequestTitle[] } {
-  const titles = hits
+): { winner?: TextRequestTitle; options: TextRequestTitle[]; exact?: boolean } {
+  const all = hits
     .filter((h) => (h.mediaType === "movie" || h.mediaType === "tv") && h.title && h.tmdbId > 0)
     .map((h): TextRequestTitle => ({
       mediaType: h.mediaType as "movie" | "tv",
@@ -2250,26 +2280,45 @@ export function choose(
       ...(h.year ? { year: h.year } : {}),
       ...(h.poster ? { poster: h.poster } : {}),
     }));
+  // A search also finds titles whose description mentions the words (owner 12-27: "the Harry
+  // Potter movie" offered "John Williams: The Berlin Concert"). A title sharing none of the words
+  // they typed is never what they meant.
+  const words = titleWords(ask.query);
+  const titles = words.length
+    ? all.filter((x) => titleWords(x.title).some((w) => words.includes(w)))
+    : all;
   if (!titles.length) return { options: [] };
   // What they named narrows the list, but never to nothing: a wrong year is not a wrong title.
   const narrow = (list: TextRequestTitle[], keep: (x: TextRequestTitle) => boolean) => {
     const kept = list.filter(keep);
     return kept.length ? kept : list;
   };
+  const want = plainTitle(ask.query);
   let pool = ask.type ? narrow(titles, (x) => x.mediaType === ask.type) : titles;
   if (ask.year) pool = narrow(pool, (x) => x.year === ask.year);
-  const want = plainTitle(ask.query);
   const exact = pool.filter((x) => plainTitle(x.title) === want);
-  if (exact.length === 1) return { winner: exact[0]!, options: exact };
-  if (exact.length > 1) return { options: exact.slice(0, 3) };
+  if (exact.length === 1) return { winner: exact[0]!, options: exact, exact: true };
+  if (exact.length > 1) return { options: exact.slice(0, 3), exact: true };
+  // Called exactly that, but the other kind ("the Harry Potter movie" when Harry Potter is the
+  // show): offered with a question, since they said the other kind.
+  const elsewhere = titles.filter((x) => plainTitle(x.title) === want);
+  if (elsewhere.length) return { options: elsewhere.slice(0, 3), exact: true };
   if (pool.length === 1) {
     // The only result: taken when it holds every word they typed ("dune 2" finds "Dune: Part Two"
     // only by search, and is then a guess worth a question, not a certainty).
-    const words = want.split(" ").filter(Boolean);
     const have = plainTitle(pool[0]!.title).split(" ");
-    if (words.every((w) => have.includes(w))) return { winner: pool[0]!, options: pool };
+    if (
+      want
+        .split(" ")
+        .filter(Boolean)
+        .every((w) => have.includes(w))
+    )
+      return { winner: pool[0]!, options: pool };
   }
-  return { options: pool.slice(0, 3) };
+  // The closest first: the most of their words in the title.
+  const score = (x: TextRequestTitle) =>
+    titleWords(x.title).filter((w) => words.includes(w)).length;
+  return { options: [...pool].sort((a, b) => score(b) - score(a)).slice(0, 3) };
 }
 
 const kindWord = (x: TextRequestTitle) => (x.mediaType === "tv" ? "show" : "movie");

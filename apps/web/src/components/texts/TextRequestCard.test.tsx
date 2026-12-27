@@ -157,7 +157,7 @@ describe("the replies as Settings previews them", () => {
   });
   it("shows the already-in-your-library answer with its links too", () => {
     expect(replyPreview("available", "", on)).toBe(
-      "Good news: Tracker (2024), season 3 is already on The Den.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+      "Good news: Tracker (2024), season 3 is already on The Den.\n\n🔴 Trailer on YouTube\nhttps://www.youtube.com/watch?v=...\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\nhttps://app.plex.tv/...",
     );
     // The other texts stay one sentence.
     expect(replyPreview("requested", "", on)).not.toContain("Watch");
@@ -165,10 +165,10 @@ describe("the replies as Settings previews them", () => {
   });
   it("shows the arrival text with the server's name and where the links go", () => {
     expect(replyPreview("ready", "", on)).toBe(
-      "New on The Den: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+      "New on The Den: Tracker (2024), season 3, your request.\n\n🔴 Trailer on YouTube\nhttps://www.youtube.com/watch?v=...\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\nhttps://app.plex.tv/...",
     );
     expect(replyPreview("ready", "{title} is here.", { ...on, server: "Plex" })).toMatch(
-      /^Tracker \(2024\), season 3 is here\.\nWatch the trailer: /,
+      /^Tracker \(2024\), season 3 is here\.\n\n🔴 Trailer on YouTube\n/,
     );
   });
 });

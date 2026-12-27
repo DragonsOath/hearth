@@ -29,6 +29,7 @@ const problem = (m: number, title = "Radarr: Radarr keeps grabbing 2 titles") =>
   severity: "warning" as const,
   detectedText: "Radarr reported it.",
   confirmText: `Confirmed on ${m + 2} reads in a row.`,
+  confirm: "checked" as const,
 });
 
 describe("incident timeline and dismissing (11-10: 982 lines on one incident)", () => {
@@ -69,5 +70,39 @@ describe("incident timeline and dismissing (11-10: 982 lines on one incident)", 
     await settle(db, "app:radarr", at(20), "No problems.", "Recovered.", "Radarr is fine");
     expect((await getSetting(db, "incident_mutes"))?.["app:radarr"]).toBeUndefined();
     expect(await raise(db, problem(30, "Radarr: Radarr keeps grabbing 3 titles"))).toBeTruthy();
+  });
+});
+
+describe("no alarm on one bad reading (12-21: a working VPN reported as down)", () => {
+  const once = (m: number) => ({ ...problem(m), confirm: { within: 30 * 60_000 } });
+  const open = async (db: Awaited<ReturnType<typeof setup>>) =>
+    (await db.select().from(t.incidents)).filter((i) => i.status !== "resolved");
+
+  it("a problem seen once is noted quietly; seen again soon after, it opens, dated from the first sighting", async () => {
+    const db = await setup();
+    expect(await raise(db, once(0))).toBeUndefined();
+    expect(await open(db)).toHaveLength(0);
+    const id = await raise(db, once(10));
+    expect(id).toBeTruthy();
+    const [incident] = await open(db);
+    expect(incident!.openedAt).toBe(at(0));
+    expect((await getSetting(db, "incident_suspects")) ?? {}).toEqual({});
+  });
+
+  it("a blip that goes away never becomes an alarm, and a sighting too long ago doesn't count", async () => {
+    const db = await setup();
+    await raise(db, once(0));
+    // Fine on the next reading: forgotten.
+    await settle(db, "app:radarr", at(5), "No problems.", "Recovered.", "Radarr is fine");
+    expect(await raise(db, once(10))).toBeUndefined();
+    expect(await open(db)).toHaveLength(0);
+    // Its next sighting is 40 minutes later, outside the 30: a new first sighting, still quiet.
+    expect(await raise(db, once(50))).toBeUndefined();
+    expect(await open(db)).toHaveLength(0);
+  });
+
+  it("a caller that already confirmed it opens at once", async () => {
+    const db = await setup();
+    expect(await raise(db, problem(0))).toBeTruthy();
   });
 });

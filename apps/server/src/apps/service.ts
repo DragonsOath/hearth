@@ -5509,6 +5509,8 @@ export class AppWatcher {
             : `${service.name}: ${errors.length} problems inside the app`;
         const already = await openIncidentFor(db, key);
         const id = await raise(db, {
+          // Already seen on CONFIRM_AFTER reads in a row.
+          confirm: "checked",
           key,
           at,
           since: at,

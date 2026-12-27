@@ -39,6 +39,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.dragonsoath.hearth.requestline.Approvals
 import com.dragonsoath.hearth.requestline.ChatListener
 import com.dragonsoath.hearth.requestline.LineStore
 import com.dragonsoath.hearth.requestline.Protocol
@@ -57,6 +58,17 @@ import org.json.JSONArray
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("hearth", MODE_PRIVATE) }
     private var web: WebView? = null
+
+    /** A decision from a notification's Approve or Decline, waiting for the page to take it. */
+    @Volatile private var decision: String? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val d = Approvals.take(this, intent) ?: return
+        decision = d
+        // The page is open already: it takes the decision now.
+        web?.evaluateJavascript("window.dispatchEvent(new Event('hearth-decision'))", null)
+    }
     private var forwarder: Forwarder? = null
     private var filePick: ValueCallback<Array<Uri>>? = null
     private var micAsk: PermissionRequest? = null
@@ -189,6 +201,8 @@ class MainActivity : ComponentActivity() {
                 if (w != null && w.canGoBack()) w.goBack() else finish()
             }
         })
+        // Opened from a "waiting for you" notification: the page records the decision.
+        decision = Approvals.take(this, intent)
         // The Request line carries on if it was on (it also starts itself after a restart).
         RequestLineService.ensure(this)
         val saved = prefs.getString("hearth", null)
@@ -519,6 +533,17 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
+
+        /**
+         * The decision a notification's Approve or Decline asked for ({"id", "do"}), once; empty
+         * when there is none. The page records it with the owner's own sign-in.
+         */
+        @JavascriptInterface
+        fun takeDecision(): String {
+            val d = decision ?: ""
+            decision = null
+            return d
+        }
 
         /** Updates this app to the version at [url] (Hearth's own release only, see AppUpdate). */
         @JavascriptInterface

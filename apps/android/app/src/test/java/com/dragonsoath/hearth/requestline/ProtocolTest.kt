@@ -46,6 +46,14 @@ class ProtocolTest {
         assertEquals(c, Protocol.savedConfig(Protocol.configJson(c)))
     }
 
+    @Test fun readsWhatWaitsForTheOwner() {
+        val a = Protocol.approvals("""{"messages":[],"approvals":[{"id":"r1","words":"Mary asked for Dune (2021)"},{"id":"","words":"x"}]}""")
+        assertEquals(listOf(Approvals.Waiting("r1", "Mary asked for Dune (2021)")), a)
+        // An older Hearth, or a phone just for requests: nothing waits here.
+        assertEquals(emptyList<Approvals.Waiting>(), Protocol.approvals("""{"messages":[]}"""))
+        assertEquals(emptyList<Approvals.Waiting>(), Protocol.approvals("not json"))
+    }
+
     @Test fun readsWhoseAnswerToPassOn() {
         val c = Protocol.config("""{"config":{"enabled":true,"mode":"own","answering":["5550102233"]}}""")!!
         assertEquals(listOf("5550102233"), c.answering)

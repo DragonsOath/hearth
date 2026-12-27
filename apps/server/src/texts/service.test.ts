@@ -10,6 +10,7 @@ import { openDatabase, runMigrations, type DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { Jobs } from "../jobs/engine";
 import type { JobOperations } from "../jobs/operations";
+import { setSetting } from "../store/settings";
 import { fakeMedia } from "../watches/fake-media";
 import {
   IN_PER_HOUR_ALL,
@@ -76,6 +77,8 @@ async function line(
     search?: TitleHit[];
     /** How big the drawn banner is at a quality; undefined: it cannot be drawn here. */
     banner?: (quality: number) => number | undefined;
+    /** Ember checks the title with them first (the default in Hearth; off for the older tests). */
+    confirm?: boolean;
   } = {},
 ) {
   const handle = openDatabase(":memory:");
@@ -149,7 +152,11 @@ async function line(
   jobs.onFinished = () => void texts.jobsChanged();
   // These tests are a phone just for requests unless one says otherwise (the default is the
   // owner's own phone, which passes on only texts that look like a request).
-  await texts.saveSettings({ enabled: opts.enabled ?? true, mode: "line" });
+  await texts.saveSettings({
+    enabled: opts.enabled ?? true,
+    mode: "line",
+    confirmTitle: opts.confirm ?? false,
+  });
   await texts.addPerson({ name: "Mary", phone: "(555) 010-2233" });
   await texts.addPerson({ name: "Sam", phone: SAM });
   const settle = async () => {
@@ -536,6 +543,43 @@ describe("what Hearth already has", () => {
     });
   });
 
+  it("links only what each person watches on (owner 12-27: JJ watches on Jellyfin)", async () => {
+    const servers: MediaServerName[] = [
+      { serviceId: "plex1", app: "plex", name: "Sample Plex" },
+      { serviceId: "jf1", app: "jellyfin", name: "homeserver" },
+    ];
+    const watch = [
+      { app: "Plex", serviceId: "plex1", url: PLEX_LINK },
+      { app: "Jellyfin", serviceId: "jf1", url: "https://watch.example/web/#/details?id=9" },
+    ];
+    const l = await line({ servers, watch });
+    await setSetting(l.handle.db, "players", [
+      { id: "pz", kind: "plezy", name: "Plezy", platforms: [] },
+    ]);
+    const view = await l.texts.view();
+    expect(view.watchChoices.map((c) => c.name)).toEqual(["Plex", "Jellyfin", "Plezy"]);
+    const mary = view.people.find((p) => p.name === "Mary")!;
+    await l.texts.setWatchOn(mary.id, "jellyfin");
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    const jf = (await l.out()).at(-1)!.body;
+    expect(jf).toContain("Watch on Jellyfin");
+    expect(jf).not.toContain("Watch on Plex");
+    expect(l.banners.at(-1)!.badges?.map((b) => b.label)).toEqual(["Trailer", "Watch on Jellyfin"]);
+    // A player a text cannot open by a link: where to find it, and its badge.
+    await l.texts.setWatchOn(mary.id, "player:pz");
+    await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    const pz = (await l.out()).at(-1)!.body;
+    // Plezy opens on the title from Hearth's site page (or its store page when not installed).
+    expect(pz).toContain(
+      "Watch on Plezy\nhttps://hearth.dragonsoath.com/open/plezy/?type=movie&tmdb=9101&title=Harbor%20Lights%20(2019)",
+    );
+    expect(pz).not.toContain("https://app.plex.tv");
+    expect(l.banners.at(-1)!.badges?.map((b) => b.label)).toEqual(["Trailer", "Watch on Plezy"]);
+    // Only a server or player that is really here can be chosen.
+    await expect(l.texts.setWatchOn(mary.id, "netflix")).rejects.toThrow("isn't one of your");
+  });
+
   it("sends the already-here answer as words alone when the picture is off or no link can be made", async () => {
     const off = await line({ watch: [] });
     await off.texts.saveSettings({ readyPicture: false });
@@ -884,6 +928,65 @@ describe("the name {server} gets when none was typed", () => {
   });
 });
 
+describe("approving from the owner's phone (owner 12-27)", () => {
+  it("lists what waits on the owner's own phone, and never on a phone just for requests", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+    // A phone just for requests is not the owner's: nothing to approve there.
+    expect((await l.texts.outbox()).approvals).toBeUndefined();
+    await l.texts.saveSettings({ mode: "own" });
+    const [waiting] = (await l.texts.outbox()).approvals!;
+    expect(waiting).toMatchObject({ words: "Mary asked for Harbor Lights (2019)" });
+    // Decided: it leaves the list, so the phone takes the notification away.
+    const [req] = await l.requests();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    expect((await l.texts.outbox()).approvals).toEqual([]);
+  });
+});
+
+describe("Ember works out the title, and checks it with them (owner 12-27)", () => {
+  const ember =
+    (read: string, pick = '{"pick": null}') =>
+    async (system: string) =>
+      system.startsWith("You read one text") ? read : pick;
+
+  it("names the real title from loose words, asks them, and a yes sends it on", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "Harbor Lights", "type": "movie", "year": null}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get that lighthouse movie on the coast" });
+    expect((await l.out()).at(-1)!.body).toBe(
+      "Did you mean Harbor Lights, the 2019 movie? Reply yes or no.",
+    );
+    expect((await l.requests())[0]!.state).toBe("asking");
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
+    expect((await l.out()).at(-1)!.body).toBe(
+      "Got it: Harbor Lights (2019). I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+  });
+
+  it("picks from the real titles the search found when the words fit more than one", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "harbor", "type": null, "year": null}', '{"pick": 1}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get the harbor one" });
+    expect((await l.out()).at(-1)!.body).toMatch(/^Did you mean Harbor Lights, the 2019 movie\?/);
+  });
+
+  it("never offers a title the AI made up: a pick outside the list is ignored", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "harbor", "type": null, "year": null}', '{"pick": 9}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get the harbor one" });
+    expect((await l.out()).at(-1)!.body).toMatch(/^Which one\? 1\) /);
+  });
+});
+
 describe("an unclear text", () => {
   it("gets one short question, and the answer picks the title", async () => {
     const l = await line();
@@ -963,12 +1066,58 @@ describe("an unclear text", () => {
     expect((await l.out()).filter((m) => m.body.includes("?"))).toHaveLength(1);
   });
 
-  it("stops when they say it was none of those", async () => {
+  it("asks for the name when it was none of those, keeps listening, and stops on never mind", async () => {
     const l = await line();
     await l.texts.incoming({ from: MARY, body: "can you get the movie harbor" });
     await l.texts.incoming({ from: MARY, body: "neither" });
+    expect((await l.requests())[0]!.state).toBe("asking");
+    expect((await l.out()).at(-1)!.body).toBe("No problem. What's it called? Close is fine.");
+    // The phone keeps passing on their next text: it is the answer.
+    expect((await l.texts.phoneConfig()).answering).toEqual([MARY]);
+    await l.texts.incoming({ from: MARY, body: "never mind" });
     expect((await l.requests())[0]!.state).toBe("dismissed");
+    expect((await l.out()).at(-1)!.body).toBe("No problem.");
     expect(l.posted).toEqual([]);
+  });
+
+  it("after a no, the name they send is the request", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get the movie harbor" });
+    await l.texts.incoming({ from: MARY, body: "no" });
+    await l.texts.incoming({ from: MARY, body: "Harbor Lights" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
+  });
+
+  it("never offers a title that only mentions their words, and finds the show they named (owner 12-27)", async () => {
+    const l = await line({
+      search: [
+        {
+          tmdbId: 901,
+          mediaType: "movie",
+          title: "John Williams: The Berlin Concert",
+          year: 2021,
+          status: "not requested",
+        },
+        {
+          tmdbId: 902,
+          mediaType: "tv",
+          title: "Harry Potter",
+          year: 2026,
+          status: "not requested",
+        },
+        {
+          tmdbId: 903,
+          mediaType: "movie",
+          title: "Harry Potter and the Philosopher's Stone",
+          year: 2001,
+          status: "not requested",
+        },
+      ],
+    });
+    await l.texts.incoming({ from: MARY, body: "Can you get the Harry Potter movie on HBO?" });
+    const asked = (await l.out()).at(-1)!.body;
+    expect(asked).not.toContain("Berlin");
+    expect(asked).toBe("Did you mean Harry Potter, the 2026 show? Reply yes or no.");
   });
 
   it("guesses without asking when questions are turned off", async () => {
@@ -1048,7 +1197,7 @@ describe("ordinary conversation", () => {
     );
   });
 
-  it("does not spend the AI on a plain ask, and falls back to the rules when the AI is down", async () => {
+  it("asks Ember about every request (owner 12-27), and falls back to the rules when the AI is down", async () => {
     let calls = 0;
     const l = await line({
       ask: async () => {
@@ -1057,9 +1206,9 @@ describe("ordinary conversation", () => {
       },
     });
     await l.texts.incoming({ from: MARY, body: "can you get the movie Harbor Lights" });
-    expect(calls).toBe(0);
-    await l.texts.incoming({ from: SAM, body: "can you get Signal Hill" });
     expect(calls).toBe(1);
+    await l.texts.incoming({ from: SAM, body: "can you get Signal Hill" });
+    expect(calls).toBe(2);
     expect((await l.requests()).map((r) => r.state)).toEqual(["pending", "pending"]);
   });
 

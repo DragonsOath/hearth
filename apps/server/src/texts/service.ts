@@ -29,6 +29,7 @@ import {
   type TextRequestTitle,
   type TextRequestWording,
 } from "@dragon-control/core";
+import type { Player } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import type { NewJob } from "../jobs/engine";
@@ -36,7 +37,9 @@ import type { Message } from "../notify/providers";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
 import { getSetting, setSetting } from "../store/settings";
 import {
+  AI_PICK_SYSTEM,
   AI_SYSTEM,
+  aiPickPrompt,
   aiPrompt,
   bareTitle,
   parseAnswer,
@@ -45,6 +48,7 @@ import {
   looserQueries,
   plainTitle,
   readAiAnswer,
+  readAiPick,
   type Ask,
 } from "./parse";
 
@@ -133,6 +137,9 @@ export function detectServerName(
 }
 
 /** What the arrival banner is drawn from (media/banner.ts draws it, as for Discord). */
+/** Hearth's public site, whose pages open a player's app from a link in a text. */
+const OPEN_IN_APP = "https://hearth.dragonsoath.com/open";
+
 export interface ArrivalBanner {
   /** "New on Sample Plex". */
   eyebrow: string;
@@ -372,6 +379,35 @@ export class TextRequests {
     return this.db.select().from(t.textPeople);
   }
 
+  /** The players added in Settings > Players. */
+  private async players(): Promise<Player[]> {
+    return ((await getSetting(this.db, "players")) as Player[] | undefined) ?? [];
+  }
+
+  /** What a person can watch on: the media servers here, then the added players. */
+  private async watchChoices(): Promise<{ id: string; name: string }[]> {
+    const names = { plex: "Plex", jellyfin: "Jellyfin", emby: "Emby" } as const;
+    const apps = [...new Set((await this.deps.servers().catch(() => [])).map((s) => s.app))];
+    return [
+      ...apps.map((a) => ({ id: a, name: names[a] })),
+      ...(await this.players()).map((p) => ({ id: `player:${p.id}`, name: p.name })),
+    ];
+  }
+
+  /** What someone watches on (owner 12-27: "JJ is viewing from Jellyfin"). Empty: every link. */
+  async setWatchOn(id: string, watchOn: string): Promise<RequestLineView> {
+    if (watchOn && !(await this.watchChoices()).some((c) => c.id === watchOn))
+      throw new InvalidRequestError("That isn't one of your media servers or players.");
+    const done = await this.db
+      .update(t.textPeople)
+      .set({ watchOn: watchOn || null })
+      .where(eq(t.textPeople.id, id))
+      .returning({ id: t.textPeople.id });
+    if (!done.length) throw new NotFoundError("That person isn't on the list.");
+    this.changed();
+    return this.view();
+  }
+
   private async personFor(phone: string): Promise<PersonRow | undefined> {
     return (await this.people()).find((p) => samePhone(p.phone, phone));
   }
@@ -383,6 +419,7 @@ export class TextRequests {
       phone: p.phone,
       status: p.status,
       ...(p.vaultPersonId ? { vaultPersonId: p.vaultPersonId } : {}),
+      ...(p.watchOn ? { watchOn: p.watchOn } : {}),
       createdAt: p.createdAt,
       ...(p.lastTextAt ? { lastTextAt: p.lastTextAt } : {}),
     };
@@ -553,6 +590,7 @@ export class TextRequests {
         .filter((p) => p.status === "allowed")
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((p) => this.toPerson(p)),
+      watchChoices: await this.watchChoices(),
       suggestions: vault
         .filter((v) => !people.some((p) => p.vaultPersonId === v.id))
         .map((v) => ({ vaultPersonId: v.id, name: v.name })),
@@ -621,6 +659,22 @@ export class TextRequests {
     };
   }
 
+  /**
+   * Requests waiting for the owner, for the notifications on their own phone (owner 12-27: "a
+   * notification to accept or decline"). Never on a phone just for requests, which is not theirs.
+   */
+  async phoneApprovals(): Promise<{ id: string; words: string }[] | undefined> {
+    if ((await this.settings()).mode !== "own") return undefined;
+    const view = await this.view();
+    return view.requests
+      .filter((r) => r.state === "pending" && !r.test && r.title)
+      .slice(0, 10)
+      .map((r) => ({
+        id: r.id,
+        words: `${r.from} asked for ${r.title!.title}${r.title!.year ? ` (${r.title!.year})` : ""}`,
+      }));
+  }
+
   private wake() {
     for (const w of [...this.waiters]) w();
   }
@@ -634,6 +688,8 @@ export class TextRequests {
     /** `picture`: fetch it from /api/text-relay/outbox/<id>/picture and send a picture message. */
     /** `thread`: the conversation the request came from; the reply goes back into it. */
     messages: { id: number; to: string; body: string; picture?: boolean; thread?: string }[];
+    /** On the owner's own phone: requests waiting for them, for Approve and Decline there. */
+    approvals?: { id: string; words: string }[];
   }> {
     const due = async () => {
       await this.expireQueue();
@@ -714,7 +770,8 @@ export class TextRequests {
       });
       messages = await due();
     }
-    return { config: await this.phoneConfig(), messages };
+    const approvals = await this.phoneApprovals();
+    return { config: await this.phoneConfig(), messages, ...(approvals ? { approvals } : {}) };
   }
 
   /** The phone says what happened to a text it was handed. */
@@ -1098,7 +1155,9 @@ export class TextRequests {
    */
   private async understand(body: string, settings: RequestLineSettings): Promise<Ask | undefined> {
     const ruled = parseAsk(body);
-    if (ruled?.confidence === "strong") return ruled;
+    // Ember reads every request when an AI is connected (owner 12-27: "Ember needs to figure out
+    // what movie they are requesting"): the rules only spot it, Ember names the real title.
+    if (ruled?.confidence === "strong" && !this.deps.ask) return ruled;
     const hinted = REQUEST_HINT_WORDS.some((w) => new RegExp(`\\b${w}\\b`, "i").test(body));
     // Worth the AI's moment: a likely ask, anything on a line that is only for requests, or a
     // text with a request word in it. Private chatter on the owner's own phone never gets here
@@ -1106,8 +1165,9 @@ export class TextRequests {
     if (this.deps.ask && (ruled || settings.mode === "line" || hinted)) {
       try {
         const read = readAiAnswer(await this.deps.ask(AI_SYSTEM, aiPrompt(body)));
-        if (read === "no") return undefined;
-        if (read) return read;
+        // A plain ask the rules are sure of stays a request even if the AI misread it.
+        if (read === "no") return ruled?.confidence === "strong" ? ruled : undefined;
+        if (read) return { ...read, ...(read.type ? {} : ruled?.type ? { type: ruled.type } : {}) };
         // An answer in some other shape says nothing either way: the rules decide.
       } catch {
         // No AI today (not connected, or the daily limit): the rules decide alone.
@@ -1221,10 +1281,49 @@ export class TextRequests {
       });
       return { outcome: "failed", requestId: id };
     }
-    let hits: TitleHit[];
-    try {
-      hits = await this.deps.search(app.id, ask.query);
-    } catch {
+    // Every reading worth a search (owner 12-27: "if it's searching the exact words it's going to
+    // fail almost all the time, Seerr is finicky"): Ember's reading (or the rules'), the rules'
+    // own and their shorter second reading, then shorter forms. Up to five searches, all kept.
+    const ruled = parseAsk(row.text) ?? bareTitle(row.text);
+    const readings: { ask: Ask; loose: boolean }[] = [];
+    const add = (r: Ask | undefined, loose = false) => {
+      if (!r?.query || readings.some((x) => plainTitle(x.ask.query) === plainTitle(r.query)))
+        return;
+      readings.push({ ask: r, loose });
+    };
+    const second = (r: Ask | undefined): Ask | undefined =>
+      r?.alt
+        ? {
+            query: r.alt.query,
+            type: r.alt.type,
+            ...(r.year ? { year: r.year } : {}),
+            confidence: r.confidence,
+          }
+        : undefined;
+    add(ask);
+    add(second(ask));
+    add(ruled);
+    add(second(ruled));
+    const kind = ask.type ?? ask.alt?.type ?? ruled?.type ?? ruled?.alt?.type;
+    for (const q of looserQueries(ask.alt?.query ?? ask.query))
+      add(
+        {
+          query: q,
+          ...(kind ? { type: kind } : {}),
+          ...(ask.year ? { year: ask.year } : {}),
+          confidence: "weak",
+        },
+        true,
+      );
+    const searched: { ask: Ask; loose: boolean; hits: TitleHit[] }[] = [];
+    for (const r of readings.slice(0, 5)) {
+      try {
+        searched.push({ ...r, hits: await this.deps.search(app.id, r.ask.query) });
+      } catch {
+        // That search failed; the others still count.
+      }
+    }
+    if (!searched.length) {
       await this.set(id, {
         state: "failed",
         serviceId: app.id,
@@ -1232,48 +1331,69 @@ export class TextRequests {
       });
       return { outcome: "failed", requestId: id };
     }
-    let pick = choose(hits, ask);
-    // "the Dune movie": nothing is called that, so it is read again as Dune, a movie.
-    if (!pick.winner && ask.alt) {
-      const second = choose(await this.deps.search(app.id, ask.alt.query).catch(() => []), {
-        query: ask.alt.query,
-        type: ask.alt.type,
-        ...(ask.year ? { year: ask.year } : {}),
-      });
-      if (second.winner || !pick.options.length) pick = second;
-    }
-    // Still nothing (owner 12-27: "have it search, that should be enough information", "it
-    // shouldn't need to be the exact title"): shorter searches first, then Ember's own reading of
-    // the whole text. A title found this way is a guess, and the owner is told so.
+    // The best reading wins: one title called exactly that, then titles called exactly that, then
+    // a shorter search's single find, then the closest. The first reading wins a tie.
+    const rank = (c: ReturnType<typeof choose>, isLoose: boolean) =>
+      c.winner && c.exact
+        ? 4
+        : c.exact
+          ? 3
+          : c.winner
+            ? isLoose
+              ? 2
+              : 3
+            : c.options.length
+              ? 1
+              : 0;
+    let pick: ReturnType<typeof choose> = { options: [] };
     let loose = false;
-    if (!pick.winner && !pick.options.length) {
-      const type = ask.type ?? ask.alt?.type;
-      for (const q of looserQueries(ask.alt?.query ?? ask.query)) {
-        const next = choose(await this.deps.search(app.id, q).catch(() => []), {
-          query: q,
-          ...(type ? { type } : {}),
-          ...(ask.year ? { year: ask.year } : {}),
-        });
-        if (next.options.length) {
-          pick = next;
-          loose = true;
-          break;
-        }
+    let best = 0;
+    for (const r of searched) {
+      const c = choose(r.hits, r.ask);
+      const score = rank(c, r.loose);
+      if (score > best) {
+        pick = c;
+        loose = r.loose;
+        best = score;
       }
     }
-    if (!pick.winner && !pick.options.length && this.deps.ask) {
-      try {
-        const read = readAiAnswer(await this.deps.ask(AI_SYSTEM, aiPrompt(row.text)));
-        if (read && read !== "no" && plainTitle(read.query) !== plainTitle(ask.query)) {
-          pick = choose(await this.deps.search(app.id, read.query).catch(() => []), read);
-          loose = true;
+    // Not one clear title: Ember picks from the real titles found (owner 12-27: "it finds the
+    // title, it talks about it, says do you mean this title"). Never a title Seerr did not find.
+    if (!pick.winner && this.deps.ask) {
+      const seen = new Set<string>();
+      const titles = searched
+        .flatMap((r) => choose(r.hits, r.ask).options)
+        .filter(
+          (x) => !seen.has(`${x.mediaType}:${x.tmdbId}`) && seen.add(`${x.mediaType}:${x.tmdbId}`),
+        )
+        .slice(0, 10);
+      if (titles.length) {
+        try {
+          const n = readAiPick(
+            await this.deps.ask(AI_PICK_SYSTEM, aiPickPrompt(row.text, titles)),
+            titles.length,
+          );
+          if (typeof n === "number") {
+            pick = { winner: titles[n]!, options: [titles[n]!] };
+            loose = false;
+          }
+        } catch {
+          // No AI today: the closest titles are offered instead.
         }
-      } catch {
-        // No AI today: the person is asked instead.
       }
     }
     const mayAsk = settings.askQuestions && !row.question;
-    if (pick.winner) return this.found(id, pick.winner, ask.seasons, settings, app, loose);
+    if (pick.winner) {
+      // Checked with them first: "Do you mean Harry Potter, the 2026 show? Reply yes or no."
+      if (settings.confirmTitle && mayAsk) {
+        const options = [pick.winner];
+        const question = questionFor(options, ask.seasons);
+        await this.set(id, { state: "asking", serviceId: app.id, question, candidates: options });
+        await this.send(row.phone, question, { requestId: id, test: row.test });
+        return { outcome: "asked", requestId: id };
+      }
+      return this.found(id, pick.winner, ask.seasons, settings, app, loose);
+    }
     if (!pick.options.length) {
       if (mayAsk) {
         const question = `I couldn't find "${ask.query.slice(0, 60)}". What's it called? Close is fine.`;
@@ -1311,14 +1431,23 @@ export class TextRequests {
     settings: RequestLineSettings,
   ): Promise<IncomingResult> {
     const candidates = row.candidates ?? [];
+    // Asked for the name and told "never mind": that is the end of it.
+    if (
+      !candidates.length &&
+      /^\s*(?:no|nope|nah|never ?mind|nvm|stop|cancel|forget it)\b/i.test(body)
+    ) {
+      await this.set(row.id, { state: "dismissed", note: "They said never mind." });
+      await this.send(row.phone, "No problem.", { requestId: row.id, test: row.test });
+      return { outcome: "ignored", requestId: row.id };
+    }
     const picked = parseAnswer(body, candidates);
     if (picked === "none") {
-      await this.set(row.id, { state: "dismissed", note: "They said it was none of those." });
-      await this.send(row.phone, "No problem. Send me the name whenever you like.", {
-        requestId: row.id,
-        test: row.test,
-      });
-      return { outcome: "ignored", requestId: row.id };
+      // None of those: what is it called? Hearth keeps listening for the answer (owner 12-27:
+      // after "No", the next texts were the real title, and were never read).
+      const question = "No problem. What's it called? Close is fine.";
+      await this.set(row.id, { state: "asking", question, candidates: [] });
+      await this.send(row.phone, question, { requestId: row.id, test: row.test });
+      return { outcome: "asked", requestId: row.id };
     }
     const app = await this.deps.requestApp().catch(() => undefined);
     if (typeof picked === "number" && app)
@@ -1479,6 +1608,14 @@ export class TextRequests {
     }
     await this.set(id, { ...base, state: "pending", jobId: job.id });
     await this.announce(id);
+    // They checked the title with Ember, so they hear it went on (owner 12-27: "it responds with
+    // either we have it or the request has been sent").
+    if (row.question)
+      await this.send(
+        row.phone,
+        `Got it: ${title.title}${title.year ? ` (${title.year})` : ""}. I've sent it for an OK, and I'll text you when it's on its way.`,
+        { requestId: id, test: row.test },
+      );
     return { outcome: "pending", requestId: id };
   }
 
@@ -1535,17 +1672,43 @@ export class TextRequests {
       details.trailer && /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
         ? details.trailer
         : undefined;
-    const watchLinks = links
-      .filter((w, i) => links.findIndex((x) => x.app === w.app) === i)
+    // What this person watches on (owner 12-27: "JJ is viewing from Jellyfin"): only that
+    // server's link, or the player's name when a text cannot open it by a link.
+    const on = row.personId
+      ? ((await this.people()).find((p) => p.id === row.personId)?.watchOn ?? "")
+      : "";
+    const player = on.startsWith("player:")
+      ? (await this.players()).find((p) => `player:${p.id}` === on)
+      : undefined;
+    // Plezy opens by a link of its own, which a text cannot carry: Hearth's site page opens it
+    // on the title, or its store page when it is not installed (owner 12-27).
+    const opener =
+      player?.kind === "plezy"
+        ? [
+            {
+              app: player.name,
+              url: `${OPEN_IN_APP}/plezy/?type=${title.mediaType === "tv" ? "show" : "movie"}&tmdb=${title.tmdbId}&title=${encodeURIComponent(
+                `${title.title}${title.year ? ` (${title.year})` : ""}`,
+              )}`,
+            },
+          ]
+        : [];
+    const theirs = player ? opener : on ? links.filter((l) => l.app.toLowerCase() === on) : links;
+    const watchLinks = theirs
+      .filter((w, i) => theirs.findIndex((x) => x.app === w.app) === i)
       .slice(0, 2);
     const text = arrivalText(await this.wordingFor(row, kind, landed), {
       ...(trailer ? { trailer } : {}),
       watch: watchLinks,
+      ...(player && !opener.length ? { open: player.name } : {}),
     });
     // The picture shows the same links as coloured badges, so the two read as two at a glance.
     const badges: LinkBadge[] = [
       ...(trailer ? [{ kind: "youtube" as const, label: "Trailer" }] : []),
       ...watchLinks.map((w) => watchBadge(w.app)),
+      ...(player && !opener.length
+        ? [{ kind: "other" as const, label: `Watch in ${player.name}` }]
+        : []),
     ];
     if (!settings.readyPicture || !this.deps.banner) return { text };
     const [poster, backdrop] = await Promise.all([
@@ -2233,6 +2396,25 @@ export class TextRequests {
 
 /* ---------- pure helpers ---------- */
 
+/** Words that say what kind of title it is, never which one. */
+const KIND_WORDS = new Set([
+  "the",
+  "a",
+  "an",
+  "of",
+  "and",
+  "movie",
+  "film",
+  "show",
+  "series",
+  "tv",
+  "season",
+]);
+const titleWords = (s: string) =>
+  plainTitle(s)
+    .split(" ")
+    .filter((w) => w && !KIND_WORDS.has(w));
+
 /**
  * Which search hit an ask means. One winner when exactly one title matches what was typed (after
  * the kind and year they named narrowed it); otherwise the closest few, for one question.
@@ -2240,8 +2422,8 @@ export class TextRequests {
 export function choose(
   hits: TitleHit[],
   ask: Pick<Ask, "query" | "type" | "year">,
-): { winner?: TextRequestTitle; options: TextRequestTitle[] } {
-  const titles = hits
+): { winner?: TextRequestTitle; options: TextRequestTitle[]; exact?: boolean } {
+  const all = hits
     .filter((h) => (h.mediaType === "movie" || h.mediaType === "tv") && h.title && h.tmdbId > 0)
     .map((h): TextRequestTitle => ({
       mediaType: h.mediaType as "movie" | "tv",
@@ -2250,26 +2432,45 @@ export function choose(
       ...(h.year ? { year: h.year } : {}),
       ...(h.poster ? { poster: h.poster } : {}),
     }));
+  // A search also finds titles whose description mentions the words (owner 12-27: "the Harry
+  // Potter movie" offered "John Williams: The Berlin Concert"). A title sharing none of the words
+  // they typed is never what they meant.
+  const words = titleWords(ask.query);
+  const titles = words.length
+    ? all.filter((x) => titleWords(x.title).some((w) => words.includes(w)))
+    : all;
   if (!titles.length) return { options: [] };
   // What they named narrows the list, but never to nothing: a wrong year is not a wrong title.
   const narrow = (list: TextRequestTitle[], keep: (x: TextRequestTitle) => boolean) => {
     const kept = list.filter(keep);
     return kept.length ? kept : list;
   };
+  const want = plainTitle(ask.query);
   let pool = ask.type ? narrow(titles, (x) => x.mediaType === ask.type) : titles;
   if (ask.year) pool = narrow(pool, (x) => x.year === ask.year);
-  const want = plainTitle(ask.query);
   const exact = pool.filter((x) => plainTitle(x.title) === want);
-  if (exact.length === 1) return { winner: exact[0]!, options: exact };
-  if (exact.length > 1) return { options: exact.slice(0, 3) };
+  if (exact.length === 1) return { winner: exact[0]!, options: exact, exact: true };
+  if (exact.length > 1) return { options: exact.slice(0, 3), exact: true };
+  // Called exactly that, but the other kind ("the Harry Potter movie" when Harry Potter is the
+  // show): offered with a question, since they said the other kind.
+  const elsewhere = titles.filter((x) => plainTitle(x.title) === want);
+  if (elsewhere.length) return { options: elsewhere.slice(0, 3), exact: true };
   if (pool.length === 1) {
     // The only result: taken when it holds every word they typed ("dune 2" finds "Dune: Part Two"
     // only by search, and is then a guess worth a question, not a certainty).
-    const words = want.split(" ").filter(Boolean);
     const have = plainTitle(pool[0]!.title).split(" ");
-    if (words.every((w) => have.includes(w))) return { winner: pool[0]!, options: pool };
+    if (
+      want
+        .split(" ")
+        .filter(Boolean)
+        .every((w) => have.includes(w))
+    )
+      return { winner: pool[0]!, options: pool };
   }
-  return { options: pool.slice(0, 3) };
+  // The closest first: the most of their words in the title.
+  const score = (x: TextRequestTitle) =>
+    titleWords(x.title).filter((w) => words.includes(w)).length;
+  return { options: [...pool].sort((a, b) => score(b) - score(a)).slice(0, 3) };
 }
 
 const kindWord = (x: TextRequestTitle) => (x.mediaType === "tv" ? "show" : "movie");

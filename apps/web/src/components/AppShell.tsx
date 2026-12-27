@@ -27,6 +27,7 @@ import { PlanNotices } from "./shell/PlanNotices";
 import { MiniPlayer } from "./home/MiniPlayer";
 import { UpdateNotice } from "./shell/UpdateNotice";
 import { PhoneAppUpdate } from "./shell/PhoneAppUpdate";
+import { PhoneDecision } from "./shell/PhoneDecision";
 import { OpenInApp } from "./shell/OpenInApp";
 import { PremiumSetup } from "./shell/PremiumSetup";
 import { BuildFinished } from "./plan/BuildFinished";
@@ -341,6 +342,7 @@ export function AppShell() {
       <MiniPlayer />
       <ApprovalDock />
       <UpdateNotice />
+      <PhoneDecision />
       <OpenInApp />
       <BuildFinished />
       <PremiumSetup />

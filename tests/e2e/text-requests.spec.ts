@@ -260,12 +260,12 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
       "Using your Plex server's name: Sample Plex. Type another name to use that instead.",
     );
     await expect(again.getByTestId("preview-ready")).toContainText(
-      "New on Sample Plex: Tracker (2024), season 3, your request.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+      "New on Sample Plex: Tracker (2024), season 3, your request.\n\n🔴 Trailer on YouTube\nhttps://www.youtube.com/watch?v=...\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\nhttps://app.plex.tv/...",
     );
     const drawn = again.getByTestId("picture-ready").getByTestId("arrival-picture").locator("img");
     // The answer for a title already in the library reads the same way, with its own picture.
     await expect(again.getByTestId("preview-available")).toContainText(
-      "Good news: Tracker (2024), season 3 is already on Sample Plex.\nWatch the trailer: https://www.youtube.com/watch?v=...\nWatch on Plex: https://app.plex.tv/...",
+      "Good news: Tracker (2024), season 3 is already on Sample Plex.\n\n🔴 Trailer on YouTube\nhttps://www.youtube.com/watch?v=...\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\nhttps://app.plex.tv/...",
     );
     const haveDrawn = again
       .getByTestId("picture-available")
@@ -357,7 +357,7 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
       (m) => m.direction === "out" && m.body.startsWith("New on"),
     )!;
     expect(landed.body).toBe(
-      "New on Sample Plex: Harbor Lights (2019), your request.\nWatch the trailer: https://www.youtube.com/watch?v=harborTrl01\nWatch on Plex: https://app.plex.tv/desktop/#!/server/sample-plex-machine/details?key=%2Flibrary%2Fmetadata%2F101",
+      "New on Sample Plex: Harbor Lights (2019), your request.\n\n🔴 Trailer on YouTube\nhttps://www.youtube.com/watch?v=harborTrl01\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\nhttps://app.plex.tv/desktop/#!/server/sample-plex-machine/details?key=%2Flibrary%2Fmetadata%2F101",
     );
     expect(landed).toMatchObject({ status: "test", picture: true });
     // The picture is a real JPEG, small enough for a picture message, and only the owner's.
@@ -390,7 +390,7 @@ test("Request line: a text becomes one approval, approving it asks Seerr, and an
         { timeout: 20_000 },
       )
       .toBe(
-        "Good news: Harbor Lights (2019) is already on Sample Plex.\nWatch the trailer: https://www.youtube.com/watch?v=harborTrl01\nWatch on Plex: https://app.plex.tv/desktop/#!/server/sample-plex-machine/details?key=%2Flibrary%2Fmetadata%2F101",
+        "Good news: Harbor Lights (2019) is already on Sample Plex.\n\n🔴 Trailer on YouTube\nhttps://www.youtube.com/watch?v=harborTrl01\n\n━━━━━━━━━━━━\n\n🟠 Watch on Plex\nhttps://app.plex.tv/desktop/#!/server/sample-plex-machine/details?key=%2Flibrary%2Fmetadata%2F101",
       );
     const have = (await view(request)).log.find(
       (m) => m.direction === "out" && m.body.startsWith("Good news"),

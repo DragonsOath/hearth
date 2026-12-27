@@ -99,6 +99,11 @@ export interface RequestLineSettings {
   mode: RequestLineMode;
   /** Ember may text the requester one short question when the title is unclear. */
   askQuestions: boolean;
+  /**
+   * Ember checks the title with them before anything happens: "Do you mean Harry Potter, the
+   * 2026 show? Reply yes or no." (owner 12-27). Off: a title Ember is sure of goes straight on.
+   */
+  confirmTitle: boolean;
   /** "Already in your library" and "already requested" answers go out without asking the owner. */
   answerHave: boolean;
   /** A declined request gets the polite text. */
@@ -126,6 +131,7 @@ export const REQUEST_LINE_DEFAULTS: RequestLineSettings = {
   enabled: false,
   mode: "own",
   askQuestions: true,
+  confirmTitle: true,
   answerHave: true,
   declineReply: true,
   tellWhenReady: true,
@@ -145,6 +151,11 @@ export interface TextPerson {
   status: "allowed" | "blocked";
   /** The Shared Vault person this is, when the owner picked one. */
   vaultPersonId?: string;
+  /**
+   * What they watch on: "plex", "jellyfin", "emby", or "player:<id>" for a player added in
+   * Settings > Players. Missing: every link Hearth can make.
+   */
+  watchOn?: string;
   createdAt: string;
   lastTextAt?: string;
 }
@@ -447,6 +458,8 @@ export interface RequestLineView {
   /** What {server} is when the owner typed no name of their own, and where that came from. */
   serverDetected: ServerNameDetected;
   people: TextPerson[];
+  /** What a person can be set to watch on: the media servers here, then the added players. */
+  watchChoices: { id: string; name: string }[];
   /** Shared Vault people who are not on the list yet, to add with one tap. */
   suggestions: { vaultPersonId: string; name: string }[];
   /** Requests, newest first (the last 50). */
@@ -561,11 +574,13 @@ export const LINK_DIVIDER = "━━━━━━━━━━━━";
  */
 export function arrivalText(
   sentence: string,
-  links: { trailer?: string; watch?: { app: string; url: string }[] },
+  links: { trailer?: string; watch?: { app: string; url: string }[]; open?: string },
 ): string {
   const blocks = [
     ...(links.trailer ? [`${TRAILER_MARK} Trailer on YouTube\n${links.trailer}`] : []),
     ...(links.watch ?? []).map((w) => `${watchMark(w.app)} Watch on ${w.app}\n${w.url}`),
+    // A player a text cannot open by a link (Plezy, Infuse): where to find it instead.
+    ...(links.open ? [`${watchMark(links.open)} Open ${links.open} to watch it`] : []),
   ];
   return [sentence.trim(), ...(blocks.length ? [blocks.join(`\n\n${LINK_DIVIDER}\n\n`)] : [])].join(
     "\n\n",
@@ -692,6 +707,7 @@ export const REQUEST_LINE_SETTING_NAMES = {
   enabled: "Request line",
   mode: "Which phone",
   askQuestions: "Ask one question when it's unclear",
+  confirmTitle: "Check the title with them first",
   answerHave: "Answer what you already have",
   declineReply: "Text them when you decline",
   tellWhenReady: "Text them when it arrives",

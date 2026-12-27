@@ -38,6 +38,7 @@ import {
   useDisconnectPhone,
   useDiscordLink,
   useRemoveTextPerson,
+  useTextPersonWatch,
   useRequestLine,
   useSaveRequestLine,
   useTestText,
@@ -341,7 +342,9 @@ function PhoneSawList({
         </ul>
       )}
       <p className="mt-1 text-[0.74rem] text-faint">
-        Who each message was from and what happened to it. What they said is never shown here.
+        Who each message was from and what happened to it. What they said is never shown here. While
+        someone's chat is open on this phone, Android shows no notification for it, so those chat
+        messages can't be seen: keep the chat closed when testing.
       </p>
     </div>
   );
@@ -613,6 +616,7 @@ function PhoneSection({ view }: { view: RequestLineView }) {
 function PeopleSection({ view }: { view: RequestLineView }) {
   const add = useAddTextPerson();
   const remove = useRemoveTextPerson();
+  const watch = useTextPersonWatch();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [vaultPersonId, setVaultPersonId] = useState<string>();
@@ -676,10 +680,30 @@ function PeopleSection({ view }: { view: RequestLineView }) {
             >
               <div className="min-w-0 flex-1">
                 <p className="text-[0.92rem] text-ink">{p.name}</p>
-                <p className="text-[0.8rem] text-faint tabular">
-                  {showPhone(p.phone)}
-                  {p.lastTextAt ? ` · last texted ${shortAgo(p.lastTextAt)} ago` : ""}
-                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <p className="text-[0.8rem] text-faint tabular">
+                    {showPhone(p.phone)}
+                    {p.lastTextAt ? ` · last texted ${shortAgo(p.lastTextAt)} ago` : ""}
+                  </p>
+                  {/* What they watch on (owner 12-27): their texts link only that. */}
+                  {view.watchChoices.length > 0 && (
+                    <select
+                      aria-label={`What ${p.name} watches on`}
+                      value={p.watchOn ?? ""}
+                      disabled={watch.isPending}
+                      onChange={(e) => watch.mutate({ id: p.id, watchOn: e.target.value })}
+                      className="min-h-9 rounded-lg border border-line bg-panel px-2 text-[0.8rem] text-ink"
+                      data-testid="text-person-watch"
+                    >
+                      <option value="">Watches on: any</option>
+                      {view.watchChoices.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Watches on: {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
@@ -893,6 +917,18 @@ function RepliesSection({ view }: { view: RequestLineView }) {
             label="Ask one question when it's unclear"
             checked={s.askQuestions}
             onChange={(v) => toggle({ askQuestions: v })}
+          />
+        </Row>
+        <Row
+          label="Check the title with them first"
+          hint={
+            'Ember works out which title they mean and asks: "Do you mean Harry Potter, the 2026 show? Reply yes or no." Only a yes goes on. Off: a title Ember is sure of goes straight on.'
+          }
+        >
+          <Switch
+            label="Check the title with them first"
+            checked={s.confirmTitle}
+            onChange={(v) => toggle({ confirmTitle: v })}
           />
         </Row>
         <Row

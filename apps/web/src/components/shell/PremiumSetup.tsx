@@ -127,7 +127,7 @@ export function PremiumSetup() {
       {words && MOVING.includes(pkg!.state) && (
         <div
           role="status"
-          className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-center gap-2 border-t border-gold/50 bg-raised px-4 py-2.5 text-[0.86rem] text-ink shadow-lg"
+          className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-50 flex md:bottom-0 items-center justify-center gap-2 border-t border-gold/50 bg-raised px-4 py-2.5 text-[0.86rem] text-ink shadow-lg"
           data-testid="premium-setup"
           data-state={pkg!.state}
         >

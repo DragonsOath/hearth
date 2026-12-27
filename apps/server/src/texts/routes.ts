@@ -25,6 +25,7 @@ const settingsPatch = z
     enabled: z.boolean().optional(),
     mode: z.enum(["line", "own"]).optional(),
     askQuestions: z.boolean().optional(),
+    confirmTitle: z.boolean().optional(),
     answerHave: z.boolean().optional(),
     declineReply: z.boolean().optional(),
     tellWhenReady: z.boolean().optional(),
@@ -104,6 +105,14 @@ export function registerTextRequestRoutes(
       ...(body.vaultPersonId ? { vaultPersonId: body.vaultPersonId } : {}),
     });
     return texts.view();
+  });
+  app.put<Id>("/api/text-requests/people/:id/watch", async (r) => {
+    owner(r);
+    const { watchOn } = z
+      .object({ watchOn: z.string().max(80) })
+      .strict()
+      .parse(r.body);
+    return texts.setWatchOn(r.params.id, watchOn);
   });
   app.delete<Id>("/api/text-requests/people/:id", async (r) => {
     owner(r);

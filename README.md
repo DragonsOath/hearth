@@ -204,7 +204,8 @@ If an AI agent is installing it for you, point it at [`AI_README.md`](AI_README.
 - Every change is recorded with who asked for it, what changed, and how it was verified.
 
 Exactly what is enforced, what is only asked of the AI, and what Hearth can't stop:
-[docs/TRUST.md](docs/TRUST.md).
+[docs/TRUST.md](docs/TRUST.md). What leaves your computer, and what Hearth keeps:
+[PRIVACY.md](PRIVACY.md).
 
 Backups and recovery: [docs/RESTORE.md](docs/RESTORE.md). How it is built, the decisions behind it,
 the latest readiness review and the known technical debt: [docs/ENGINEERING.md](docs/ENGINEERING.md).

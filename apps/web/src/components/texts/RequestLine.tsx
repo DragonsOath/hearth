@@ -342,7 +342,9 @@ function PhoneSawList({
         </ul>
       )}
       <p className="mt-1 text-[0.74rem] text-faint">
-        Who each message was from and what happened to it. What they said is never shown here.
+        Who each message was from and what happened to it. What they said is never shown here. While
+        someone's chat is open on this phone, Android shows no notification for it, so those chat
+        messages can't be seen: keep the chat closed when testing.
       </p>
     </div>
   );

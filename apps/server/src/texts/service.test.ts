@@ -570,8 +570,12 @@ describe("what Hearth already has", () => {
     await l.texts.setWatchOn(mary.id, "player:pz");
     await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
     const pz = (await l.out()).at(-1)!.body;
-    expect(pz).toContain("Open Plezy to watch it");
+    // Plezy opens on the title from Hearth's site page (or its store page when not installed).
+    expect(pz).toContain(
+      "Watch on Plezy\nhttps://hearth.dragonsoath.com/open/plezy/?type=movie&tmdb=9101&title=Harbor%20Lights%20(2019)",
+    );
     expect(pz).not.toContain("https://app.plex.tv");
+    expect(l.banners.at(-1)!.badges?.map((b) => b.label)).toEqual(["Trailer", "Watch on Plezy"]);
     // Only a server or player that is really here can be chosen.
     await expect(l.texts.setWatchOn(mary.id, "netflix")).rejects.toThrow("isn't one of your");
   });

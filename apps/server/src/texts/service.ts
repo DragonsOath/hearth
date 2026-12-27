@@ -137,6 +137,9 @@ export function detectServerName(
 }
 
 /** What the arrival banner is drawn from (media/banner.ts draws it, as for Discord). */
+/** Hearth's public site, whose pages open a player's app from a link in a text. */
+const OPEN_IN_APP = "https://hearth.dragonsoath.com/open";
+
 export interface ArrivalBanner {
   /** "New on Sample Plex". */
   eyebrow: string;
@@ -1677,20 +1680,35 @@ export class TextRequests {
     const player = on.startsWith("player:")
       ? (await this.players()).find((p) => `player:${p.id}` === on)
       : undefined;
-    const theirs = player ? [] : on ? links.filter((l) => l.app.toLowerCase() === on) : links;
+    // Plezy opens by a link of its own, which a text cannot carry: Hearth's site page opens it
+    // on the title, or its store page when it is not installed (owner 12-27).
+    const opener =
+      player?.kind === "plezy"
+        ? [
+            {
+              app: player.name,
+              url: `${OPEN_IN_APP}/plezy/?type=${title.mediaType === "tv" ? "show" : "movie"}&tmdb=${title.tmdbId}&title=${encodeURIComponent(
+                `${title.title}${title.year ? ` (${title.year})` : ""}`,
+              )}`,
+            },
+          ]
+        : [];
+    const theirs = player ? opener : on ? links.filter((l) => l.app.toLowerCase() === on) : links;
     const watchLinks = theirs
       .filter((w, i) => theirs.findIndex((x) => x.app === w.app) === i)
       .slice(0, 2);
     const text = arrivalText(await this.wordingFor(row, kind, landed), {
       ...(trailer ? { trailer } : {}),
       watch: watchLinks,
-      ...(player ? { open: player.name } : {}),
+      ...(player && !opener.length ? { open: player.name } : {}),
     });
     // The picture shows the same links as coloured badges, so the two read as two at a glance.
     const badges: LinkBadge[] = [
       ...(trailer ? [{ kind: "youtube" as const, label: "Trailer" }] : []),
       ...watchLinks.map((w) => watchBadge(w.app)),
-      ...(player ? [{ kind: "other" as const, label: `Watch in ${player.name}` }] : []),
+      ...(player && !opener.length
+        ? [{ kind: "other" as const, label: `Watch in ${player.name}` }]
+        : []),
     ];
     if (!settings.readyPicture || !this.deps.banner) return { text };
     const [poster, backdrop] = await Promise.all([

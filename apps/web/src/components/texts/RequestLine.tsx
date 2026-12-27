@@ -896,6 +896,18 @@ function RepliesSection({ view }: { view: RequestLineView }) {
           />
         </Row>
         <Row
+          label="Check the title with them first"
+          hint={
+            'Ember works out which title they mean and asks: "Do you mean Harry Potter, the 2026 show? Reply yes or no." Only a yes goes on. Off: a title Ember is sure of goes straight on.'
+          }
+        >
+          <Switch
+            label="Check the title with them first"
+            checked={s.confirmTitle}
+            onChange={(v) => toggle({ confirmTitle: v })}
+          />
+        </Row>
+        <Row
           label="Answer what you already have"
           hint="When a title is already in your library or already requested, Ember says so right away. Off: it waits for you."
         >

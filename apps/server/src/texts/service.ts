@@ -36,7 +36,9 @@ import type { Message } from "../notify/providers";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
 import { getSetting, setSetting } from "../store/settings";
 import {
+  AI_PICK_SYSTEM,
   AI_SYSTEM,
+  aiPickPrompt,
   aiPrompt,
   bareTitle,
   parseAnswer,
@@ -45,6 +47,7 @@ import {
   looserQueries,
   plainTitle,
   readAiAnswer,
+  readAiPick,
   type Ask,
 } from "./parse";
 
@@ -621,6 +624,22 @@ export class TextRequests {
     };
   }
 
+  /**
+   * Requests waiting for the owner, for the notifications on their own phone (owner 12-27: "a
+   * notification to accept or decline"). Never on a phone just for requests, which is not theirs.
+   */
+  async phoneApprovals(): Promise<{ id: string; words: string }[] | undefined> {
+    if ((await this.settings()).mode !== "own") return undefined;
+    const view = await this.view();
+    return view.requests
+      .filter((r) => r.state === "pending" && !r.test && r.title)
+      .slice(0, 10)
+      .map((r) => ({
+        id: r.id,
+        words: `${r.from} asked for ${r.title!.title}${r.title!.year ? ` (${r.title!.year})` : ""}`,
+      }));
+  }
+
   private wake() {
     for (const w of [...this.waiters]) w();
   }
@@ -634,6 +653,8 @@ export class TextRequests {
     /** `picture`: fetch it from /api/text-relay/outbox/<id>/picture and send a picture message. */
     /** `thread`: the conversation the request came from; the reply goes back into it. */
     messages: { id: number; to: string; body: string; picture?: boolean; thread?: string }[];
+    /** On the owner's own phone: requests waiting for them, for Approve and Decline there. */
+    approvals?: { id: string; words: string }[];
   }> {
     const due = async () => {
       await this.expireQueue();
@@ -714,7 +735,8 @@ export class TextRequests {
       });
       messages = await due();
     }
-    return { config: await this.phoneConfig(), messages };
+    const approvals = await this.phoneApprovals();
+    return { config: await this.phoneConfig(), messages, ...(approvals ? { approvals } : {}) };
   }
 
   /** The phone says what happened to a text it was handed. */
@@ -1098,7 +1120,9 @@ export class TextRequests {
    */
   private async understand(body: string, settings: RequestLineSettings): Promise<Ask | undefined> {
     const ruled = parseAsk(body);
-    if (ruled?.confidence === "strong") return ruled;
+    // Ember reads every request when an AI is connected (owner 12-27: "Ember needs to figure out
+    // what movie they are requesting"): the rules only spot it, Ember names the real title.
+    if (ruled?.confidence === "strong" && !this.deps.ask) return ruled;
     const hinted = REQUEST_HINT_WORDS.some((w) => new RegExp(`\\b${w}\\b`, "i").test(body));
     // Worth the AI's moment: a likely ask, anything on a line that is only for requests, or a
     // text with a request word in it. Private chatter on the owner's own phone never gets here
@@ -1106,8 +1130,9 @@ export class TextRequests {
     if (this.deps.ask && (ruled || settings.mode === "line" || hinted)) {
       try {
         const read = readAiAnswer(await this.deps.ask(AI_SYSTEM, aiPrompt(body)));
-        if (read === "no") return undefined;
-        if (read) return read;
+        // A plain ask the rules are sure of stays a request even if the AI misread it.
+        if (read === "no") return ruled?.confidence === "strong" ? ruled : undefined;
+        if (read) return { ...read, ...(read.type ? {} : ruled?.type ? { type: ruled.type } : {}) };
         // An answer in some other shape says nothing either way: the rules decide.
       } catch {
         // No AI today (not connected, or the daily limit): the rules decide alone.
@@ -1221,10 +1246,49 @@ export class TextRequests {
       });
       return { outcome: "failed", requestId: id };
     }
-    let hits: TitleHit[];
-    try {
-      hits = await this.deps.search(app.id, ask.query);
-    } catch {
+    // Every reading worth a search (owner 12-27: "if it's searching the exact words it's going to
+    // fail almost all the time, Seerr is finicky"): Ember's reading (or the rules'), the rules'
+    // own and their shorter second reading, then shorter forms. Up to five searches, all kept.
+    const ruled = parseAsk(row.text) ?? bareTitle(row.text);
+    const readings: { ask: Ask; loose: boolean }[] = [];
+    const add = (r: Ask | undefined, loose = false) => {
+      if (!r?.query || readings.some((x) => plainTitle(x.ask.query) === plainTitle(r.query)))
+        return;
+      readings.push({ ask: r, loose });
+    };
+    const second = (r: Ask | undefined): Ask | undefined =>
+      r?.alt
+        ? {
+            query: r.alt.query,
+            type: r.alt.type,
+            ...(r.year ? { year: r.year } : {}),
+            confidence: r.confidence,
+          }
+        : undefined;
+    add(ask);
+    add(second(ask));
+    add(ruled);
+    add(second(ruled));
+    const kind = ask.type ?? ask.alt?.type ?? ruled?.type ?? ruled?.alt?.type;
+    for (const q of looserQueries(ask.alt?.query ?? ask.query))
+      add(
+        {
+          query: q,
+          ...(kind ? { type: kind } : {}),
+          ...(ask.year ? { year: ask.year } : {}),
+          confidence: "weak",
+        },
+        true,
+      );
+    const searched: { ask: Ask; loose: boolean; hits: TitleHit[] }[] = [];
+    for (const r of readings.slice(0, 5)) {
+      try {
+        searched.push({ ...r, hits: await this.deps.search(app.id, r.ask.query) });
+      } catch {
+        // That search failed; the others still count.
+      }
+    }
+    if (!searched.length) {
       await this.set(id, {
         state: "failed",
         serviceId: app.id,
@@ -1232,50 +1296,69 @@ export class TextRequests {
       });
       return { outcome: "failed", requestId: id };
     }
-    let pick = choose(hits, ask);
-    // "the Dune movie": nothing is called that, so it is read again as Dune, a movie.
-    if (!pick.winner && ask.alt) {
-      const second = choose(await this.deps.search(app.id, ask.alt.query).catch(() => []), {
-        query: ask.alt.query,
-        type: ask.alt.type,
-        ...(ask.year ? { year: ask.year } : {}),
-      });
-      // The shorter reading wins when it names the title exactly ("Harry Potter", the show)
-      // and the first only found titles that merely mention those words.
-      if (second.winner || !pick.options.length || (second.exact && !pick.exact)) pick = second;
-    }
-    // Still nothing (owner 12-27: "have it search, that should be enough information", "it
-    // shouldn't need to be the exact title"): shorter searches first, then Ember's own reading of
-    // the whole text. A title found this way is a guess, and the owner is told so.
+    // The best reading wins: one title called exactly that, then titles called exactly that, then
+    // a shorter search's single find, then the closest. The first reading wins a tie.
+    const rank = (c: ReturnType<typeof choose>, isLoose: boolean) =>
+      c.winner && c.exact
+        ? 4
+        : c.exact
+          ? 3
+          : c.winner
+            ? isLoose
+              ? 2
+              : 3
+            : c.options.length
+              ? 1
+              : 0;
+    let pick: ReturnType<typeof choose> = { options: [] };
     let loose = false;
-    if (!pick.winner && !pick.options.length) {
-      const type = ask.type ?? ask.alt?.type;
-      for (const q of looserQueries(ask.alt?.query ?? ask.query)) {
-        const next = choose(await this.deps.search(app.id, q).catch(() => []), {
-          query: q,
-          ...(type ? { type } : {}),
-          ...(ask.year ? { year: ask.year } : {}),
-        });
-        if (next.options.length) {
-          pick = next;
-          loose = true;
-          break;
-        }
+    let best = 0;
+    for (const r of searched) {
+      const c = choose(r.hits, r.ask);
+      const score = rank(c, r.loose);
+      if (score > best) {
+        pick = c;
+        loose = r.loose;
+        best = score;
       }
     }
-    if (!pick.winner && !pick.options.length && this.deps.ask) {
-      try {
-        const read = readAiAnswer(await this.deps.ask(AI_SYSTEM, aiPrompt(row.text)));
-        if (read && read !== "no" && plainTitle(read.query) !== plainTitle(ask.query)) {
-          pick = choose(await this.deps.search(app.id, read.query).catch(() => []), read);
-          loose = true;
+    // Not one clear title: Ember picks from the real titles found (owner 12-27: "it finds the
+    // title, it talks about it, says do you mean this title"). Never a title Seerr did not find.
+    if (!pick.winner && this.deps.ask) {
+      const seen = new Set<string>();
+      const titles = searched
+        .flatMap((r) => choose(r.hits, r.ask).options)
+        .filter(
+          (x) => !seen.has(`${x.mediaType}:${x.tmdbId}`) && seen.add(`${x.mediaType}:${x.tmdbId}`),
+        )
+        .slice(0, 10);
+      if (titles.length) {
+        try {
+          const n = readAiPick(
+            await this.deps.ask(AI_PICK_SYSTEM, aiPickPrompt(row.text, titles)),
+            titles.length,
+          );
+          if (typeof n === "number") {
+            pick = { winner: titles[n]!, options: [titles[n]!] };
+            loose = false;
+          }
+        } catch {
+          // No AI today: the closest titles are offered instead.
         }
-      } catch {
-        // No AI today: the person is asked instead.
       }
     }
     const mayAsk = settings.askQuestions && !row.question;
-    if (pick.winner) return this.found(id, pick.winner, ask.seasons, settings, app, loose);
+    if (pick.winner) {
+      // Checked with them first: "Do you mean Harry Potter, the 2026 show? Reply yes or no."
+      if (settings.confirmTitle && mayAsk) {
+        const options = [pick.winner];
+        const question = questionFor(options, ask.seasons);
+        await this.set(id, { state: "asking", serviceId: app.id, question, candidates: options });
+        await this.send(row.phone, question, { requestId: id, test: row.test });
+        return { outcome: "asked", requestId: id };
+      }
+      return this.found(id, pick.winner, ask.seasons, settings, app, loose);
+    }
     if (!pick.options.length) {
       if (mayAsk) {
         const question = `I couldn't find "${ask.query.slice(0, 60)}". What's it called? Close is fine.`;
@@ -1490,6 +1573,14 @@ export class TextRequests {
     }
     await this.set(id, { ...base, state: "pending", jobId: job.id });
     await this.announce(id);
+    // They checked the title with Ember, so they hear it went on (owner 12-27: "it responds with
+    // either we have it or the request has been sent").
+    if (row.question)
+      await this.send(
+        row.phone,
+        `Got it: ${title.title}${title.year ? ` (${title.year})` : ""}. I've sent it for an OK, and I'll text you when it's on its way.`,
+        { requestId: id, test: row.test },
+      );
     return { outcome: "pending", requestId: id };
   }
 

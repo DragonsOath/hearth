@@ -25,6 +25,7 @@ const settingsPatch = z
     enabled: z.boolean().optional(),
     mode: z.enum(["line", "own"]).optional(),
     askQuestions: z.boolean().optional(),
+    confirmTitle: z.boolean().optional(),
     answerHave: z.boolean().optional(),
     declineReply: z.boolean().optional(),
     tellWhenReady: z.boolean().optional(),

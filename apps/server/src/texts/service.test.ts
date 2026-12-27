@@ -76,6 +76,8 @@ async function line(
     search?: TitleHit[];
     /** How big the drawn banner is at a quality; undefined: it cannot be drawn here. */
     banner?: (quality: number) => number | undefined;
+    /** Ember checks the title with them first (the default in Hearth; off for the older tests). */
+    confirm?: boolean;
   } = {},
 ) {
   const handle = openDatabase(":memory:");
@@ -149,7 +151,11 @@ async function line(
   jobs.onFinished = () => void texts.jobsChanged();
   // These tests are a phone just for requests unless one says otherwise (the default is the
   // owner's own phone, which passes on only texts that look like a request).
-  await texts.saveSettings({ enabled: opts.enabled ?? true, mode: "line" });
+  await texts.saveSettings({
+    enabled: opts.enabled ?? true,
+    mode: "line",
+    confirmTitle: opts.confirm ?? false,
+  });
   await texts.addPerson({ name: "Mary", phone: "(555) 010-2233" });
   await texts.addPerson({ name: "Sam", phone: SAM });
   const settle = async () => {
@@ -884,6 +890,65 @@ describe("the name {server} gets when none was typed", () => {
   });
 });
 
+describe("approving from the owner's phone (owner 12-27)", () => {
+  it("lists what waits on the owner's own phone, and never on a phone just for requests", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+    // A phone just for requests is not the owner's: nothing to approve there.
+    expect((await l.texts.outbox()).approvals).toBeUndefined();
+    await l.texts.saveSettings({ mode: "own" });
+    const [waiting] = (await l.texts.outbox()).approvals!;
+    expect(waiting).toMatchObject({ words: "Mary asked for Harbor Lights (2019)" });
+    // Decided: it leaves the list, so the phone takes the notification away.
+    const [req] = await l.requests();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    expect((await l.texts.outbox()).approvals).toEqual([]);
+  });
+});
+
+describe("Ember works out the title, and checks it with them (owner 12-27)", () => {
+  const ember =
+    (read: string, pick = '{"pick": null}') =>
+    async (system: string) =>
+      system.startsWith("You read one text") ? read : pick;
+
+  it("names the real title from loose words, asks them, and a yes sends it on", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "Harbor Lights", "type": "movie", "year": null}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get that lighthouse movie on the coast" });
+    expect((await l.out()).at(-1)!.body).toBe(
+      "Did you mean Harbor Lights, the 2019 movie? Reply yes or no.",
+    );
+    expect((await l.requests())[0]!.state).toBe("asking");
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
+    expect((await l.out()).at(-1)!.body).toBe(
+      "Got it: Harbor Lights (2019). I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+  });
+
+  it("picks from the real titles the search found when the words fit more than one", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "harbor", "type": null, "year": null}', '{"pick": 1}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get the harbor one" });
+    expect((await l.out()).at(-1)!.body).toMatch(/^Did you mean Harbor Lights, the 2019 movie\?/);
+  });
+
+  it("never offers a title the AI made up: a pick outside the list is ignored", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "harbor", "type": null, "year": null}', '{"pick": 9}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get the harbor one" });
+    expect((await l.out()).at(-1)!.body).toMatch(/^Which one\? 1\) /);
+  });
+});
+
 describe("an unclear text", () => {
   it("gets one short question, and the answer picks the title", async () => {
     const l = await line();
@@ -1094,7 +1159,7 @@ describe("ordinary conversation", () => {
     );
   });
 
-  it("does not spend the AI on a plain ask, and falls back to the rules when the AI is down", async () => {
+  it("asks Ember about every request (owner 12-27), and falls back to the rules when the AI is down", async () => {
     let calls = 0;
     const l = await line({
       ask: async () => {
@@ -1103,9 +1168,9 @@ describe("ordinary conversation", () => {
       },
     });
     await l.texts.incoming({ from: MARY, body: "can you get the movie Harbor Lights" });
-    expect(calls).toBe(0);
-    await l.texts.incoming({ from: SAM, body: "can you get Signal Hill" });
     expect(calls).toBe(1);
+    await l.texts.incoming({ from: SAM, body: "can you get Signal Hill" });
+    expect(calls).toBe(2);
     expect((await l.requests()).map((r) => r.state)).toEqual(["pending", "pending"]);
   });
 

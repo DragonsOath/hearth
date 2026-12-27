@@ -99,6 +99,11 @@ export interface RequestLineSettings {
   mode: RequestLineMode;
   /** Ember may text the requester one short question when the title is unclear. */
   askQuestions: boolean;
+  /**
+   * Ember checks the title with them before anything happens: "Do you mean Harry Potter, the
+   * 2026 show? Reply yes or no." (owner 12-27). Off: a title Ember is sure of goes straight on.
+   */
+  confirmTitle: boolean;
   /** "Already in your library" and "already requested" answers go out without asking the owner. */
   answerHave: boolean;
   /** A declined request gets the polite text. */
@@ -126,6 +131,7 @@ export const REQUEST_LINE_DEFAULTS: RequestLineSettings = {
   enabled: false,
   mode: "own",
   askQuestions: true,
+  confirmTitle: true,
   answerHave: true,
   declineReply: true,
   tellWhenReady: true,
@@ -692,6 +698,7 @@ export const REQUEST_LINE_SETTING_NAMES = {
   enabled: "Request line",
   mode: "Which phone",
   askQuestions: "Ask one question when it's unclear",
+  confirmTitle: "Check the title with them first",
   answerHave: "Answer what you already have",
   declineReply: "Text them when you decline",
   tellWhenReady: "Text them when it arrives",

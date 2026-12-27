@@ -111,6 +111,22 @@ object Protocol {
     private fun strings(a: JSONArray?): List<String> =
         if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotEmpty() } }
 
+    /**
+     * Requests waiting for the owner (only on the owner's own phone): [{id, words}] in the outbox
+     * answer, shown as notifications with Approve and Decline ([Approvals]). None: an empty list.
+     */
+    fun approvals(answer: String): List<Approvals.Waiting> = try {
+        val a = JSONObject(answer).optJSONArray("approvals") ?: JSONArray()
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id")
+            val words = o.optString("words")
+            if (id.isBlank() || words.isBlank() || id.length > 80) null else Approvals.Waiting(id, words.take(200))
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
     /** The config in an answer, or null when the answer has none (the old one is kept then). */
     fun config(answer: String): Rules.Config? = try {
         val c = JSONObject(answer).optJSONObject("config")

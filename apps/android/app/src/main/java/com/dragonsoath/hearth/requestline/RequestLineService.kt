@@ -140,6 +140,7 @@ class RequestLineService : Service() {
                 if (!answer.ok) throw java.io.IOException("Hearth answered ${answer.status}")
                 Protocol.config(answer.text)?.let { store.config = it }
                 for (m in Protocol.outgoing(answer.text)) send(m)
+                Approvals.show(this, Protocol.approvals(answer.text))
                 wait = 2_000L
             } catch (_: InterruptedException) {
                 break

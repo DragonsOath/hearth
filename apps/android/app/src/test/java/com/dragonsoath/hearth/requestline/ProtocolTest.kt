@@ -46,6 +46,14 @@ class ProtocolTest {
         assertEquals(c, Protocol.savedConfig(Protocol.configJson(c)))
     }
 
+    @Test fun readsWhoseAnswerToPassOn() {
+        val c = Protocol.config("""{"config":{"enabled":true,"mode":"own","answering":["5550102233"]}}""")!!
+        assertEquals(listOf("5550102233"), c.answering)
+        assertEquals(c, Protocol.savedConfig(Protocol.configJson(c)))
+        // An older Hearth says nothing: nobody's bare reply leaves.
+        assertEquals(emptyList<String>(), Protocol.config("""{"config":{"enabled":true}}""")!!.answering)
+    }
+
     @Test fun sendsOnlyTextsWithAnIdAPersonsNumberAndWords() {
         assertEquals(
             listOf(Protocol.Outgoing(7, "+15550102233", "Approved: Dune (2021).")),

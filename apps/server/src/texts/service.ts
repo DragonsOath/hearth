@@ -252,6 +252,9 @@ export interface IncomingResult {
 /** Discord's own formatting characters, so a text shows as it was written. */
 const plain = (s: string) => s.replace(/([\\*_~`|>@#[\]()])/g, "\\$1").slice(0, 300);
 
+/** How long an unanswered question keeps the phone passing on that person's next text. */
+const ANSWER_WINDOW_MS = 24 * 3_600_000;
+
 export class TextRequests {
   /** Called after any change, so open pages catch up. */
   onChange: (() => void) | undefined;
@@ -572,6 +575,18 @@ export class TextRequests {
   async phoneConfig() {
     const s = await this.settings();
     const people = await this.people();
+    // Who Ember asked a question lately: their next text is the answer ("2", "the 2021 one"),
+    // which has no request word in it, so on the owner's own phone it would never leave.
+    const asked = await this.db
+      .select({ phone: t.textRequests.phone })
+      .from(t.textRequests)
+      .where(
+        and(
+          eq(t.textRequests.state, "asking"),
+          eq(t.textRequests.test, false),
+          gte(t.textRequests.updatedAt, this.ago(ANSWER_WINDOW_MS)),
+        ),
+      );
     return {
       enabled: s.enabled,
       mode: s.mode,
@@ -581,6 +596,7 @@ export class TextRequests {
       ],
       blocked: people.filter((p) => p.status === "blocked").map((p) => p.phone),
       hints: [...REQUEST_HINT_WORDS],
+      answering: [...new Set(asked.map((r) => r.phone))],
       // By name too: the messaging app's notification shows a contact's name, not a number,
       // and the phone puts the number to it. The names never leave the owner's own phone.
       people: people

@@ -122,6 +122,7 @@ object Protocol {
             blocked = strings(c.optJSONArray("blocked")),
             hints = strings(c.optJSONArray("hints")),
             people = people(c),
+            answering = strings(c.optJSONArray("answering")),
         )
     } catch (_: Exception) {
         null
@@ -134,6 +135,7 @@ object Protocol {
         .put("blocked", JSONArray(c.blocked))
         .put("hints", JSONArray(c.hints))
         .put("people", JSONArray(c.people.map { JSONObject().put("name", it.name).put("phone", it.phone) }))
+        .put("answering", JSONArray(c.answering))
         .toString()
 
     /** A saved config; nothing saved (or nonsense) is "off", so nothing leaves the phone. */

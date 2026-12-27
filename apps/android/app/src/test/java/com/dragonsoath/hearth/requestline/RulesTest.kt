@@ -25,6 +25,20 @@ class RulesTest {
         assertFalse(Rules.shouldForward("72645", "can you get the movie Dune", own()))
     }
 
+    @Test fun onTheOwnersPhoneTheAnswerToEmbersQuestionLeaves() {
+        // "3" has no request word: it stays on the phone, unless Ember is waiting on that number.
+        assertFalse(Rules.shouldForward(mary, "3", own()))
+        val asked = own().copy(answering = listOf("5550102233"))
+        assertTrue(Rules.shouldForward(mary, "3", asked))
+        assertTrue(Rules.shouldForward(mary, "the 2021 one", asked))
+        // A long private message from them still stays; so does anyone else's reply.
+        assertFalse(Rules.shouldForward(mary, "x".repeat(Rules.ANSWER_MAX + 1), asked))
+        assertFalse(Rules.shouldForward("+15550104455", "3", asked))
+        // Off and blocked still win.
+        assertFalse(Rules.shouldForward(mary, "3", asked.copy(enabled = false)))
+        assertFalse(Rules.shouldForward(mary, "3", asked.copy(blocked = listOf(mary))))
+    }
+
     @Test fun aPhoneJustForRequestsPassesEveryPersonsText() {
         assertTrue(Rules.shouldForward(mary, "Dune part two", line()))
         assertTrue(Rules.shouldForward("+15550109999", "hello?", line()))

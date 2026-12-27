@@ -11,7 +11,8 @@ package com.dragonsoath.hearth.requestline
  * - A number the owner blocked never leaves.
  * - A phone just for requests ("line"): every text from a person's number goes to Hearth.
  * - The owner's own phone ("own"): from someone on the list, only a text with a request word in
- *   it; from anyone else, only a plain ask that names something to watch.
+ *   it; from anyone else, only a plain ask that names something to watch. A short reply from
+ *   someone Ember just asked a question also goes: it is the answer.
  *
  * Hearth applies its own, stricter rules to whatever arrives.
  */
@@ -26,6 +27,11 @@ object Rules {
         val hints: List<String> = emptyList(),
         /** The people on the list by name, to put a number to a notification's sender. */
         val people: List<Chat.Person> = emptyList(),
+        /**
+         * Numbers Ember asked a question and is waiting on: their next text is the answer ("2",
+         * "the 2021 one"), which has no request word in it.
+         */
+        val answering: List<String> = emptyList(),
     )
 
     /** Only the digits of a number. */
@@ -76,12 +82,16 @@ object Rules {
         return body.length <= 240 && ASKING.containsMatchIn(lower) && words(lower).any { it in WATCHABLE }
     }
 
+    /** The longest text read as the answer to Ember's question ("the 2021 one", a title). */
+    const val ANSWER_MAX = 120
+
     /** Whether this text goes to Hearth. Everything else stays on the phone, unread by Hearth. */
     fun shouldForward(from: String, body: String, config: Config): Boolean {
         if (!config.enabled) return false
         if (body.isBlank() || !isPersonNumber(from)) return false
         if (config.blocked.any { samePhone(it, from) }) return false
         if (config.mode == "line") return true
+        if (body.length <= ANSWER_MAX && config.answering.any { samePhone(it, from) }) return true
         return if (config.allowed.any { samePhone(it, from) }) hasHint(body, config.hints)
         else plainAsk(body)
     }

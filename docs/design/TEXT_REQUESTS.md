@@ -50,7 +50,10 @@ Nothing here is a second system. It reuses:
   it leaves: never while off, never a short code or a named sender (banks, sign-in codes), never
   a blocked number. On a phone just for requests, every text from a person's number goes. On the
   owner's own phone, only a text with a request word in it from someone on the list, or a plain
-  ask for something to watch from anyone else. Everything else never leaves the phone.
+  ask for something to watch from anyone else. While Ember waits on an answer to its question
+  (up to a day), that person's next short text (120 characters or fewer, such as "3") also goes:
+  Hearth lists those numbers as `answering` in the phone's config. Everything else never leaves
+  the phone.
 - `ChatListener` (a `NotificationListenerService`) is the first way a message is seen, and the
   only way for most: chat messages (RCS), picture messages (MMS) and group chats are never
   broadcast as `SMS_RECEIVED`, so the messaging app's notification is the one place another app

@@ -885,6 +885,24 @@ describe("an unclear text", () => {
     expect(await l.requests()).toHaveLength(1);
   });
 
+  it("tells the phone whose answer to pass on, while the question is open", async () => {
+    const l = await line();
+    expect((await l.texts.phoneConfig()).answering).toEqual([]);
+    await l.texts.incoming({ from: MARY, body: "can you get the movie harbor" });
+    // A bare "1" has no request word: the owner's own phone passes it on only because of this.
+    expect((await l.texts.phoneConfig()).answering).toEqual([MARY]);
+    // A question nobody answered for a day stops opening the door.
+    l.later(25 * 60);
+    expect((await l.texts.phoneConfig()).answering).toEqual([]);
+  });
+
+  it("stops passing on their texts once they answered", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get the movie harbor" });
+    await l.texts.incoming({ from: MARY, body: "1" });
+    expect((await l.texts.phoneConfig()).answering).toEqual([]);
+  });
+
   it("asks for the exact title when nothing is called that, then takes the answer as the title", async () => {
     const l = await line();
     await l.texts.incoming({ from: MARY, body: "can you get the movie Lighthouse Thing" });

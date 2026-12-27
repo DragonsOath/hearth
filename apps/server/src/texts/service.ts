@@ -42,6 +42,7 @@ import {
   parseAnswer,
   parseAsk,
   parseDecision,
+  looserQueries,
   plainTitle,
   readAiAnswer,
   type Ask,
@@ -1241,11 +1242,41 @@ export class TextRequests {
       });
       if (second.winner || !pick.options.length) pick = second;
     }
+    // Still nothing (owner 12-27: "have it search, that should be enough information", "it
+    // shouldn't need to be the exact title"): shorter searches first, then Ember's own reading of
+    // the whole text. A title found this way is a guess, and the owner is told so.
+    let loose = false;
+    if (!pick.winner && !pick.options.length) {
+      const type = ask.type ?? ask.alt?.type;
+      for (const q of looserQueries(ask.alt?.query ?? ask.query)) {
+        const next = choose(await this.deps.search(app.id, q).catch(() => []), {
+          query: q,
+          ...(type ? { type } : {}),
+          ...(ask.year ? { year: ask.year } : {}),
+        });
+        if (next.options.length) {
+          pick = next;
+          loose = true;
+          break;
+        }
+      }
+    }
+    if (!pick.winner && !pick.options.length && this.deps.ask) {
+      try {
+        const read = readAiAnswer(await this.deps.ask(AI_SYSTEM, aiPrompt(row.text)));
+        if (read && read !== "no" && plainTitle(read.query) !== plainTitle(ask.query)) {
+          pick = choose(await this.deps.search(app.id, read.query).catch(() => []), read);
+          loose = true;
+        }
+      } catch {
+        // No AI today: the person is asked instead.
+      }
+    }
     const mayAsk = settings.askQuestions && !row.question;
-    if (pick.winner) return this.found(id, pick.winner, ask.seasons, settings, app);
+    if (pick.winner) return this.found(id, pick.winner, ask.seasons, settings, app, loose);
     if (!pick.options.length) {
       if (mayAsk) {
-        const question = `I couldn't find "${ask.query.slice(0, 60)}". What's the exact title?`;
+        const question = `I couldn't find "${ask.query.slice(0, 60)}". What's it called? Close is fine.`;
         await this.set(id, { state: "asking", serviceId: app.id, question, candidates: [] });
         await this.send(row.phone, question, { requestId: id, test: row.test });
         return { outcome: "asked", requestId: id };
@@ -1283,7 +1314,7 @@ export class TextRequests {
     const picked = parseAnswer(body, candidates);
     if (picked === "none") {
       await this.set(row.id, { state: "dismissed", note: "They said it was none of those." });
-      await this.send(row.phone, "No problem. Send the exact title whenever you like.", {
+      await this.send(row.phone, "No problem. Send me the name whenever you like.", {
         requestId: row.id,
         test: row.test,
       });

@@ -13,6 +13,7 @@ import {
   isPersonNumber,
   normalizePhone,
   phoneSawWords,
+  isShortCode,
   readPhoneSaw,
   samePhone,
   showPhone,
@@ -226,6 +227,14 @@ describe("what the phone saw", () => {
       { contacts: true },
     );
     expect(withContacts.fix).toEqual({ kind: "add", name: "Jon Spare" });
+    // A short code is a business, never someone to add to Who can ask.
+    const code = phoneSawWords({ at, reason: "sender", sender: "36005" }, { contacts: true });
+    expect(code.fix).toBeUndefined();
+    expect(code.ok).toBe(true);
+    expect(code.text).toContain("automated sender");
+    expect(isShortCode("36005")).toBe(true);
+    expect(isShortCode("(425) 866-3601")).toBe(false);
+    expect(isShortCode("Mary")).toBe(false);
     expect(phoneSawWords({ at, reason: "passed", sender: "Mary" }, { contacts: true })).toEqual({
       ok: true,
       text: "From Mary: passed on to Hearth.",

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { bareTitle, parseAnswer, parseAsk, parseDecision, plainTitle, readAiAnswer } from "./parse";
+import {
+  bareTitle,
+  looserQueries,
+  parseAnswer,
+  parseAsk,
+  parseDecision,
+  plainTitle,
+  readAiAnswer,
+} from "./parse";
 
 describe("reading a text by rule", () => {
   it("reads the plain ways people ask for a movie", () => {
@@ -81,6 +89,29 @@ describe("reading a text by rule", () => {
       confidence: "strong",
     });
     expect(parseAsk("is Harbor Lights on the server yet")?.query).toBe("harbor lights");
+  });
+
+  it("leaves out where it streams and unsure words (owner 12-27)", () => {
+    expect(parseAsk("Can you get the Harry Potter show on HBO")).toMatchObject({
+      alt: { query: "harry potter", type: "tv" },
+    });
+    expect(parseAsk("can you get Dune on Netflix?")?.query).toBe("dune");
+    expect(parseAsk("can you get Severance from Apple TV+")?.query).toBe("severance");
+    expect(bareTitle("Idk Harry Potter")?.query).toBe("harry potter");
+    expect(bareTitle("maybe Dune")?.query).toBe("dune");
+    // A title that starts with It's keeps it.
+    expect(bareTitle("It's Always Sunny in Philadelphia")?.query).toBe(
+      "it's always sunny in philadelphia",
+    );
+  });
+
+  it("offers shorter searches when nothing is called what they wrote", () => {
+    expect(looserQueries("the harry potter show")).toEqual([
+      "harry potter show",
+      "harry potter",
+      "harry",
+    ]);
+    expect(looserQueries("dune")).toEqual([]);
   });
 
   it("finds the ask in the middle of a friendly text", () => {

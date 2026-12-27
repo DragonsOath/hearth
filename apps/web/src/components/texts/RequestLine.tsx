@@ -297,12 +297,14 @@ function PhoneSawList({
             return (
               <li
                 key={`${m.at}-${m.reason}-${m.sender ?? ""}`}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
+                // The words take the full width and the fix sits under them: side by side on a
+                // phone, the words were squeezed to one per line (owner 12-27).
+                className="flex flex-col items-start gap-2 py-2"
                 data-testid="request-line-saw-item"
               >
                 <p
                   className={cx(
-                    "min-w-0 flex-1 text-[0.8rem] leading-relaxed",
+                    "w-full text-[0.8rem] leading-relaxed",
                     w.ok ? "text-faint" : "text-ink",
                   )}
                 >

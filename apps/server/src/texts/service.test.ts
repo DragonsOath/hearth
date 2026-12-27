@@ -920,13 +920,37 @@ describe("an unclear text", () => {
     expect((await l.texts.phoneConfig()).answering).toEqual([]);
   });
 
-  it("asks for the exact title when nothing is called that, then takes the answer as the title", async () => {
+  it("asks what it is called when nothing close is found, then takes the answer as the title", async () => {
     const l = await line();
     await l.texts.incoming({ from: MARY, body: "can you get the movie Lighthouse Thing" });
     expect((await l.out())[0]!.body).toBe(
-      `I couldn't find "lighthouse thing". What's the exact title?`,
+      `I couldn't find "lighthouse thing". What's it called? Close is fine.`,
     );
     await l.texts.incoming({ from: MARY, body: "Harbor Lights" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
+  });
+
+  it("needs no exact title: where it streams and extra words are left out of the search", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "Can you get the Harbor Lights movie on Netflix" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
+    // More words than the title: a shorter search finds it, and the owner is told it is a guess.
+    const m = await line();
+    await m.texts.incoming({
+      from: MARY,
+      body: "can you get the movie harbor lights extended cut",
+    });
+    expect((await m.requests())[0]).toMatchObject({
+      state: "pending",
+      title: { tmdbId: HARBOR },
+      note: expect.stringMatching(/best guess/),
+    });
+  });
+
+  it("reads an unsure answer: idk Harbor Lights is Harbor Lights", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get the movie Lighthouse Thing" });
+    await l.texts.incoming({ from: MARY, body: "Idk Harbor Lights" });
     expect((await l.requests())[0]).toMatchObject({ state: "pending", title: { tmdbId: HARBOR } });
   });
 

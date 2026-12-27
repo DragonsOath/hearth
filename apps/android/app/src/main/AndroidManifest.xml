@@ -3,6 +3,9 @@
 
     <!-- Your Hearth on the home network or Tailscale. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Updating this app from inside it: Android still shows its own Update screen, and the
+         owner allows it once under Install unknown apps. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Voice and the War Room's microphone; asked for the first time you use them. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

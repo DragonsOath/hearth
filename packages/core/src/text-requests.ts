@@ -363,12 +363,24 @@ export function readPhoneSaw(raw: string): PhoneSaw | undefined {
 export type PhoneSawFix =
   { kind: "contacts" } | { kind: "add"; name: string } | { kind: "listener" };
 
+/** A short code: 3 to 6 digits and nothing else, the kind of number businesses text from. */
+export function isShortCode(sender: string): boolean {
+  return /^\d{3,6}$/.test(sender.replace(/[\s-]/g, ""));
+}
+
 /** One line of "Last messages the phone saw", in plain words, with the fix when there is one. */
 export function phoneSawWords(
   m: PhoneSawMessage,
   saw: Pick<PhoneSaw, "contacts">,
 ): { text: string; ok: boolean; fix?: PhoneSawFix } {
   const who = m.sender ? `From ${m.sender}` : "A message";
+  // A short code ("36005") is a business or a service (sign-in codes, a carrier), never a person
+  // to add (owner 12-27: Hearth offered to add one to Who can ask).
+  if (m.sender && isShortCode(m.sender) && m.reason !== "passed")
+    return {
+      ok: true,
+      text: `${who}: kept on the phone. That is an automated sender (a business or a service), not a person.`,
+    };
   switch (m.reason) {
     case "passed":
       return { ok: true, text: `${who}: passed on to Hearth.` };

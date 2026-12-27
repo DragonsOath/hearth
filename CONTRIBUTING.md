@@ -10,6 +10,7 @@ to take part:
   a lot. Maintainers: [request triage](docs/REQUEST_TRIAGE.md).
 - **Found a bug?** Open a [bug report](https://github.com/DragonsOath/hearth/issues/new/choose),
   including a panel that shows something wrong. Never paste passwords, API keys or tokens.
+- **Want to chat, get help or show off your setup?** Join the [Hearth Discord](https://discord.gg/EdY6k9Z9t3).
 - **Have an idea for Hearth itself?** Open a feature request from the same page.
 - **Writing code?** Start with [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (running it, the tests)
   and [docs/ENGINEERING.md](docs/ENGINEERING.md) (decisions, known debt). [CLAUDE.md](CLAUDE.md)

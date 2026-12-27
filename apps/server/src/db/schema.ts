@@ -2219,6 +2219,11 @@ export const textPeople = sqliteTable(
     status: text("status", { enum: ["allowed", "blocked"] }).notNull(),
     /** The Shared Vault person this is (vault_people.id), when the owner picked one. */
     vaultPersonId: text("vault_person_id"),
+    /**
+     * What they watch on (owner 12-27: "JJ is viewing from Jellyfin"): "plex", "jellyfin",
+     * "emby", or "player:<id>" for a player added in Settings > Players. Empty: every link.
+     */
+    watchOn: text("watch_on"),
     createdAt: text("created_at").notNull(),
     lastTextAt: text("last_text_at"),
   },

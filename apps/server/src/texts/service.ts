@@ -29,6 +29,7 @@ import {
   type TextRequestTitle,
   type TextRequestWording,
 } from "@dragon-control/core";
+import type { Player } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import type { NewJob } from "../jobs/engine";
@@ -375,6 +376,35 @@ export class TextRequests {
     return this.db.select().from(t.textPeople);
   }
 
+  /** The players added in Settings > Players. */
+  private async players(): Promise<Player[]> {
+    return ((await getSetting(this.db, "players")) as Player[] | undefined) ?? [];
+  }
+
+  /** What a person can watch on: the media servers here, then the added players. */
+  private async watchChoices(): Promise<{ id: string; name: string }[]> {
+    const names = { plex: "Plex", jellyfin: "Jellyfin", emby: "Emby" } as const;
+    const apps = [...new Set((await this.deps.servers().catch(() => [])).map((s) => s.app))];
+    return [
+      ...apps.map((a) => ({ id: a, name: names[a] })),
+      ...(await this.players()).map((p) => ({ id: `player:${p.id}`, name: p.name })),
+    ];
+  }
+
+  /** What someone watches on (owner 12-27: "JJ is viewing from Jellyfin"). Empty: every link. */
+  async setWatchOn(id: string, watchOn: string): Promise<RequestLineView> {
+    if (watchOn && !(await this.watchChoices()).some((c) => c.id === watchOn))
+      throw new InvalidRequestError("That isn't one of your media servers or players.");
+    const done = await this.db
+      .update(t.textPeople)
+      .set({ watchOn: watchOn || null })
+      .where(eq(t.textPeople.id, id))
+      .returning({ id: t.textPeople.id });
+    if (!done.length) throw new NotFoundError("That person isn't on the list.");
+    this.changed();
+    return this.view();
+  }
+
   private async personFor(phone: string): Promise<PersonRow | undefined> {
     return (await this.people()).find((p) => samePhone(p.phone, phone));
   }
@@ -386,6 +416,7 @@ export class TextRequests {
       phone: p.phone,
       status: p.status,
       ...(p.vaultPersonId ? { vaultPersonId: p.vaultPersonId } : {}),
+      ...(p.watchOn ? { watchOn: p.watchOn } : {}),
       createdAt: p.createdAt,
       ...(p.lastTextAt ? { lastTextAt: p.lastTextAt } : {}),
     };
@@ -556,6 +587,7 @@ export class TextRequests {
         .filter((p) => p.status === "allowed")
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((p) => this.toPerson(p)),
+      watchChoices: await this.watchChoices(),
       suggestions: vault
         .filter((v) => !people.some((p) => p.vaultPersonId === v.id))
         .map((v) => ({ vaultPersonId: v.id, name: v.name })),
@@ -1637,17 +1669,28 @@ export class TextRequests {
       details.trailer && /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(details.trailer)
         ? details.trailer
         : undefined;
-    const watchLinks = links
-      .filter((w, i) => links.findIndex((x) => x.app === w.app) === i)
+    // What this person watches on (owner 12-27: "JJ is viewing from Jellyfin"): only that
+    // server's link, or the player's name when a text cannot open it by a link.
+    const on = row.personId
+      ? ((await this.people()).find((p) => p.id === row.personId)?.watchOn ?? "")
+      : "";
+    const player = on.startsWith("player:")
+      ? (await this.players()).find((p) => `player:${p.id}` === on)
+      : undefined;
+    const theirs = player ? [] : on ? links.filter((l) => l.app.toLowerCase() === on) : links;
+    const watchLinks = theirs
+      .filter((w, i) => theirs.findIndex((x) => x.app === w.app) === i)
       .slice(0, 2);
     const text = arrivalText(await this.wordingFor(row, kind, landed), {
       ...(trailer ? { trailer } : {}),
       watch: watchLinks,
+      ...(player ? { open: player.name } : {}),
     });
     // The picture shows the same links as coloured badges, so the two read as two at a glance.
     const badges: LinkBadge[] = [
       ...(trailer ? [{ kind: "youtube" as const, label: "Trailer" }] : []),
       ...watchLinks.map((w) => watchBadge(w.app)),
+      ...(player ? [{ kind: "other" as const, label: `Watch in ${player.name}` }] : []),
     ];
     if (!settings.readyPicture || !this.deps.banner) return { text };
     const [poster, backdrop] = await Promise.all([

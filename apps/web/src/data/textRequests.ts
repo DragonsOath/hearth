@@ -91,6 +91,18 @@ export function useRemoveTextPerson() {
   });
 }
 
+/** What someone watches on (a media server or an added player); "" for every link. */
+export function useTextPersonWatch() {
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: ({ id, watchOn }: { id: string; watchOn: string }) =>
+      api<RequestLineView>("PUT", `/api/text-requests/people/${encodeURIComponent(id)}/watch`, {
+        watchOn,
+      }),
+    onSuccess: refresh,
+  });
+}
+
 /** Test mode: a text as if it had just arrived. Nothing is sent for it. */
 export function useTestText() {
   const refresh = useRefresh();

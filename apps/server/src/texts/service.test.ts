@@ -10,6 +10,7 @@ import { openDatabase, runMigrations, type DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { Jobs } from "../jobs/engine";
 import type { JobOperations } from "../jobs/operations";
+import { setSetting } from "../store/settings";
 import { fakeMedia } from "../watches/fake-media";
 import {
   IN_PER_HOUR_ALL,
@@ -540,6 +541,39 @@ describe("what Hearth already has", () => {
       bannerTop: "New on {server}",
       bannerLabel: "Your request",
     });
+  });
+
+  it("links only what each person watches on (owner 12-27: JJ watches on Jellyfin)", async () => {
+    const servers: MediaServerName[] = [
+      { serviceId: "plex1", app: "plex", name: "Sample Plex" },
+      { serviceId: "jf1", app: "jellyfin", name: "homeserver" },
+    ];
+    const watch = [
+      { app: "Plex", serviceId: "plex1", url: PLEX_LINK },
+      { app: "Jellyfin", serviceId: "jf1", url: "https://watch.example/web/#/details?id=9" },
+    ];
+    const l = await line({ servers, watch });
+    await setSetting(l.handle.db, "players", [
+      { id: "pz", kind: "plezy", name: "Plezy", platforms: [] },
+    ]);
+    const view = await l.texts.view();
+    expect(view.watchChoices.map((c) => c.name)).toEqual(["Plex", "Jellyfin", "Plezy"]);
+    const mary = view.people.find((p) => p.name === "Mary")!;
+    await l.texts.setWatchOn(mary.id, "jellyfin");
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    const jf = (await l.out()).at(-1)!.body;
+    expect(jf).toContain("Watch on Jellyfin");
+    expect(jf).not.toContain("Watch on Plex");
+    expect(l.banners.at(-1)!.badges?.map((b) => b.label)).toEqual(["Trailer", "Watch on Jellyfin"]);
+    // A player a text cannot open by a link: where to find it, and its badge.
+    await l.texts.setWatchOn(mary.id, "player:pz");
+    await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
+    const pz = (await l.out()).at(-1)!.body;
+    expect(pz).toContain("Open Plezy to watch it");
+    expect(pz).not.toContain("https://app.plex.tv");
+    // Only a server or player that is really here can be chosen.
+    await expect(l.texts.setWatchOn(mary.id, "netflix")).rejects.toThrow("isn't one of your");
   });
 
   it("sends the already-here answer as words alone when the picture is off or no link can be made", async () => {

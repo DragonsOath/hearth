@@ -106,6 +106,14 @@ export function registerTextRequestRoutes(
     });
     return texts.view();
   });
+  app.put<Id>("/api/text-requests/people/:id/watch", async (r) => {
+    owner(r);
+    const { watchOn } = z
+      .object({ watchOn: z.string().max(80) })
+      .strict()
+      .parse(r.body);
+    return texts.setWatchOn(r.params.id, watchOn);
+  });
   app.delete<Id>("/api/text-requests/people/:id", async (r) => {
     owner(r);
     await texts.removePerson(r.params.id);

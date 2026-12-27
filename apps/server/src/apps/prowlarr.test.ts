@@ -111,15 +111,29 @@ describe("reading Prowlarr", () => {
       ],
     });
     const r = await readProwlarr("http://p", "k", fetch, NOW);
-    expect(r.status).toBe("failing");
+    // Beta still works, so Alpha being paused is a note, not a problem.
+    expect(r.status).toBe("attention");
     expect(r.issues.map((i) => [i.level, i.key])).toEqual([
-      ["error", "indexer:1"],
+      ["warning", "indexer:1"],
       ["warning", "indexer:2"],
       ["warning", "health:UpdateCheck"],
     ]);
     expect(r.issues[0]!.text).toMatch(/^Alpha is failing; Prowlarr paused it until/);
     expect(r.issues[2]!.link).toBe("https://wiki/x");
     expect(r.facts[1]).toEqual({ label: "Failing", value: "2" });
+  });
+
+  it("only counts as failing when every indexer you use is paused", async () => {
+    const { fetch } = api({
+      ...healthy,
+      "/api/v1/indexerstatus": [
+        { indexerId: 1, disabledTill: "2026-10-08T13:00:00Z" },
+        { indexerId: 2, disabledTill: "2026-10-08T14:00:00Z" },
+      ],
+    });
+    const r = await readProwlarr("http://p", "k", fetch, NOW);
+    expect(r.status).toBe("failing");
+    expect(r.issues.filter((i) => i.level === "error")).toHaveLength(2);
   });
 
   it("an indexer whose pause has passed and has no failure is fine", async () => {

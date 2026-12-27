@@ -69,6 +69,14 @@ export async function readProwlarr(
   const names = new Map(indexers.map((i) => [i.id, i.name]));
   const enabled = indexers.filter((i) => i.enable !== false);
   let failing = 0;
+  // Prowlarr pauses a flaky indexer by itself and searches go on through the others, so one
+  // paused indexer is a note, not a problem. It only counts as broken when none are left.
+  const pausedIds = new Set(
+    statuses
+      .filter((s) => s.disabledTill && new Date(s.disabledTill) > now)
+      .map((s) => s.indexerId),
+  );
+  const noneLeft = enabled.length > 0 && enabled.every((i) => pausedIds.has(i.id));
   for (const s of statuses) {
     const indexer = indexers.find((i) => i.id === s.indexerId);
     if (indexer && indexer.enable === false) continue; // you switched it off
@@ -76,7 +84,7 @@ export async function readProwlarr(
     if (!disabled && !s.mostRecentFailure) continue;
     failing++;
     issues.push({
-      level: disabled ? "error" : "warning",
+      level: disabled && noneLeft ? "error" : "warning",
       key: `indexer:${s.indexerId}`,
       text: disabled
         ? `${names.get(s.indexerId) ?? `Indexer ${s.indexerId}`} is failing; Prowlarr paused it until ${clock(s.disabledTill!)}.`

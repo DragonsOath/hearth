@@ -41,6 +41,9 @@ import { channelIdFrom } from "@dragon-control/core";
  * is missed. Every send (or hold, or failure) is kept in notification_log.
  */
 
+/** How long a problem must last before "Needs you" is sent (critical ones go at once). */
+export const NEEDS_YOU_GRACE_MS = 5 * 60_000;
+
 type Event = "needs-you" | "repair-failed" | "auto-repaired" | "resolved" | "critical";
 type IncidentRow = typeof t.incidents.$inferSelect;
 type ChannelRow = typeof t.notificationChannels.$inferSelect;
@@ -116,6 +119,8 @@ export interface NotifierDeps {
   defaultPicture?: () => Promise<string | undefined>;
   /** Telegram's API (tests pass a stand-in). */
   telegramFetch?: typeof fetch;
+  /** How long a non-critical problem must last before "Needs you" goes out (tests shorten it). */
+  needsYouGraceMs?: number;
 }
 
 export class Notifier {
@@ -124,6 +129,7 @@ export class Notifier {
   private readonly defaultPicture: () => Promise<string | undefined>;
   private readonly telegramFetch: typeof fetch;
   private readonly now = () => new Date();
+  private readonly needsYouGraceMs: number;
   private running: Promise<void> | undefined;
   private again = false;
   /**
@@ -141,6 +147,7 @@ export class Notifier {
     this.localTime = deps.localTime ?? (() => new Date());
     this.defaultPicture = deps.defaultPicture ?? (async () => undefined);
     this.telegramFetch = deps.telegramFetch ?? fetch;
+    this.needsYouGraceMs = deps.needsYouGraceMs ?? NEEDS_YOU_GRACE_MS;
   }
 
   private get db() {
@@ -1070,10 +1077,19 @@ export class Notifier {
     if (incident.severity === "critical" && incident.status !== "resolved") events.push("critical");
     if (incident.status === "resolved") {
       events.push(incident.handledBy === "runbook" ? "auto-repaired" : "resolved");
-    } else if (incident.status === "awaiting-approval") {
-      events.push("needs-you");
-    } else if (incident.status === "open" && lastKind === "escalated") {
-      events.push(repairFailed ? "repair-failed" : "needs-you");
+    } else if (
+      incident.status === "awaiting-approval" ||
+      (incident.status === "open" && lastKind === "escalated")
+    ) {
+      if (incident.status === "open" && repairFailed) events.push("repair-failed");
+      // A short blip (an app slow to answer for a minute) settles by itself. Wait a few
+      // minutes before telling you; if it recovers first you hear nothing at all.
+      else if (
+        incident.severity === "critical" ||
+        this.now().getTime() - Date.parse(incident.openedAt) >= this.needsYouGraceMs
+      ) {
+        events.push("needs-you");
+      }
     }
     return events;
   }

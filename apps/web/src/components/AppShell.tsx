@@ -26,6 +26,7 @@ import { ApprovalDock } from "./jobs/ApprovalDock";
 import { PlanNotices } from "./shell/PlanNotices";
 import { MiniPlayer } from "./home/MiniPlayer";
 import { UpdateNotice } from "./shell/UpdateNotice";
+import { PhoneAppUpdate } from "./shell/PhoneAppUpdate";
 import { OpenInApp } from "./shell/OpenInApp";
 import { PremiumSetup } from "./shell/PremiumSetup";
 import { BuildFinished } from "./plan/BuildFinished";
@@ -46,29 +47,40 @@ function MobileTopBar() {
       data-phone-collapse=""
       data-testid="phone-header"
     >
-      <div className="flex h-16 items-center justify-between px-4">
-        <Link to="/" className="flex items-center gap-2.5" aria-label="Hearth home">
+      <div className="flex h-16 items-center justify-between gap-2 px-4">
+        <Link to="/" className="flex shrink-0 items-center gap-2.5" aria-label="Hearth home">
           <BrandMark className="h-9 w-9" />
           <span className="text-[1.3rem] font-semibold tracking-[-0.01em] text-ink lowercase">
             hearth
           </span>
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           <ScreenCapture />
           <PageHelp compact />
           {overall && (
             <Link
               to={overall.needYou ? NEEDS_YOU_HREF : "/incidents"}
-              className="flex items-center gap-2 text-[0.75rem] text-faint"
+              // One short word or a number, never a sentence: a phone header has no room for one
+              // (owner 12-27: "2 things need you" wrapped onto three lines over the buttons).
+              aria-label={overall.tone === "ok" ? "All systems online" : overall.label}
+              title={overall.tone === "ok" ? "All systems online" : overall.label}
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[0.8rem] text-faint"
               data-testid="overall-status-phone"
             >
               <StatusDot health={overall.tone === "ok" ? "healthy" : "attention"} />
-              {overall.tone === "ok" ? "Online" : overall.label}
+              {overall.tone === "ok"
+                ? "Online"
+                : overall.down
+                  ? `${overall.down} down`
+                  : overall.needYou
+                    ? String(overall.needYou)
+                    : "Busy"}
             </Link>
           )}
           <PhoneLairButton />
         </div>
       </div>
+      <PhoneAppUpdate />
       {overall?.sample && (
         <Link
           to="/settings"

@@ -3,4 +3,6 @@
      one file is ever offered, to that service, and it is deleted once the message has gone. -->
 <paths>
     <cache-path name="mms" path="request-line/" />
+    <!-- A downloaded update of this app, offered to Android's installer only. -->
+    <cache-path name="update" path="update/" />
 </paths>

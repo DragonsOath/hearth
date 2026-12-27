@@ -37,6 +37,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.dragonsoath.hearth.requestline.ChatListener
 import com.dragonsoath.hearth.requestline.LineStore
 import com.dragonsoath.hearth.requestline.Protocol
@@ -167,6 +169,20 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         window.statusBarColor = BG
         window.navigationBarColor = BG
+        // Android 15 draws every app under the status bar and the buttons along the bottom, so
+        // Hearth's header sat under the clock (owner 12-27: "the top header is blocking the view").
+        // Every screen goes inside the space they leave, and above the keyboard when it is open.
+        findViewById<ViewGroup>(android.R.id.content).let { root ->
+            root.setBackgroundColor(BG)
+            ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+                val bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                )
+                val keys = insets.getInsets(WindowInsetsCompat.Type.ime())
+                v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keys.bottom))
+                WindowInsetsCompat.CONSUMED
+            }
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val w = web
@@ -504,6 +520,12 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
 
+        /** Updates this app to the version at [url] (Hearth's own release only, see AppUpdate). */
+        @JavascriptInterface
+        fun updateApp(url: String) {
+            runOnUiThread { AppUpdate.start(this@MainActivity, url) }
+        }
+
         /** Your Hearth's real address (the page itself is opened through 127.0.0.1, see Forwarder). */
         @JavascriptInterface
         fun address(): String = prefs.getString("hearth", null) ?: ""
@@ -654,6 +676,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Back from allowing "Install unknown apps": the update carries on by itself.
+        AppUpdate.resume(this)
         if (!awaitingChatAccess) return
         awaitingChatAccess = false
         if (ChatListener.allowed(this)) {

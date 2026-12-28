@@ -2,10 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   bareTitle,
   looserQueries,
+  isReaction,
+  isSmallTalk,
   parseAnswer,
   parseAsk,
   parseAsks,
+  parseCancel,
   parseDecision,
+  parseMoreSeasons,
+  parseStatus,
   plainTitle,
   readAiAnswer,
   readAiAnswers,
@@ -288,5 +293,54 @@ describe("several titles in one text (owner 12-28)", () => {
       { query: "dune", confidence: "strong" },
     ]);
     expect(readAiAnswers('{"request": false}')).toBe("no");
+  });
+});
+
+describe("how people text, past the request itself (owner 12-28)", () => {
+  it("knows an iPhone reaction", () => {
+    expect(isReaction("Loved “Got it: Dune”")).toBe(true);
+    expect(isReaction('Liked "Approved: Dune. I\'ll text you when it lands."')).toBe(true);
+    expect(isReaction("Laughed at “lol”")).toBe(true);
+    expect(isReaction("Reacted 😂 to “Got it”")).toBe(true);
+    expect(isReaction("Emphasized “yes”")).toBe(true);
+    expect(isReaction("I loved Dune, can you get the sequel")).toBe(false);
+  });
+  it("knows small talk", () => {
+    for (const t of ["thanks!", "Thank you so much", "lol", "👍", "❤️❤️", "ok", "you're the best"])
+      expect(isSmallTalk(t)).toBe(true);
+    for (const t of ["can you get Dune", "Dune part two", "thanks for Dune"])
+      expect(isSmallTalk(t)).toBe(false);
+  });
+  it("reads a take-back, with or without a title", () => {
+    expect(parseCancel("never mind")).toBe("");
+    expect(parseCancel("nvm that")).toBe("");
+    expect(parseCancel("Actually never mind Dune")).toBe("dune");
+    expect(parseCancel("cancel the bear please")).toBe("the bear");
+    expect(parseCancel("don't need harbor lights anymore")).toBe("harbor lights");
+    expect(parseCancel("can you get Dune")).toBeUndefined();
+  });
+  it("reads a status question", () => {
+    expect(parseStatus("Any update?")).toBe("");
+    expect(parseStatus("did you get my request?")).toBe("");
+    expect(parseStatus("Is Dune here yet?")).toBe("dune");
+    expect(parseStatus("when will the bear be ready")).toBe("the bear");
+    expect(parseStatus("can you get Dune")).toBeUndefined();
+  });
+  it("reads more seasons of the show just asked for", () => {
+    expect(parseMoreSeasons("season 2 too")).toEqual([2]);
+    expect(parseMoreSeasons("and seasons 3-4 as well please")).toEqual([3, 4]);
+    expect(parseMoreSeasons("oh and the new season")).toBe("latest");
+    expect(parseMoreSeasons("season 2 of the bear")).toBeUndefined();
+  });
+  it("reads a list, one title per line", () => {
+    expect(parseAsks("Can you get:\n1. Dune\n2. Arcane\n3. The Bear").map((a) => a.query)).toEqual([
+      "dune",
+      "arcane",
+      "the bear",
+    ]);
+    expect(parseAsks("can you get these\n- dune\n- arcane\nthanks!").map((a) => a.query)).toEqual([
+      "dune",
+      "arcane",
+    ]);
   });
 });

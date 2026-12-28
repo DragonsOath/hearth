@@ -2207,7 +2207,7 @@ describe("Ember and storage growth", () => {
       const told = said.volumes.find((x) => x.id === shown.id);
       if (told) expect(told.growth).toBe(trend(shown.history, shown.totalTb, shown.usedTb).words);
     }
-  });
+  }, 20_000); // A whole app and a conversation with Ember: about 4 s alone, more on a busy machine.
 });
 
 describe("add-ons (the Premium split)", () => {

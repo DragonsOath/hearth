@@ -5262,6 +5262,14 @@ export const FEATURES: Feature[] = [
         file: "apps/server/src/app.test.ts",
         test: "Yes while Ember works: the phone hears once, with the outcome and the conversation to open",
       },
+      {
+        file: "tests/e2e/app-notices.spec.ts",
+        test: "inside the Hearth app: this phone turns notifications on, picks what it hears, and turns them off",
+      },
+      {
+        file: "tests/e2e/app-notices.spec.ts",
+        test: "Ember asks whether to notify when a task takes a while, and Yes reaches the phone once",
+      },
     ],
     ownerOnly:
       "Turning notifications on or off for a phone is done on that phone, by the owner: it makes the phone's own key, and Android asks the owner for its permission.",

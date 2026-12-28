@@ -773,6 +773,15 @@ export function scriptedProvider(
             durationMs: Date.now() - started,
           };
         }
+        // A task that takes a while (e2e, 12-28): long enough for the chat to ask "Would you like
+        // to be notified when it's done?", then a plain outcome.
+        if (now.includes("tidy the downloads slowly")) {
+          await new Promise((r) => setTimeout(r, 20_000));
+          return {
+            text: "The downloads folder is tidy: 12 leftovers removed. (test agent)",
+            durationMs: Date.now() - started,
+          };
+        }
         // How answers look (e2e): bold, code, and a citation of something the AI looked at.
         if (now.includes("show me how answers look")) {
           const list = await tool("list_services");

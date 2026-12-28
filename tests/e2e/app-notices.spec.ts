@@ -171,3 +171,59 @@ test("in a browser, the Hearth app's entry says where to turn it on", async ({ p
     "Turned on from the Hearth app on your phone",
   );
 });
+
+test("Ember asks whether to notify when a task takes a while, and Yes reaches the phone once", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  // The test AI answers (connected for this test, put back as it was after).
+  const ws = (await (await page.request.get("/api/workspace")).json()) as {
+    operator: { agentId?: string | null };
+  };
+  const wasConnected = Boolean(ws.operator.agentId);
+  await page.request.post("/api/agent/providers/claude-code/connect", { data: {} });
+  // A phone that has notifications on (its key is what the phone would fetch with).
+  const phone = `Bell ${testInfo.project.name}${Date.now() % 100000}`;
+  const made = await page.request.post("/api/notifications/app", { data: { name: phone } });
+  expect(made.status(), await made.text()).toBe(200);
+  const { id, key } = (await made.json()) as { id: string; key: string };
+  const inbox = async () =>
+    (
+      (await (
+        await page.request.get("/api/app-notify/inbox", {
+          headers: { authorization: `Bearer ${key}` },
+        })
+      ).json()) as { notices: { category: string; title: string; body: string; path: string }[] }
+    ).notices;
+  try {
+    await page.goto("/ask");
+    await page.locator("textarea").first().fill("tidy the downloads slowly");
+    await page.getByRole("button", { name: "Send" }).first().click();
+
+    // Not at once: only when the answer is taking a while.
+    const ask = page.getByTestId("notify-when-done");
+    await expect(ask).toHaveCount(0);
+    await expect(ask).toContainText("Would you like to be notified when it's done?", {
+      timeout: 30_000,
+    });
+    await expect(ask.getByTestId("notify-no")).toBeVisible();
+    await ask.getByTestId("notify-yes").click();
+    await expect(ask).toContainText("I'll send you a notification when this is done.");
+    expect(await inbox()).toEqual([]);
+
+    // The answer arrives: the question goes with it, and the phone hears once.
+    await expect(page.getByTestId("answer").last()).toContainText("The downloads folder is tidy", {
+      timeout: 60_000,
+    });
+    await expect(ask).toHaveCount(0);
+    await expect
+      .poll(async () => (await inbox()).map((n) => `${n.category}: ${n.body}`))
+      .toEqual(["ember-done: The downloads folder is tidy: 12 leftovers removed. (test agent)"]);
+    const [told] = await inbox();
+    expect(told!.title).toMatch(/finished a task$/);
+    expect(told!.path).toMatch(/^\/ask\/[0-9a-f-]{36}$/);
+  } finally {
+    await page.request.delete(`/api/notifications/channels/${id}`);
+    if (!wasConnected) await page.request.post("/api/agent/disconnect", { data: {} });
+  }
+});

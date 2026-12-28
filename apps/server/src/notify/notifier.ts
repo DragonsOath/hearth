@@ -1489,6 +1489,9 @@ export class Notifier {
         route.id === "media-arrivals" ||
         // Every download starting is a lot of messages: on only where you turn it on.
         route.id === "titles-grabbed" ||
+        // "Ember finished a task" is for the phone that turned notifications on (it starts on
+        // there); anywhere else it is the owner's choice.
+        route.id === "ember-done" ||
         route.channels.includes(id)
       ) {
         continue;

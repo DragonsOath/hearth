@@ -44,10 +44,11 @@ import {
   bareTitle,
   parseAnswer,
   parseAsk,
+  parseAsks,
   parseDecision,
   looserQueries,
   plainTitle,
-  readAiAnswer,
+  readAiAnswers,
   readAiPick,
   type Ask,
 } from "./parse";
@@ -245,10 +246,19 @@ export const UNKNOWN_AT_ONCE = 5;
 const LOG_DAYS = 90;
 /** A question nobody answered is given up on after this long. */
 const QUESTION_HOURS = 24;
+/** A question this new still waits for its answer when a new ask comes in. */
+const FRESH_QUESTION_MS = 30 * 60_000;
 /** A text the phone never fetched is not sent late. */
 const QUEUE_HOURS = 6;
-/** How long Hearth keeps looking for a requested title to arrive. */
-const READY_DAYS = 45;
+/**
+ * How long Hearth keeps looking for a requested title to arrive: a year, so a movie asked for
+ * months before its home release still gets its text (owner 12-28: "what if it's like a month
+ * from now, will a text go out"). After the first weeks it looks every few hours, not every few
+ * minutes, so old requests never weigh on the request app.
+ */
+const READY_DAYS = 365;
+const READY_OFTEN_DAYS = 45;
+const READY_SLOW_MS = 6 * 3_600_000;
 const MAX_BODY = 500;
 /** A picture message is small: carriers refuse large ones. */
 const PICTURE_BYTES = 280_000;
@@ -282,6 +292,8 @@ export class TextRequests {
   /** Called after any change, so open pages catch up. */
   onChange: (() => void) | undefined;
   private chain: Promise<unknown> = Promise.resolve();
+  /** When requests older than a few weeks were last looked at (they are looked at less often). */
+  private lastSlowLook = 0;
   private waiters = new Set<() => void>();
   /** Texts handed to the phone and not confirmed yet: id to how often and when. */
   private handed = new Map<number, { times: number; at: number }>();
@@ -1085,38 +1097,99 @@ export class TextRequests {
         .where(eq(t.textRequests.state, "asking"))
         .orderBy(desc(t.textRequests.at))
     ).find((r) => samePhone(r.phone, phone) && r.test === msg.test);
-    if (open) {
+    // A whole new ask while a question is open ("Can you get the Harry Potter series?") is a new
+    // request, never the answer (owner 12-28: JJ's Harry Potter text was sent on as last night's
+    // Cliff Booth). A question asked a moment ago stays open for its answer, and the new one's
+    // questions wait their turn; one nobody answered for a while is let go.
+    const newAsk =
+      open && parseAsk(body) && typeof parseAnswer(body, open.candidates ?? []) !== "number";
+    if (open && newAsk && open.updatedAt < this.ago(FRESH_QUESTION_MS)) {
+      await this.set(open.id, {
+        state: "dismissed",
+        note: "They asked for something else instead.",
+      });
+    } else if (open && !newAsk) {
       // They answered somewhere else (another chat): the replies follow them there.
       if (Object.keys(where).length) await this.set(open.id, where);
       await this.logIn(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });
       const r = await this.answer(open, body, settings);
+      await this.nextQuestion(phone, msg.test);
       this.changed();
       return r;
     }
 
-    const ask = await this.understand(body, settings);
-    if (!ask) {
+    const asks = await this.understand(body, settings);
+    if (!asks.length) {
       await this.logIn(phone, "ignored", ref ? { ref } : {});
       this.changed();
       return { outcome: "ignored" };
     }
-    const id = randomUUID();
-    await this.db.insert(t.textRequests).values({
-      id,
-      at: this.at(),
-      personId: person?.id ?? null,
-      phone,
-      text: body,
-      state: "asking",
-      seasons: ask.seasons ?? null,
-      test: msg.test,
-      ...where,
-      updatedAt: this.at(),
-    });
-    await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
-    const r = await this.resolve(id, ask, settings);
+    // Every title in the text is its own request (owner 12-28: "can you get x and y maybe even
+    // z"), each with its own answer, one after another.
+    let first: IncomingResult | undefined;
+    for (const ask of asks) {
+      const id = randomUUID();
+      await this.db.insert(t.textRequests).values({
+        id,
+        at: this.at(),
+        personId: person?.id ?? null,
+        phone,
+        text: body,
+        state: "asking",
+        seasons: ask.seasons ?? null,
+        test: msg.test,
+        ...where,
+        updatedAt: this.at(),
+      });
+      if (!first) await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+      const r = await this.resolve(id, ask, settings, asks.length > 1 ? ask.query : undefined);
+      first ??= r;
+    }
+    await this.nextQuestion(phone, msg.test);
     this.changed();
-    return r;
+    return first!;
+  }
+
+  /**
+   * One question at a time for each number: a question for a second title waits until the first
+   * is answered (or given up on), so "yes" always answers the question they just read.
+   */
+  private async askThem(
+    id: string,
+    values: Partial<RequestRow> & { question: string },
+  ): Promise<IncomingResult> {
+    const row = await this.row(id);
+    const busy = (
+      await this.db
+        .select()
+        .from(t.textRequests)
+        .where(and(eq(t.textRequests.state, "asking"), eq(t.textRequests.test, row.test)))
+    ).some((r) => r.id !== id && r.question && samePhone(r.phone, row.phone));
+    if (busy) {
+      await this.set(id, { ...values, state: "waiting" });
+      return { outcome: "asked", requestId: id };
+    }
+    await this.set(id, { ...values, state: "asking" });
+    await this.send(row.phone, values.question, { requestId: id, test: row.test });
+    return { outcome: "asked", requestId: id };
+  }
+
+  /** The next waiting question for this number, once none is open. */
+  private async nextQuestion(phone: string, test: boolean) {
+    const rows = (
+      await this.db
+        .select()
+        .from(t.textRequests)
+        .where(
+          and(inArray(t.textRequests.state, ["asking", "waiting"]), eq(t.textRequests.test, test)),
+        )
+        .orderBy(t.textRequests.at)
+    ).filter((r) => samePhone(r.phone, phone));
+    if (rows.some((r) => r.state === "asking" && r.question)) return;
+    const next = rows.find((r) => r.state === "waiting" && r.question);
+    if (!next) return;
+    await this.set(next.id, { state: "asking" });
+    await this.send(next.phone, next.question!, { requestId: next.id, test: next.test });
   }
 
   /** Too many texts from one number: the rest are dropped, with one line in the log. */
@@ -1153,35 +1226,55 @@ export class TextRequests {
    * Whether a text from someone on the list asks for a title. Plain asks are read by rule; the
    * rest go to Ember's AI when one is connected, and only then.
    */
-  private async understand(body: string, settings: RequestLineSettings): Promise<Ask | undefined> {
+  /** Every title the text asks for, in order: none when it is not a request. */
+  private async understand(body: string, settings: RequestLineSettings): Promise<Ask[]> {
     const ruled = parseAsk(body);
     // Ember reads every request when an AI is connected (owner 12-27: "Ember needs to figure out
-    // what movie they are requesting"): the rules only spot it, Ember names the real title.
-    if (ruled?.confidence === "strong" && !this.deps.ask) return ruled;
+    // what movie they are requesting"): the rules only spot it, Ember names the real titles.
+    if (ruled?.confidence === "strong" && !this.deps.ask) return this.byRule(body, ruled);
     const hinted = REQUEST_HINT_WORDS.some((w) => new RegExp(`\\b${w}\\b`, "i").test(body));
     // Worth the AI's moment: a likely ask, anything on a line that is only for requests, or a
     // text with a request word in it. Private chatter on the owner's own phone never gets here
     // (the phone keeps it), and is not sent on if it does.
     if (this.deps.ask && (ruled || settings.mode === "line" || hinted)) {
       try {
-        const read = readAiAnswer(await this.deps.ask(AI_SYSTEM, aiPrompt(body)));
+        const read = readAiAnswers(await this.deps.ask(AI_SYSTEM, aiPrompt(body)));
         // A plain ask the rules are sure of stays a request even if the AI misread it.
-        if (read === "no") return ruled?.confidence === "strong" ? ruled : undefined;
-        if (read) return { ...read, ...(read.type ? {} : ruled?.type ? { type: ruled.type } : {}) };
+        if (read === "no") return ruled?.confidence === "strong" ? this.byRule(body, ruled) : [];
+        if (read) {
+          if (read.length > 1) return read;
+          const one = read[0]!;
+          return [{ ...one, ...(one.type ? {} : ruled?.type ? { type: ruled.type } : {}) }];
+        }
         // An answer in some other shape says nothing either way: the rules decide.
       } catch {
         // No AI today (not connected, or the daily limit): the rules decide alone.
       }
     }
-    if (ruled) return ruled;
+    if (ruled) return this.byRule(body, ruled);
     // On a line that is only for requests, a short text may simply be the title. It counts only
     // when exactly one real title is called that, so "running late" never becomes a request.
-    if (settings.mode !== "line") return undefined;
+    if (settings.mode !== "line") return [];
     const bare = bareTitle(body);
     const app = bare ? await this.deps.requestApp().catch(() => undefined) : undefined;
-    if (!bare || !app) return undefined;
+    if (!bare || !app) return [];
     const hits = await this.deps.search(app.id, bare.query).catch(() => []);
-    return choose(hits, bare).winner ? bare : undefined;
+    return choose(hits, bare).winner ? [bare] : [];
+  }
+
+  /**
+   * The titles by rule: "x, y and z" are three, unless the whole of it is one real title
+   * ("Law and Order"), which the request app is asked about first.
+   */
+  private async byRule(body: string, whole: Ask): Promise<Ask[]> {
+    const parts = parseAsks(body);
+    if (parts.length < 2) return [whole];
+    const app = await this.deps.requestApp().catch(() => undefined);
+    if (app) {
+      const hits = await this.deps.search(app.id, whole.query).catch(() => []);
+      if (choose(hits, whole).exact) return [whole];
+    }
+    return parts;
   }
 
   /**
@@ -1271,6 +1364,8 @@ export class TextRequests {
     id: string,
     ask: Ask,
     settings: RequestLineSettings,
+    /** One title of several in the text: its own words, so the others never steer the search. */
+    words?: string,
   ): Promise<IncomingResult> {
     const row = await this.row(id);
     const app = await this.deps.requestApp().catch(() => undefined);
@@ -1284,7 +1379,8 @@ export class TextRequests {
     // Every reading worth a search (owner 12-27: "if it's searching the exact words it's going to
     // fail almost all the time, Seerr is finicky"): Ember's reading (or the rules'), the rules'
     // own and their shorter second reading, then shorter forms. Up to five searches, all kept.
-    const ruled = parseAsk(row.text) ?? bareTitle(row.text);
+    const said = words ?? row.text;
+    const ruled = words ? undefined : (parseAsk(row.text) ?? bareTitle(row.text));
     const readings: { ask: Ask; loose: boolean }[] = [];
     const add = (r: Ask | undefined, loose = false) => {
       if (!r?.query || readings.some((x) => plainTitle(x.ask.query) === plainTitle(r.query)))
@@ -1370,7 +1466,7 @@ export class TextRequests {
       if (titles.length) {
         try {
           const n = readAiPick(
-            await this.deps.ask(AI_PICK_SYSTEM, aiPickPrompt(row.text, titles)),
+            await this.deps.ask(AI_PICK_SYSTEM, aiPickPrompt(said, titles)),
             titles.length,
           );
           if (typeof n === "number") {
@@ -1388,18 +1484,14 @@ export class TextRequests {
       if (settings.confirmTitle && mayAsk) {
         const options = [pick.winner];
         const question = questionFor(options, ask.seasons);
-        await this.set(id, { state: "asking", serviceId: app.id, question, candidates: options });
-        await this.send(row.phone, question, { requestId: id, test: row.test });
-        return { outcome: "asked", requestId: id };
+        return this.askThem(id, { serviceId: app.id, question, candidates: options });
       }
       return this.found(id, pick.winner, ask.seasons, settings, app, loose);
     }
     if (!pick.options.length) {
       if (mayAsk) {
         const question = `I couldn't find "${ask.query.slice(0, 60)}". What's it called? Close is fine.`;
-        await this.set(id, { state: "asking", serviceId: app.id, question, candidates: [] });
-        await this.send(row.phone, question, { requestId: id, test: row.test });
-        return { outcome: "asked", requestId: id };
+        return this.askThem(id, { serviceId: app.id, question, candidates: [] });
       }
       await this.set(id, {
         state: "failed",
@@ -1415,9 +1507,7 @@ export class TextRequests {
     if (mayAsk) {
       const options = pick.options.slice(0, 3);
       const question = questionFor(options, ask.seasons);
-      await this.set(id, { state: "asking", serviceId: app.id, question, candidates: options });
-      await this.send(row.phone, question, { requestId: id, test: row.test });
-      return { outcome: "asked", requestId: id };
+      return this.askThem(id, { serviceId: app.id, question, candidates: options });
     }
     // No question allowed (or one was already asked): the closest match, and the owner is told
     // it is a guess. They decide either way.
@@ -2265,7 +2355,7 @@ export class TextRequests {
         .from(t.textRequests)
         .where(
           and(
-            eq(t.textRequests.state, "asking"),
+            inArray(t.textRequests.state, ["asking", "waiting"]),
             lt(t.textRequests.updatedAt, this.ago(QUESTION_HOURS * 3_600_000)),
           ),
         );
@@ -2278,6 +2368,12 @@ export class TextRequests {
         });
         changed = true;
       }
+      // A question that waited behind another goes out once that one is answered or given up on.
+      const waiting = await this.db
+        .select()
+        .from(t.textRequests)
+        .where(eq(t.textRequests.state, "waiting"));
+      for (const row of waiting) await this.nextQuestion(row.phone, row.test);
       const held = await this.db
         .select()
         .from(t.textRequests)
@@ -2329,8 +2425,12 @@ export class TextRequests {
         ),
       );
     let changed = false;
+    const slowTurn = this.now().getTime() - this.lastSlowLook >= READY_SLOW_MS;
+    if (slowTurn) this.lastSlowLook = this.now().getTime();
+    const often = this.ago(READY_OFTEN_DAYS * 86_400_000);
     for (const row of rows) {
       if (!row.title || !row.serviceId) continue;
+      if (row.at < often && !slowTurn) continue;
       const details = await this.deps
         .details(row.serviceId, row.title.mediaType, row.title.tmdbId)
         .catch(() => undefined);

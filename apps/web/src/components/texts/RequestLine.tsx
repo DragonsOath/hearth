@@ -65,6 +65,7 @@ const input =
 export const STATE_WORDS: Record<TextRequestState, string> = {
   unknown: "Unknown number",
   asking: "Ember asked them a question",
+  waiting: "Ember's next question for them",
   pending: "Waiting for you",
   have: "Already have it",
   approved: "Approved, being requested",

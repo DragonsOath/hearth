@@ -642,6 +642,20 @@ describe("what Hearth already has", () => {
     expect(await l.texts.waiting()).toEqual([]);
   });
 
+  it("still texts when the title lands months later (owner 12-28: a movie not out yet)", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+    const [req] = await l.requests();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    await l.texts.tick();
+    l.later(80 * 24 * 60);
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.tick();
+    expect((await l.requests())[0]!.state).toBe("ready");
+    expect((await l.out()).at(-1)!.body).toMatch(/^New on .*Harbor Lights \(2019\), your request/);
+  });
+
   it("texts the requester when the title lands: the trailer, where to watch, and the banner", async () => {
     const l = await line();
     await l.texts.saveSettings({ serverName: "  The Den " });
@@ -966,6 +980,25 @@ describe("Ember works out the title, and checks it with them (owner 12-27)", () 
     expect((await l.out()).at(-1)!.body).toBe(
       "Got it: Harbor Lights (2019). I've sent it for an OK, and I'll text you when it's on its way.",
     );
+  });
+
+  it("a new ask while a question is open is a new request, not the answer (owner 12-28: JJ)", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "Harbor Lights", "type": "movie", "year": null}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get that lighthouse movie on the coast" });
+    expect((await l.requests())[0]!.state).toBe("asking");
+    // JJ's question was from the night before.
+    l.later(13 * 60);
+    await l.texts.incoming({ from: MARY, body: "Can you get the new season of Tracker?" });
+    const rows = await l.requests();
+    expect(rows).toHaveLength(2);
+    const old = rows.find((r) => r.text.includes("lighthouse"))!;
+    const fresh = rows.find((r) => r.text.includes("Tracker"))!;
+    expect(old.state).toBe("dismissed");
+    expect(fresh.state).not.toBe("dismissed");
+    expect((await l.out()).map((m) => m.body).join("\n")).not.toMatch(/Got it: Harbor Lights/);
   });
 
   it("picks from the real titles the search found when the words fit more than one", async () => {
@@ -1947,5 +1980,50 @@ describe("what counts as already there", () => {
     expect(haveAlready({ title: "x", status: "processing" }, "movie")).toBe("requested");
     expect(haveAlready({ title: "x", status: "not requested" }, "movie")).toBeUndefined();
     expect(haveAlready({ title: "x", status: "deleted" }, "movie")).toBeUndefined();
+  });
+});
+
+describe("several titles at once (owner 12-28)", () => {
+  it("one text asking for two titles makes two requests", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    const rows = await l.requests();
+    expect(rows.map((r) => [r.title?.tmdbId, r.state]).sort()).toEqual([
+      [HARBOR, "pending"],
+      [SIGNAL, "pending"],
+    ]);
+  });
+
+  it("asks one question at a time, and the next goes out once the first is answered", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    const questions = () =>
+      l.out().then((o) => o.map((m) => m.body).filter((b) => b.startsWith("Did you mean")));
+    expect(await questions()).toEqual([
+      "Did you mean Harbor Lights, the 2019 movie? Reply yes or no.",
+    ]);
+    expect((await l.requests()).map((r) => r.state).sort()).toEqual(["asking", "waiting"]);
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect(await questions()).toHaveLength(2);
+    expect((await questions())[1]).toMatch(/^Did you mean Signal Hill/);
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect((await l.requests()).map((r) => r.state)).toEqual(["pending", "pending"]);
+  });
+
+  it("a second ask right after a question waits behind it instead of replacing it", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights" });
+    await l.texts.incoming({ from: MARY, body: "can you get Signal Hill too" });
+    const states = async () =>
+      Object.fromEntries((await l.requests()).map((r) => [r.text, r.state]));
+    expect(await states()).toEqual({
+      "can you get Harbor Lights": "asking",
+      "can you get Signal Hill too": "waiting",
+    });
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect(await states()).toEqual({
+      "can you get Harbor Lights": "pending",
+      "can you get Signal Hill too": "asking",
+    });
   });
 });

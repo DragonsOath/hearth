@@ -4,9 +4,11 @@ import {
   looserQueries,
   parseAnswer,
   parseAsk,
+  parseAsks,
   parseDecision,
   plainTitle,
   readAiAnswer,
+  readAiAnswers,
 } from "./parse";
 
 describe("reading a text by rule", () => {
@@ -112,6 +114,8 @@ describe("reading a text by rule", () => {
       "harry",
     ]);
     expect(looserQueries("dune")).toEqual([]);
+    // "that new dune movie": "new" only says when (website video, 12-27).
+    expect(looserQueries("that new dune movie")).toEqual(["new dune movie", "dune movie", "dune"]);
   });
 
   it("finds the ask in the middle of a friendly text", () => {
@@ -243,5 +247,46 @@ describe("Ember's AI answer", () => {
     expect(readAiAnswer('{"request": true}')).toBeUndefined();
     expect(readAiAnswer('{"request": "true", "title": "Dune"}')).toBeUndefined();
     expect(readAiAnswer("{not json}")).toBeUndefined();
+  });
+});
+
+describe("several titles in one text (owner 12-28)", () => {
+  const queries = (t: string) => parseAsks(t).map((a) => a.query);
+  it("reads every title asked for, in order", () => {
+    expect(queries("Can you get Dune, Wicked and Severance?")).toEqual([
+      "dune",
+      "wicked",
+      "severance",
+    ]);
+    expect(queries("can you get dune and wicked maybe even severance too")).toEqual([
+      "dune",
+      "wicked",
+      "severance",
+    ]);
+    expect(queries("hey can you grab The Bear season 3 & Shogun")).toEqual(["the bear", "shogun"]);
+    const two = parseAsks("Can you add the new season of Tracker and the movie Sinners please");
+    expect(two).toMatchObject([
+      { query: "tracker", seasons: "latest" },
+      { query: "sinners", type: "movie" },
+    ]);
+  });
+  it("one title stays one", () => {
+    expect(queries("Can you get the Harry Potter series that is on HBO")).toHaveLength(1);
+    expect(queries("can you get Dune")).toEqual(["dune"]);
+    expect(parseAsks("running late, see you soon")).toEqual([]);
+  });
+  it("Ember can list several, and the old one-title answer still reads", () => {
+    expect(
+      readAiAnswers(
+        '{"request": true, "titles": [{"title": "Dune", "type": "movie"}, {"title": "Wicked", "type": null}, {"title": "Dune"}]}',
+      ),
+    ).toEqual([
+      { query: "dune", type: "movie", confidence: "strong" },
+      { query: "wicked", confidence: "strong" },
+    ]);
+    expect(readAiAnswers('{"request": true, "title": "Dune"}')).toEqual([
+      { query: "dune", confidence: "strong" },
+    ]);
+    expect(readAiAnswers('{"request": false}')).toBe("no");
   });
 });

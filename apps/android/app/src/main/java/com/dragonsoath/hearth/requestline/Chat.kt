@@ -63,6 +63,8 @@ object Chat {
         val thread: String,
         /** The group chat it was said in, if any. */
         val group: String?,
+        /** The messaging app gave this message its own time (not the notification's). */
+        val exact: Boolean = false,
     )
 
     /**
@@ -146,8 +148,9 @@ object Chat {
             val sender = squash(l.sender ?: return null)
             val text = l.text.trim()
             if (sender.isEmpty() || text.isEmpty() || NO_WORDS.matches(text)) return null
-            val time = millis(l.time).takeIf { it > 0 } ?: millis(fallbackTime)
-            return Arrived(sender, l.senderUri, text.take(2000), time, thread, group)
+            val own = millis(l.time).takeIf { it > 0 }
+            val time = own ?: millis(fallbackTime)
+            return Arrived(sender, l.senderUri, text.take(2000), time, thread, group, exact = own != null)
         }
         // The app lists the messages one by one: the best case, with who said each and when.
         if (note.messages.isNotEmpty()) return note.messages.mapNotNull { make(it, note.time) }
@@ -225,10 +228,13 @@ object Chat {
      * own, and when it arrived as a plain text too (the text receiver saw it as well).
      *
      * Two arrivals are the same message when the same number said the same words within two
-     * minutes of each other. The same words said again later are a new message.
+     * minutes of each other. The same words said again later are a new message. When the
+     * messaging app gave both arrivals their own time ([exact]), only the same time is the same
+     * message: someone answering "yes" twice in a minute said it twice (owner 12-27: a friend's
+     * second "yes" was taken for the first one and never reached Hearth).
      */
     class Seen(json: String? = null, private val cap: Int = 300) {
-        private data class Mark(val who: String, val words: String, val time: Long)
+        private data class Mark(val who: String, val words: String, val time: Long, val exact: Boolean = false)
 
         private val marks = ArrayList<Mark>()
 
@@ -237,7 +243,7 @@ object Chat {
                 val a = JSONArray(json ?: "[]")
                 for (i in 0 until a.length()) {
                     val o = a.optJSONObject(i) ?: continue
-                    marks.add(Mark(o.optString("w"), o.optString("t"), o.optLong("at")))
+                    marks.add(Mark(o.optString("w"), o.optString("t"), o.optLong("at"), o.optBoolean("x")))
                 }
             } catch (_: Exception) {
                 marks.clear()
@@ -249,22 +255,29 @@ object Chat {
 
         /** True the first time this message is seen (and remembers it); false for a repeat. */
         @Synchronized
-        fun isNew(number: String, text: String, time: Long): Boolean {
+        fun isNew(number: String, text: String, time: Long, exact: Boolean = false): Boolean {
             val w = who(number)
             val t = words(text)
-            if (marks.any { it.who == w && it.words == t && kotlin.math.abs(it.time - time) <= WINDOW_MS }) return false
-            marks.add(Mark(w, t, time))
+            val same = marks.any {
+                it.who == w && it.words == t &&
+                    kotlin.math.abs(it.time - time) <= (if (exact && it.exact) SAME_TIME_MS else WINDOW_MS)
+            }
+            if (same) return false
+            marks.add(Mark(w, t, time, exact))
             while (marks.size > cap) marks.removeAt(0)
             return true
         }
 
         @Synchronized
         fun toJson(): String = JSONArray(
-            marks.map { JSONObject().put("w", it.who).put("t", it.words).put("at", it.time) },
+            marks.map { JSONObject().put("w", it.who).put("t", it.words).put("at", it.time).put("x", it.exact) },
         ).toString()
 
         companion object {
             const val WINDOW_MS = 120_000L
+
+            /** Two exact times this close are the same message posted again. */
+            const val SAME_TIME_MS = 1_000L
         }
     }
 
@@ -331,7 +344,7 @@ object Chat {
             if (config.blocked.any { Rules.samePhone(it, number) }) { why(Saw.BLOCKED); continue }
             if (!Rules.shouldForward(number, a.text, config)) { why(Saw.NOT_REQUEST); continue }
             val time = if (at > 0) at else now
-            if (!seen.isNew(number, a.text, time)) { why(Saw.REPEAT); continue }
+            if (!seen.isNew(number, a.text, time, exact = a.exact && at == a.time)) { why(Saw.REPEAT); continue }
             passedFrom = why(Saw.PASSED)
             out.add(
                 Protocol.Incoming(

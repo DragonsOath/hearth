@@ -211,6 +211,20 @@ class ChatTest {
         assertTrue(seen.isNew("+15550104455", "get Dune", now))
     }
 
+    @Test fun yesTwiceInAMinuteIsTwoAnswers() {
+        // Owner 12-27: "Yes" to one question, then "yes" to the next a minute later. Each has
+        // its own time in the messaging app, so the second is a new message, not a repeat.
+        val seen = Chat.Seen()
+        val asked = own().copy(answering = listOf(mary.phone))
+        assertEquals(1, forward(chat(Chat.Line("Mary", "Yes", now - 60_000)), asked, seen).size)
+        val both = chat(Chat.Line("Mary", "Yes", now - 60_000), Chat.Line("Mary", "yes", now))
+        assertEquals(1, forward(both, asked, seen).size)
+        // The app posting the same notification again is still the same two messages.
+        assertEquals(0, forward(both, asked, seen).size)
+        // The text receiver seeing the second one too is still one message.
+        assertFalse(seen.isNew("15550102233", "yes", now + 2_000))
+    }
+
     @Test fun whatWasSeenIsRememberedBetweenRestarts() {
         val seen = Chat.Seen()
         seen.isNew("+15550102233", "get Dune", now)

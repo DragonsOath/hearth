@@ -173,6 +173,15 @@ class RequestLineService : Service() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
         // Remembered before sending: a crash in between must never send the same text twice.
         store.rememberSent(m.id)
+        // A request that came in a chat (RCS) is answered in that chat, with the messaging app's
+        // own Reply: the card first when the app takes a picture there, then the words. The words
+        // never wait on the card: a carrier picture message goes outside the chat, and to a
+        // friend's iPhone it showed "Not Sent" and never arrived (owner 12-27). When the chat
+        // takes no picture, the card follows as a picture message after the words.
+        if (m.thread != null && ChatListener.reply(this, m.thread, m.to, m.body)) {
+            report(m.id, true, null, picture = if (m.picture) cardInChat(m) else null, via = "chat")
+            return
+        }
         // A picture goes as a picture message (the messaging app's Reply takes words only).
         if (m.picture && canText && sendPicture(m)) return
         // Words go back into the conversation they came from (the same chat, the same group),
@@ -246,6 +255,50 @@ class RequestLineService : Service() {
             pictures.remove(m.id)
             file.delete()
             false
+        }
+    }
+
+    /**
+     * The card of a text whose words already went into the chat: into the chat too when the
+     * messaging app takes a picture there (true); otherwise as a picture message of its own, the
+     * card alone, whose outcome changes nothing (false: Hearth counts the words as the answer).
+     */
+    private fun cardInChat(m: Protocol.Outgoing): Boolean {
+        val file = File(File(cacheDir, "request-line").apply { mkdirs() }, "${m.id}-card")
+        return try {
+            val (bytes, type) = client()?.picture(m.id) ?: return false
+            file.writeBytes(bytes)
+            val uri = FileProvider.getUriForFile(this, "$packageName.requestline", file)
+            if (ChatListener.replyPicture(this, m.thread, m.to, uri, type)) {
+                // The app reads it when it sends; it goes with the cache after a while.
+                true
+            } else {
+                file.delete()
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) sendCardAlone(m, bytes, type)
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "The card could not go (${e.javaClass.simpleName}); the words went")
+            file.delete()
+            false
+        }
+    }
+
+    /** The card as a picture message with no words (they went into the chat already). */
+    private fun sendCardAlone(m: Protocol.Outgoing, bytes: ByteArray, type: String) {
+        val file = File(File(cacheDir, "request-line").apply { mkdirs() }, "${m.id}-alone.mms")
+        try {
+            file.writeBytes(Mms.sendRequest(m.to, "", bytes, type, "hearthcard${m.id}"))
+            val uri = FileProvider.getUriForFile(this, "$packageName.requestline", file)
+            for (pkg in listOf("com.android.phone", "com.android.mms.service"))
+                try { grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            // No report: the answer was the words. The file goes with the cache.
+            smsManager().sendMultimediaMessage(this, uri, null, null, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "The card could not go as a picture message (${e.javaClass.simpleName})")
+            file.delete()
         }
     }
 

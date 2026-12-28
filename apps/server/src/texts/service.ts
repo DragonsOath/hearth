@@ -42,10 +42,15 @@ import {
   aiPickPrompt,
   aiPrompt,
   bareTitle,
+  isReaction,
+  isSmallTalk,
   parseAnswer,
   parseAsk,
   parseAsks,
+  parseCancel,
   parseDecision,
+  parseMoreSeasons,
+  parseStatus,
   looserQueries,
   plainTitle,
   readAiAnswers,
@@ -183,6 +188,8 @@ export interface TextRequestsDeps {
     create: (input: NewJob) => Promise<Job>;
     decide: (id: string, decision: "approve" | "decline", fingerprint?: string) => Promise<Job>;
     get: (id: string) => Promise<Job>;
+    /** A waiting plan taken back by the person who asked: not a decision. */
+    withdraw: (id: string, why: string) => Promise<void>;
   };
   /**
    * Ember's AI with no tools, asked lightly (agents.suggest). Throws when no AI is connected or
@@ -275,7 +282,9 @@ export type IncomingOutcome =
   | "asked"
   | "pending"
   | "have"
-  | "failed";
+  | "failed"
+  | "status"
+  | "cancelled";
 
 export interface IncomingResult {
   outcome: IncomingOutcome;
@@ -936,7 +945,7 @@ export class TextRequests {
     return p ? { type: p.type, bytes: Buffer.from(p.data, "base64") } : undefined;
   }
 
-  private async logIn(
+  private async noteIncoming(
     phone: string,
     status: "read" | "ignored" | "limited",
     opts: { body?: string; requestId?: string; ref?: string } = {},
@@ -1068,7 +1077,7 @@ export class TextRequests {
     if (isOwner && settings.approveByText && settings.mode === "line") {
       const decision = parseDecision(body);
       if (decision) {
-        await this.logIn(phone, "read", { body, ...(ref ? { ref } : {}) });
+        await this.noteIncoming(phone, "read", { body, ...(ref ? { ref } : {}) });
         await this.ownerReply(decision, phone, msg.test);
         this.changed();
         return { outcome: "decided" };
@@ -1077,7 +1086,7 @@ export class TextRequests {
 
     const person = await this.personFor(phone);
     if (person?.status === "blocked") {
-      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
       return { outcome: "blocked" };
     }
     if (!person && !isOwner) return this.stranger(phone, body, settings, msg.test, ref, where);
@@ -1087,6 +1096,14 @@ export class TextRequests {
         .update(t.textPeople)
         .set({ lastTextAt: this.at() })
         .where(eq(t.textPeople.id, person.id));
+
+    // A reaction to an earlier text ("Loved “Got it: Dune”", as an iPhone sends it): never a
+    // request and never the answer to a question.
+    if (isReaction(body)) {
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
+      this.changed();
+      return { outcome: "ignored" };
+    }
 
     // The answer to Ember's question, when one is open for this number.
     // (A carrier may hand the same number over with or without its country code.)
@@ -1101,6 +1118,24 @@ export class TextRequests {
     // request, never the answer (owner 12-28: JJ's Harry Potter text was sent on as last night's
     // Cliff Booth). A question asked a moment ago stays open for its answer, and the new one's
     // questions wait their turn; one nobody answered for a while is let go.
+    // "Any update?" and "never mind Dune" are about what they already asked, whether or not a
+    // question is open: never read as its answer.
+    const checking = parseStatus(body);
+    if (checking !== undefined) {
+      await this.noteIncoming(phone, "read", { body, ...(ref ? { ref } : {}) });
+      await this.status(phone, msg.test, checking, open);
+      this.changed();
+      return { outcome: "status" };
+    }
+    const takeBack = parseCancel(body);
+    if (takeBack !== undefined) {
+      const done = await this.takeBack(phone, msg.test, takeBack, open, body, ref);
+      if (done) {
+        await this.nextQuestion(phone, msg.test);
+        this.changed();
+        return done;
+      }
+    }
     const newAsk =
       open && parseAsk(body) && typeof parseAnswer(body, open.candidates ?? []) !== "number";
     if (open && newAsk && open.updatedAt < this.ago(FRESH_QUESTION_MS)) {
@@ -1111,27 +1146,49 @@ export class TextRequests {
     } else if (open && !newAsk) {
       // They answered somewhere else (another chat): the replies follow them there.
       if (Object.keys(where).length) await this.set(open.id, where);
-      await this.logIn(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });
+      await this.noteIncoming(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });
       const r = await this.answer(open, body, settings);
       await this.nextQuestion(phone, msg.test);
       this.changed();
       return r;
     }
 
+    // "thanks!", "lol", a thumbs up: nothing to do, and no AI is asked about it.
+    if (isSmallTalk(body)) {
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
+      this.changed();
+      return { outcome: "ignored" };
+    }
+    // "Season 2 too": more of the show they just asked for.
+    const more = parseMoreSeasons(body);
+    if (more !== undefined) {
+      const done = await this.moreSeasons(phone, msg.test, more, body, person?.id, where, ref);
+      if (done) {
+        this.changed();
+        return done;
+      }
+    }
+
     const asks = await this.understand(body, settings);
     if (!asks.length) {
-      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
       this.changed();
       return { outcome: "ignored" };
     }
     // Every title in the text is its own request (owner 12-28: "can you get x and y maybe even
     // z"), each with its own answer, one after another.
     let first: IncomingResult | undefined;
+    // Several titles: the same moment for all of them (they read as one text in Hearth), and one
+    // answer for the whole text once each is looked up, instead of a text per title.
+    const several = asks.length > 1;
+    const at = this.at();
+    const ids: string[] = [];
     for (const ask of asks) {
       const id = randomUUID();
+      ids.push(id);
       await this.db.insert(t.textRequests).values({
         id,
-        at: this.at(),
+        at,
         personId: person?.id ?? null,
         phone,
         text: body,
@@ -1141,10 +1198,12 @@ export class TextRequests {
         ...where,
         updatedAt: this.at(),
       });
-      if (!first) await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
-      const r = await this.resolve(id, ask, settings, asks.length > 1 ? ask.query : undefined);
+      if (!first)
+        await this.noteIncoming(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+      const r = await this.resolve(id, ask, settings, several ? ask.query : undefined, several);
       first ??= r;
     }
+    if (several) await this.sayAll(ids, asks, settings);
     await this.nextQuestion(phone, msg.test);
     this.changed();
     return first!;
@@ -1157,6 +1216,8 @@ export class TextRequests {
   private async askThem(
     id: string,
     values: Partial<RequestRow> & { question: string },
+    /** One title of several: its question waits until the answer for the whole text is sent. */
+    hold = false,
   ): Promise<IncomingResult> {
     const row = await this.row(id);
     const busy = (
@@ -1165,7 +1226,7 @@ export class TextRequests {
         .from(t.textRequests)
         .where(and(eq(t.textRequests.state, "asking"), eq(t.textRequests.test, row.test)))
     ).some((r) => r.id !== id && r.question && samePhone(r.phone, row.phone));
-    if (busy) {
+    if (busy || hold) {
       await this.set(id, { ...values, state: "waiting" });
       return { outcome: "asked", requestId: id };
     }
@@ -1190,6 +1251,294 @@ export class TextRequests {
     if (!next) return;
     await this.set(next.id, { state: "asking" });
     await this.send(next.phone, next.question!, { requestId: next.id, test: next.test });
+  }
+
+  /** "Dune", "Dune and Arcane", "Dune, Arcane and The Bear". */
+  private static listed(names: string[]): string {
+    return names.length < 2
+      ? (names[0] ?? "")
+      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  }
+
+  /** The title as a text names it: "Dune: Part Two (2024)", "The Bear, season 2". */
+  private static named(row: RequestRow, fallback?: string): string {
+    // Still being checked with them: the one title Ember asked about.
+    const title = row.title ?? (row.candidates?.length === 1 ? row.candidates[0] : undefined);
+    if (!title) return fallback ? `"${fallback.slice(0, 60)}"` : "that one";
+    const what = textRequestTitle(
+      title,
+      row.seasons === "latest" ? undefined : (row.seasons ?? undefined),
+    );
+    return title.year && !what.includes(String(title.year)) ? `${what} (${title.year})` : what;
+  }
+
+  /** Their recent requests, newest first: what "any update?" and "never mind" are about. */
+  private async recentFor(phone: string, test: boolean, days: number): Promise<RequestRow[]> {
+    return (
+      await this.db
+        .select()
+        .from(t.textRequests)
+        .where(
+          and(eq(t.textRequests.test, test), gte(t.textRequests.at, this.ago(days * 86_400_000))),
+        )
+        .orderBy(desc(t.textRequests.at))
+    ).filter((r) => samePhone(r.phone, phone));
+  }
+
+  /** Whether a request is the one their words name ("dune" for Dune: Part Two). */
+  private static isNamed(row: RequestRow, words: string): boolean {
+    const want = plainTitle(words);
+    if (!want) return false;
+    const have = [row.title?.title, ...(row.candidates ?? []).map((c) => c.title)]
+      .filter((x): x is string => Boolean(x))
+      .map(plainTitle);
+    // Their own words only while no title is known: one text can name several titles.
+    return have.length
+      ? have.some((h) => h.includes(want) || want.includes(h))
+      : plainTitle(row.text).includes(want);
+  }
+
+  /**
+   * One answer for a text that asked for several titles (owner 12-28: "what if one request I
+   * already own and the other I don't"): what is already there, what went for an OK, what could
+   * not be found, and that questions follow. Then the card for each title already there, then the
+   * first question.
+   */
+  private async sayAll(ids: string[], asks: Ask[], settings: RequestLineSettings) {
+    const rows = await Promise.all(ids.map((id) => this.row(id)));
+    const first = rows[0];
+    if (!first) return;
+    const server = await this.server();
+    const name = (r: RequestRow) => TextRequests.named(r, asks[ids.indexOf(r.id)]?.query);
+    const there = settings.answerHave
+      ? rows.filter((r) => r.state === "have" && r.have === "available")
+      : [];
+    const onWay = rows.filter(
+      (r) =>
+        (settings.answerHave && r.state === "have" && r.have === "requested") ||
+        (r.state === "dismissed" && r.title),
+    );
+    const sent = rows.filter((r) => r.state === "pending");
+    const lost = rows.filter((r) => r.state === "failed" && !r.title);
+    const stuck = rows.filter((r) => r.state === "failed" && r.title);
+    const asking = rows.filter((r) => r.state === "waiting" || r.state === "asking");
+    const be = (n: number) => (n > 1 ? "are" : "is");
+    const lines: string[] = [];
+    const L = TextRequests.listed;
+    if (there.length) lines.push(`${L(there.map(name))} ${be(there.length)} already on ${server}.`);
+    if (onWay.length) lines.push(`${L(onWay.map(name))} ${be(onWay.length)} already on the way.`);
+    if (sent.length)
+      lines.push(
+        `I sent ${L(sent.map(name))} for an OK${settings.tellWhenReady ? `, and I'll text you when ${sent.length > 1 ? "each one lands" : "it lands"}` : ""}.`,
+      );
+    if (lost.length) lines.push(`I couldn't find ${L(lost.map(name))}.`);
+    if (stuck.length)
+      lines.push(
+        `${L(stuck.map(name))} hit a snag, so I passed ${stuck.length > 1 ? "them" : "it"} on.`,
+      );
+    if (asking.length)
+      lines.push(
+        asking.length > 1 ? "A couple of quick questions next." : "One quick question next.",
+      );
+    if (lines.length)
+      await this.send(first.phone, lines.join(" "), {
+        requestId: first.id,
+        test: first.test,
+        long: true,
+      });
+    await this.announceAll(sent);
+    // The picture card for each title already there, as a single ask would get.
+    for (const r of there) await this.tellHave(r.id);
+    for (const r of onWay) if (r.state === "have") await this.set(r.id, { told: true });
+  }
+
+  /**
+   * "Any update?", "is Dune here yet?": where each of their requests is, in one text. An open
+   * question stays open and is asked again at the end.
+   */
+  private async status(phone: string, test: boolean, words: string, open?: RequestRow) {
+    const rows = (await this.recentFor(phone, test, 365)).filter(
+      (r) => r.state !== "ignored" && !(r.state === "dismissed" && !r.title),
+    );
+    const named = words ? rows.filter((r) => TextRequests.isNamed(r, words)) : rows;
+    const server = await this.server();
+    const where = (r: RequestRow): string => {
+      switch (r.state) {
+        case "asking":
+        case "waiting":
+          return "waiting on your answer";
+        case "pending":
+          return "waiting for an OK";
+        case "approved":
+        case "requested":
+          return "approved and on its way";
+        case "ready":
+          return `here, on ${server}`;
+        case "have":
+          return r.have === "available" ? `already on ${server}` : "already on its way";
+        case "declined":
+          return "not this time";
+        case "expired":
+          return "wasn't approved in time";
+        case "failed":
+          return "hit a snag, and it's been passed on";
+        case "dismissed":
+          return r.note?.includes("never mind") ? "taken off the list" : "already on its way";
+        default:
+          return "being looked at";
+      }
+    };
+    let text: string;
+    if (!rows.length) text = "You don't have any requests right now. Just text me what you'd like.";
+    else if (!named.length)
+      text = `I don't have a request for "${words.slice(0, 60)}" from you yet. Text "can you get ${words.slice(0, 60)}" and I'll send it for an OK.`;
+    else {
+      // Their latest word on each title: a request asked twice shows once.
+      const seen = new Set<string>();
+      const shown = named
+        .filter((r) => {
+          const key = r.title ? `${r.title.mediaType}:${r.title.tmdbId}` : r.id;
+          return !seen.has(key) && seen.add(key);
+        })
+        .slice(0, 6);
+      text =
+        shown.length === 1
+          ? `${TextRequests.named(shown[0]!)}: ${where(shown[0]!)}.`
+          : [
+              "Here's where your requests are:",
+              ...shown.map((r) => `${TextRequests.named(r)}: ${where(r)}`),
+            ].join("\n");
+    }
+    if (open?.question) text += `\n\nStill waiting on this one: ${open.question}`;
+    await this.send(phone, text, { test, long: true, ...(open ? { requestId: open.id } : {}) });
+  }
+
+  /**
+   * "Never mind Dune", "cancel that": takes a request back while it still waits (an open
+   * question, or the owner's OK). One the owner already approved cannot be taken back by text:
+   * the owner is told instead. Nothing matched: not a take-back after all (undefined).
+   */
+  private async takeBack(
+    phone: string,
+    test: boolean,
+    words: string,
+    open: RequestRow | undefined,
+    body: string,
+    ref?: string,
+  ): Promise<IncomingResult | undefined> {
+    const recent = await this.recentFor(phone, test, 7);
+    const live = ["asking", "waiting", "pending", "approved", "requested"];
+    let targets: RequestRow[];
+    if (words)
+      targets = recent.filter((r) => live.includes(r.state) && TextRequests.isNamed(r, words));
+    else if (open) targets = [open];
+    else {
+      // "Never mind" alone: the newest thing still waiting, from the last day.
+      const newest = recent.find(
+        (r) => ["asking", "waiting", "pending"].includes(r.state) && r.at >= this.ago(86_400_000),
+      );
+      targets = newest
+        ? recent.filter(
+            (r) => r.at === newest.at && ["asking", "waiting", "pending"].includes(r.state),
+          )
+        : [];
+    }
+    if (!targets.length) return undefined;
+    await this.noteIncoming(phone, "read", {
+      body,
+      requestId: targets[0]!.id,
+      ...(ref ? { ref } : {}),
+    });
+    const off: RequestRow[] = [];
+    const late: RequestRow[] = [];
+    for (const r of targets) {
+      if (r.state === "approved" || r.state === "requested") {
+        late.push(r);
+        continue;
+      }
+      await this.set(r.id, { state: "dismissed", note: "They said never mind." });
+      // Its plan is withdrawn so it leaves the owner's list too. Withdrawn, never declined: a
+      // text is not the owner's decision (the request is already set aside, so no "sorry" text).
+      if (r.state === "pending" && r.jobId)
+        await this.deps.jobs
+          .withdraw(r.jobId, `${await this.nameOf(r)} said never mind by text.`)
+          .catch(() => undefined);
+      off.push(r);
+    }
+    const L = TextRequests.listed;
+    const parts: string[] = [];
+    if (off.length)
+      parts.push(
+        off.some((r) => r.title)
+          ? `No problem, I took ${L(off.map((r) => TextRequests.named(r)))} off the list.`
+          : "No problem.",
+      );
+    if (late.length) {
+      parts.push(
+        `${L(late.map((r) => TextRequests.named(r)))} ${late.length > 1 ? "were" : "was"} already approved, so I let them know you don't need ${late.length > 1 ? "them" : "it"} any more.`,
+      );
+      const who = await this.nameOf(late[0]!);
+      await this.deps
+        .notify?.({
+          message: {
+            title: `${who} doesn't need ${L(late.map((r) => TextRequests.named(r)))} any more`,
+            lines: [
+              `They texted: "${plain(body)}"`,
+              "It was already approved, so nothing was undone. Remove it in your request app if you like.",
+            ],
+            severity: "info",
+          },
+        })
+        .catch(() => undefined);
+    }
+    await this.send(phone, parts.join(" "), { requestId: targets[0]!.id, test });
+    return { outcome: "cancelled", requestId: targets[0]!.id };
+  }
+
+  /**
+   * "Season 2 too": more of the show they asked for in the last day. Nothing to attach it to:
+   * not this after all (undefined), and the text is read the usual way.
+   */
+  private async moreSeasons(
+    phone: string,
+    test: boolean,
+    seasons: Ask["seasons"],
+    body: string,
+    personId: string | undefined,
+    where: { via?: "sms" | "chat"; thread?: string; groupName?: string },
+    ref?: string,
+  ): Promise<IncomingResult | undefined> {
+    const show = (await this.recentFor(phone, test, 1)).find(
+      (r) =>
+        r.title?.mediaType === "tv" &&
+        ["pending", "approved", "requested", "ready", "have"].includes(r.state),
+    );
+    const app = show ? await this.deps.requestApp().catch(() => undefined) : undefined;
+    if (!show?.title || !app) return undefined;
+    const id = randomUUID();
+    await this.db.insert(t.textRequests).values({
+      id,
+      at: this.at(),
+      personId: personId ?? null,
+      phone,
+      text: body,
+      state: "asking",
+      seasons: seasons ?? null,
+      test,
+      ...where,
+      updatedAt: this.at(),
+    });
+    await this.noteIncoming(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+    const settings = await this.settings();
+    const r = await this.found(id, show.title, seasons, settings, app);
+    const row = await this.row(id);
+    if (row.state === "pending")
+      await this.send(
+        phone,
+        `Got it: ${TextRequests.named(row)}. I've sent it for an OK${settings.tellWhenReady ? ", and I'll text you when it lands" : ""}.`,
+        { requestId: id, test },
+      );
+    return r;
   }
 
   /** Too many texts from one number: the rest are dropped, with one line in the log. */
@@ -1218,7 +1567,8 @@ export class TextRequests {
     )
       return false;
     // One line per ten minutes says it happened; a flood does not fill the log.
-    if (!day.some((m) => m.status === "limited" && m.at >= ten)) await this.logIn(phone, "limited");
+    if (!day.some((m) => m.status === "limited" && m.at >= ten))
+      await this.noteIncoming(phone, "limited");
     return true;
   }
 
@@ -1301,7 +1651,7 @@ export class TextRequests {
       waiting.some((w) => samePhone(w.phone, phone)) ||
       waiting.length >= UNKNOWN_AT_ONCE
     ) {
-      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
       return { outcome: "ignored" };
     }
     const id = randomUUID();
@@ -1323,7 +1673,7 @@ export class TextRequests {
       ...where,
       updatedAt: this.at(),
     });
-    await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+    await this.noteIncoming(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
     await this.announce(id);
     this.changed();
     return { outcome: "unknown", requestId: id };
@@ -1366,6 +1716,11 @@ export class TextRequests {
     settings: RequestLineSettings,
     /** One title of several in the text: its own words, so the others never steer the search. */
     words?: string,
+    /**
+     * One title of several in a text: a clear title goes straight on (the answer for the whole
+     * text names each one, so a wrong one is easy to say), questions wait, nothing is texted yet.
+     */
+    several = false,
   ): Promise<IncomingResult> {
     const row = await this.row(id);
     const app = await this.deps.requestApp().catch(() => undefined);
@@ -1481,37 +1836,38 @@ export class TextRequests {
     const mayAsk = settings.askQuestions && !row.question;
     if (pick.winner) {
       // Checked with them first: "Do you mean Harry Potter, the 2026 show? Reply yes or no."
-      if (settings.confirmTitle && mayAsk) {
+      if (settings.confirmTitle && mayAsk && !several) {
         const options = [pick.winner];
         const question = questionFor(options, ask.seasons);
         return this.askThem(id, { serviceId: app.id, question, candidates: options });
       }
-      return this.found(id, pick.winner, ask.seasons, settings, app, loose);
+      return this.found(id, pick.winner, ask.seasons, settings, app, loose, several);
     }
     if (!pick.options.length) {
       if (mayAsk) {
         const question = `I couldn't find "${ask.query.slice(0, 60)}". What's it called? Close is fine.`;
-        return this.askThem(id, { serviceId: app.id, question, candidates: [] });
+        return this.askThem(id, { serviceId: app.id, question, candidates: [] }, several);
       }
       await this.set(id, {
         state: "failed",
         serviceId: app.id,
         note: `Nothing called "${ask.query.slice(0, 60)}" was found in ${app.name}.`,
       });
-      await this.send(row.phone, "Sorry, I couldn't find that one.", {
-        requestId: id,
-        test: row.test,
-      });
+      if (!several)
+        await this.send(row.phone, "Sorry, I couldn't find that one.", {
+          requestId: id,
+          test: row.test,
+        });
       return { outcome: "failed", requestId: id };
     }
     if (mayAsk) {
       const options = pick.options.slice(0, 3);
       const question = questionFor(options, ask.seasons);
-      return this.askThem(id, { serviceId: app.id, question, candidates: options });
+      return this.askThem(id, { serviceId: app.id, question, candidates: options }, several);
     }
     // No question allowed (or one was already asked): the closest match, and the owner is told
     // it is a guess. They decide either way.
-    return this.found(id, pick.options[0]!, ask.seasons, settings, app, true);
+    return this.found(id, pick.options[0]!, ask.seasons, settings, app, true, several);
   }
 
   /** What the requester answered to Ember's one question. */
@@ -1570,6 +1926,8 @@ export class TextRequests {
     settings: RequestLineSettings,
     app: { id: string; name: string },
     guess = false,
+    /** One title of several: the answer for the whole text says it (and sends the card). */
+    several = false,
   ): Promise<IncomingResult> {
     const row = await this.row(id);
     let details: TitleDetails;
@@ -1608,6 +1966,25 @@ export class TextRequests {
         }
       } else seasons = "all";
     }
+    // Part of the show is already there (owner 12-28): only the seasons it lacks are asked for,
+    // and they hear which ones they already have.
+    let already: number[] = [];
+    if (full.mediaType === "tv" && seasons === "all") {
+      const known = (details.seasons ?? []).filter((s) => s.number > 0);
+      const missing = known
+        .filter((s) => !IN_LIBRARY.has(s.status) && !ON_ITS_WAY.has(s.status))
+        .map((s) => s.number);
+      already = known.filter((s) => IN_LIBRARY.has(s.status)).map((s) => s.number);
+      if (missing.length && missing.length < known.length && already.length) {
+        seasons = missing;
+        note = [
+          note,
+          `${seasonWords(already, true)} already there, so this asks for ${seasonWords(missing)}.`,
+        ]
+          .filter(Boolean)
+          .join(" ");
+      } else already = [];
+    }
     const base = { title: full, seasons: seasons ?? null, serviceId: app.id, note: note ?? null };
     if (details.status === "blocklisted") {
       await this.set(id, {
@@ -1621,7 +1998,9 @@ export class TextRequests {
     const have = haveAlready(details, full.mediaType, seasons);
     if (have) {
       await this.set(id, { ...base, state: "have", have, told: false });
-      if (settings.answerHave) await this.tellHave(id);
+      if (several) {
+        if (!settings.answerHave) await this.announce(id);
+      } else if (settings.answerHave) await this.tellHave(id);
       else await this.announce(id);
       return { outcome: "have", requestId: id };
     }
@@ -1637,7 +2016,11 @@ export class TextRequests {
         r.id !== id &&
         r.title?.tmdbId === full.tmdbId &&
         r.title.mediaType === full.mediaType &&
-        r.test === row.test,
+        r.test === row.test &&
+        // Other seasons of the same show are their own request ("season 2 too").
+        (!Array.isArray(r.seasons) ||
+          !Array.isArray(seasons) ||
+          r.seasons.some((n) => seasons.includes(n))),
     );
     if (same) {
       await this.set(id, {
@@ -1697,13 +2080,14 @@ export class TextRequests {
       return { outcome: "failed", requestId: id };
     }
     await this.set(id, { ...base, state: "pending", jobId: job.id });
-    await this.announce(id);
+    // One of several: the owner hears about the whole text at once (sayAll).
+    if (!several) await this.announce(id);
     // They checked the title with Ember, so they hear it went on (owner 12-27: "it responds with
     // either we have it or the request has been sent").
     if (row.question)
       await this.send(
         row.phone,
-        `Got it: ${title.title}${title.year ? ` (${title.year})` : ""}. I've sent it for an OK, and I'll text you when it's on its way.`,
+        `Got it: ${title.title}${title.year ? ` (${title.year})` : ""}.${already.length && Array.isArray(seasons) ? ` You've already got ${seasonWords(already)}, so I asked for ${seasonWords(seasons)}.` : ""} I've sent it for an OK, and I'll text you when it's on its way.`,
         { requestId: id, test: row.test },
       );
     return { outcome: "pending", requestId: id };
@@ -1994,6 +2378,76 @@ export class TextRequests {
         { requestId: row.id, test: false },
       );
     await this.set(id, { announcedAt: this.at() });
+  }
+
+  /**
+   * One notice for several titles from one text: "Mary wants Dune, Arcane and The Bear", with
+   * an Approve and a Decline for each on Discord. Held through quiet hours like any notice (each
+   * is then sent on its own when they end).
+   */
+  private async announceAll(rows: RequestRow[]): Promise<void> {
+    const fresh = rows.filter((r) => !r.announcedAt && r.state === "pending");
+    if (fresh.length < 2) {
+      for (const r of fresh) await this.announce(r.id);
+      return;
+    }
+    if (await this.deps.quiet?.().catch(() => false)) return;
+    const settings = await this.settings();
+    const first = fresh[0]!;
+    const name = await this.nameOf(first);
+    const titles = fresh.map((r) => TextRequests.named(r));
+    const appUrl = await this.deps.appUrl?.().catch(() => undefined);
+    const link = appUrl ? `${appUrl.replace(/\/+$/, "")}/#needs-you` : undefined;
+    const message: Message = {
+      title: `${name} ${name === "You" ? "want" : "wants"} ${TextRequests.listed(titles)}`.slice(
+        0,
+        250,
+      ),
+      lines: [
+        ...fresh.filter((r) => r.note).map((r) => `${TextRequests.named(r)}: ${r.note}`),
+        "Approve or decline each in Hearth, or all at once. Nothing is requested until you approve.",
+        ...(first.test ? ["This was a test text from Settings."] : []),
+      ],
+      severity: "info",
+      ...(link ? { link } : {}),
+    };
+    const discord = (await getSetting(this.db, "text_requests_discord")) ?? {};
+    const rich: OwnerNotice["rich"] = {
+      payload: {
+        embeds: [
+          {
+            title: message.title,
+            description: [`They texted: "${plain(first.text)}"`, ...message.lines].join("\n"),
+          },
+        ],
+        allowed_mentions: { parse: [] },
+      },
+      // Buttons only once the owner linked their Discord account (see announce).
+      ...(discord.approver
+        ? {
+            components: fresh.slice(0, 5).map((r) => ({
+              type: 1,
+              components: [
+                {
+                  type: 2,
+                  style: 3,
+                  label: `Approve ${r.title?.title ?? "it"}`.slice(0, 80),
+                  custom_id: `tr:a:${r.id}`,
+                },
+                { type: 2, style: 4, label: "Decline", custom_id: `tr:d:${r.id}` },
+              ],
+            })),
+          }
+        : {}),
+    };
+    await this.deps.notify?.({ message, rich }).catch(() => undefined);
+    if (!first.test && settings.approveByText && settings.mode === "line" && settings.ownerPhone)
+      await this.send(
+        settings.ownerPhone,
+        `${message.title}. Reply YES or NO, and I'll go through them one at a time.`,
+        { requestId: first.id, test: false },
+      );
+    for (const r of fresh) await this.set(r.id, { announcedAt: this.at() });
   }
 
   /* ---------- the owner decides ---------- */
@@ -2598,6 +3052,21 @@ const sameWords = (a: string, b: string) =>
   a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
 const IN_LIBRARY = new Set(["available", "partly available"]);
+
+/** "season 2", "seasons 1 to 3", "seasons 1, 3 and 5" (with "is"/"are" when `be`). */
+export function seasonWords(numbers: number[], be = false): string {
+  const n = [...new Set(numbers)].sort((a, b) => a - b);
+  const run = n.length > 2 && n.every((x, i) => i === 0 || x === n[i - 1]! + 1);
+  const list = run
+    ? `${n[0]} to ${n[n.length - 1]}`
+    : n.length < 2
+      ? String(n[0] ?? "")
+      : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+  return `${n.length === 1 ? "Season" : "Seasons"} ${list}${be ? (n.length === 1 ? " is" : " are") : ""}`.replace(
+    /^S/,
+    be ? "S" : "s",
+  );
+}
 const ON_ITS_WAY = new Set(["requested", "processing"]);
 
 /**

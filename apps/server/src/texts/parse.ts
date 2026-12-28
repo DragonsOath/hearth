@@ -249,27 +249,139 @@ export function parseAsks(text: string): Ask[] {
 /** At most this many titles are read from one text. */
 export const MAX_ASKS = 5;
 
+/** A list line's own marker: "1.", "2)", "-", "*", "•". */
+const LIST_MARK = /^\s*(?:\d{1,2}\s*[.)]|[-*•·])\s*/;
+
 /** The words after "can you get", or nothing when the text does not ask for anything. */
 function askedFor(text: string): string | undefined {
-  if (text.length > 240) return undefined;
-  let s = tidy(text);
-  // Several sentences: the one that asks. "Hey! Can you add Dune? Thanks so much" asks in the middle.
-  const parts = s.split(/(?<=[.!?])\s+|\n+/).filter(Boolean);
-  let trigger: RegExpExecArray | null = null;
-  for (const part of parts.length ? parts : [s]) {
-    let p = part.replace(GREETING, "").replace(NAME_CALL, "").replace(GREETING, "").trim();
-    p = p.replace(/^(?:so|and|also|oh|ok|okay|btw|ps|p\.s\.)[\s,]+/, "");
-    for (const re of TRIGGERS) {
-      const m = re.exec(p);
-      if (m) {
-        trigger = m;
-        s = p.slice(m[0].length);
-        break;
+  if (text.length > 400) return undefined;
+  // One title per line, as people send lists ("can you get:\nDune\nArcane"): the lines are kept
+  // apart until the asking words are found, then the lines after them join the ask.
+  const lines = text
+    .split(/\r?\n+/)
+    .map((l) => tidy(l.replace(LIST_MARK, "")))
+    .filter(Boolean);
+  for (let li = 0; li < lines.length; li++) {
+    // Several sentences: the one that asks. "Hey! Can you add Dune? Thanks so much" asks in the middle.
+    const parts = lines[li]!.split(/(?<=[.!?])\s+/).filter(Boolean);
+    for (const part of parts) {
+      let p = part.replace(GREETING, "").replace(NAME_CALL, "").replace(GREETING, "").trim();
+      p = p.replace(/^(?:so|and|also|oh|ok|okay|btw|ps|p\.s\.)[\s,]+/, "");
+      // "Can you get:" before a list: the asking words end the line.
+      p = `${p.replace(/\s*:\s*$/, "")} `;
+      for (const re of TRIGGERS) {
+        const m = re.exec(p);
+        if (!m) continue;
+        const rest = p
+          .slice(m[0].length)
+          .replace(/^[:\s-]+/, "")
+          .trim();
+        const more = lines.slice(li + 1).filter(listItem);
+        return [rest, ...more].filter((x) => x.replace(/[?!.,:;\s]/g, "")).join(", ");
       }
     }
-    if (trigger) break;
   }
-  return trigger ? s : undefined;
+  return undefined;
+}
+
+/** A line of a list that names something: short, and not small talk ("thanks!"). */
+function listItem(line: string): boolean {
+  const s = cleanQuery(line);
+  return Boolean(s) && s.split(" ").length <= 10 && !CHATTER.test(s) && !EMPTY_TITLES.has(s);
+}
+
+/**
+ * A reaction to an earlier text, as an iPhone sends it to an Android phone ("Loved “Got it:
+ * Dune”", "Laughed at “...”", "Reacted 😂 to “...”"), or a Google Messages reaction said the same
+ * way. Never a request and never an answer to a question.
+ */
+export function isReaction(text: string): boolean {
+  const s = text.trim().replace(/[‘’]/g, "'");
+  return /^(?:loved|liked|disliked|laughed at|emphasi[sz]ed|questioned|removed (?:a|an) [\w\s!?]{1,20} from|reacted .{1,12} to|reacted to)\s+["“'«].*$/i.test(
+    s,
+  );
+}
+
+/**
+ * A text that is only small talk ("thanks!", "lol", "ok", a thumbs up): nothing to do and nothing
+ * to answer, unless a question is waiting on it (the caller checks that first).
+ */
+export function isSmallTalk(text: string): boolean {
+  const raw = text.trim();
+  if (!raw) return true;
+  // Only emoji, symbols and punctuation.
+  if (!/[\p{L}\p{N}]/u.test(raw)) return true;
+  const s = cleanQuery(tidy(raw)).replace(/\s*(?:so much|a lot|again|!+)$/g, "");
+  // Only polite words ("thanks!", "thank you so much"): nothing is left once they are taken out.
+  if (!s) return true;
+  return (
+    CHATTER.test(s) ||
+    /^(?:thanks|thank you|thx|ty|tysm|ok|okay|cool|great|awesome|perfect|sweet|nice|love it|love you|lol|lmao|haha+|you'?re the best|ur the best|appreciate it)(?:\s+(?:so much|a lot|again|man|bro|dude|mom|dad|babe|love|buddy|ember))*$/.test(
+      s,
+    )
+  );
+}
+
+/**
+ * "Never mind Dune", "cancel that", "forget the bear": taking back something they asked for.
+ * The title words when they named one, an empty string when they did not.
+ */
+export function parseCancel(text: string): string | undefined {
+  const s = tidy(text).replace(/[.!?]+$/, "");
+  const m =
+    /^(?:oh\s+|actually\s+|wait\s+|sorry\s+|ok\s+|okay\s+)*(?:never ?mind|nvm|cancel|scratch|forget|don'?t (?:get|grab|add|need|bother with|worry about)|no longer need|i don'?t (?:need|want) (?:it|that)? ?any ?more)\b(?:\s+(?:about|on|the request for|my request for))?\s*(.*)$/.exec(
+      s,
+    );
+  if (!m) return undefined;
+  const rest = cleanQuery(m[1] ?? "")
+    .replace(/^(?:that|this|it|that one|this one|the last one|the request|my request|request)$/, "")
+    .replace(/\s+(?:please|pls|then|anymore|any more|i'?ve got it|i found it|i watched it)$/, "")
+    .trim();
+  return rest;
+}
+
+/**
+ * "Any update?", "did you get my request?", "is Dune here yet?": asking how their requests are
+ * going. The title words when they named one, an empty string when they did not.
+ */
+export function parseStatus(text: string): string | undefined {
+  const s = tidy(text).replace(/[?!.]+$/, "");
+  if (
+    /^(?:any (?:updates?|news|luck)|what'?s the (?:status|update)|status|update|how'?s (?:my|the) requests?(?: going| coming)?|how (?:are|is) my requests?(?: going| coming)?|did you get (?:my (?:request|text|message)s?|it|that|them)|did (?:it|that|my request) go through|what did i ask for|what have i (?:asked|requested))(?: on (?:it|that|those|them))?$/.test(
+      s,
+    )
+  )
+    return "";
+  const named =
+    /^(?:is|has|did)\s+(.+?)\s+(?:here|there|ready|up|in|on plex|on the server|come in|arrive|arrived|downloaded|done|available)(?: yet)?$/.exec(
+      s,
+    ) ??
+    /^when (?:will|is|does)\s+(.+?)\s+(?:be )?(?:here|ready|up|coming|come in|arrive|available)$/.exec(
+      s,
+    );
+  if (!named) return undefined;
+  const q = cleanQuery(named[1]!).replace(/^(?:it|that|my request|the request)$/, "");
+  return q;
+}
+
+/**
+ * "Season 2 too", "and the next season", "also seasons 1-3": more of the show they just asked
+ * for, with no title of its own.
+ */
+export function parseMoreSeasons(text: string): Ask["seasons"] | undefined {
+  const s = tidy(text)
+    .replace(/[.!?]+$/, "")
+    .replace(
+      /^(?:oh\s+|and\s+|also\s+|plus\s+|ok\s+|okay\s+|can you (?:also )?(?:get|add|grab)\s+)+/,
+      "",
+    )
+    .replace(/(?:\s+(?:too|also|as well|please|pls|if you can))+$/, "")
+    .trim();
+  const { rest, seasons } = takeSeasons(s);
+  if (seasons === undefined) return undefined;
+  return /^(?:of (?:it|that|that one|the show)|for (?:it|that)|too|also)?$/.test(rest.trim())
+    ? seasons
+    : undefined;
 }
 
 /** An ask from the words that name it ("the new season of tracker"). */

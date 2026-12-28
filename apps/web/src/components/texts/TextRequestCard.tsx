@@ -389,3 +389,115 @@ export function TextRequestCard({
     </li>
   );
 }
+
+/**
+ * Requests waiting on the owner, with one "Approve all" above the ones a single text asked for
+ * together (owner 12-28: "can you get x and y maybe even z"). Each is still approved with the
+ * fingerprint of the plan its own card shows; one that fails says so and the rest go on.
+ */
+export function TextRequestList({
+  requests,
+  linked = false,
+}: {
+  requests: TextRequest[];
+  linked?: boolean;
+}) {
+  const together = (r: TextRequest) => `${r.phone}|${r.at}`;
+  const groups = new Map<string, TextRequest[]>();
+  for (const r of requests)
+    if (r.state === "pending" && r.approval)
+      groups.set(together(r), [...(groups.get(together(r)) ?? []), r]);
+  const shown = new Set<string>();
+  return (
+    <>
+      {requests.map((r) => {
+        const key = together(r);
+        const group = groups.get(key) ?? [];
+        const lead = group.length > 1 && !shown.has(key) && group[0]!.id === r.id;
+        if (lead) shown.add(key);
+        return (
+          <TextRequestGroupItem key={r.id} lead={lead ? group : undefined}>
+            <TextRequestCard request={r} linked={linked} />
+          </TextRequestGroupItem>
+        );
+      })}
+    </>
+  );
+}
+
+function TextRequestGroupItem({ lead, children }: { lead?: TextRequest[]; children: ReactNode }) {
+  return (
+    <>
+      {lead && <ApproveAll group={lead} />}
+      {children}
+    </>
+  );
+}
+
+function ApproveAll({ group }: { group: TextRequest[] }) {
+  const decide = useDecideTextRequest();
+  const refresh = useRefreshTextRequests();
+  const [step, setStep] = useState(0);
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [failed, setFailed] = useState<string>();
+  const who = group[0]!.from;
+  const run = async () => {
+    setState("busy");
+    setFailed(undefined);
+    let bad = 0;
+    for (const [i, r] of group.entries()) {
+      setStep(i + 1);
+      try {
+        await decide.mutateAsync({
+          id: r.id,
+          decision: "approve",
+          ...(r.approval ? { fingerprint: r.approval.fingerprint } : {}),
+        });
+      } catch {
+        bad++;
+      }
+    }
+    if (bad)
+      setFailed(
+        `${bad} of ${group.length} could not be approved. Check ${bad > 1 ? "them" : "it"} below.`,
+      );
+    setState("done");
+    window.setTimeout(refresh, 900);
+  };
+  return (
+    <li
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/15 bg-panel/60 px-4 py-2.5"
+      data-testid="text-request-group-bar"
+      aria-live="polite"
+    >
+      <p className="text-[0.86rem] text-muted">
+        {who === "You" ? "You" : who} asked for {group.length} titles in one text.
+      </p>
+      {failed ? (
+        <p role="alert" className="text-[0.8rem] text-bad">
+          {failed}
+        </p>
+      ) : state === "done" ? (
+        <p className="inline-flex min-h-11 items-center gap-2 text-[0.88rem] font-medium text-ok">
+          <Swap at="done">
+            <Check />
+            Approved all {group.length}
+          </Swap>
+        </p>
+      ) : (
+        <Button
+          tone="primary"
+          disabled={state === "busy"}
+          onClick={() => void run()}
+          data-testid="text-request-approve-all"
+        >
+          <Swap at={state === "busy" ? `b${step}` : "a"}>
+            {state === "busy"
+              ? `Approving ${step} of ${group.length}`
+              : `Approve all ${group.length}`}
+          </Swap>
+        </Button>
+      )}
+    </li>
+  );
+}

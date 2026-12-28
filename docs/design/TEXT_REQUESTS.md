@@ -131,6 +131,25 @@ that) is never dropped quietly. It waits on the owner with the reason, they are 
 other, and they can try again or clear it. The requester is not texted about Hearth's own
 trouble, and never told "approved" unless the request app really took it.
 
+### A conversation, not one text (owner 12-28)
+
+- **Several titles** (`parseAsks`): "x, y and z", "maybe even", "also", and lists after "can you
+  get:" (one title per line, numbered or bulleted), at most five. A whole text that is one real
+  title ("Law and Order") stays one. All rows of one text share one `at`. Clear titles go straight
+  on (no yes/no each: the answer names every title, so a wrong one is easy to say); unclear ones
+  queue their questions (`waiting`). `sayAll` sends one answer for the text, then the card for
+  each title already there, then the first question. The owner gets one notice (`announceAll`;
+  Discord buttons per title) and the web list groups them under **Approve all**.
+- **Partly there**: a show asked for whole, with some seasons in the library, asks only for the
+  missing seasons and says which they have. Another season of a show already asked for is its
+  own request (the "already asked" check compares seasons).
+- **Before anything else** (`read`): a reaction (`isReaction`) is ignored even while a question
+  is open; "any update?" / "is X here yet?" (`parseStatus`) answers with their requests' states
+  and repeats an open question; "never mind X" / "cancel that" (`parseCancel`) dismisses a
+  request still waiting (its plan is declined without a "sorry" text) and tells the owner about
+  one already approved. After an open question: small talk (`isSmallTalk`) gets no reply, and
+  "season 2 too" (`parseMoreSeasons`) adds to the show asked for in the last day.
+
 ## When it lands
 
 Approving answers "Approved: {title}. I'll text you when it lands." (the owner's own wording if

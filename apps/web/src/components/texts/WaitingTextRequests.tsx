@@ -1,6 +1,6 @@
 import { useTextRequestsWaiting } from "../../data/textRequests";
 import { Skeleton } from "../ui";
-import { TextRequestCard } from "./TextRequestCard";
+import { TextRequestList } from "./TextRequestCard";
 
 /**
  * The text requests that wait on the owner, as list items for Home's "needs you" list. The
@@ -18,9 +18,7 @@ export function WaitingTextRequests() {
   if (isError || !data) return null;
   return (
     <>
-      {data.map((r) => (
-        <TextRequestCard key={r.id} request={r} linked />
-      ))}
+      <TextRequestList requests={data} linked />
     </>
   );
 }

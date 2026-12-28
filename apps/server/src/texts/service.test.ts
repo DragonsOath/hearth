@@ -975,6 +975,8 @@ describe("Ember works out the title, and checks it with them (owner 12-27)", () 
     });
     await l.texts.incoming({ from: MARY, body: "can you get that lighthouse movie on the coast" });
     expect((await l.requests())[0]!.state).toBe("asking");
+    // JJ's question was from the night before.
+    l.later(13 * 60);
     await l.texts.incoming({ from: MARY, body: "Can you get the new season of Tracker?" });
     const rows = await l.requests();
     expect(rows).toHaveLength(2);
@@ -1964,5 +1966,50 @@ describe("what counts as already there", () => {
     expect(haveAlready({ title: "x", status: "processing" }, "movie")).toBe("requested");
     expect(haveAlready({ title: "x", status: "not requested" }, "movie")).toBeUndefined();
     expect(haveAlready({ title: "x", status: "deleted" }, "movie")).toBeUndefined();
+  });
+});
+
+describe("several titles at once (owner 12-28)", () => {
+  it("one text asking for two titles makes two requests", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    const rows = await l.requests();
+    expect(rows.map((r) => [r.title?.tmdbId, r.state]).sort()).toEqual([
+      [HARBOR, "pending"],
+      [SIGNAL, "pending"],
+    ]);
+  });
+
+  it("asks one question at a time, and the next goes out once the first is answered", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    const questions = () =>
+      l.out().then((o) => o.map((m) => m.body).filter((b) => b.startsWith("Did you mean")));
+    expect(await questions()).toEqual([
+      "Did you mean Harbor Lights, the 2019 movie? Reply yes or no.",
+    ]);
+    expect((await l.requests()).map((r) => r.state).sort()).toEqual(["asking", "waiting"]);
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect(await questions()).toHaveLength(2);
+    expect((await questions())[1]).toMatch(/^Did you mean Signal Hill/);
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect((await l.requests()).map((r) => r.state)).toEqual(["pending", "pending"]);
+  });
+
+  it("a second ask right after a question waits behind it instead of replacing it", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights" });
+    await l.texts.incoming({ from: MARY, body: "can you get Signal Hill too" });
+    const states = async () =>
+      Object.fromEntries((await l.requests()).map((r) => [r.text, r.state]));
+    expect(await states()).toEqual({
+      "can you get Harbor Lights": "asking",
+      "can you get Signal Hill too": "waiting",
+    });
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect(await states()).toEqual({
+      "can you get Harbor Lights": "pending",
+      "can you get Signal Hill too": "asking",
+    });
   });
 });

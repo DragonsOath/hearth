@@ -172,11 +172,14 @@ export interface TextPerson {
  * - ready: it arrived in the library (and the requester was told, when that is on).
  * - failed: it did not work (nothing found, the request app refused or was down); waits on the
  *   owner with the reason, to try again or clear.
+ * - waiting: Ember has a question for them, which waits until their open question is answered
+ *   (one text can ask for several titles; one question at a time).
  * - declined, expired, dismissed: ended without a request.
  */
 export type TextRequestState =
   | "unknown"
   | "asking"
+  | "waiting"
   | "pending"
   | "have"
   | "approved"

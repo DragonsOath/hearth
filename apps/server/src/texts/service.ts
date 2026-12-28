@@ -1085,7 +1085,12 @@ export class TextRequests {
         .where(eq(t.textRequests.state, "asking"))
         .orderBy(desc(t.textRequests.at))
     ).find((r) => samePhone(r.phone, phone) && r.test === msg.test);
-    if (open) {
+    // A whole new ask while a question is still open ("Can you get the Harry Potter series?"
+    // the morning after "Did you mean Cliff Booth?") is a new request, never the answer: the old
+    // question is let go (owner 12-28: JJ's Harry Potter text was sent on as Cliff Booth).
+    if (open && parseAsk(body) && typeof parseAnswer(body, open.candidates ?? []) !== "number") {
+      await this.set(open.id, { state: "dismissed", note: "They asked for something else instead." });
+    } else if (open) {
       // They answered somewhere else (another chat): the replies follow them there.
       if (Object.keys(where).length) await this.set(open.id, where);
       await this.logIn(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });

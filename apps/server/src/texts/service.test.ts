@@ -968,6 +968,23 @@ describe("Ember works out the title, and checks it with them (owner 12-27)", () 
     );
   });
 
+  it("a new ask while a question is open is a new request, not the answer (owner 12-28: JJ)", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "Harbor Lights", "type": "movie", "year": null}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get that lighthouse movie on the coast" });
+    expect((await l.requests())[0]!.state).toBe("asking");
+    await l.texts.incoming({ from: MARY, body: "Can you get the new season of Tracker?" });
+    const rows = await l.requests();
+    expect(rows).toHaveLength(2);
+    const old = rows.find((r) => r.text.includes("lighthouse"))!;
+    const fresh = rows.find((r) => r.text.includes("Tracker"))!;
+    expect(old.state).toBe("dismissed");
+    expect(fresh.state).not.toBe("dismissed");
+    expect((await l.out()).map((m) => m.body).join("\n")).not.toMatch(/Got it: Harbor Lights/);
+  });
+
   it("picks from the real titles the search found when the words fit more than one", async () => {
     const l = await line({
       confirm: true,

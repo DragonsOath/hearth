@@ -276,6 +276,10 @@ export function looserQueries(query: string): string[] {
   };
   let q = query.replace(/^(?:the|a|an|that|this)\s+(?=\S)/, "");
   add(q);
+  // "that new dune movie": "new" says when, not what it is called (exact wording is tried first,
+  // so a title that starts with "New" is still found).
+  q = q.replace(/^(?:new|latest|newest|recent|other)\s+(?=\S)/, "");
+  add(q);
   q = q.replace(/\b(?:tv\s+)?(?:show|series|movie|film|documentary|miniseries|one)\b/g, " ").trim();
   add(q);
   const words = q.split(" ").filter(Boolean);

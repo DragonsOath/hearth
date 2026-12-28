@@ -112,6 +112,8 @@ describe("reading a text by rule", () => {
       "harry",
     ]);
     expect(looserQueries("dune")).toEqual([]);
+    // "that new dune movie": "new" only says when (website video, 12-27).
+    expect(looserQueries("that new dune movie")).toEqual(["new dune movie", "dune movie", "dune"]);
   });
 
   it("finds the ask in the middle of a friendly text", () => {

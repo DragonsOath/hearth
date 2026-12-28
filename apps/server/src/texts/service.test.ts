@@ -2137,3 +2137,28 @@ describe("the rest of the conversation (owner 12-28: think how people text)", ()
     );
   });
 });
+
+describe("a show partly there (owner 12-28)", () => {
+  it("asks only for the seasons it lacks, and says which they already have", async () => {
+    const l = await line({ confirm: true });
+    l.media.control({ haveSeasons: { tmdbId: SIGNAL, seasons: [1, 2] } });
+    await l.texts.incoming({ from: MARY, body: "can you get the show Signal Hill" });
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    const row = (await l.requests())[0]!;
+    expect(row).toMatchObject({ state: "pending", seasons: [3] });
+    expect(row.note).toBe("Seasons 1 and 2 are already there, so this asks for season 3.");
+    expect((await l.out()).at(-1)!.body).toBe(
+      "Got it: Signal Hill (2018). You've already got seasons 1 and 2, so I asked for season 3. I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+  });
+});
+
+describe("the owner hears about one text once (owner 12-28)", () => {
+  it("one notice for several titles, naming each", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    expect(l.notices.map((n) => n.message.title)).toEqual([
+      "Mary wants Harbor Lights (2019) and Signal Hill (2018)",
+    ]);
+  });
+});

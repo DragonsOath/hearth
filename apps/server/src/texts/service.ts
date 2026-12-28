@@ -1343,6 +1343,7 @@ export class TextRequests {
         test: first.test,
         long: true,
       });
+    await this.announceAll(sent);
     // The picture card for each title already there, as a single ask would get.
     for (const r of there) await this.tellHave(r.id);
     for (const r of onWay) if (r.state === "have") await this.set(r.id, { told: true });
@@ -1955,6 +1956,25 @@ export class TextRequests {
         }
       } else seasons = "all";
     }
+    // Part of the show is already there (owner 12-28): only the seasons it lacks are asked for,
+    // and they hear which ones they already have.
+    let already: number[] = [];
+    if (full.mediaType === "tv" && seasons === "all") {
+      const known = (details.seasons ?? []).filter((s) => s.number > 0);
+      const missing = known
+        .filter((s) => !IN_LIBRARY.has(s.status) && !ON_ITS_WAY.has(s.status))
+        .map((s) => s.number);
+      already = known.filter((s) => IN_LIBRARY.has(s.status)).map((s) => s.number);
+      if (missing.length && missing.length < known.length && already.length) {
+        seasons = missing;
+        note = [
+          note,
+          `${seasonWords(already, true)} already there, so this asks for ${seasonWords(missing)}.`,
+        ]
+          .filter(Boolean)
+          .join(" ");
+      } else already = [];
+    }
     const base = { title: full, seasons: seasons ?? null, serviceId: app.id, note: note ?? null };
     if (details.status === "blocklisted") {
       await this.set(id, {
@@ -2050,13 +2070,14 @@ export class TextRequests {
       return { outcome: "failed", requestId: id };
     }
     await this.set(id, { ...base, state: "pending", jobId: job.id });
-    await this.announce(id);
+    // One of several: the owner hears about the whole text at once (sayAll).
+    if (!several) await this.announce(id);
     // They checked the title with Ember, so they hear it went on (owner 12-27: "it responds with
     // either we have it or the request has been sent").
     if (row.question)
       await this.send(
         row.phone,
-        `Got it: ${title.title}${title.year ? ` (${title.year})` : ""}. I've sent it for an OK, and I'll text you when it's on its way.`,
+        `Got it: ${title.title}${title.year ? ` (${title.year})` : ""}.${already.length && Array.isArray(seasons) ? ` You've already got ${seasonWords(already)}, so I asked for ${seasonWords(seasons)}.` : ""} I've sent it for an OK, and I'll text you when it's on its way.`,
         { requestId: id, test: row.test },
       );
     return { outcome: "pending", requestId: id };
@@ -2347,6 +2368,76 @@ export class TextRequests {
         { requestId: row.id, test: false },
       );
     await this.set(id, { announcedAt: this.at() });
+  }
+
+  /**
+   * One notice for several titles from one text: "Mary wants Dune, Arcane and The Bear", with
+   * an Approve and a Decline for each on Discord. Held through quiet hours like any notice (each
+   * is then sent on its own when they end).
+   */
+  private async announceAll(rows: RequestRow[]): Promise<void> {
+    const fresh = rows.filter((r) => !r.announcedAt && r.state === "pending");
+    if (fresh.length < 2) {
+      for (const r of fresh) await this.announce(r.id);
+      return;
+    }
+    if (await this.deps.quiet?.().catch(() => false)) return;
+    const settings = await this.settings();
+    const first = fresh[0]!;
+    const name = await this.nameOf(first);
+    const titles = fresh.map((r) => TextRequests.named(r));
+    const appUrl = await this.deps.appUrl?.().catch(() => undefined);
+    const link = appUrl ? `${appUrl.replace(/\/+$/, "")}/#needs-you` : undefined;
+    const message: Message = {
+      title: `${name} ${name === "You" ? "want" : "wants"} ${TextRequests.listed(titles)}`.slice(
+        0,
+        250,
+      ),
+      lines: [
+        ...fresh.filter((r) => r.note).map((r) => `${TextRequests.named(r)}: ${r.note}`),
+        "Approve or decline each in Hearth, or all at once. Nothing is requested until you approve.",
+        ...(first.test ? ["This was a test text from Settings."] : []),
+      ],
+      severity: "info",
+      ...(link ? { link } : {}),
+    };
+    const discord = (await getSetting(this.db, "text_requests_discord")) ?? {};
+    const rich: OwnerNotice["rich"] = {
+      payload: {
+        embeds: [
+          {
+            title: message.title,
+            description: [`They texted: "${plain(first.text)}"`, ...message.lines].join("\n"),
+          },
+        ],
+        allowed_mentions: { parse: [] },
+      },
+      // Buttons only once the owner linked their Discord account (see announce).
+      ...(discord.approver
+        ? {
+            components: fresh.slice(0, 5).map((r) => ({
+              type: 1,
+              components: [
+                {
+                  type: 2,
+                  style: 3,
+                  label: `Approve ${r.title?.title ?? "it"}`.slice(0, 80),
+                  custom_id: `tr:a:${r.id}`,
+                },
+                { type: 2, style: 4, label: "Decline", custom_id: `tr:d:${r.id}` },
+              ],
+            })),
+          }
+        : {}),
+    };
+    await this.deps.notify?.({ message, rich }).catch(() => undefined);
+    if (!first.test && settings.approveByText && settings.mode === "line" && settings.ownerPhone)
+      await this.send(
+        settings.ownerPhone,
+        `${message.title}. Reply YES or NO, and I'll go through them one at a time.`,
+        { requestId: first.id, test: false },
+      );
+    for (const r of fresh) await this.set(r.id, { announcedAt: this.at() });
   }
 
   /* ---------- the owner decides ---------- */
@@ -2951,6 +3042,21 @@ const sameWords = (a: string, b: string) =>
   a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
 
 const IN_LIBRARY = new Set(["available", "partly available"]);
+
+/** "season 2", "seasons 1 to 3", "seasons 1, 3 and 5" (with "is"/"are" when `be`). */
+export function seasonWords(numbers: number[], be = false): string {
+  const n = [...new Set(numbers)].sort((a, b) => a - b);
+  const run = n.length > 2 && n.every((x, i) => i === 0 || x === n[i - 1]! + 1);
+  const list = run
+    ? `${n[0]} to ${n[n.length - 1]}`
+    : n.length < 2
+      ? String(n[0] ?? "")
+      : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+  return `${n.length === 1 ? "Season" : "Seasons"} ${list}${be ? (n.length === 1 ? " is" : " are") : ""}`.replace(
+    /^S/,
+    be ? "S" : "s",
+  );
+}
 const ON_ITS_WAY = new Set(["requested", "processing"]);
 
 /**

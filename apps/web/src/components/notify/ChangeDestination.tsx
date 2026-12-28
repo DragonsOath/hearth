@@ -25,6 +25,7 @@ import { HearthBotSetup, useHearthBotAvailable } from "./HearthBotSetup";
  */
 
 export const KIND_LABELS: Record<ChannelKind, string> = {
+  app: "The Hearth app",
   "hearth-bot": "Discord (Hearth bot)",
   discord: "Discord (webhook)",
   "discord-bot": "Discord (your own bot)",

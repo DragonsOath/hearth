@@ -996,8 +996,14 @@ export class Notifier {
         }
         result = { ok: true, ...(messageId ? { messageId } : {}) };
       } else if (kind === "app") {
-        // The owner's own phone: the plain words, and a tap opens Hearth.
-        await this.app.add(row.id, plain, "media-arrivals", "/");
+        // The owner's own phone: the plain words, and a tap opens Hearth. A movie night's
+        // invitation is not an arrival, so it goes under Other messages there.
+        await this.app.add(
+          row.id,
+          plain,
+          opts.event?.startsWith("movie-night") ? APP_OTHER_CATEGORY : "media-arrivals",
+          "/",
+        );
         result = { ok: true };
       } else {
         await this.providers[kind].send({ ...plain, link: undefined }, row.config ?? {}, secret);

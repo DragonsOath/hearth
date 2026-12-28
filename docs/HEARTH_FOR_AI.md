@@ -173,7 +173,9 @@ safely.
   folders** sets its storage template by plan.
 - Tasterr: **Sign in with Plex** (panel) or a local login.
 - **Notifications** (Monitoring): channels, what goes where, quiet hours, **Media announcements**
-  (music, books, games). **Change** edits in place (**Send with**, **Switch back**).
+  (music, books, games). **Change** edits in place (**Send with**, **Switch back**). In the
+  phone app: **This phone** turns notifications on, a switch per kind (hearth_help
+  "phone-notifications"). "Notify me when this is done": Hearth sends it itself.
 - **Movie nights** (panel): plan, guests, move, cancel; a movie's **Plan a movie night**.
 - Ember's mark on a button starts Ember.
 - **More than one PC**: one account (Settings, PCs and devices); the War Room shows every PC.

@@ -35,6 +35,7 @@ import { isClearStop, SentenceStream } from "@dragon-control/core";
 import { canSpeakOnDevice } from "../../lib/device-voice";
 import { Message, Notice, remoteQuestion } from "./Thread";
 import { ConversationPlans, PlanCards, plansIn, Progress } from "./Progress";
+import { NotifyWhenDone } from "./NotifyWhenDone";
 import { BuildNext } from "../plan/BuildNext";
 import { Suggestions } from "../desk/Suggestions";
 import { useOpenPanels } from "../desk/useOpenPanels";
@@ -654,6 +655,8 @@ export function CaveChat({
               </span>
             </li>
           )}
+          {/* "Would you like to be notified when it's done?": asked once Ember has worked a while. */}
+          <NotifyWhenDone conversationId={convo.data?.id ?? conversationId} working={working} />
           <HandoverPrompt conversationId={convo.data?.id ?? conversationId} />
           <VisiblePrompt conversationId={convo.data?.id ?? conversationId} />
           <JumpToLatest target={threadRef} as="li" />

@@ -5206,6 +5206,72 @@ export const FEATURES: Feature[] = [
     },
   },
   {
+    id: "phone-notifications",
+    name: "Notifications in the Hearth app",
+    summary:
+      "Hearth's messages as notifications on an Android phone that runs the Hearth app, with no Google account and nothing outside the home network: the phone fetches them from Hearth itself. Each phone that turns them on is a destination under its own name, and each kind of message is its own switch (and its own notification category in Android's settings): systems down, needs your attention, fixed automatically, repair didn't hold, titles grabbed, new in your library, requests waiting for you, Hearth updates, long work, weekly summary, and Ember finished a task. Two kinds are new with it: Titles grabbed (a title someone asked for started downloading) and Ember finished a task (only when the owner said yes to Ember's question, or asked \"notify me when this is done\").",
+    aliases: [
+      "phone notifications",
+      "app notifications",
+      "notifications on my phone",
+      "android notifications",
+      "notification categories",
+      "notify me when this is done",
+      "notify me when it's done",
+      "tell me when it's finished",
+      "titles grabbed",
+      "downloading notification",
+      "systems down notification",
+      "ember finished a task",
+      "turn on notifications",
+    ],
+    where: {
+      route: "/notifications",
+      path: "Inside the Hearth app on the phone: Monitoring, Notifications, This phone",
+    },
+    labels: [
+      "This phone",
+      "Notifications on this phone",
+      "Would you like to be notified when it's done?",
+    ],
+    status: "preview",
+    statusNote:
+      "Hearth's side is built and tested: each phone's own line of notifications, what goes to which phone, quiet hours, Titles grabbed against a stand-in Radarr and Seerr, and Ember's yes or no. The Android side (fetching them, a category per kind, the permission question, opening the right page on a tap) is built and its rules are unit tested, but it has not been run on a real phone yet. The phone must reach Hearth on the home network or Tailscale; away from both, notifications wait up to two days and arrive when it is back.",
+    evidence: [
+      {
+        file: "apps/server/src/notify/app-notices.test.ts",
+        test: "hands over what came after the last one shown, and never the same one twice",
+      },
+      {
+        file: "apps/server/src/notify/app-notices.test.ts",
+        test: "starts with what matters most switched on, and the rest off",
+      },
+      {
+        file: "apps/server/src/app.test.ts",
+        test: "a phone's key fetches that phone's notifications, and opens nothing else",
+      },
+      {
+        file: "apps/server/src/notify/grabs.test.ts",
+        test: "says once that a requested movie started downloading, and who asked",
+      },
+      {
+        file: "apps/server/src/agent/notify-done.test.ts",
+        test: "is a No until the owner says yes: an answer nobody asked to hear about sends nothing",
+      },
+      {
+        file: "apps/server/src/app.test.ts",
+        test: "Yes while Ember works: the phone hears once, with the outcome and the conversation to open",
+      },
+    ],
+    ownerOnly:
+      "Turning notifications on or off for a phone is done on that phone, by the owner: it makes the phone's own key, and Android asks the owner for its permission.",
+    ember: {
+      execute: HEARTH_PLAN(
+        "Change which kinds of message a phone gets (What goes where: PUT /api/notifications/routes/<kind> with the phone's id among its channels). Never the phone's key or its line of notifications",
+      ),
+    },
+  },
+  {
     id: "briefs",
     name: "Briefs and watches",
     summary:

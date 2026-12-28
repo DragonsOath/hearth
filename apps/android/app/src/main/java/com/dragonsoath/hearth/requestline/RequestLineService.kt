@@ -24,6 +24,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.dragonsoath.hearth.MainActivity
+import com.dragonsoath.hearth.notices.NoticePoller
+import com.dragonsoath.hearth.notices.NoticeStore
+import com.dragonsoath.hearth.notices.Notices
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
@@ -102,10 +105,14 @@ class RequestLineService : Service() {
             running = true
             worker = thread(isDaemon = true, name = "hearth-request-line") { loop() }
         }
+        // Hearth's notifications, when they are on, arrive through this service too: one line
+        // saying Hearth is listening, not two (see Notices.ensure).
+        if (NoticeStore(this).on) NoticePoller.hold(this, NOTICES) else NoticePoller.release(NOTICES)
         return START_STICKY
     }
 
     override fun onDestroy() {
+        NoticePoller.release(NOTICES)
         running = false
         worker?.interrupt()
         try { unregisterReceiver(sentReport) } catch (_: Exception) {}
@@ -320,6 +327,8 @@ class RequestLineService : Service() {
         store.stop()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+        // Notifications carry on by themselves when they are on.
+        Notices.ensure(this)
     }
 
     private fun notification(): Notification {
@@ -353,6 +362,7 @@ class RequestLineService : Service() {
         private const val ACTION_MMS_SENT = "com.dragonsoath.hearth.REQUEST_LINE_PICTURE_SENT"
         private const val PICTURE_WAIT_MS = 75_000L
         private const val EXTRA_ID = "id"
+        private const val NOTICES = "request-line"
 
         /** Starts the line's service if the line is on. Safe to call at any time. */
         fun ensure(context: Context) {
@@ -368,6 +378,8 @@ class RequestLineService : Service() {
         fun stop(context: Context) {
             LineStore(context).stop()
             context.stopService(Intent(context, RequestLineService::class.java))
+            // Notifications carry on by themselves when they are on.
+            Notices.ensure(context)
         }
 
         /**

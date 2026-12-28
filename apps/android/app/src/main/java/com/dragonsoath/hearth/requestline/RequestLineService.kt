@@ -173,6 +173,13 @@ class RequestLineService : Service() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
         // Remembered before sending: a crash in between must never send the same text twice.
         store.rememberSent(m.id)
+        // A request that came in a chat (RCS) is answered in that chat, with the messaging app's
+        // own Reply: words and links only. A picture message goes by the carrier instead, outside
+        // the chat, and there it showed "Not Sent", twice (owner 12-27).
+        if (m.thread != null && ChatListener.reply(this, m.thread, m.to, m.body)) {
+            report(m.id, true, null, picture = if (m.picture) false else null, via = "chat")
+            return
+        }
         // A picture goes as a picture message (the messaging app's Reply takes words only).
         if (m.picture && canText && sendPicture(m)) return
         // Words go back into the conversation they came from (the same chat, the same group),

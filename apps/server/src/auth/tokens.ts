@@ -17,7 +17,7 @@ export { KEY_SCOPES };
  * else (settings, security, the vault, keys themselves) needs you, signed in.
  */
 
-export type Scope = KeyScope | "agent" | "texts";
+export type Scope = KeyScope | "agent" | "texts" | "notices";
 
 /** Which routes each scope opens, as Fastify route patterns. Anything not listed is closed to keys. */
 export const ROUTE_SCOPES: Record<string, Scope> = {
@@ -60,6 +60,9 @@ export const ROUTE_SCOPES: Record<string, Scope> = {
   "GET /api/text-relay/outbox": "texts",
   "POST /api/text-relay/outbox/:id": "texts",
   "GET /api/text-relay/outbox/:id/picture": "texts",
+  // A phone that gets notifications in the Hearth app (notify/app-notices.ts): it fetches its own
+  // notifications. Its key opens nothing else, and no other key opens this.
+  "GET /api/app-notify/inbox": "notices",
   "POST /api/mcp": "agent",
   "GET /api/mcp": "agent",
   "DELETE /api/mcp": "agent",
@@ -68,7 +71,7 @@ export const ROUTE_SCOPES: Record<string, Scope> = {
 export interface KeyPrincipal {
   id: string;
   name: string;
-  kind: "key" | "agent" | "relay";
+  kind: "key" | "agent" | "relay" | "app";
   scopes: Scope[];
 }
 
@@ -223,6 +226,45 @@ export class AccessKeys {
     });
   }
 
+  /**
+   * The key a phone uses to fetch its notifications in the Hearth app (notify/app-notices.ts).
+   * One per phone, under the phone's own id: making a new one for a phone ends its old one. It
+   * reaches the one inbox route and nothing else.
+   */
+  async issueAppKey(id: string, name: string): Promise<{ key: string }> {
+    const key = `dcn_${randomToken(32)}`;
+    await withTransaction(this.handle, async () => {
+      await this.db.delete(t.apiTokens).where(eq(t.apiTokens.id, id));
+      await this.db.insert(t.apiTokens).values({
+        id,
+        name: name.trim().slice(0, 60) || "Phone",
+        prefix: key.slice(0, 8),
+        tokenHash: sha256(key),
+        scopes: ["notices"],
+        kind: "app",
+        createdAt: new Date().toISOString(),
+      });
+    });
+    return { key };
+  }
+
+  /** A phone's notifications were turned off: its key stops working at once. */
+  async revokeAppKey(id: string): Promise<void> {
+    await this.db
+      .update(t.apiTokens)
+      .set({ revokedAt: new Date().toISOString() })
+      .where(and(eq(t.apiTokens.id, id), eq(t.apiTokens.kind, "app")));
+  }
+
+  /** When each phone last fetched its notifications, by its id. */
+  async appKeysSeen(): Promise<Map<string, string | undefined>> {
+    const rows = await this.db
+      .select()
+      .from(t.apiTokens)
+      .where(and(eq(t.apiTokens.kind, "app"), isNull(t.apiTokens.revokedAt)));
+    return new Map(rows.map((r) => [r.id, r.lastUsedAt ?? undefined]));
+  }
+
   /** Keeps an agent key alive another 20 minutes (a Remote Control session, while it runs). */
   async renew(id: string) {
     await this.db
@@ -240,7 +282,7 @@ export class AccessKeys {
 
   /** The key behind a bearer token, or null if unknown, revoked, or expired. */
   async verify(token: string): Promise<KeyPrincipal | null> {
-    if (!/^dc[ar]?_[A-Za-z0-9_-]{20,}$/.test(token)) return null;
+    if (!/^dc[arn]?_[A-Za-z0-9_-]{20,}$/.test(token)) return null;
     const row = await this.db
       .select()
       .from(t.apiTokens)

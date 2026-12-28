@@ -1,4 +1,4 @@
-import { trend } from "@dragon-control/core";
+import { APP_NOTICES_HOW, trend } from "@dragon-control/core";
 import {
   copyFileSync,
   mkdirSync,
@@ -256,6 +256,7 @@ const telegramStandIn = async (url: string, _init?: RequestInit) => {
   return new Response(JSON.stringify(body), { status: 200 });
 };
 const testProviders = {
+  app: fakeProvider("app"),
   email: fakeProvider("email"),
   discord: fakeProvider("discord"),
   "discord-bot": fakeProvider("discord-bot"),
@@ -18026,5 +18027,311 @@ describe("Admin rights for Ember belong to the owner", () => {
     expect(off.statusCode).toBe(200);
     expect(off.json<AdminRightsView>().state).toBe("off");
     expect((await workspace()).adminRights).toEqual({ waiting: 0 });
+  });
+});
+
+describe("notifications in the Hearth app (owner 12-28)", () => {
+  type Inbox = {
+    notices: { id: number; category: string; title: string; body: string; path: string }[];
+    cursor: number;
+    categories: { id: string; name: string }[];
+  };
+
+  it("a phone's key fetches that phone's notifications, and opens nothing else", async () => {
+    const { call, send, workspace } = await makeApp({ scenario: "calm" });
+    // Only the owner, signed in, turns a phone on.
+    expect((await send("POST", "/api/notifications/app", { name: "Pixel 9" })).statusCode).toBe(
+      401,
+    );
+    const made = await call("POST", "/api/notifications/app", { name: "Pixel 9" });
+    expect(made.statusCode, made.body).toBe(200);
+    const { id, key } = made.json<{ id: string; key: string }>();
+    expect(key).toMatch(/^dcn_/);
+    const phone = { authorization: `Bearer ${key}` };
+
+    // It is a destination like the others, under the phone's name, with the important ones on.
+    const ws = await workspace();
+    expect(ws.channels.find((c) => c.id === id)).toMatchObject({
+      name: "Pixel 9",
+      status: "configured",
+      kind: "app",
+      added: true,
+    });
+    expect(
+      ws.routes
+        .filter((r) => r.channels.includes(id))
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(["critical", "ember-done", "needs-you"]);
+    // The key is never read back: not in the page's list, not among the owner's access keys.
+    const listed = await call("GET", "/api/notifications/app");
+    expect(listed.body).not.toMatch(/dcn_|"key"/);
+    expect(listed.json<{ devices: { id: string; requests: boolean }[] }>().devices).toEqual([
+      expect.objectContaining({ id, name: "Pixel 9", requests: true }),
+    ]);
+    expect((await call("GET", "/api/keys")).json<unknown[]>()).toEqual([]);
+
+    // Send test puts a message in the phone's line; the phone fetches it with its key.
+    expect(
+      (await call("POST", `/api/notifications/channels/${id}/test`)).json<{ ok: boolean }>().ok,
+    ).toBe(true);
+    const got = await send("GET", "/api/app-notify/inbox", undefined, undefined, phone);
+    expect(got.statusCode, got.body).toBe(200);
+    const inbox = got.json<Inbox>();
+    expect(inbox.notices).toEqual([
+      expect.objectContaining({ title: "Test from Hearth", category: "other" }),
+    ]);
+    expect(inbox.categories.find((c) => c.id === "critical")?.name).toBe("Systems down");
+    // Asked again from the last one shown: nothing, and it is never handed over again.
+    const again = await send(
+      "GET",
+      `/api/app-notify/inbox?after=${inbox.cursor}`,
+      undefined,
+      undefined,
+      phone,
+    );
+    expect(again.json<Inbox>().notices).toEqual([]);
+    expect(
+      (await send("GET", "/api/app-notify/inbox", undefined, undefined, phone)).json<Inbox>()
+        .notices,
+    ).toEqual([]);
+
+    // Nothing else: not the phones' list, not another setting, not Hearth's pages, not the AI's door.
+    for (const [method, url, body] of [
+      ["GET", "/api/notifications/app", undefined],
+      ["POST", "/api/notifications/app", { name: "Another" }],
+      ["DELETE", `/api/notifications/app/${id}`, undefined],
+      ["PUT", "/api/notifications/routes/weekly", { channels: [id] }],
+      ["GET", "/api/workspace", undefined],
+      ["GET", "/api/jobs", undefined],
+      ["POST", "/api/jobs/abc/decision", { decision: "approve" }],
+      ["GET", "/api/text-relay/outbox", undefined],
+      ["POST", "/api/agent/conversations", { text: "hello" }],
+      ["POST", "/api/mcp", {}],
+    ] as const) {
+      const res = await send(method, url, body, undefined, phone);
+      expect(res.statusCode, `${method} ${url}`).toBe(403);
+    }
+    // No other key reads a phone's line: not an access key, not the Request line's phone.
+    const access = (
+      await call("POST", "/api/keys", { name: "HA", scopes: ["read", "approve", "act"] })
+    ).json<{ key: string }>().key;
+    const relay = (await call("POST", "/api/text-requests/phone", { name: "Pixel 7" })).json<{
+      key: string;
+    }>().key;
+    for (const other of [access, relay])
+      expect(
+        (
+          await send("GET", "/api/app-notify/inbox", undefined, undefined, {
+            authorization: `Bearer ${other}`,
+          })
+        ).statusCode,
+      ).toBe(403);
+
+    // "Requests waiting for you" is this phone's own switch.
+    expect(
+      (await call("PUT", `/api/notifications/app/${id}/requests`, { on: false })).statusCode,
+    ).toBe(204);
+    expect(
+      (await call("GET", "/api/notifications/app")).json<{ devices: { requests: boolean }[] }>()
+        .devices[0]!.requests,
+    ).toBe(false);
+
+    // Turning it on again from the same phone keeps its choices and ends the old key.
+    await call("PUT", "/api/notifications/routes/weekly", { channels: [id] });
+    const renewed = (await call("POST", "/api/notifications/app", { name: "Pixel 9", id })).json<{
+      id: string;
+      key: string;
+    }>();
+    expect(renewed.id).toBe(id);
+    expect(renewed.key).not.toBe(key);
+    expect(
+      (await send("GET", "/api/app-notify/inbox", undefined, undefined, phone)).statusCode,
+    ).toBe(401);
+    const phone2 = { authorization: `Bearer ${renewed.key}` };
+    expect(
+      (await send("GET", "/api/app-notify/inbox", undefined, undefined, phone2)).statusCode,
+    ).toBe(200);
+    expect((await workspace()).routes.find((r) => r.id === "weekly")!.channels).toEqual([id]);
+
+    // Turned off: the phone's key ends at once, and it is gone from every route.
+    expect((await call("DELETE", `/api/notifications/app/${id}`)).statusCode).toBe(204);
+    expect(
+      (await send("GET", "/api/app-notify/inbox", undefined, undefined, phone2)).statusCode,
+    ).toBe(401);
+    const after = await workspace();
+    expect(after.channels.find((c) => c.id === id)).toBeUndefined();
+    expect(after.routes.some((r) => r.channels.includes(id))).toBe(false);
+  });
+
+  it("removing the phone from the channels list ends its key too", async () => {
+    const { call, send } = await makeApp({ scenario: "calm" });
+    const { id, key } = (await call("POST", "/api/notifications/app", { name: "Pixel 9" })).json<{
+      id: string;
+      key: string;
+    }>();
+    expect((await call("DELETE", `/api/notifications/channels/${id}`)).statusCode).toBe(204);
+    expect(
+      (
+        await send("GET", "/api/app-notify/inbox", undefined, undefined, {
+          authorization: `Bearer ${key}`,
+        })
+      ).statusCode,
+    ).toBe(401);
+  });
+
+  it("from the internet address a phone is told to switch home first, not handed a key", async () => {
+    const app = await makeApp({ signedIn: false });
+    const code = (await app.auth.setupCode())!;
+    const setup = await app.send("POST", "/api/auth/setup", { code, password: TEST_PASSWORD });
+    const owner = app.cookieOf(setup)!;
+    const refused = await app.send("POST", "/api/notifications/app", { name: "Pixel 9" }, owner, {
+      "x-dc-public": "1",
+      "x-forwarded-for": "203.0.113.9",
+    });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.body).not.toMatch(/dcn_/);
+    expect(refused.json<{ message: string }>().message).toMatch(/home network or Tailscale/);
+  });
+
+  describe("Ember, notify me when this is done", () => {
+    async function withPhone() {
+      const env = await makeApp({ scenario: "calm", listen: true });
+      expect(
+        (await env.call("POST", "/api/agent/providers/claude-code/connect", {})).statusCode,
+      ).toBe(204);
+      const { id, key } = (
+        await env.call("POST", "/api/notifications/app", { name: "Pixel 9" })
+      ).json<{ id: string; key: string }>();
+      const inbox = async () =>
+        (
+          await env.send("GET", "/api/app-notify/inbox", undefined, undefined, {
+            authorization: `Bearer ${key}`,
+          })
+        ).json<Inbox>().notices;
+      return { ...env, phoneId: id, inbox };
+    }
+    type Asked = { conversationId: string; status: string; reply?: string };
+
+    it("is a No unless the owner says yes: an ordinary answer sends the phone nothing", async () => {
+      const { call, agents, inbox } = await withPhone();
+      agentScript = async () => "Your backups ran last night and look fine.";
+      const asked = (
+        await call("POST", "/api/agent/conversations", { text: "How are my backups?" })
+      ).json<Asked>();
+      await agents.idle();
+      expect(
+        (
+          await call("GET", `/api/agent/conversations/${asked.conversationId}/notify`)
+        ).json<object>(),
+      ).toEqual({ on: false, ready: true });
+      expect(await inbox()).toEqual([]);
+    });
+
+    it("Yes while Ember works: the phone hears once, with the outcome and the conversation to open", async () => {
+      const { call, agents, inbox } = await withPhone();
+      let finish = () => {};
+      const held = new Promise<void>((r) => (finish = r));
+      agentScript = async () => {
+        await held;
+        return "## Done\nSonarr is updated to 4.0.11 and every show is intact.";
+      };
+      const asked = (
+        await call("POST", "/api/agent/conversations", { text: "Update Sonarr", wait: 1 })
+      ).json<Asked>();
+      expect(asked.status).toBe("working");
+      const id = asked.conversationId;
+      // The question is on the screen while Ember works; the owner presses Yes.
+      const yes = await call("POST", `/api/agent/conversations/${id}/notify`, { on: true });
+      expect(yes.json<object>()).toEqual({ on: true });
+      expect(await inbox()).toEqual([]);
+      finish();
+      await agents.idle();
+      const got = await inbox();
+      expect(got).toEqual([
+        expect.objectContaining({
+          category: "ember-done",
+          title: "Ember finished a task",
+          body: "Sonarr is updated to 4.0.11 and every show is intact.",
+          path: `/ask/${id}`,
+        }),
+      ]);
+      // The yes was for that task: the next answer says nothing.
+      agentScript = async () => "Anything else?";
+      await call("POST", "/api/agent/conversations", { text: "Thanks", conversationId: id });
+      await agents.idle();
+      expect(await inbox()).toHaveLength(1);
+    });
+
+    it("in the owner's own words: no button needed, and the AI is told Hearth sends it", async () => {
+      const { call, agents, inbox } = await withPhone();
+      agentScript = async () => "The library scan found 3 new movies.";
+      const asked = (
+        await call("POST", "/api/agent/conversations", {
+          text: "Scan the library and notify me when it's done",
+        })
+      ).json<Asked>();
+      await agents.idle();
+      expect(agentPrompts.at(-1)).toContain("Hearth sends them that notification itself");
+      expect(asked.reply).toBe("The library scan found 3 new movies.");
+      expect(await inbox()).toEqual([
+        expect.objectContaining({
+          category: "ember-done",
+          body: "The library scan found 3 new movies.",
+        }),
+      ]);
+    });
+
+    it("No after Yes, and Stop, send nothing", async () => {
+      const { call, agents, inbox } = await withPhone();
+      let finish = () => {};
+      const held = new Promise<void>((r) => (finish = r));
+      agentScript = async () => {
+        await held;
+        return "Done.";
+      };
+      const id = (
+        await call("POST", "/api/agent/conversations", { text: "Tidy the downloads", wait: 1 })
+      ).json<Asked>().conversationId;
+      await call("POST", `/api/agent/conversations/${id}/notify`, { on: true });
+      expect(
+        (await call("POST", `/api/agent/conversations/${id}/notify`, { on: false })).json<object>(),
+      ).toEqual({ on: false });
+      finish();
+      await agents.idle();
+      expect(await inbox()).toEqual([]);
+      // An unknown conversation is not found; a missing answer is refused.
+      expect(
+        (await call("POST", "/api/agent/conversations/nope/notify", { on: true })).statusCode,
+      ).toBe(404);
+      expect((await call("POST", `/api/agent/conversations/${id}/notify`, {})).statusCode).toBe(
+        400,
+      );
+    });
+
+    it("with notifications off, Ember says in one line how to turn them on and promises nothing", async () => {
+      const env = await makeApp({ scenario: "calm", listen: true });
+      await env.call("POST", "/api/agent/providers/claude-code/connect", {});
+      agentScript = async () => "The scan is finished.";
+      const asked = (
+        await env.call("POST", "/api/agent/conversations", {
+          text: "Scan the library and let me know when it's finished",
+        })
+      ).json<Asked>();
+      await env.agents.idle();
+      expect(asked.reply).toBe(`The scan is finished.\n\n${APP_NOTICES_HOW}`);
+      expect(agentPrompts.at(-1)).toContain("do not promise a notification");
+      // Yes on the question answers the same way.
+      expect(
+        (
+          await env.call("POST", `/api/agent/conversations/${asked.conversationId}/notify`, {
+            on: true,
+          })
+        ).json<object>(),
+      ).toEqual({ on: false, how: APP_NOTICES_HOW });
+      expect((await env.workspace()).notifications.some((n) => n.event === "ember-done")).toBe(
+        false,
+      );
+    });
   });
 });

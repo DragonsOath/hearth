@@ -491,7 +491,8 @@ export const apiTokens = sqliteTable("api_tokens", {
   /** sha256 of the key; the key itself is shown once. */
   tokenHash: text("token_hash").notNull(),
   scopes: text("scopes", { mode: "json" }).$type<string[]>().notNull(),
-  kind: text("kind", { enum: ["key", "agent", "relay"] }).notNull(),
+  /** "relay": the Request line's phone. "app": a phone that gets notifications in the Hearth app. */
+  kind: text("kind", { enum: ["key", "agent", "relay", "app"] }).notNull(),
   createdAt: text("created_at").notNull(),
   lastUsedAt: text("last_used_at"),
   expiresAt: text("expires_at"),
@@ -2317,3 +2318,28 @@ export const textMessagePictures = sqliteTable("text_message_pictures", {
   type: text("type").notNull(),
   data: text("data").notNull(),
 });
+
+/**
+ * Notifications waiting for a phone that runs the Hearth app (notify/app-notices.ts). The phone
+ * fetches them itself (no Google account, nothing outside the home network): each asks for
+ * what came after the last one it showed, and what it has shown is removed. One row per phone, so
+ * each phone has its own place in the line. Kept two days at most: an alert nobody fetched in that
+ * time is old news.
+ */
+export const appNotices = sqliteTable(
+  "app_notices",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    /** The phone: its row in notification_channels (kind "app"). */
+    channelId: text("channel_id").notNull(),
+    /** Which kind of message it is (APP_NOTICE_CATEGORIES): the notification category on the phone. */
+    category: text("category").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    severity: text("severity", { enum: ["info", "warning", "critical"] }).notNull(),
+    /** The page in Hearth a tap opens ("/incidents/abc"); never a full address. */
+    path: text("path").notNull().default("/"),
+    at: text("at").notNull(),
+  },
+  (x) => [index("app_notices_channel").on(x.channelId, x.id)],
+);

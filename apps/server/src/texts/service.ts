@@ -1266,6 +1266,29 @@ export class TextRequests {
     return showPhone(row.phone);
   }
 
+  /**
+   * Titles the owner approved that have not arrived yet, with who asked, newest first: for
+   * "Titles grabbed" (notify/grabs.ts), which says "Downloading: ... for Mary" when one starts.
+   * Never a test's.
+   */
+  async awaited(): Promise<{ title: TextRequestTitle; who: string }[]> {
+    const rows = await this.db
+      .select()
+      .from(t.textRequests)
+      .where(
+        and(
+          inArray(t.textRequests.state, ["approved", "requested"]),
+          eq(t.textRequests.test, false),
+          gte(t.textRequests.at, this.ago(READY_DAYS * 86_400_000)),
+        ),
+      )
+      .orderBy(desc(t.textRequests.at));
+    const out: { title: TextRequestTitle; who: string }[] = [];
+    for (const row of rows)
+      if (row.title) out.push({ title: row.title, who: await this.nameOf(row) });
+    return out;
+  }
+
   /** Finds the real title for an ask: one clear match goes on, several get one question. */
   private async resolve(
     id: string,

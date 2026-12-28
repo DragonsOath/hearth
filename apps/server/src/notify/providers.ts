@@ -18,6 +18,11 @@ export interface Message {
   lines: string[];
   severity: "info" | "warning" | "critical";
   link?: string;
+  /**
+   * The page in Hearth this is about ("/incidents/abc"), for the Hearth app on a phone: a tap
+   * opens it at the phone's own address for Hearth. Without one, the link's own page is used.
+   */
+  path?: string;
 }
 
 export type ChannelConfig = Record<string, string | number | boolean>;
@@ -152,6 +157,16 @@ function httpUrl(value: string | undefined): URL | undefined {
 const emailAddress = (v: unknown) => typeof v === "string" && /^[^\s@]+@[^\s@]+$/.test(v.trim());
 
 export const PROVIDERS: Record<ChannelKind, Provider> = {
+  // The Hearth app on a phone fetches its own notifications: the notifier puts each message in
+  // that phone's line (notify/app-notices.ts), so nothing is ever sent from here.
+  app: {
+    validate: () => undefined,
+    describe: () => "Notifications in the Hearth app",
+    async send() {
+      throw new Error("The Hearth app fetches its notifications from Hearth itself.");
+    },
+  },
+
   email: {
     validate(c) {
       if (!emailAddress(c.to)) return "Enter the address to send to.";

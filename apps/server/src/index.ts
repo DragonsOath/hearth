@@ -393,6 +393,8 @@ async function main() {
   const councilSteps: { current?: import("./council/outside").CouncilOutsideOperations } = {};
   // The Request line: buildApp sets it up; the bots' buttons and the timer below reach it here.
   const textRequests: { current?: import("./texts/service").TextRequests } = {};
+  // "Titles grabbed": buildApp sets it up; the timer below runs it.
+  const grabWatch: { current?: import("./notify/grabs").GrabWatch } = {};
   // Ember's changes to the Request line as plan steps: buildApp sets them up, the jobs share them.
   const requestLineSteps: { current?: import("./texts/ember-ops").RequestLineOperations } = {};
   const app = await buildApp({
@@ -461,6 +463,7 @@ async function main() {
     driveSteps,
     councilSteps,
     textRequests,
+    grabWatch,
     requestLineSteps,
     memoryOps,
     fileOps,
@@ -611,6 +614,13 @@ async function main() {
       ?.tick()
       .catch((error: unknown) => app.log.error({ err: error }, "request line check failed"));
   if (process.env.DC_MONITOR !== "off") mediaTimers.push(setInterval(textsTick, 2 * 60_000));
+  // Titles grabbed: every minute, what Radarr and Sonarr started downloading is looked at, and
+  // the owner hears once about a title someone asked for (reads only).
+  const grabTick = () =>
+    void grabWatch.current
+      ?.tick()
+      .catch((error: unknown) => app.log.error({ err: error }, "titles grabbed check failed"));
+  if (process.env.DC_MONITOR !== "off") mediaTimers.push(setInterval(grabTick, 60_000));
   const syncBots = () => {
     void notifier
       .botTokens()

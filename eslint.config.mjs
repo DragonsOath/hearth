@@ -9,6 +9,7 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/dist/**",
       "**/dist-elevated/**",
+      "**/dist-video/**",
       "data/**",
       "test-results/**",
       "playwright-report/**",

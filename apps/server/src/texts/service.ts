@@ -1089,7 +1089,10 @@ export class TextRequests {
     // the morning after "Did you mean Cliff Booth?") is a new request, never the answer: the old
     // question is let go (owner 12-28: JJ's Harry Potter text was sent on as Cliff Booth).
     if (open && parseAsk(body) && typeof parseAnswer(body, open.candidates ?? []) !== "number") {
-      await this.set(open.id, { state: "dismissed", note: "They asked for something else instead." });
+      await this.set(open.id, {
+        state: "dismissed",
+        note: "They asked for something else instead.",
+      });
     } else if (open) {
       // They answered somewhere else (another chat): the replies follow them there.
       if (Object.keys(where).length) await this.set(open.id, where);

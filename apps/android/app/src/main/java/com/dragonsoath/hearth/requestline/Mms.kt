@@ -93,7 +93,7 @@ object Mms {
         out.put(READ_REPORT, NO)
         // The content type is the last header; the parts follow it directly.
         out.put(CONTENT_TYPE, MULTIPART_MIXED)
-        out.write(uintvar(2))
+        out.write(uintvar(if (words.isEmpty()) 1 else 2))
         val isPng = pictureType.lowercase().contains("png")
         out.write(
             part(
@@ -103,7 +103,8 @@ object Mms {
             ),
         )
         // text/plain; charset=utf-8, written as: three bytes follow, text/plain, charset, UTF-8.
-        out.write(
+        // A card alone (its words went into the chat already) has no text part.
+        if (words.isNotEmpty()) out.write(
             part(
                 byteArrayOf(0x03, TEXT_PLAIN.toByte(), CHARSET.toByte(), UTF_8.toByte()),
                 "text.txt",

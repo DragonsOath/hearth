@@ -2,6 +2,7 @@ package com.dragonsoath.hearth.requestline
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -93,6 +94,14 @@ class MmsTest {
         assertEquals(end, r.at)
         assertEquals(words, String(r.bytes(data), Charsets.UTF_8))
         assertEquals(pdu.size, r.at)
+    }
+
+    @Test fun aCardAloneHasOnlyThePicture() {
+        // Its words went into the chat already (owner 12-27): no empty text part.
+        val card = Mms.sendRequest("+15550102233", "", ByteArray(10), "image/png", "t2")
+        assertTrue(String(card, Charsets.ISO_8859_1).contains("picture.png"))
+        assertFalse(String(card, Charsets.ISO_8859_1).contains("text.txt"))
+        assertTrue(String(pdu, Charsets.ISO_8859_1).contains("text.txt"))
     }
 
     @Test fun marksAPngAsOne() {

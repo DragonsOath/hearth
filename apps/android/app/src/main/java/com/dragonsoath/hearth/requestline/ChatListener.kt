@@ -187,6 +187,32 @@ class ChatListener : NotificationListenerService() {
             else Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
 
         /**
+         * Sends a picture into the conversation with the messaging app's own Reply, when that app
+         * takes pictures there (its Reply lists the picture's type). True when the app took it.
+         * The picture is offered to that app only, for this one send.
+         */
+        fun replyPicture(context: Context, thread: String?, number: String, picture: android.net.Uri, type: String): Boolean {
+            val where = thread?.takeIf { replies.containsKey(it) }
+                ?: latest[Rules.digits(number).takeLast(10)]
+                ?: return false
+            val action = replies[where] ?: return false
+            val input = action.remoteInputs?.firstOrNull { r ->
+                r.allowedDataTypes?.any { it == type || it == "image/*" || it == "*/*" } == true
+            } ?: return false
+            return try {
+                val pkg = action.actionIntent.creatorPackage
+                if (pkg != null) context.grantUriPermission(pkg, picture, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val fill = Intent().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                RemoteInput.addDataResultToIntent(input, fill, mapOf(type to picture))
+                action.actionIntent.send(context, 0, fill)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "The messaging app's Reply took no picture (${e.javaClass.simpleName})")
+                false
+            }
+        }
+
+        /**
          * Sends [words] with the messaging app's own Reply, into the conversation the request
          * came from ([thread]), or the newest one-to-one conversation with [number]. True when
          * the app took it; false when there is no Reply to use any more (the caller then sends an

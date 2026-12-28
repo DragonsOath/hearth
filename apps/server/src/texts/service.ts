@@ -188,6 +188,8 @@ export interface TextRequestsDeps {
     create: (input: NewJob) => Promise<Job>;
     decide: (id: string, decision: "approve" | "decline", fingerprint?: string) => Promise<Job>;
     get: (id: string) => Promise<Job>;
+    /** A waiting plan taken back by the person who asked: not a decision. */
+    withdraw: (id: string, why: string) => Promise<void>;
   };
   /**
    * Ember's AI with no tools, asked lightly (agents.suggest). Throws when no AI is connected or
@@ -943,7 +945,7 @@ export class TextRequests {
     return p ? { type: p.type, bytes: Buffer.from(p.data, "base64") } : undefined;
   }
 
-  private async logIn(
+  private async noteIncoming(
     phone: string,
     status: "read" | "ignored" | "limited",
     opts: { body?: string; requestId?: string; ref?: string } = {},
@@ -1075,7 +1077,7 @@ export class TextRequests {
     if (isOwner && settings.approveByText && settings.mode === "line") {
       const decision = parseDecision(body);
       if (decision) {
-        await this.logIn(phone, "read", { body, ...(ref ? { ref } : {}) });
+        await this.noteIncoming(phone, "read", { body, ...(ref ? { ref } : {}) });
         await this.ownerReply(decision, phone, msg.test);
         this.changed();
         return { outcome: "decided" };
@@ -1084,7 +1086,7 @@ export class TextRequests {
 
     const person = await this.personFor(phone);
     if (person?.status === "blocked") {
-      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
       return { outcome: "blocked" };
     }
     if (!person && !isOwner) return this.stranger(phone, body, settings, msg.test, ref, where);
@@ -1098,7 +1100,7 @@ export class TextRequests {
     // A reaction to an earlier text ("Loved “Got it: Dune”", as an iPhone sends it): never a
     // request and never the answer to a question.
     if (isReaction(body)) {
-      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
       this.changed();
       return { outcome: "ignored" };
     }
@@ -1120,7 +1122,7 @@ export class TextRequests {
     // question is open: never read as its answer.
     const checking = parseStatus(body);
     if (checking !== undefined) {
-      await this.logIn(phone, "read", { body, ...(ref ? { ref } : {}) });
+      await this.noteIncoming(phone, "read", { body, ...(ref ? { ref } : {}) });
       await this.status(phone, msg.test, checking, open);
       this.changed();
       return { outcome: "status" };
@@ -1144,7 +1146,7 @@ export class TextRequests {
     } else if (open && !newAsk) {
       // They answered somewhere else (another chat): the replies follow them there.
       if (Object.keys(where).length) await this.set(open.id, where);
-      await this.logIn(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });
+      await this.noteIncoming(phone, "read", { body, requestId: open.id, ...(ref ? { ref } : {}) });
       const r = await this.answer(open, body, settings);
       await this.nextQuestion(phone, msg.test);
       this.changed();
@@ -1153,7 +1155,7 @@ export class TextRequests {
 
     // "thanks!", "lol", a thumbs up: nothing to do, and no AI is asked about it.
     if (isSmallTalk(body)) {
-      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
       this.changed();
       return { outcome: "ignored" };
     }
@@ -1169,7 +1171,7 @@ export class TextRequests {
 
     const asks = await this.understand(body, settings);
     if (!asks.length) {
-      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
       this.changed();
       return { outcome: "ignored" };
     }
@@ -1196,7 +1198,8 @@ export class TextRequests {
         ...where,
         updatedAt: this.at(),
       });
-      if (!first) await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+      if (!first)
+        await this.noteIncoming(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
       const r = await this.resolve(id, ask, settings, several ? ask.query : undefined, several);
       first ??= r;
     }
@@ -1441,7 +1444,11 @@ export class TextRequests {
         : [];
     }
     if (!targets.length) return undefined;
-    await this.logIn(phone, "read", { body, requestId: targets[0]!.id, ...(ref ? { ref } : {}) });
+    await this.noteIncoming(phone, "read", {
+      body,
+      requestId: targets[0]!.id,
+      ...(ref ? { ref } : {}),
+    });
     const off: RequestRow[] = [];
     const late: RequestRow[] = [];
     for (const r of targets) {
@@ -1450,10 +1457,12 @@ export class TextRequests {
         continue;
       }
       await this.set(r.id, { state: "dismissed", note: "They said never mind." });
-      // Its plan is declined so it leaves the owner's list too (the request is already set
-      // aside, so no "sorry" text follows).
+      // Its plan is withdrawn so it leaves the owner's list too. Withdrawn, never declined: a
+      // text is not the owner's decision (the request is already set aside, so no "sorry" text).
       if (r.state === "pending" && r.jobId)
-        await this.deps.jobs.decide(r.jobId, "decline").catch(() => undefined);
+        await this.deps.jobs
+          .withdraw(r.jobId, `${await this.nameOf(r)} said never mind by text.`)
+          .catch(() => undefined);
       off.push(r);
     }
     const L = TextRequests.listed;
@@ -1519,7 +1528,7 @@ export class TextRequests {
       ...where,
       updatedAt: this.at(),
     });
-    await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+    await this.noteIncoming(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
     const settings = await this.settings();
     const r = await this.found(id, show.title, seasons, settings, app);
     const row = await this.row(id);
@@ -1558,7 +1567,8 @@ export class TextRequests {
     )
       return false;
     // One line per ten minutes says it happened; a flood does not fill the log.
-    if (!day.some((m) => m.status === "limited" && m.at >= ten)) await this.logIn(phone, "limited");
+    if (!day.some((m) => m.status === "limited" && m.at >= ten))
+      await this.noteIncoming(phone, "limited");
     return true;
   }
 
@@ -1641,7 +1651,7 @@ export class TextRequests {
       waiting.some((w) => samePhone(w.phone, phone)) ||
       waiting.length >= UNKNOWN_AT_ONCE
     ) {
-      await this.logIn(phone, "ignored", ref ? { ref } : {});
+      await this.noteIncoming(phone, "ignored", ref ? { ref } : {});
       return { outcome: "ignored" };
     }
     const id = randomUUID();
@@ -1663,7 +1673,7 @@ export class TextRequests {
       ...where,
       updatedAt: this.at(),
     });
-    await this.logIn(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
+    await this.noteIncoming(phone, "read", { body, requestId: id, ...(ref ? { ref } : {}) });
     await this.announce(id);
     this.changed();
     return { outcome: "unknown", requestId: id };

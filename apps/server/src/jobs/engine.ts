@@ -460,6 +460,40 @@ export class Jobs {
     this.onChange?.();
   }
 
+  /**
+   * A plan still waiting for approval is withdrawn by whoever asked for it (someone on the
+   * Request line texted "never mind"). Nothing had been done; it can no longer be approved, and
+   * the audit says why. It is not a decision: only the owner approves or declines.
+   */
+  async withdraw(id: string, why: string): Promise<void> {
+    const { db } = this.handle;
+    const at = new Date().toISOString();
+    await withTransaction(this.handle, async () => {
+      const { job } = await this.rows(id);
+      if (job.status !== "awaiting-approval") return;
+      await db
+        .update(t.jobs)
+        .set({
+          status: "cancelled",
+          expiresAt: null,
+          finishedAt: at,
+          summary: `${why} Nothing was changed.`,
+        })
+        .where(and(eq(t.jobs.id, id), eq(t.jobs.status, "awaiting-approval")));
+      await db
+        .update(t.jobSteps)
+        .set({ status: "skipped" })
+        .where(and(eq(t.jobSteps.jobId, id), eq(t.jobSteps.status, "pending")));
+      await recordAudit(db, {
+        actor: "dragon-control",
+        action: `Withdrew a plan waiting for approval: ${job.title}`,
+        target: `job:${id}`,
+        detail: { why },
+      });
+    });
+    this.onChange?.();
+  }
+
   /** Stops a running job after its current step. Nothing already done is undone. */
   async stop(id: string): Promise<Job> {
     const { job } = await this.rows(id);

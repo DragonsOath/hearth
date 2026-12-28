@@ -250,8 +250,15 @@ const QUESTION_HOURS = 24;
 const FRESH_QUESTION_MS = 30 * 60_000;
 /** A text the phone never fetched is not sent late. */
 const QUEUE_HOURS = 6;
-/** How long Hearth keeps looking for a requested title to arrive. */
-const READY_DAYS = 45;
+/**
+ * How long Hearth keeps looking for a requested title to arrive: a year, so a movie asked for
+ * months before its home release still gets its text (owner 12-28: "what if it's like a month
+ * from now, will a text go out"). After the first weeks it looks every few hours, not every few
+ * minutes, so old requests never weigh on the request app.
+ */
+const READY_DAYS = 365;
+const READY_OFTEN_DAYS = 45;
+const READY_SLOW_MS = 6 * 3_600_000;
 const MAX_BODY = 500;
 /** A picture message is small: carriers refuse large ones. */
 const PICTURE_BYTES = 280_000;
@@ -285,6 +292,8 @@ export class TextRequests {
   /** Called after any change, so open pages catch up. */
   onChange: (() => void) | undefined;
   private chain: Promise<unknown> = Promise.resolve();
+  /** When requests older than a few weeks were last looked at (they are looked at less often). */
+  private lastSlowLook = 0;
   private waiters = new Set<() => void>();
   /** Texts handed to the phone and not confirmed yet: id to how often and when. */
   private handed = new Map<number, { times: number; at: number }>();
@@ -2416,8 +2425,12 @@ export class TextRequests {
         ),
       );
     let changed = false;
+    const slowTurn = this.now().getTime() - this.lastSlowLook >= READY_SLOW_MS;
+    if (slowTurn) this.lastSlowLook = this.now().getTime();
+    const often = this.ago(READY_OFTEN_DAYS * 86_400_000);
     for (const row of rows) {
       if (!row.title || !row.serviceId) continue;
+      if (row.at < often && !slowTurn) continue;
       const details = await this.deps
         .details(row.serviceId, row.title.mediaType, row.title.tmdbId)
         .catch(() => undefined);

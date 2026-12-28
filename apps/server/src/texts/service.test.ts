@@ -642,6 +642,20 @@ describe("what Hearth already has", () => {
     expect(await l.texts.waiting()).toEqual([]);
   });
 
+  it("still texts when the title lands months later (owner 12-28: a movie not out yet)", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+    const [req] = await l.requests();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    await l.texts.tick();
+    l.later(80 * 24 * 60);
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.tick();
+    expect((await l.requests())[0]!.state).toBe("ready");
+    expect((await l.out()).at(-1)!.body).toMatch(/^New on .*Harbor Lights \(2019\), your request/);
+  });
+
   it("texts the requester when the title lands: the trailer, where to watch, and the banner", async () => {
     const l = await line();
     await l.texts.saveSettings({ serverName: "  The Den " });

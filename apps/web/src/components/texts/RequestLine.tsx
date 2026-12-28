@@ -50,7 +50,7 @@ import { hearthAppAddresses, signInAddresses, useDeviceCode } from "../../data/d
 import { shortAgo } from "../../lib/format";
 import { ConfirmIdentity } from "../../pages/auth/ConfirmIdentity";
 import { Button, Panel, Section, Segmented, Skeleton, Switch, Tag, cx } from "../ui";
-import { TextRequestCard } from "./TextRequestCard";
+import { TextRequestList } from "./TextRequestCard";
 
 /**
  * Settings > Request line (docs/design/TEXT_REQUESTS.md). Friends and family text what they want
@@ -65,6 +65,7 @@ const input =
 export const STATE_WORDS: Record<TextRequestState, string> = {
   unknown: "Unknown number",
   asking: "Ember asked them a question",
+  waiting: "Ember's next question for them",
   pending: "Waiting for you",
   have: "Already have it",
   approved: "Approved, being requested",
@@ -1568,9 +1569,7 @@ function WaitingForYou({ waiting }: { waiting: TextRequest[] }) {
   return (
     <Section title="Waiting for you" id="request-line-waiting" alwaysOpen>
       <ul className="space-y-2" data-testid="request-line-waiting-list">
-        {waiting.map((r) => (
-          <TextRequestCard key={r.id} request={r} />
-        ))}
+        <TextRequestList requests={waiting} />
       </ul>
     </Section>
   );

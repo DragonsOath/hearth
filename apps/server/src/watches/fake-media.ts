@@ -126,7 +126,7 @@ const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOStri
 interface Discover {
   next: number;
   /** tmdbId -> media status (2 requested ... 5 available) and requested seasons. */
-  media: Map<number, { status: number; seasons: number[] }>;
+  media: Map<number, { status: number; seasons: number[]; available?: number[] }>;
   made: Map<number, { tmdbId: number; type: string; seasons: number[] }>;
   issues: {
     id: number;
@@ -179,6 +179,8 @@ export interface FakeMedia {
     have?: { tmdbId: number; on: boolean };
     /** Radarr grabs a release for a requested movie: it joins the queue under this download id. */
     grab?: { tmdbId: number; downloadId: string };
+    /** Seerr has these seasons of a Discover show in the library, and not the rest. */
+    haveSeasons?: { tmdbId: number; seasons: number[] };
   }): void;
   movies(): { tmdbId: number; title: string; hasFile: boolean }[];
 }
@@ -394,7 +396,10 @@ export function fakeMedia(): FakeMedia {
             ? {
                 id: 502,
                 status: m.status,
-                seasons: m.seasons.map((n) => ({ seasonNumber: n, status: 3 })),
+                seasons: m.seasons.map((n) => ({
+                  seasonNumber: n,
+                  status: m.available?.includes(n) ? 5 : 3,
+                })),
                 requests: [
                   { id: 0, status: 2, seasons: m.seasons.map((n) => ({ seasonNumber: n })) },
                 ],
@@ -807,6 +812,12 @@ export function fakeMedia(): FakeMedia {
       if (c.forget !== undefined) seerrStatus.set(c.forget, 1);
       if (c.have?.on) disc.media.set(c.have.tmdbId, { status: 5, seasons: [] });
       else if (c.have) disc.media.delete(c.have.tmdbId);
+      if (c.haveSeasons)
+        disc.media.set(c.haveSeasons.tmdbId, {
+          status: 4,
+          seasons: c.haveSeasons.seasons,
+          available: c.haveSeasons.seasons,
+        });
       if (c.unmonitor !== undefined) {
         const m = movies.find((x) => x.tmdbId === c.unmonitor);
         if (m) m.monitored = false;

@@ -642,6 +642,20 @@ describe("what Hearth already has", () => {
     expect(await l.texts.waiting()).toEqual([]);
   });
 
+  it("still texts when the title lands months later (owner 12-28: a movie not out yet)", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "Can you get Harbor Lights?" });
+    const [req] = await l.requests();
+    await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
+    await l.settle();
+    await l.texts.tick();
+    l.later(80 * 24 * 60);
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.tick();
+    expect((await l.requests())[0]!.state).toBe("ready");
+    expect((await l.out()).at(-1)!.body).toMatch(/^New on .*Harbor Lights \(2019\), your request/);
+  });
+
   it("texts the requester when the title lands: the trailer, where to watch, and the banner", async () => {
     const l = await line();
     await l.texts.saveSettings({ serverName: "  The Den " });
@@ -966,6 +980,25 @@ describe("Ember works out the title, and checks it with them (owner 12-27)", () 
     expect((await l.out()).at(-1)!.body).toBe(
       "Got it: Harbor Lights (2019). I've sent it for an OK, and I'll text you when it's on its way.",
     );
+  });
+
+  it("a new ask while a question is open is a new request, not the answer (owner 12-28: JJ)", async () => {
+    const l = await line({
+      confirm: true,
+      ask: ember('{"request": true, "title": "Harbor Lights", "type": "movie", "year": null}'),
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get that lighthouse movie on the coast" });
+    expect((await l.requests())[0]!.state).toBe("asking");
+    // JJ's question was from the night before.
+    l.later(13 * 60);
+    await l.texts.incoming({ from: MARY, body: "Can you get the new season of Tracker?" });
+    const rows = await l.requests();
+    expect(rows).toHaveLength(2);
+    const old = rows.find((r) => r.text.includes("lighthouse"))!;
+    const fresh = rows.find((r) => r.text.includes("Tracker"))!;
+    expect(old.state).toBe("dismissed");
+    expect(fresh.state).not.toBe("dismissed");
+    expect((await l.out()).map((m) => m.body).join("\n")).not.toMatch(/Got it: Harbor Lights/);
   });
 
   it("picks from the real titles the search found when the words fit more than one", async () => {
@@ -1947,5 +1980,185 @@ describe("what counts as already there", () => {
     expect(haveAlready({ title: "x", status: "processing" }, "movie")).toBe("requested");
     expect(haveAlready({ title: "x", status: "not requested" }, "movie")).toBeUndefined();
     expect(haveAlready({ title: "x", status: "deleted" }, "movie")).toBeUndefined();
+  });
+});
+
+describe("several titles at once (owner 12-28)", () => {
+  it("one text asking for two titles makes two requests", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    const rows = await l.requests();
+    expect(rows.map((r) => [r.title?.tmdbId, r.state]).sort()).toEqual([
+      [HARBOR, "pending"],
+      [SIGNAL, "pending"],
+    ]);
+  });
+
+  it("a clear title of several goes straight on: one answer names each, no question per title", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    expect((await l.requests()).map((r) => r.state)).toEqual(["pending", "pending"]);
+    const bodies = (await l.out()).map((m) => m.body);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatch(/^I sent Harbor Lights \(2019\) and Signal Hill.* for an OK/);
+  });
+
+  it("one owned and one not: says which is already there, sends the other, then the card", async () => {
+    const l = await line();
+    l.media.control({ have: { tmdbId: HARBOR, on: true } });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    const states = Object.fromEntries((await l.requests()).map((r) => [r.title?.tmdbId, r.state]));
+    expect(states).toEqual({ [HARBOR]: "have", [SIGNAL]: "pending" });
+    const bodies = (await l.out()).map((m) => m.body);
+    expect(bodies[0]).toMatch(
+      /^Harbor Lights \(2019\) is already on Plex\. I sent Signal Hill.* for an OK/,
+    );
+    expect(bodies[1]).toMatch(/^Good news: Harbor Lights \(2019\) is already on Plex\./);
+    expect(bodies).toHaveLength(2);
+  });
+
+  it("a title it can't find: the rest go on, and its question follows the one answer", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Zorblax Nine" });
+    const bodies = (await l.out()).map((m) => m.body);
+    expect(bodies[0]).toMatch(
+      /^I sent Harbor Lights \(2019\) for an OK.*One quick question next\.$/,
+    );
+    expect(bodies[1]).toBe(`I couldn't find "zorblax nine". What's it called? Close is fine.`);
+    expect((await l.requests()).map((r) => r.state).sort()).toEqual(["asking", "pending"]);
+  });
+
+  it("reads a list, one title per line", async () => {
+    const l = await line();
+    await l.texts.incoming({
+      from: MARY,
+      body: "Can you get these:\n1. Harbor Lights\n2. Signal Hill\nthanks!",
+    });
+    expect((await l.requests()).map((r) => [r.title?.tmdbId, r.state]).sort()).toEqual([
+      [HARBOR, "pending"],
+      [SIGNAL, "pending"],
+    ]);
+  });
+
+  it("a second ask right after a question waits behind it instead of replacing it", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights" });
+    await l.texts.incoming({ from: MARY, body: "can you get Signal Hill too" });
+    const states = async () =>
+      Object.fromEntries((await l.requests()).map((r) => [r.text, r.state]));
+    expect(await states()).toEqual({
+      "can you get Harbor Lights": "asking",
+      "can you get Signal Hill too": "waiting",
+    });
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect(await states()).toEqual({
+      "can you get Harbor Lights": "pending",
+      "can you get Signal Hill too": "asking",
+    });
+  });
+});
+
+describe("the rest of the conversation (owner 12-28: think how people text)", () => {
+  it("an iPhone reaction is never a request, and never answers a question", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights" });
+    const r = await l.texts.incoming({
+      from: MARY,
+      body: "Loved “Did you mean Harbor Lights, the 2019 movie? Reply yes or no.”",
+    });
+    expect(r.outcome).toBe("ignored");
+    expect((await l.requests()).map((x) => x.state)).toEqual(["asking"]);
+    expect(await l.out()).toHaveLength(1);
+  });
+
+  it("small talk gets no answer", async () => {
+    const l = await line();
+    for (const body of ["thanks!", "lol", "👍", "thank you so much"]) {
+      const r = await l.texts.incoming({ from: MARY, body });
+      expect(r.outcome).toBe("ignored");
+    }
+    expect(await l.out()).toHaveLength(0);
+  });
+
+  it("never mind takes back a request that still waits for the OK, without a sorry text", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    const r = await l.texts.incoming({ from: MARY, body: "actually never mind harbor lights" });
+    await l.settle();
+    expect(r.outcome).toBe("cancelled");
+    const states = Object.fromEntries((await l.requests()).map((x) => [x.title?.tmdbId, x.state]));
+    expect(states).toEqual({ [HARBOR]: "dismissed", [SIGNAL]: "pending" });
+    const bodies = (await l.out()).map((m) => m.body);
+    expect(bodies.at(-1)).toBe("No problem, I took Harbor Lights (2019) off the list.");
+    expect(bodies.some((b) => b.startsWith("Sorry"))).toBe(false);
+  });
+
+  it("never mind while a question is open ends that question", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights" });
+    await l.texts.incoming({ from: MARY, body: "never mind" });
+    expect((await l.requests()).map((x) => x.state)).toEqual(["dismissed"]);
+  });
+
+  it("any update? says where each request is", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    const r = await l.texts.incoming({ from: MARY, body: "any updates?" });
+    expect(r.outcome).toBe("status");
+    const last = (await l.out()).at(-1)!.body;
+    expect(last).toMatch(/^Here's where your requests are:\n/);
+    expect(last).toContain("Harbor Lights (2019): waiting for an OK");
+    expect(last).toMatch(/Signal Hill.*: waiting for an OK/);
+  });
+
+  it("is X here yet? answers for that title, and keeps an open question open", async () => {
+    const l = await line({ confirm: true });
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights" });
+    await l.texts.incoming({ from: MARY, body: "is harbor lights here yet?" });
+    expect((await l.requests()).map((x) => x.state)).toEqual(["asking"]);
+    expect((await l.out()).at(-1)!.body).toBe(
+      "Harbor Lights (2019): waiting on your answer.\n\nStill waiting on this one: Did you mean Harbor Lights, the 2019 movie? Reply yes or no.",
+    );
+  });
+
+  it("season 2 too adds to the show they just asked for", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Signal Hill season 1" });
+    await l.texts.incoming({ from: MARY, body: "season 2 too" });
+    const rows = await l.requests();
+    expect(rows.map((x) => [x.title?.tmdbId, x.state, x.seasons])).toEqual(
+      expect.arrayContaining([
+        [SIGNAL, "pending", [1]],
+        [SIGNAL, "pending", [2]],
+      ]),
+    );
+    expect((await l.out()).at(-1)!.body).toMatch(
+      /^Got it: Signal Hill.*season 2.*sent it for an OK/,
+    );
+  });
+});
+
+describe("a show partly there (owner 12-28)", () => {
+  it("asks only for the seasons it lacks, and says which they already have", async () => {
+    const l = await line({ confirm: true });
+    l.media.control({ haveSeasons: { tmdbId: SIGNAL, seasons: [1, 2] } });
+    await l.texts.incoming({ from: MARY, body: "can you get the show Signal Hill" });
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    const row = (await l.requests())[0]!;
+    expect(row).toMatchObject({ state: "pending", seasons: [3] });
+    expect(row.note).toBe("Seasons 1 and 2 are already there, so this asks for season 3.");
+    expect((await l.out()).at(-1)!.body).toBe(
+      "Got it: Signal Hill (2018). You've already got seasons 1 and 2, so I asked for season 3. I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+  });
+});
+
+describe("the owner hears about one text once (owner 12-28)", () => {
+  it("one notice for several titles, naming each", async () => {
+    const l = await line();
+    await l.texts.incoming({ from: MARY, body: "can you get Harbor Lights and Signal Hill" });
+    expect(l.notices.map((n) => n.message.title)).toEqual([
+      "Mary wants Harbor Lights (2019) and Signal Hill (2018)",
+    ]);
   });
 });

@@ -59,7 +59,9 @@ export function PhoneDecision() {
           `That didn't go through: ${e instanceof Error ? e.message : "try again from Home"}.`,
         );
       }
-      window.setTimeout(() => setSaid(undefined), 6000);
+      // Long enough to be seen after the app opens (owner 12-28: "it took me to the app but there
+      // was nothing"); a tap puts it away sooner.
+      window.setTimeout(() => setSaid(undefined), 20000);
     };
     void take();
     const again = () => void take();
@@ -69,12 +71,15 @@ export function PhoneDecision() {
 
   if (!said) return null;
   return (
-    <div
+    <button
+      type="button"
       role="status"
-      className="fixed inset-x-4 top-[calc(4.5rem+env(safe-area-inset-top))] z-50 mx-auto max-w-md rounded-xl border border-gold/50 bg-raised px-4 py-3 text-[0.9rem] text-ink shadow-lg"
+      onClick={() => setSaid(undefined)}
+      className="fixed inset-x-4 top-[calc(4.5rem+env(safe-area-inset-top))] z-50 mx-auto block max-w-md rounded-xl border border-gold/50 bg-raised px-4 py-3 text-left text-[1rem] font-medium text-ink shadow-lg"
       data-testid="phone-decision"
     >
       {said}
-    </div>
+      <span className="mt-1 block text-[0.8rem] font-normal text-muted">Tap to close</span>
+    </button>
   );
 }

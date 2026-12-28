@@ -3654,6 +3654,21 @@ app. The Request line lets them keep texting. Open **Settings**, then **Request 
 A request that does not work (the request app is down or refuses, or nothing by that name
 exists) is never dropped quietly: it waits with the reason, and **Try again** or **Clear**.
 
+**How people really text**
+
+- **Several titles at once.** "Can you get Dune, Arcane and the new season of The Bear" is three
+  requests, and so is a list with one title per line. They get one answer for the whole text:
+  what is already on your server (its card follows), what went to you for an OK, what could not
+  be found, and that any questions come next, one at a time. You get one notice for the text,
+  and **Approve all** above its cards in Hearth (each is still its own plan).
+- **A show you partly have.** Asking for a show whose seasons 1 to 3 you have asks only for the
+  rest, and they hear "You've already got seasons 1 to 3, so I asked for season 4."
+- **Follow-ups.** "Season 2 too" adds to the show they just asked for. "Never mind Dune" or
+  "cancel that" takes back a request still waiting for you (an approved one is not undone: you
+  are told instead). "Any update?" or "is Dune here yet?" gets where each of their requests is.
+- **Not requests.** An iPhone reaction ("Loved ...") is never read as a request or an answer,
+  and "thanks!", "lol" or a thumbs up gets no reply.
+
 A title that is already in your library, or already requested, is not asked about: Ember just
 tells them so. One that is already in your library is answered like an arrival: "Good news: Dune
 (2021) is already on Sample Plex." (your server's own name), then "Watch the trailer:" and

@@ -154,4 +154,28 @@ class NoticeProtocolTest {
         val off = JSONObject(NoticeProtocol.statusJson(true, false, null, "ask", emptyList(), "Pixel"))
         assertTrue(off.isNull("id"))
     }
+    @Test fun aProblemHasAskEmberWithTheQuestionTypedIn() {
+        val down = NoticeProtocol.Notice(1, "critical", "Critical: Radarr is not answering", "", "critical", "/incidents/inc-1")
+        val path = NoticeProtocol.askPath(down)!!
+        assertTrue(path.startsWith("/incidents/inc-1?ask="))
+        val question = java.net.URLDecoder.decode(path.substringAfter("ask="), "UTF-8")
+        assertEquals("Hearth told me: \"Critical: Radarr is not answering\". What's wrong, and can you fix it?", question)
+        assertEquals(path, NoticeProtocol.safePath(path))
+        // A page that already has a question mark gets "&".
+        assertTrue(NoticeProtocol.askPath(down.copy(category = "needs-you", path = "/apps?id=radarr"))!!.startsWith("/apps?id=radarr&ask="))
+    }
+
+    @Test fun onlyProblemsHaveAskEmber() {
+        for (c in listOf("media-arrivals", "hearth-updates", "titles-grabbed", "ember-done", "weekly")) {
+            assertEquals(null, NoticeProtocol.askPath(NoticeProtocol.Notice(1, c, "New: Show S01E02", "", "info", "/")))
+        }
+    }
+
+    @Test fun aLongTitleStillMakesAPageHearthOpens() {
+        val long = NoticeProtocol.Notice(1, "repair-failed", "Ü".repeat(160), "", "warning", "/incidents/x")
+        val path = NoticeProtocol.askPath(long)!!
+        assertTrue(path.length <= 300)
+        assertEquals(path, NoticeProtocol.safePath(path))
+        assertTrue(path.contains("ask="))
+    }
 }

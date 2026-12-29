@@ -80,6 +80,29 @@ object NoticeProtocol {
         return path
     }
 
+    /** The kinds of message that are a problem: their notification has an "Ask Ember" button. */
+    val ASKS_EMBER = setOf("critical", "needs-you", "repair-failed")
+
+    /**
+     * The page "Ask Ember" opens: the problem's own page, with Ember's box already holding a
+     * question about it (owner 12-28: "Radarr is down, ask Ember?"). The question is only typed
+     * in, never sent: the owner reads it and presses Send. Null for a kind that is not a problem.
+     */
+    fun askPath(n: Notice): String? {
+        if (n.category !in ASKS_EMBER) return null
+        val base = safePath(n.path)
+        val sep = if (base.contains('?')) "&" else "?"
+        var title = n.title.trim()
+        while (true) {
+            val question = "Hearth told me: \"$title\". What's wrong, and can you fix it?"
+            val path = base + sep + "ask=" + java.net.URLEncoder.encode(question, "UTF-8")
+            if (path.length <= 300) return path
+            if (title.length <= 20) return safePath(base + sep + "ask=" +
+                java.net.URLEncoder.encode("Hearth sent me an alert. What's wrong, and can you fix it?", "UTF-8"))
+            title = title.take(title.length - 10).trimEnd() + "..."
+        }
+    }
+
     /** The Android notification channel of a category. The approvals' own channel is shared. */
     fun channelId(category: String): String = if (category == REQUESTS) REQUESTS else "notice-$category"
 

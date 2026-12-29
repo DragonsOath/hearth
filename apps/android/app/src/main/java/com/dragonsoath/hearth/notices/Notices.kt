@@ -119,7 +119,7 @@ object Notices {
                 .putExtra(EXTRA_OPEN_CODE, store.tapCode),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val built = NotificationCompat.Builder(context, NoticeProtocol.channelId(category))
+        val builder = NotificationCompat.Builder(context, NoticeProtocol.channelId(category))
             .setSmallIcon(
                 if (n.severity == "info") android.R.drawable.stat_notify_chat
                 else android.R.drawable.stat_sys_warning,
@@ -133,7 +133,20 @@ object Notices {
             )
             .setAutoCancel(true)
             .setContentIntent(open)
-            .build()
+        // A problem gets "Ask Ember": the same page, with Ember's box holding a question about it.
+        NoticeProtocol.askPath(n)?.let { path ->
+            val ask = PendingIntent.getActivity(
+                context,
+                -((n.id % Int.MAX_VALUE).toInt()) - 1,
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(EXTRA_OPEN, path)
+                    .putExtra(EXTRA_OPEN_CODE, store.tapCode),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Ask Ember", ask)
+        }
+        val built = builder.build()
         // Shown under Hearth's own number for it: the same one handed over twice shows once.
         manager.notify(SHOWN, (n.id % Int.MAX_VALUE).toInt(), built)
     }

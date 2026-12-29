@@ -1,5 +1,13 @@
 import type { CaveAttachment } from "@dragon-control/core";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { continueConversation, useMainConversation, useProjectConversation } from "../../data/cave";
 import { useQueryClient } from "@tanstack/react-query";
@@ -62,6 +70,12 @@ interface CaveState {
   pending: string | undefined;
   clearPending: () => void;
   /**
+   * A question typed into Ember's box but not sent (a phone notification's "Ask Ember"): the
+   * owner reads it and presses Send.
+   */
+  suggested: string | undefined;
+  clearSuggested: () => void;
+  /**
    * Something selected inside a service ("Ask Ember about this"): the chat's "this"
    * means it until cleared. Only its identity goes to the server, which reads it fresh.
    */
@@ -116,7 +130,7 @@ function readChoices(): Choices {
 export function CaveProvider({ children }: { children: ReactNode }) {
   const [attached, setAttached] = useState<CaveAttachment[]>([]);
   const { pathname } = useLocation();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const desk = useDesk();
   // One panel at a time (tablet, phone): the conversation follows the project shown. On the
   // desktop desk several panels are open, so it follows the first project opened and never
@@ -141,6 +155,7 @@ export function CaveProvider({ children }: { children: ReactNode }) {
   const [choices, setChoices] = useState<Choices>(readChoices);
   const [expanded, setOpen] = useState(() => session(OPEN_KEY) === "1");
   const [pending, setPending] = useState<string | undefined>();
+  const [suggested, setSuggested] = useState<string | undefined>();
   const [item, selectItem] = useState<SelectedItem | undefined>();
   const [newLook, setNewLook] = useState<string | undefined>();
   const [newTitle, setNewTitle] = useState<string | undefined>();
@@ -169,6 +184,29 @@ export function CaveProvider({ children }: { children: ReactNode }) {
     },
     [setExpanded],
   );
+  // "?ask=" (a phone notification's "Ask Ember", owner 12-28): Ember opens with the question in
+  // its box. Never sent from a link: the owner reads it and presses Send.
+  const askParam = params.get("ask");
+  const [askSeen, setAskSeen] = useState<string | null>(null);
+  if (askParam !== null && askParam !== askSeen) {
+    setAskSeen(askParam);
+    const text = askParam.trim().slice(0, 600);
+    if (text) {
+      setSuggested(text);
+      setOpen(true);
+    }
+  }
+  useEffect(() => {
+    if (askParam === null) return;
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("ask");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [askParam, setParams]);
   // A button's first press: say it starts Ember (and uses the plan) before it does (11-12).
   const [notice, setNotice] = useState<string>();
   const ask = useCallback(
@@ -246,6 +284,8 @@ export function CaveProvider({ children }: { children: ReactNode }) {
       ask,
       pending,
       clearPending: () => setPending(undefined),
+      suggested,
+      clearSuggested: () => setSuggested(undefined),
       item,
       selectItem,
       attached,
@@ -274,6 +314,7 @@ export function CaveProvider({ children }: { children: ReactNode }) {
     setExpanded,
     ask,
     pending,
+    suggested,
     item,
   ]);
 

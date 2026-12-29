@@ -227,3 +227,20 @@ test("Ember asks whether to notify when a task takes a while, and Yes reaches th
     if (!wasConnected) await page.request.post("/api/agent/disconnect", { data: {} });
   }
 });
+
+test("a problem's \"Ask Ember\" opens Hearth with the question in Ember's box, not sent", async ({
+  page,
+}) => {
+  let sent = 0;
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/api\/cave\/.*messages|\/api\/agent\/ask/.test(r.url())) sent++;
+  });
+  const question =
+    'Hearth told me: "Critical: Radarr is not answering". What\'s wrong, and can you fix it?';
+  await page.goto(`/notifications?ask=${encodeURIComponent(question)}`);
+  const box = page.getByLabel("Ask Ember").last();
+  await expect(box).toHaveValue(question);
+  // The link's question is gone from the address, so a reload does not type it again.
+  await expect(page).not.toHaveURL(/ask=/);
+  expect(sent).toBe(0);
+});

@@ -3335,6 +3335,12 @@ within seconds, with a key that opens nothing else.
   thing. **Send test** sends it a test. Deleting it there turns its notifications off.
 - A tap on a notification opens Hearth on the page it is about (the incident, the conversation
   with Ember, Releases).
+- A problem (Systems down, Needs your attention, Repair didn't hold) also has an **Ask Ember**
+  button: it opens the same page with Ember's box already holding a question about it ("Hearth
+  told me: Radarr is not answering. What's wrong, and can you fix it?"). Nothing is sent until you
+  press Send, so you can change the words first.
+- New episodes of the shows on your Plex or Jellyfin come under **New in your library**, like new
+  movies.
 - They arrive while the phone can reach Hearth: on your home network, or anywhere with Tailscale
   on. Away from both, they wait (up to two days) and arrive when the phone is back. While they
   are on, Android shows one quiet line saying Hearth is listening; it can be hidden in Android's

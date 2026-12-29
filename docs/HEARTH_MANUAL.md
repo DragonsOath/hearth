@@ -3772,6 +3772,26 @@ exists) is never dropped quietly: it waits with the reason, and **Try again** or
   and **Approve all** above its cards in Hearth (each is still its own plan).
 - **A show you partly have.** Asking for a show whose seasons 1 to 3 you have asks only for the
   rest, and they hear "You've already got seasons 1 to 3, so I asked for season 4."
+- **"The next season."** People rarely know how many seasons are out, so Ember never guesses
+  just one. She looks at what your library has and checks with them first: one missing season
+  gets "Do you mean The Stick season 2, with Owen Wilson? Reply yes or no." Several get "The
+  Stick (with Owen Wilson) has 3 seasons out, and Dragon's Vault has season 1. Want seasons 2
+  and 3? Reply yes for both, or the season number you want." A season that is announced but not
+  out yet is mentioned ("Season 4 is coming March 4, 2027.") and is only asked for when they
+  name it or say "all". If every season that is out is already there, she asks "Season 1 of The
+  Stick is already in Dragon's Vault. Did you mean season 2?". Someone who has none of the show
+  is asked whether they want season 1 or all of it; "the new season" still means the newest
+  one out.
+- **Seasons not out yet.** The date comes from TMDB (through your request app) and is never
+  made up: "Season 2 isn't out yet. If it's approved, it comes out on March 4, 2027.", or that it
+  is announced with no date yet. You see the date in the approval, and their approved text says
+  it too ("Season 2 of The Stick comes out March 4, 2027, so look for it then."), added to your
+  own approval wording if you changed it. Hearth keeps watching for it as usual.
+- **A season that does not exist.** Asking for season 3 of a show with 2 gets why, from TMDB:
+  "Sorry, The Stick was cancelled, so there are only 2 seasons.", "The Stick has ended, so there
+  are only 2 seasons.", or "There's no date for a season 3 of The Stick yet." If your library
+  lacks a season that is out, Ember offers it in the same text. Nothing goes to you unless they
+  take the offer; the text shows in the list as "Nothing to request" with the reason.
 - **Follow-ups.** "Season 2 too" adds to the show they just asked for. "Never mind Dune" or
   "cancel that" takes back a request still waiting for you (an approved one is not undone: you
   are told instead). "Any update?" or "is Dune here yet?" gets where each of their requests is.

@@ -139,9 +139,18 @@ interface Discover {
 }
 const DISCOVER_FILM = { id: 9101, title: "Harbor Lights", releaseDate: "2019-05-01" };
 const DISCOVER_SHOW = { id: 9102, name: "Signal Hill", firstAirDate: "2018-09-10" };
+/** Signal Hill's seasons went out a year apart, each in September. */
+const SIGNAL_AIRED = ["2018-09-10", "2018-09-10", "2019-09-09", "2020-09-14"];
+/**
+ * A show whose next season is the question (the Request line's "next season of ..."): to start,
+ * season 1 is out and in the library, and season 2 is announced for a date ten weeks out. The
+ * backNine control lists other seasons and a TMDB status (ended, cancelled).
+ */
+const NEXT_SHOW = { id: 9103, name: "Back Nine", firstAirDate: "2025-06-04" };
+const nextSeasonDate = () => new Date(Date.now() + 70 * 86_400_000).toISOString().slice(0, 10);
 const initialDiscover = (): Discover => ({
   next: 100,
-  media: new Map(),
+  media: new Map([[NEXT_SHOW.id, { status: 4, seasons: [1], available: [1] }]]),
   made: new Map(),
   issues: [
     {
@@ -181,6 +190,12 @@ export interface FakeMedia {
     grab?: { tmdbId: number; downloadId: string };
     /** Seerr has these seasons of a Discover show in the library, and not the rest. */
     haveSeasons?: { tmdbId: number; seasons: number[] };
+    /**
+     * Back Nine as TMDB lists it: each season's air date from season 1 on (past or future, or
+     * null when announced with no date yet), and its status ("Returning Series" to start, or
+     * "Ended", "Canceled").
+     */
+    backNine?: { aired?: (string | null)[]; status?: string };
   }): void;
   movies(): { tmdbId: number; title: string; hasFile: boolean }[];
 }
@@ -215,6 +230,12 @@ export function fakeMedia(): FakeMedia {
   const statusOf = (m: FakeMovie) =>
     seerrStatus.get(m.tmdbId) ?? (removed.has(m.requestId) ? 1 : 3);
   let disc = initialDiscover();
+  /** Back Nine's seasons and status (see the backNine control). */
+  const freshBackNine = () => ({
+    aired: ["2025-06-04", nextSeasonDate()] as (string | null)[],
+    status: "Returning Series",
+  });
+  let backNine = freshBackNine();
   const reply = (status: number, data: unknown) => ({
     ok: status < 400,
     status,
@@ -325,7 +346,21 @@ export function fakeMedia(): FakeMedia {
       }
       if (p === "/api/v1/search") {
         const q = (u.searchParams.get("query") ?? "").toLowerCase();
-        const all = catalog();
+        // Back Nine is found by search only (it is not on Discover's trending row).
+        const all = [
+          ...catalog(),
+          {
+            id: NEXT_SHOW.id,
+            mediaType: "tv",
+            name: NEXT_SHOW.name,
+            firstAirDate: NEXT_SHOW.firstAirDate,
+            overview: "A washed-up golf pro coaches a teenage prodigy.",
+            posterPath: `/poster${NEXT_SHOW.id}.jpg`,
+            mediaInfo: disc.media.has(NEXT_SHOW.id)
+              ? { status: disc.media.get(NEXT_SHOW.id)!.status }
+              : undefined,
+          },
+        ];
         const results = all.filter((x) =>
           String((x as { title?: string }).title ?? (x as { name?: string }).name ?? "")
             .toLowerCase()
@@ -386,11 +421,13 @@ export function fakeMedia(): FakeMedia {
         const m = disc.media.get(DISCOVER_SHOW.id);
         return reply(200, {
           ...DISCOVER_SHOW,
+          status: "Returning Series",
           posterPath: `/poster${DISCOVER_SHOW.id}.jpg`,
           seasons: [0, 1, 2, 3].map((n) => ({
             seasonNumber: n,
             name: n ? `Season ${n}` : "Specials",
             episodeCount: 8,
+            airDate: SIGNAL_AIRED[n],
           })),
           mediaInfo: m
             ? {
@@ -403,6 +440,39 @@ export function fakeMedia(): FakeMedia {
                 requests: [
                   { id: 0, status: 2, seasons: m.seasons.map((n) => ({ seasonNumber: n })) },
                 ],
+              }
+            : undefined,
+        });
+      }
+      if (p === `/api/v1/tv/${NEXT_SHOW.id}`) {
+        const m = disc.media.get(NEXT_SHOW.id);
+        return reply(200, {
+          ...NEXT_SHOW,
+          status: backNine.status,
+          posterPath: `/poster${NEXT_SHOW.id}.jpg`,
+          // As TMDB lists it through Seerr: an announced season has airDate null.
+          seasons: backNine.aired.map((airDate, i) => ({
+            seasonNumber: i + 1,
+            name: `Season ${i + 1}`,
+            episodeCount: airDate && airDate <= new Date().toISOString() ? 10 : 0,
+            airDate,
+          })),
+          credits: {
+            cast: [
+              { name: "Wes Calder", character: "Pryce Cahill", order: 0 },
+              { name: "Dana Ortiz", character: "Mitts", order: 1 },
+            ],
+            crew: [],
+          },
+          mediaInfo: m
+            ? {
+                id: 504,
+                status: m.status,
+                seasons: m.seasons.map((n) => ({
+                  seasonNumber: n,
+                  status: m.available?.includes(n) ? 5 : 3,
+                })),
+                requests: [],
               }
             : undefined,
         });
@@ -800,6 +870,7 @@ export function fakeMedia(): FakeMedia {
         seerrStatus.clear();
         disc = initialDiscover();
         dvrState = freshDvr();
+        backNine = freshBackNine();
       }
       if (c.moveDigital) {
         const m = movies.find((x) => x.tmdbId === c.moveDigital!.tmdbId);
@@ -818,6 +889,7 @@ export function fakeMedia(): FakeMedia {
           seasons: c.haveSeasons.seasons,
           available: c.haveSeasons.seasons,
         });
+      if (c.backNine) backNine = { ...backNine, ...c.backNine };
       if (c.unmonitor !== undefined) {
         const m = movies.find((x) => x.tmdbId === c.unmonitor);
         if (m) m.monitored = false;

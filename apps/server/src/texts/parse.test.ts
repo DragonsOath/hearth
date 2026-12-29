@@ -10,6 +10,7 @@ import {
   parseCancel,
   parseDecision,
   parseMoreSeasons,
+  parseSeasonReply,
   parseStatus,
   plainTitle,
   readAiAnswer,
@@ -342,5 +343,37 @@ describe("how people text, past the request itself (owner 12-28)", () => {
       "dune",
       "arcane",
     ]);
+  });
+});
+
+describe("the next season (owner 12-29)", () => {
+  it("tells 'the next season' from 'the new season'", () => {
+    expect(parseAsk("Can you get the next season of The Stick?")).toMatchObject({
+      query: "the stick",
+      type: "tv",
+      seasons: "next",
+    });
+    expect(parseAsk("can you get the new season of The Stick")).toMatchObject({
+      seasons: "latest",
+    });
+    expect(parseMoreSeasons("and the next season too")).toBe("next");
+  });
+  it("reads the answer to an offer of seasons", () => {
+    expect(parseSeasonReply("yes")).toBe("yes");
+    expect(parseSeasonReply("Yes please!")).toBe("yes");
+    expect(parseSeasonReply("both")).toBe("yes");
+    expect(parseSeasonReply("all")).toBe("all");
+    expect(parseSeasonReply("all of them")).toBe("all");
+    expect(parseSeasonReply("2")).toEqual([2]);
+    expect(parseSeasonReply("2 and 3")).toEqual([2, 3]);
+    expect(parseSeasonReply("just 2")).toEqual([2]);
+    expect(parseSeasonReply("just season 2")).toEqual([2]);
+    expect(parseSeasonReply("seasons 2, 3 and 4")).toEqual([2, 3, 4]);
+    expect(parseSeasonReply("2-4")).toEqual([2, 3, 4]);
+    expect(parseSeasonReply("season two please")).toEqual([2]);
+    expect(parseSeasonReply("no")).toBe("no");
+    expect(parseSeasonReply("nah never mind")).toBe("no");
+    expect(parseSeasonReply("the bear")).toBeUndefined();
+    expect(parseSeasonReply("2 broke girls")).toBeUndefined();
   });
 });

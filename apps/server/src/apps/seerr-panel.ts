@@ -379,9 +379,17 @@ export async function readSeerrView(
         runtime?: number;
         genres?: { name?: string }[];
         numberOfSeasons?: number;
-        seasons?: { seasonNumber: number; name?: string; episodeCount?: number }[];
+        seasons?: {
+          seasonNumber: number;
+          name?: string;
+          episodeCount?: number;
+          /** The day its first episode airs (TMDB's); null when announced with no date. */
+          airDate?: string | null;
+        }[];
         relatedVideos?: { site?: string; type?: string; key?: string; name?: string }[];
         tagline?: string;
+        /** TMDB's word for a show: Returning Series, In Production, Planned, Pilot, Ended, Canceled. */
+        status?: string;
         imdbId?: string;
         externalIds?: { imdbId?: string };
         credits?: {
@@ -430,12 +438,14 @@ export async function readSeerrView(
       ...peopleOf(t, type),
       ...((t.externalIds?.imdbId ?? t.imdbId) ? { imdbId: t.externalIds?.imdbId ?? t.imdbId } : {}),
       ...trailerOf(t.relatedVideos),
+      ...(type === "tv" && t.status ? { showStatus: t.status.slice(0, 40) } : {}),
       seasons: (t.seasons ?? [])
         .filter((s) => s.seasonNumber > 0)
         .map((s) => ({
           number: s.seasonNumber,
           name: s.name ?? `Season ${s.seasonNumber}`,
           episodes: s.episodeCount ?? 0,
+          ...(s.airDate ? { airDate: s.airDate.slice(0, 10) } : {}),
           status:
             (has.get(s.seasonNumber) ?? 1) >= 2
               ? MEDIA[has.get(s.seasonNumber)!]

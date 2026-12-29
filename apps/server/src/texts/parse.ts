@@ -13,8 +13,11 @@ export interface Ask {
   /** The title as they wrote it, without the asking words around it. */
   query: string;
   type?: "movie" | "tv";
-  /** Season numbers, "latest" for "the new season", "all" for "the whole show". */
-  seasons?: number[] | "latest" | "all";
+  /**
+   * Season numbers, "latest" for "the new season", "next" for "the next season" (the one after
+   * what the library has), "all" for "the whole show".
+   */
+  seasons?: number[] | "latest" | "next" | "all";
   year?: number;
   /**
    * A second reading, tried only when nothing is called `query`: "the Dune movie" is first the
@@ -97,8 +100,9 @@ function takeSeasons(s: string): { rest: string; seasons?: Ask["seasons"] } {
     /\b(?:all|every)\s+(?:the\s+)?seasons?(?:\s+of)?\b|\b(?:the\s+)?(?:whole|entire|complete)\s+(?:show|series)\b/,
     () => "all",
   );
+  cut(/\b(?:the\s+)?next\s+season(?:\s+of)?\b/, () => "next");
   cut(
-    /\b(?:the\s+)?(?:new|newest|latest|next|last|most recent|current)\s+season(?:\s+of)?\b/,
+    /\b(?:the\s+)?(?:new|newest|latest|last|most recent|current)\s+season(?:\s+of)?\b/,
     () => "latest",
   );
   cut(new RegExp(`\\bseasons?\\s+${n}\\s*(?:-|to|through|thru)\\s*${n}(?:\\s+of)?\\b`), (m) => {
@@ -368,6 +372,54 @@ export function parseStatus(text: string): string | undefined {
  * "Season 2 too", "and the next season", "also seasons 1-3": more of the show they just asked
  * for, with no title of its own.
  */
+/**
+ * The answer to Ember's offer of the seasons the library lacks: "yes" (or "both", "sure") takes
+ * the offer, "all" takes every season it lacks (an announced one too), season numbers take just
+ * those ("2", "2 and 3", "just season 2", "2-4"), "no" ends it. Anything else is not an answer.
+ */
+export function parseSeasonReply(text: string): "yes" | "all" | "no" | number[] | undefined {
+  const s = tidy(text)
+    .replace(/[.!?]+$/, "")
+    .replace(/(?:[, ]+(?:please|pls|thanks|thank you|thx))+$/, "")
+    .trim();
+  if (/^(?:no|nope|nah|neither|none|not (?:that|those|now)|never ?mind|nvm|wrong)\b/.test(s))
+    return "no";
+  if (
+    /^(?:(?:yes|yeah|yep|sure|ok|okay)[, ]+)?(?:all|all of (?:them|it|those)|all seasons|all the seasons|every season|everything|the (?:whole|entire) (?:show|thing|series))$/.test(
+      s,
+    )
+  )
+    return "all";
+  if (
+    /^(?:yes|y|yep|yeah|yup|ya|sure|ok|okay|correct|right|please|both|both of them|yes both|yes please|sounds good|perfect|do it|go ahead)$/.test(
+      s,
+    )
+  )
+    return "yes";
+  // Season numbers, with or without "just", "only", "season(s)", "and", commas or a range.
+  const rest = s
+    .replace(/^(?:(?:yes|yeah|yep|ok|okay)[, ]+)?(?:just|only)?\s*(?:the\s+)?/, "")
+    .replace(/\s+(?:only|please)$/, "")
+    .replace(/\bseasons?\b/g, " ")
+    .trim();
+  const n = "(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)";
+  const range = new RegExp(`^${n}\\s*(?:-|to|through|thru)\\s*${n}$`).exec(rest);
+  if (range) {
+    const a = numberOf(range[1]!);
+    const b = numberOf(range[2]!);
+    return a >= 1 && b >= a && b - a < 30
+      ? Array.from({ length: b - a + 1 }, (_, i) => a + i)
+      : undefined;
+  }
+  if (!new RegExp(`^${n}(?:\\s*(?:,|and|&|\\+)?\\s*${n})*$`).test(rest)) return undefined;
+  const numbers = rest
+    .split(/\s*(?:,|\band\b|&|\+|\s)\s*/)
+    .filter(Boolean)
+    .map(numberOf)
+    .filter((x) => Number.isInteger(x) && x >= 1 && x < 100);
+  return numbers.length ? [...new Set(numbers)].sort((a, b) => a - b) : undefined;
+}
+
 export function parseMoreSeasons(text: string): Ask["seasons"] | undefined {
   const s = tidy(text)
     .replace(/[.!?]+$/, "")
@@ -538,7 +590,7 @@ export interface AiReading {
   request: boolean;
   title?: string;
   type?: "movie" | "tv";
-  seasons?: number[] | "latest" | "all";
+  seasons?: number[] | "latest" | "next" | "all";
   year?: number;
 }
 
@@ -641,7 +693,7 @@ function aiTitle(r: Record<string, unknown>): Ask | undefined {
   if (!query || EMPTY_TITLES.has(query)) return undefined;
   const type = r.type === "movie" || r.type === "tv" ? r.type : undefined;
   const seasons =
-    r.seasons === "latest" || r.seasons === "all"
+    r.seasons === "latest" || r.seasons === "next" || r.seasons === "all"
       ? r.seasons
       : Array.isArray(r.seasons)
         ? [
@@ -658,7 +710,7 @@ function aiTitle(r: Record<string, unknown>): Ask | undefined {
     query,
     ...(type
       ? { type }
-      : seasons && (seasons === "latest" || seasons === "all" || seasons.length)
+      : seasons && (typeof seasons === "string" || seasons.length)
         ? { type: "tv" as const }
         : {}),
     ...(seasons && (typeof seasons === "string" || seasons.length) ? { seasons } : {}),

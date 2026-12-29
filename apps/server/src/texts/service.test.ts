@@ -1,4 +1,5 @@
 import path from "node:path";
+import { TEXT_REQUEST_WORDING } from "@dragon-control/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { SERVER_ROOT } from "../config";
 import { expireApprovals } from "../actions/approval";
@@ -237,6 +238,9 @@ describe("a text from someone on the list", () => {
   it("asks Seerr for the season they named, and the newest one for 'the new season'", async () => {
     const l = await line();
     await l.texts.incoming({ from: MARY, body: "can you get the new season of Signal Hill" });
+    // The season was worked out, not named: Ember checks it first (owner 12-29).
+    expect((await l.out()).at(-1)!.body).toBe("Do you mean Signal Hill season 3? Reply yes or no.");
+    await l.texts.incoming({ from: MARY, body: "yes" });
     const [req] = await l.requests();
     expect(req).toMatchObject({
       state: "pending",
@@ -247,7 +251,7 @@ describe("a text from someone on the list", () => {
     await l.texts.decide(req!.id, "approve", "hearth", req!.approval!.fingerprint);
     await l.settle();
     expect(l.posted).toEqual([{ mediaType: "tv", mediaId: SIGNAL, is4k: false, seasons: [3] }]);
-    expect((await l.out())[0]!.body).toBe(
+    expect((await l.out()).at(-1)!.body).toBe(
       "Approved: Signal Hill (2018), season 3. I'll text you when it lands.",
     );
   });
@@ -2160,5 +2164,281 @@ describe("the owner hears about one text once (owner 12-28)", () => {
     expect(l.notices.map((n) => n.message.title)).toEqual([
       "Mary wants Harbor Lights (2019) and Signal Hill (2018)",
     ]);
+  });
+});
+
+describe("the next season of a show (owner 12-29)", () => {
+  /** The stand-in's Back Nine (season 1 in the library to start) on a server called Dragon's Vault. */
+  const BACK_NINE = 9103;
+  const VAULT: MediaServerName[] = [{ serviceId: "plex1", app: "plex", name: "Dragon's Vault" }];
+  async function show(
+    aired: (string | null)[],
+    opts: { have?: number[]; status?: string; confirm?: boolean } = {},
+  ) {
+    const l = await line({ servers: VAULT, ...(opts.confirm ? { confirm: true } : {}) });
+    l.media.control({ backNine: { aired, ...(opts.status ? { status: opts.status } : {}) } });
+    if (opts.have?.length)
+      l.media.control({ haveSeasons: { tmdbId: BACK_NINE, seasons: opts.have } });
+    else if (opts.have) l.media.control({ have: { tmdbId: BACK_NINE, on: false } });
+    const last = async () => (await l.out()).at(-1)!.body;
+    const approve = async () => {
+      const req = (await l.requests()).find((r) => r.state === "pending")!;
+      await l.texts.decide(req.id, "approve", "hearth", req.approval!.fingerprint);
+      await l.settle();
+    };
+    return { ...l, last, approve };
+  }
+  const OUT = "2025-06-04";
+  const OUT2 = "2026-06-03";
+  const OUT3 = "2026-11-02";
+
+  it("one season out and missing: asks with the lead actor, and a yes sends just that season", async () => {
+    const l = await show([OUT, OUT2], { confirm: true });
+    await l.texts.incoming({ from: MARY, body: "Can you get the next season of Back Nine?" });
+    expect(await l.last()).toBe(
+      "Do you mean Back Nine season 2, with Wes Calder? Reply yes or no.",
+    );
+    expect((await l.requests())[0]).toMatchObject({ state: "asking" });
+    expect(l.notices).toEqual([]);
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ state: "pending", seasons: [2] });
+    expect(await l.last()).toBe(
+      "Got it: Back Nine (2025). You've already got season 1, so I asked for season 2. I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+    await l.approve();
+    expect(l.posted).toEqual([{ mediaType: "tv", mediaId: BACK_NINE, is4k: false, seasons: [2] }]);
+    expect(await l.last()).toBe(
+      "Approved: Back Nine (2025), season 2. I'll text you when it lands.",
+    );
+  });
+
+  it("a no ends it politely, and nothing goes to the owner", async () => {
+    const l = await show([OUT, OUT2]);
+    await l.texts.incoming({ from: MARY, body: "can you get the next season of back nine" });
+    await l.texts.incoming({ from: MARY, body: "no" });
+    expect(await l.last()).toBe("No problem.");
+    expect((await l.requests())[0]).toMatchObject({ state: "dismissed" });
+    expect(l.notices).toEqual([]);
+  });
+
+  it("the next season not out yet: says the library has season 1, then when season 2 comes out", async () => {
+    const l = await show([OUT, "2027-03-04"]);
+    await l.texts.incoming({ from: MARY, body: "Can you get the next season of Back Nine?" });
+    expect(await l.last()).toBe(
+      "Season 1 of Back Nine is already in Dragon's Vault. Did you mean season 2? Reply yes or no.",
+    );
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ state: "pending", seasons: [2] });
+    expect(await l.last()).toBe(
+      "Got it: Back Nine (2025). You've already got season 1, so I asked for season 2. Season 2 isn't out yet. If it's approved, it comes out on March 4, 2027. I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+    const job = await l.jobs.get(req!.jobId!);
+    expect(job.impact).toBe(
+      "Seerr is asked for Back Nine (2025), season 2. Season 2 isn't out yet: it comes out March 4, 2027. Approving sends the request; declining sends nothing.",
+    );
+    await l.approve();
+    expect(await l.last()).toBe(
+      "Approved: Back Nine (2025), season 2. Season 2 of Back Nine comes out March 4, 2027, so look for it then. I'll text you when it lands.",
+    );
+  });
+
+  it("the owner's own approval wording keeps the date, added at the end", async () => {
+    const l = await show([OUT, "2027-03-04"]);
+    await l.texts.saveSettings({
+      wording: { ...TEXT_REQUEST_WORDING, approved: "{name}, {title} is a go!" },
+    });
+    await l.texts.incoming({ from: MARY, body: "can you get season 2 of back nine" });
+    await l.approve();
+    expect(await l.last()).toBe(
+      "Mary, Back Nine (2025), season 2 is a go! Season 2 of Back Nine comes out March 4, 2027, so look for it then.",
+    );
+  });
+
+  it("announced with no date: says so, and never makes one up", async () => {
+    const l = await show([OUT, null]);
+    await l.texts.incoming({ from: MARY, body: "can you get the next season of Back Nine" });
+    expect(await l.last()).toBe(
+      "Season 1 of Back Nine is already in Dragon's Vault. Did you mean season 2? Reply yes or no.",
+    );
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect(await l.last()).toBe(
+      "Got it: Back Nine (2025). You've already got season 1, so I asked for season 2. Season 2 has been announced, but it has no date yet. I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+    await l.approve();
+    expect(await l.last()).toBe(
+      "Approved: Back Nine (2025), season 2. Season 2 of Back Nine has no date yet, so it'll come once it's out. I'll text you when it lands.",
+    );
+  });
+
+  it("nothing further announced: they have every season out, and no plan is made", async () => {
+    const l = await show([OUT]);
+    await l.texts.incoming({ from: MARY, body: "can you get the next season of Back Nine" });
+    expect(await l.last()).toBe(
+      "There's no date for a season 2 of Back Nine yet. Dragon's Vault already has season 1.",
+    );
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ state: "dismissed" });
+    expect(req!.note).toBe("Nothing to request: Back Nine has no season 2 announced yet.");
+    expect(req!.jobId).toBeUndefined();
+    expect(l.notices).toEqual([]);
+  });
+
+  it("a season they named goes for an OK with no question, as before", async () => {
+    const l = await show([OUT, OUT2]);
+    await l.texts.incoming({ from: MARY, body: "can you get season 2 of Back Nine" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", seasons: [2] });
+    expect(await l.out()).toEqual([]);
+  });
+
+  it("a season they named that is not out yet: they hear the date", async () => {
+    const l = await show([OUT, "2027-03-04"]);
+    await l.texts.incoming({ from: MARY, body: "can you get season 2 of Back Nine" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", seasons: [2] });
+    expect(await l.last()).toBe(
+      "Season 2 isn't out yet. If it's approved, it comes out on March 4, 2027. I've sent it for an OK, and I'll text you when it lands.",
+    );
+  });
+
+  it("none of the show there: 'the new season' is still the newest one out", async () => {
+    const l = await show([OUT, OUT2, OUT3], { have: [] });
+    await l.texts.incoming({ from: MARY, body: "can you get the new season of Back Nine" });
+    expect(await l.last()).toBe(
+      "Do you mean Back Nine season 3, with Wes Calder? Reply yes or no.",
+    );
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", seasons: [3] });
+  });
+
+  it("none of the show there: 'the next season' asks for season 1 or all of it", async () => {
+    const l = await show([OUT, OUT2, OUT3], { have: [] });
+    await l.texts.incoming({ from: MARY, body: "can you get the next season of Back Nine" });
+    expect(await l.last()).toBe(
+      "Dragon's Vault doesn't have any of Back Nine yet. Want season 1, or all 3 seasons? Reply 1 or all.",
+    );
+    await l.texts.incoming({ from: MARY, body: "all" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", seasons: "all" });
+
+    const one = await show([OUT, OUT2, OUT3], { have: [] });
+    await one.texts.incoming({ from: MARY, body: "can you get the next season of Back Nine" });
+    await one.texts.incoming({ from: MARY, body: "1" });
+    expect((await one.requests())[0]).toMatchObject({ state: "pending", seasons: [1] });
+  });
+
+  it("three out and one there: offers both missing seasons; yes takes both, a number takes one", async () => {
+    const l = await show([OUT, OUT2, OUT3]);
+    await l.texts.incoming({ from: MARY, body: "Can you get the next season of Back Nine?" });
+    expect(await l.last()).toBe(
+      "Back Nine (with Wes Calder) has 3 seasons out, and Dragon's Vault has season 1. Want seasons 2 and 3? Reply yes for both, or the season number you want.",
+    );
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", seasons: [2, 3] });
+    expect(await l.last()).toBe(
+      "Got it: Back Nine (2025). You've already got season 1, so I asked for seasons 2 and 3. I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+    await l.approve();
+    expect(l.posted).toEqual([
+      { mediaType: "tv", mediaId: BACK_NINE, is4k: false, seasons: [2, 3] },
+    ]);
+
+    const just = await show([OUT, OUT2, OUT3]);
+    await just.texts.incoming({ from: MARY, body: "Can you get the next season of Back Nine?" });
+    await just.texts.incoming({ from: MARY, body: "just 2" });
+    expect((await just.requests())[0]).toMatchObject({ state: "pending", seasons: [2] });
+  });
+
+  it("three out, one there, season 4 announced: mentions it, and asks for it only on 'all'", async () => {
+    const l = await show([OUT, OUT2, OUT3, "2027-03-04"]);
+    await l.texts.incoming({ from: MARY, body: "Can you get the next season of Back Nine?" });
+    expect(await l.last()).toBe(
+      "Back Nine (with Wes Calder) has 3 seasons out, and Dragon's Vault has season 1. Want seasons 2 and 3? Season 4 is coming March 4, 2027. Reply yes for both, or the season number you want.",
+    );
+    await l.texts.incoming({ from: MARY, body: "all of them" });
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ state: "pending", seasons: [2, 3, 4] });
+    expect(await l.last()).toBe(
+      "Got it: Back Nine (2025). You've already got season 1, so I asked for seasons 2 to 4. Season 4 isn't out yet. If it's approved, it comes out on March 4, 2027. I've sent it for an OK, and I'll text you when it's on its way.",
+    );
+    await l.approve();
+    expect(await l.last()).toBe(
+      "Approved: Back Nine (2025), seasons 2, 3, 4. Season 4 of Back Nine comes out March 4, 2027, so look for it then. I'll text you when it lands.",
+    );
+
+    const yes = await show([OUT, OUT2, OUT3, "2027-03-04"]);
+    await yes.texts.incoming({ from: MARY, body: "Can you get the next season of Back Nine?" });
+    await yes.texts.incoming({ from: MARY, body: "yes" });
+    expect((await yes.requests())[0]).toMatchObject({ state: "pending", seasons: [2, 3] });
+  });
+
+  it("seasons 1 and 3 there: only season 2 is missing", async () => {
+    const l = await show([OUT, OUT2, OUT3], { have: [1, 3] });
+    await l.texts.incoming({ from: MARY, body: "can you get the next season of Back Nine" });
+    expect(await l.last()).toBe(
+      "Do you mean Back Nine season 2, with Wes Calder? Reply yes or no.",
+    );
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", seasons: [2] });
+  });
+});
+
+describe("a season the show does not have (owner 12-29)", () => {
+  const BACK_NINE = 9103;
+  const VAULT: MediaServerName[] = [{ serviceId: "plex1", app: "plex", name: "Dragon's Vault" }];
+  async function show(status: string, have: number[], aired = ["2025-06-04", "2026-06-03"]) {
+    const l = await line({ servers: VAULT });
+    l.media.control({ backNine: { aired, status } });
+    l.media.control({ haveSeasons: { tmdbId: BACK_NINE, seasons: have } });
+    return { ...l, last: async () => (await l.out()).at(-1)!.body };
+  }
+
+  it("cancelled after 2 seasons, both there: says so, and nothing goes for an OK", async () => {
+    const l = await show("Canceled", [1, 2]);
+    await l.texts.incoming({ from: MARY, body: "can you get season 3 of Back Nine" });
+    expect(await l.last()).toBe("Sorry, Back Nine was cancelled, so there are only 2 seasons.");
+    const [req] = await l.requests();
+    expect(req).toMatchObject({ state: "dismissed", seasons: [3] });
+    expect(req!.note).toBe(
+      "Nothing to request: Back Nine was cancelled after 2 seasons, so there is no season 3.",
+    );
+    expect(req!.jobId).toBeUndefined();
+    expect(l.notices).toEqual([]);
+    expect(l.posted).toEqual([]);
+  });
+
+  it("cancelled after 2 seasons, only season 1 there: offers season 2", async () => {
+    const l = await show("Canceled", [1]);
+    await l.texts.incoming({ from: MARY, body: "can you get season 3 of Back Nine" });
+    expect(await l.last()).toBe(
+      "Sorry, Back Nine was cancelled, so there are only 2 seasons. Dragon's Vault has season 1. Want season 2? Reply yes or no.",
+    );
+    expect(l.notices).toEqual([]);
+    await l.texts.incoming({ from: MARY, body: "yes" });
+    expect((await l.requests())[0]).toMatchObject({ state: "pending", seasons: [2] });
+  });
+
+  it("ended: says there are only so many seasons", async () => {
+    const l = await show("Ended", [1, 2]);
+    await l.texts.incoming({ from: MARY, body: "can you get season 3 of Back Nine" });
+    expect(await l.last()).toBe("Back Nine has ended, so there are only 2 seasons.");
+    expect((await l.requests())[0]!.note).toBe(
+      "Nothing to request: Back Nine has ended after 2 seasons, so there is no season 3.",
+    );
+  });
+
+  it("still running with no season 3 listed: no date for it yet", async () => {
+    const l = await show("Returning Series", [1, 2]);
+    await l.texts.incoming({ from: MARY, body: "can you get season 3 of Back Nine" });
+    expect(await l.last()).toBe("There's no date for a season 3 of Back Nine yet.");
+  });
+
+  it("the next season of a cancelled show they have all of", async () => {
+    const l = await show("Canceled", [1, 2]);
+    await l.texts.incoming({ from: MARY, body: "can you get the next season of Back Nine" });
+    expect(await l.last()).toBe(
+      "Sorry, Back Nine was cancelled, so there are only 2 seasons. Dragon's Vault already has seasons 1 and 2.",
+    );
+    expect((await l.requests())[0]).toMatchObject({ state: "dismissed" });
+    expect(l.notices).toEqual([]);
   });
 });

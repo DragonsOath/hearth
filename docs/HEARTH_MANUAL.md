@@ -49,7 +49,7 @@ Hearth is a homelab control center that lives on your PC (Linux or Windows). In 
   coming, upgrades, collections, and **Search releases** to pick a release yourself.
 - Overseerr / Jellyseerr: requests with release dates, overdue ones flagged, **Stop tracking**.
 - Plex, Jellyfin, Emby, Tautulli: who is watching (stop a stream), libraries, scans, tasks, users.
-- **Season followers**: who has finished a season of which show, on every media server, for every account.
+- **Season followers**: who has finished a season of which show, on every media server, for every account; a new season of a followed show asks you once before Sonarr monitors it, and shows in a **New seasons** row when it arrives.
 - qBittorrent, Deluge, Transmission, SABnzbd, NZBGet: every download, with pause, resume, recheck and more as small plans.
 - Wizarr: make invitation links for your media server.
 - Home Assistant: lights and switches, routines, automations and scenes.
@@ -1832,8 +1832,66 @@ Good to know:
   seen; on Jellyfin and Emby it is.
 - This is people's viewing. It stays in Hearth, is never written to a log, and Ember cannot read
   it.
-- This is the first part. Next: a card to approve when a show someone follows gets a new season,
-  a **New seasons** row on the home screen, and a list of shows nobody watches any more.
+- Still to come: a list of shows nobody watches any more, to remove in one go.
+
+#### New seasons
+
+Under the list. Once a day Hearth looks at every show somebody follows: is there a season after
+the last one anybody finished? It asks your request app (Seerr, for the dates) and Sonarr. No AI
+is involved, and **Check now** looks straight away.
+
+Each followed show has a line saying where its next season stands:
+
+- **Season 2 comes out March 4, 2027**, **is announced, with no date yet**, or **premiered
+  March 4, 2027**, with who finished the season before.
+- **Waiting for your OK**: an approval is waiting for you. **Review** opens it. It is also under
+  **Requires your attention** like any plan.
+- **Monitored in Sonarr**, **In your library**, **Declined**, **Sonarr does not list it yet**,
+  **No Sonarr to monitor it**. Shows with nothing new (or that have ended) are behind **Show
+  shows with nothing new**.
+
+The approval, one per season, reads like this: "jordan_p and Alex finished Season 1 of The Stick.
+Season 2 comes out March 4, 2027 (not monitored in Sonarr). Monitor it so it downloads when it
+comes out?" Once it has premiered: "Monitor and grab it?"
+
+- **Approve** and Sonarr monitors that season and nothing else new. If the series itself was not
+  monitored, it is turned on for that season only (any other season still ticked is unticked, and
+  the plan lists them). If Sonarr does not have the show, it is added first, monitoring nothing
+  else, in the folder and quality profile your series use most. A season that has aired is
+  searched for right away.
+- **Decline** and nothing changes. Hearth does not ask about that season again; a later season
+  asks again.
+- If you do not answer, the approval lapses after a day like any plan, and comes back a week
+  later, or the day the season premieres.
+- No approval is made for a season that is already monitored or already in your library, or for
+  a show that ended or was cancelled with no new season.
+
+Your shows stay unmonitored unless you approve. Nobody is texted or messaged about any of this.
+
+#### The New seasons row
+
+When an episode of a followed show's new season arrives, the show goes in a row called **New
+seasons** for everyone on that server: one tile per show, for four weeks (**A show stays in
+the row for** changes that, 1 to 26 weeks).
+
+- **Plex:** a row on Home, in Library Recommended and on Friends' Home, so everyone you share
+  with sees it, newest first. You can move it in **Edit home rows**; Hearth leaves it where you
+  put it.
+- **Emby (4.8 or later):** a row on everyone's home screen.
+- **Jellyfin, and older Emby:** a collection called New seasons, in Collections. These servers
+  have no home rows of collections of their own. Emby and Jellyfin sort a collection their own
+  way.
+
+Each server has a switch. It starts on only where you have already set up Home rows on that
+server; otherwise it is off until you turn it on. Turning it off removes the row and Hearth's
+collection (your shows stay). With nothing new, there is no row.
+
+Plex's Continue Watching and Jellyfin's Next Up will show a follower the new episode too. Hearth
+does not rely on them and does not change them.
+
+Ember can see that a season's approval is waiting, where each followed show's next season
+stands, and the row's switch (it changes the switch only through a plan you approve). It cannot
+read the list of who follows what.
 
 <!-- feature: screening-room -->
 

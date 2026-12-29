@@ -1,7 +1,7 @@
 # Season following: watch-driven new seasons and stale-show cleanup
 
-Status (2026-12-29): part 1 built on branch `feat/season-followers`, not merged. Parts 2 and 3 are
-the plan below, not built.
+Status (2026-12-29): parts 1 and 2 built (part 1 on branch `feat/season-followers`, part 2 on
+`feat/season-followers-2`), not merged. Part 3 is the plan below, not built.
 
 The owner keeps shows unmonitored in Sonarr to save space. That means a new season does not
 arrive on its own, and nobody notices until someone asks. The feature closes that loop from what
@@ -9,9 +9,9 @@ people actually watch:
 
 1. **Part 1 (built): followers.** Hearth reads each media-server account's watch history. An
    account that finishes a season of a show becomes a follower of that show.
-2. **Part 2 (planned): new seasons.** A daily check of followed shows for a new season, an
+2. **Part 2 (built): new seasons.** A daily check of followed shows for a new season, one
    approval card for the owner that monitors that season in Sonarr and searches, and a "New
-   seasons" row in Home rows so viewers see it on screen. No texts.
+   seasons" row through Home rows so viewers see it on screen. No texts.
 3. **Part 3 (planned): stale shows.** A Forge sheet of shows nobody is watching, for removal in
    one batch, only with the owner's approval.
 
@@ -160,25 +160,210 @@ This is people's viewing, so:
   (`agent/hearth-api.ts`), following the owner's rule of 11-13 that other people's viewing does
   not go to an AI without their consent.
 
-### What it never does
+### What part 1 never does
 
-Change anything on Plex, Jellyfin, Emby or Sonarr. Monitoring a season, searching, and removing
-a show are parts 2 and 3, and both are plans the owner approves.
+Change anything on Plex, Jellyfin, Emby or Sonarr. Part 1 only reads. Monitoring a season and
+searching are part 2, and only in a plan the owner approves; removing a show is part 3.
 
-## Part 2 (planned): a follower's new season
+## Part 2: a follower's new season
 
-- **The daily check.** For each followed show (any row `following`), ask Sonarr (or Seerr's TMDB
-  data, as the Request line does since #145) whether a season after the latest one finished is
-  announced or has premiered. The watches engine (`watches/engine.ts`) already does "check each
-  one when due, survive restarts": this is a new watch kind, not a new engine.
-- **The approval card.** "Season 3 of Signal Hill starts January 9. Alex and sam finished season
-  2. Monitor it and search?" One approval monitors that season in Sonarr (the existing
-  `app-sonarr-set-monitored` step) and searches. Declined shows are not asked about again for
-  that season.
-- **The row.** A "New seasons" row in Home rows lists them, so viewers see it on screen, on Plex
-  first. Home rows are the same for everyone on a Plex Home, so the row is not per person.
-- **To tighten here:** decide all seasons of a followed show again once a day (today a season is
-  decided again only when it gets a new play), so a Sonarr linked later corrects earlier guesses.
+Agreed with the owner on 12-29. Every viewer counts, the owner's own account included. Shows stay
+unmonitored in Sonarr by default. Nobody is texted or messaged: the owner gets an approval card,
+viewers get a row on their home screen.
+
+### What the apps really provide (part 2)
+
+| Need | Where it comes from | Checked in |
+| --- | --- | --- |
+| A show's seasons, each one's first air date, and whether the show is over | The request app's title read, as the Request line uses it since #145: Seerr `GET /api/v1/tv/{tmdbId}`: `seasons[].seasonNumber`, `seasons[].airDate` (null for a season announced with no date), `status` (Returning Series, Ended, Canceled...) | `apps/seerr-panel.ts` (the `title` view), `texts/service.ts` (`seasonsOut`, `friendlyDate`) |
+| Sonarr's view of a show it has | `GET /api/v3/series?tvdbId=`: `monitored`, `status`, `seasons[].seasonNumber`, `seasons[].monitored`; `GET /api/v3/episode?seriesId=`: `seasonNumber`, `airDate`, `airDateUtc`, `hasFile` | `sonarr-panel.ts`, `arr-sonarr-steps.ts`, part 1's `sonarrAired` |
+| A show Sonarr has not got | `GET /api/v3/series/lookup?term=tvdb:<id>` (Sonarr's own search): `title`, `status`, `seasons[]`, `tmdbId` | `arr-sonarr-steps.ts` (`planSeries`) |
+| Adding a show monitoring nothing | `POST /api/v3/series` with the lookup record, `qualityProfileId`, `rootFolderPath`, `monitored: false`, `addOptions: { monitor: "none", searchForMissingEpisodes: false }` | the existing `app-arr-create` step (`arr-sonarr-steps.ts`) |
+| Monitoring one season | `PUT /api/v3/series/{id}` with the series as read, `monitored: true` and `seasons[].monitored` (Sonarr switches a season's episodes with it) | the existing series edit (`monitoredSeasons` in `arr-resource-operations.ts`) |
+| Whether Sonarr is still reading a new show | `GET /api/v3/command`: a `RefreshSeries` with status `queued` or `started` (its `body.seriesIds`, or `body.seriesId` on Sonarr 3) | Sonarr's own command list; the stand-in answers it |
+| Searching for a season | `POST /api/v3/command` `{ name: "SeasonSearch", seriesId, seasonNumber }` | the existing `app-arr-command` step |
+| Plex: a row of hand-picked titles | A collection (`POST /library/collections`), its row (`POST /hubs/sections/<lib>/manage?metadataItemId=`), its places (`promotedToRecommended`, `promotedToOwnHome`, `promotedToSharedHome`) | Home rows' `HomeRows.publishManaged`, as Automated Rows uses it |
+| Plex: titles in a chosen order | `PUT /library/collections/<key>/prefs?collectionSort=2` (custom order), `PUT /library/collections/<key>/items/<title>/move?after=<title>` (no `after`: to the front) | python-plexapi `Collection.sortUpdate` (through `editAdvanced`) and `Collection.moveItem` |
+| Jellyfin, Emby: a collection | `POST /Collections?Name=&Ids=`, `POST` and `DELETE /Collections/<id>/Items?Ids=`, `GET /Items?ParentId=<id>`, `DELETE /Items/<id>` | `emby-home.ts` (hand-picked rows make one the same way) |
+| Emby 4.8 and later: a home row of a collection | `POST /Users/<id>/HomeSections` with `SectionType: "boxset"`, `ParentId`, `CustomName`; `POST .../HomeSections/Delete` | `emby-home.ts`, checked against Emby 4.10.2 on 11-09 |
+
+**Not available, so not invented:**
+
+- **Jellyfin has no home rows of collections** of its own (it needs the Home Screen Sections
+  plugin, which Home rows does not build yet), and neither has Emby before 4.8. There the New
+  seasons row is a collection called New seasons, in Collections for everyone.
+- **No source says a season is "confirmed"** beyond being listed. A season TMDB lists with no
+  date is "announced, with no date yet". When TMDB has no dates at all for a show, nothing is
+  called out.
+- **Sonarr can only monitor a season it lists.** TMDB often lists a season before TVDB (Sonarr's
+  source) does. Until Sonarr lists it the card waits, and the list says "Sonarr does not list it
+  yet".
+- Plex's **Continue Watching** and Jellyfin's **Next Up** will also show a follower the new
+  episode once it is there. That is a bonus: Hearth does not rely on either, and changes neither.
+
+### The daily check
+
+`apps/server/src/apps/season-news.ts` (`SeasonNews`), plain code, no AI. It runs on part 1's
+ten-minute timer: every followed show once a day (and at **Check now**); a season that is
+approved or already monitored and due out is looked for every hour until it arrives.
+
+A followed show is one with at least one account in state `following`, on any media server. Its
+**last followed season** is the highest season anybody finished; the people named on the card are
+the ones who finished that season, the first to finish named first.
+
+For each followed show:
+
+1. **Sonarr** (two reads): the series by its TVDB id and its episodes; or, when Sonarr has not got
+   the show, its own search for it. With more than one Sonarr, the one that has the show is used;
+   a show none has would be added to the first. When a Sonarr does not answer and none is known
+   to have the show, nothing is decided that day (the silent one may be monitoring it).
+2. **The request app** (one read), when one is linked and the show has a TMDB id (from the media
+   server, else from Sonarr): TMDB's seasons, dates and status.
+3. **The rule** (`packages/core/src/season-news.ts`, `nextSeason`, pure and unit tested):
+
+| Where the season stands | What happens |
+| --- | --- |
+| No season after the last one followed | Nothing. "Nothing new", or "Ended" when TMDB says Ended or Canceled (or Sonarr says ended) |
+| Listed with no date and nothing aired, and the show is over | Nothing: a season that was announced and never made is not a new season |
+| An episode of it has a file in Sonarr, or a media server has an episode of it | No card ("In your library") |
+| Sonarr monitors both the series and that season | No card ("Monitored in Sonarr") |
+| The owner declined that season | No card ("Declined"), for good |
+| No Sonarr is linked, or Sonarr cannot find the show | No card; the list says why |
+| TMDB lists it, Sonarr does not yet | No card yet ("Sonarr does not list it yet") |
+| Anything else: announced (with or without a date) or premiered, not monitored, not on disk | **One approval card** |
+
+The season is the lowest one after the last followed that TMDB, Sonarr or a media server lists
+(never the specials). It has **premiered** when its date has passed, when Sonarr has an aired
+episode of it, or when TMDB lists it without a date before a dated season. A season ticked in a
+series Sonarr does not monitor is not monitored: Sonarr grabs nothing for an unmonitored series.
+
+Without Sonarr's count of files (no Sonarr, or the show is not in it), a season that is out is
+looked for on the media servers that have the show (their own list of its episodes).
+
+### The approval card
+
+One of Hearth's ordinary plans, made with `requestedBy: "you"`, so it always waits for the owner
+whatever autonomy is set to, and shows under Needs you like any plan. Never more than one per
+show and season: the row in `season_news` is the record.
+
+The words (`seasonCard`):
+
+- Title: "Monitor season 2 of The Stick", or "Monitor and grab season 2 of The Stick" once it
+  has premiered.
+- Why: "jordan_p and Alex finished Season 1 of The Stick. Season 2 comes out March 4, 2027 (not
+  monitored in Sonarr). Monitor it so it downloads when it comes out?" The middle sentence is one
+  of: "comes out <date>", "is announced, with no date yet", "premiered today", "premiered
+  <date>", "is out". In brackets: "not monitored in Sonarr" or "not in Sonarr yet". The question
+  is "Monitor and grab it?" once it has premiered.
+- If you approve: "Sonarr monitors season 2 of The Stick, so it downloads when it comes out. If
+  you decline, nothing changes and Hearth does not ask about season 2 again." With "and searches
+  for it now" once it has premiered, and "The Stick is added to Sonarr first (in /tv, HD-1080p),
+  monitoring nothing else." in front when Sonarr has not got the show.
+
+The steps, in order:
+
+1. **Only when Sonarr has not got the show:** `app-arr-create` (series), with the library folder
+   and quality profile the owner's series use most (the first of each when there are no series
+   yet, as Manual downloads chooses them), `monitor: "none"`, no search.
+2. `app-sonarr-set-monitored` with `tvdbId` and `seasonNumber` (`sonarr-season-step.ts`): one
+   save that ticks the season. When the series itself is not monitored, the same save turns it
+   on and unticks any other season still ticked, so nothing but the approved season can download
+   (the plan lists them). A series that is already monitored keeps its other seasons as they are.
+   After step 1 it first waits for Sonarr to finish reading the new show: Sonarr applies "monitor
+   nothing" at the end of that first read, which would undo a season ticked too early. If a later
+   step fails, the series and its seasons are put back as the plan read them.
+3. **Only when the season has premiered:** `app-arr-command` `SeasonSearch` for that season.
+
+How a card ends:
+
+| The owner | What Hearth does |
+| --- | --- |
+| Approves, and the plan succeeds | "Approved", then "Monitored in Sonarr" at the next read; the season is looked for every hour |
+| Declines | Remembered for that season: never asked again. A later season asks again |
+| Does not answer (plans lapse after a day) | Asked again after 7 days, or the day the season premieres if that is sooner |
+| Approves, and the plan fails | The reason is on the list; asked again at the next daily check |
+
+Hearth takes its own card back (never a decline) when the season gets monitored or arrives some
+other way, when a later season becomes the question, or when nobody follows the show any more.
+
+### The New seasons row
+
+When an episode of the new season reaches a media server that has the show, the show gets a tile
+in that server's New seasons row: one tile per show, newest first (on Plex; Emby and Jellyfin
+sort a collection their own way), for four weeks (the owner can set 1 to 26). Only a season Hearth saw missing first gets a tile: one that was already in the
+library when Hearth first looked is not news.
+
+It is kept through what Home rows already uses on each kind of server:
+
+- **Plex:** a hand-picked collection called New seasons in the show's library, through
+  `HomeRows.publishManaged` (the same call Automated Rows uses), shown on Home, in Library
+  Recommended and on Friends' Home, so everyone the server is shared with sees it. The titles are
+  in Hearth's order (Plex's custom collection order). The row is put after the library's other
+  Home rows when it is first made; after that it stays where the owner puts it.
+- **Emby 4.8 and later:** a collection called New seasons, and a row of it ("A collection")
+  added once to every person's home screen.
+- **Jellyfin, and older Emby:** the collection alone (see "Not available").
+
+Hearth finds what it made by the server's own ids, never by name. A show leaves after its weeks;
+with none left, Hearth deletes its collection (the shows stay) and takes Emby's rows of it off.
+Nothing is touched when nothing changed.
+
+**The switch.** Each server has one, in the Season followers card. Until the owner chooses, the
+row is on only where Home rows is already set up on that server: a row Hearth published on that
+Plex or automated rows approved there, or a home screen saved to that Jellyfin or Emby from
+Hearth. Turning it off removes what Hearth made. The owner's tap acts at once, and Hearth's
+upkeep of the row is in the audit log under Hearth's name; Ember changes the switch only through
+a plan the owner approves.
+
+### The data (part 2)
+
+`season_news` (migration 0096), one row per show and season: `show_key`, `season`, the show's
+`title`, `year`, `tvdb`, `tmdb`; `last_followed`; `status` (`none`, `ended`, `not-listed`,
+`no-sonarr`, `ask`, `declined`, `monitored`, `on-disk`), `phase` (`announced`, `premiered`),
+`air_date`, `in_sonarr`; the card: `job_id`, `asked_at`, `asked_phase`, `card` (`waiting`,
+`approved`, `declined`, `expired`, `failed`, `withdrawn`), `decided_at`; `missing_at` and
+`arrived_at` (first seen missing, first seen in the library); `note`; `checked_at`,
+`next_check_at` (set only while a season is looked for hourly). Nobody's viewing is in it.
+
+`season_rows`, one row per media server: `enabled` (null until the owner chooses), `tiles` (show,
+season, when it went in), `placed` (what Hearth made on the server, by the server's ids), and
+the last run's result.
+
+The setting `season_following` holds the weeks and when every show was last checked.
+
+**Why not a watch in the release-watch engine,** as part 1 planned: that engine's rows are movie
+requests, read by the Releases page, its notifications and Ember's `release_watches` as movies. A
+season's decision has a different shape (a card, a decline that is kept, an arrival). The same
+pattern is used (state in the database with its next check, a tick that does only what is due, so
+a restart loses nothing), without changing what Releases reads.
+
+### Who sees what
+
+- **The owner:** the Season followers card lists each followed show's next season ("Season 2
+  comes out March 4, 2027", who finished the season before, and where it stands: Waiting for
+  your OK, Monitored in Sonarr, In your library, Declined...), with **Review** on a waiting one.
+  `GET /api/season-follows` carries it, with the names.
+- **Ember:** sees a season's approval the way it sees any plan, and reads
+  `GET /api/home-rows/new-seasons`: each show's next season, where it stands and each server's
+  row, with **no account names**. The list of followers stays on its never-list. Note that the
+  card's own "Why" names who finished the season before, as the owner asked, and a plan's words
+  are visible to Ember like any plan's.
+- **Viewers:** the row on their home screen. Nothing else.
+
+### How heavy it is
+
+Per followed show per day: two reads of Sonarr and one of the request app. A show Sonarr has not
+got costs one Sonarr search a day (it asks Sonarr's metadata service). A season being waited for
+adds the same reads once an hour, and two reads of each media server that has the show once it is
+in Sonarr's files, until its tile is placed. The row is written to a server only when its titles
+change.
+
+### What part 2 never does
+
+Monitor, add or search without the owner's approval of that season's card. Text or message
+anyone. Unmonitor anything, delete anything, or change a season the owner did not approve (except
+unticking other seasons in the same approved save, when the series was not monitored, which the
+plan lists). Send anyone's viewing anywhere.
 
 ## Part 3 (planned): stale shows
 
@@ -192,6 +377,8 @@ A Forge sheet of shows nobody is watching, for removal in one batch, owner-appro
 
 ## Decisions for the owner (made provisionally, easy to change)
 
+Part 1:
+
 1. **Where the list lives:** a card at the bottom of Home rows, since part 2's row lands there.
    Alternative: its own tab, or the Plex panel.
 2. **On by default,** for every linked Plex, Jellyfin and Emby. There is no switch yet.
@@ -201,3 +388,21 @@ A Forge sheet of shows nobody is watching, for removal in one batch, owner-appro
    request an hour on Plex.
 5. **A finished season stays finished**, even when a later episode of it goes unwatched.
 6. **"Stopped"** is the word for a partly watched season with no play for 60 days.
+
+Part 2:
+
+7. **An unanswered card comes back after 7 days** (or the day the season premieres), not every
+   day: plans lapse after a day, and a daily card for a season months away would nag.
+8. **An unmonitored series is turned on for the approved season only:** other seasons still
+   ticked are unticked in the same save. Alternative: leave them ticked, which could let Sonarr
+   grab old seasons the owner deleted.
+9. **A show Sonarr has not got goes to Sonarr directly,** not through the request app, with the
+   folder and profile the owner's series use most.
+10. **The row is on by default only where Home rows is already set up** on that server, and
+    that is worked out afresh until the owner chooses: setting up Home rows later turns it on.
+11. **A tile lasts 4 weeks from when it went in,** however many more episodes arrive.
+12. **A season already in the library when Hearth first looks gets no tile.**
+13. **The card names who finished the season,** so Ember, who can see plans, sees that much.
+    Alternative: say "2 people finished Season 1".
+14. **Still to tighten:** every season of a followed show is decided again only when it gets a
+    new play; a Sonarr linked later corrects earlier guesses at the next play, not daily.

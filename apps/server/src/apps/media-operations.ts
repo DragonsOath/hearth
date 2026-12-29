@@ -8,6 +8,7 @@ import type { Memory } from "../memory/service";
 import { addTimeline } from "../monitor/engine";
 import { recordAudit } from "../store/audit";
 import type { Fetch } from "./http";
+import { isSeasonStep, planSeason, runSeason, SeasonPlanError } from "./sonarr-season-step";
 import {
   MediaLibrary,
   NAMING_SETTINGS,
@@ -22,6 +23,8 @@ import {
  * Library repairs on one title (feature request 18), as approved plan steps:
  *
  * - app-radarr-set-monitored: monitor or stop monitoring one movie (stops re-grabs).
+ * - app-sonarr-set-monitored: one episode, a whole series (params.seriesId), or one season of
+ *   a show by its TVDB id (params.tvdbId, params.seasonNumber: sonarr-season-step.ts).
  * - app-radarr-set-upgrades: allow or stop upgrades in one quality profile
  *   (the plan says how many movies use it).
  * - app-radarr-delete-file: delete one movie file Radarr tracks. The plan says
@@ -70,6 +73,8 @@ export class MediaOperations {
     broker: CredentialBroker,
     fetchImpl: Fetch,
     private readonly memory?: Memory,
+    /** Waiting between looks at an app that is still working (tests pass a quick one). */
+    private readonly sleep?: (ms: number) => Promise<void>,
   ) {
     this.lib = new MediaLibrary(broker, fetchImpl);
   }
@@ -110,6 +115,17 @@ export class MediaOperations {
         },
         { movieId, title: movieName(m), monitored },
       );
+    }
+
+    if (kind === "app-sonarr-set-monitored" && isSeasonStep(params)) {
+      // One season of a show, named by its TVDB id (season following).
+      try {
+        const [change, p] = await planSeason(this.lib, service, params);
+        return done(change, p);
+      } catch (e) {
+        if (e instanceof SeasonPlanError) throw new PlanError(e.message);
+        throw e;
+      }
     }
 
     if (kind === "app-sonarr-set-monitored" && num(params?.seriesId) !== undefined) {
@@ -476,6 +492,13 @@ export class MediaOperations {
         before: change.settings[0]!.before,
         after: yes(after?.monitored ?? !want),
       };
+    } else if (step.kind === "app-sonarr-set-monitored" && isSeasonStep(p)) {
+      const out = await runSeason(this.lib, service, p, {
+        undo: opts.undo,
+        ...(this.sleep ? { sleep: this.sleep } : {}),
+      });
+      if ("ok" in out) return out;
+      ({ result, verified, detail } = out);
     } else if (step.kind === "app-sonarr-set-monitored" && num(p.seriesId) !== undefined) {
       const seriesId = num(p.seriesId)!;
       const want = p.monitored === true;
@@ -943,6 +966,9 @@ export class MediaOperations {
   /** Settings changes are put back if a later step fails; deletions cannot be. */
   async undo(step: StepRun, service: Service): Promise<StepOutcome | undefined> {
     if (step.kind === "app-arr-unmonitor-owned") return this.run(step, service, { undo: true });
+    // A season: the series and its seasons go back to how the plan read them.
+    if (step.kind === "app-sonarr-set-monitored" && isSeasonStep(step.params))
+      return this.run(step, service, { undo: true });
     const s = step.change?.settings[0];
     if (!s) return undefined;
     if (step.kind === "app-arr-set-naming") {

@@ -140,7 +140,8 @@ describe("season following (migration 0095)", () => {
     expect(scalar(handle, "SELECT count(*) FROM sqlite_master WHERE name = 'season_follows'")).toBe(
       0,
     );
-    expect(pendingMigrations(handle, realMigrations)).toBe(1);
+    // Its own (0095) and part two's (0096: each show's next season, each server's row).
+    expect(pendingMigrations(handle, realMigrations)).toBe(2);
     await runMigrations(handle, realMigrations);
     expect(scalar(handle, "SELECT value FROM settings WHERE key = 'instance-name'")).toBe(
       '"Home lab"',
@@ -171,6 +172,48 @@ describe("season following (migration 0095)", () => {
         "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('season_follows_show_idx', 'season_follows_server_show_idx')",
       ),
     ).toBe(2);
+  });
+
+  it("part two (0096) adds a row per show and season, and one row per server's New seasons row", async () => {
+    const handle = openDatabase(":memory:");
+    cleanup.push(() => handle.close());
+    await runMigrations(handle, migrationsUpTo(96)); // part one is there already
+    handle.sqlite.exec(`
+      INSERT INTO season_follows (service_id, app, account_id, account_name, show_key,
+        server_show_id, title, tvdb, season, state, last_played_at, plays, watched, total,
+        source, updated_at)
+      VALUES ('plex-1', 'plex', '1', 'Alex', 'tvdb:990200', '200', 'Signal Hill', 990200,
+        1, 'following', '2026-12-01T00:00:00.000Z', '{"1":1798000000000}', 1, 3,
+        'plex-history', '2026-12-01T00:00:00.000Z');
+    `);
+    expect(pendingMigrations(handle, realMigrations)).toBe(1);
+    await runMigrations(handle, realMigrations);
+    // What part one kept is untouched.
+    expect(scalar(handle, "SELECT count(*) FROM season_follows")).toBe(1);
+
+    const season = (n: number, status: string) =>
+      handle.sqlite.exec(`
+        INSERT INTO season_news (show_key, season, title, last_followed, status, checked_at,
+          updated_at)
+        VALUES ('tvdb:990200', ${n}, 'Signal Hill', 1, '${status}',
+          '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z');
+      `);
+    season(2, "declined");
+    season(3, "ask");
+    // One row per show and season: a season is never asked about twice by having two rows.
+    expect(() => season(2, "ask")).toThrow(/UNIQUE|constraint/i);
+    expect(scalar(handle, "SELECT in_sonarr FROM season_news WHERE season = 3")).toBe(0);
+    handle.sqlite.exec(`
+      INSERT INTO season_rows (service_id, tiles, updated_at)
+        VALUES ('plex-1', '[]', '2026-12-29T00:00:00.000Z');
+    `);
+    // Not chosen yet: the row is on only where Home rows is already set up.
+    expect(scalar(handle, "SELECT enabled FROM season_rows")).toBeNull();
+    expect(() =>
+      handle.sqlite.exec(
+        "INSERT INTO season_rows (service_id, tiles, updated_at) VALUES ('plex-1', '[]', 'x');",
+      ),
+    ).toThrow(/UNIQUE|constraint/i);
   });
 });
 

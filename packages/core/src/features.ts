@@ -2181,7 +2181,7 @@ export const FEATURES: Feature[] = [
     id: "season-following",
     name: "Season followers",
     summary:
-      "Who has finished a season of which show, on every linked Plex, Jellyfin and Emby, for every account (the owner's own, Plex Home's managed users, shared friends and administrators alike). Hearth works it out on its own from the servers' watch history, once an hour, reading only what is new: someone who watched a season's last aired episode, or at least 90% of it, follows that show. Seasons in progress show as Watching (a play in the last 60 days) or Stopped. Specials never count. Nothing on any server changes, no AI is involved, and the list never leaves Hearth.",
+      "Who has finished a season of which show, on every linked Plex, Jellyfin and Emby, for every account (the owner's own, Plex Home's managed users, shared friends and administrators alike). Hearth works it out on its own from the servers' watch history, once an hour, reading only what is new: someone who watched a season's last aired episode, or at least 90% of it, follows that show. Seasons in progress show as Watching (a play in the last 60 days) or Stopped. Specials never count. Once a day, in plain code, Hearth also looks at every followed show for a season after the last one anybody finished (announced, with or without a date, or already out), from the request app's dates and Sonarr. A new season that is neither monitored nor in the library gets ONE approval for the owner: approving monitors that season in Sonarr (adding the show first, monitoring nothing else, when Sonarr has not got it) and searches when it has aired; declining is remembered for that season. When an episode of the new season arrives, the show goes in a New seasons row on that server for four weeks: a row on Plex's Home for everyone, a row on every Emby home screen, a collection on Jellyfin. Nobody is texted, no AI is involved, and the list of followers never leaves Hearth.",
     aliases: [
       "season followers",
       "who finished a season",
@@ -2190,31 +2190,47 @@ export const FEATURES: Feature[] = [
       "who watched the whole season",
       "followed shows",
       "new season for a show someone watches",
+      "new seasons row",
+      "when does the next season come out",
+      "monitor the next season",
+      "monitor a season in sonarr when someone finishes the last one",
       "shows nobody watches",
     ],
     where: {
       route: "/",
-      path: "The Lair: Home rows, the Season followers card at the bottom",
+      path: "The Lair: Home rows, the Season followers card at the bottom (New seasons and the New seasons row are in it)",
     },
     open: { panel: "home-rows" },
-    labels: ["Season followers", "Check now"],
+    labels: [
+      "Season followers",
+      "Check now",
+      "New seasons",
+      "Review",
+      "Waiting for your OK",
+      "The New seasons row",
+      "A show stays in the row for",
+    ],
     status: "partial",
     statusNote:
-      "The first of three parts: the list of followers. Still to come: an approval card when a followed show gets a new season (monitor it in Sonarr and search), a New seasons row on the home screen, and a list of stale shows to remove in one batch. Plex records only real plays in its history, so a season marked watched by hand in Plex is not seen (Jellyfin and Emby see it).",
+      "Two of three parts: the list of followers, and new seasons (the daily check, one approval per season, the New seasons row). Still to come: a list of stale shows to remove in one batch. Plex records only real plays in its history, so a season marked watched by hand in Plex is not seen (Jellyfin and Emby see it). Sonarr can monitor a season only once it lists it, which can be a little after the season is announced. Jellyfin, and Emby before 4.8, have no home rows of collections of their own, so there the New seasons row is a collection.",
     evidence: [
       {
         file: E2E("season-followers.spec.ts"),
         test: "the list shows who finished a season, the owner included, and Check now picks up a new play",
       },
+      {
+        file: E2E("season-followers.spec.ts"),
+        test: "a followed show's next season shows on the card, and one approval monitors it in Sonarr",
+      },
     ],
     needs: [
       {
         anyApp: ["plex", "jellyfin", "emby"],
-        why: "Plex, Jellyfin or Emby, linked in the vault (read only)",
+        why: "Plex, Jellyfin or Emby, linked in the vault (read only for the list; the New seasons row needs a key that allows changes)",
       },
     ],
     ownerOnly:
-      "The list is other people's viewing, so it is the owner's alone: Ember cannot read it (GET /api/season-follows is refused) and can only say where it is.",
+      "The list of who follows what is other people's viewing, so it is the owner's alone: Ember cannot read it (GET /api/season-follows is refused) and can only say where it is. Ember can read each followed show's next season, where it stands and the New seasons row, without anyone's name (GET /api/home-rows/new-seasons), sees a season's approval like any plan, and changes the row's switch only through a plan the owner approves. Sonarr is needed for the approvals (without one Hearth only reports the new season), and a request app (Seerr) for the dates.",
   },
   {
     id: "tautulli-panel",

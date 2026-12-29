@@ -1764,9 +1764,33 @@ html[data-theme="hearth"] .approval-card {
     transform: translateY(6px);
   }
 }
+/* "Review" beside a season waiting for the owner: the underline draws, the arrow nudges. */
+.sf-more-text {
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 100% / 0 1px;
+  transition: background-size 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sf-more-arrow {
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sf-more:hover .sf-more-text,
+.sf-more:focus-visible .sf-more-text {
+  background-size: 100% 1px;
+}
+.sf-more:hover .sf-more-arrow,
+.sf-more:focus-visible .sf-more-arrow {
+  transform: translateX(3px);
+}
 @media (prefers-reduced-motion: reduce) {
   .sf-in {
     animation: none;
+  }
+  .sf-more-text,
+  .sf-more-arrow {
+    transition: none;
+  }
+  .sf-more:hover .sf-more-arrow,
+  .sf-more:focus-visible .sf-more-arrow {
+    transform: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

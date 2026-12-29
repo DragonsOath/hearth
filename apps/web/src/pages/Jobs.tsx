@@ -86,7 +86,7 @@ const STEP_KIND_LABEL: Record<ActionKind, string> = {
   "app-radarr-set-upgrades": "Allow or stop upgrades in a quality profile (Radarr)",
   "app-radarr-delete-file": "Delete a movie file (Radarr)",
   "app-plex-delete-media": "Delete a duplicate version (Plex)",
-  "app-sonarr-set-monitored": "Monitor or unmonitor an episode (Sonarr)",
+  "app-sonarr-set-monitored": "Monitor or unmonitor an episode, a season or a series (Sonarr)",
   "app-sonarr-set-upgrades": "Allow or stop upgrades in a quality profile (Sonarr)",
   "app-sonarr-delete-file": "Delete an episode file (Sonarr)",
   "app-arr-import": "Import a stuck download (Sonarr or Radarr)",

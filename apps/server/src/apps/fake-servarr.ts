@@ -557,6 +557,8 @@ export function servarrCore<S extends SharedState>(o: CoreOptions<S>) {
       if (task) task.lastExecution = iso(0);
       return reply(201, cmd);
     }
+    // Every command queued, running or lately finished, as GET /api/v3/command lists them.
+    if (p === "/api/v3/command" && method === "GET") return reply(200, s.commands);
     const cmdOne = /^\/api\/v3\/command\/(\d+)$/.exec(p);
     if (cmdOne) {
       const c = s.commands.find((x) => x.id === Number(cmdOne[1]));

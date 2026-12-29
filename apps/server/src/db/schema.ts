@@ -1870,6 +1870,79 @@ export const seasonFollowSync = sqliteTable("season_follow_sync", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/**
+ * Season following, part 2: a followed show's next season, one row per show and season. Where it
+ * stands (`status`, decided by core's nextSeason), the owner's approval card for it (`jobId`,
+ * `card`), and when Hearth first saw it missing and first saw it in the library, which is what
+ * puts it in the New seasons row. A declined season keeps its row, so it is never asked about
+ * again. Nobody's viewing is kept here: only the show and the season.
+ */
+export const seasonNews = sqliteTable(
+  "season_news",
+  {
+    showKey: text("show_key").notNull(),
+    season: integer("season").notNull(),
+    title: text("title").notNull(),
+    year: integer("year"),
+    tvdb: integer("tvdb"),
+    tmdb: integer("tmdb"),
+    /** The latest season anybody had finished when this was last checked. */
+    lastFollowed: integer("last_followed").notNull(),
+    status: text("status", {
+      enum: ["none", "ended", "not-listed", "no-sonarr", "ask", "declined", "monitored", "on-disk"],
+    }).notNull(),
+    phase: text("phase", { enum: ["announced", "premiered"] }),
+    airDate: text("air_date"),
+    /** Sonarr has the show (the card says "not monitored" rather than "not in Sonarr yet"). */
+    inSonarr: integer("in_sonarr", { mode: "boolean" }).notNull().default(false),
+    /** The approval card: its plan, when it was made, the phase then, and how it ended. */
+    jobId: text("job_id"),
+    askedAt: text("asked_at"),
+    askedPhase: text("asked_phase", { enum: ["announced", "premiered"] }),
+    card: text("card", {
+      enum: ["waiting", "approved", "declined", "expired", "failed", "withdrawn"],
+    }),
+    decidedAt: text("decided_at"),
+    /** First seen existing but not in the library, and first seen in the library. */
+    missingAt: text("missing_at"),
+    arrivedAt: text("arrived_at"),
+    /** Why nothing can be done, or what went wrong at the last check. */
+    note: text("note"),
+    checkedAt: text("checked_at").notNull(),
+    /** Looked at again then: daily, hourly while an approved season is awaited. */
+    nextCheckAt: text("next_check_at"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.showKey, t.season] }), index("season_news_job_idx").on(t.jobId)],
+);
+
+/**
+ * The New seasons row on one media server: the owner's switch (`enabled`; not chosen yet when
+ * null), the titles in it with when each went in, and what Hearth made for it on the server
+ * (Plex: a collection per library and its row; Jellyfin and Emby: one collection, and on Emby
+ * each person's home row of it), found again by the server's own ids, never by name.
+ */
+export const seasonRows = sqliteTable("season_rows", {
+  serviceId: text("service_id").primaryKey(),
+  enabled: integer("enabled", { mode: "boolean" }),
+  tiles: text("tiles", { mode: "json" })
+    .$type<{ showId: string; showKey: string; title: string; season: number; at: string }[]>()
+    .notNull(),
+  placed: text("placed", { mode: "json" }).$type<{
+    /** Plex: library id to the collection and its row. */
+    plex?: Record<string, { collectionKey: string; hubId: string }>;
+    /** Jellyfin and Emby: the collection, and on Emby each person's home row of it. */
+    collectionId?: string;
+    sections?: Record<string, string>;
+    /** The titles on the server now, in order, so an unchanged row is left alone. */
+    titles?: string[];
+  }>(),
+  lastRunAt: text("last_run_at"),
+  lastResult: text("last_result"),
+  ok: integer("ok", { mode: "boolean" }),
+  updatedAt: text("updated_at").notNull(),
+});
+
 /* ---------- Hearth Premium (docs/design/PREMIUM.md) ---------- */
 
 /**

@@ -127,7 +127,7 @@ export const VERIFY_TEXT: Record<ActionKind, string> = {
   "app-plex-delete-media":
     "Plex must no longer list that version of the title when read back, and the other versions must still be there.",
   "app-sonarr-set-monitored":
-    "Sonarr must report the episode in the new monitored state when read back.",
+    "Sonarr must report the episode, season or series in the new monitored state when read back.",
   "app-sonarr-set-upgrades":
     "Sonarr must report the quality profile with upgrades in the new state when read back.",
   "app-sonarr-delete-file": "Sonarr must no longer have that episode file when read back.",
@@ -340,7 +340,8 @@ export const ROLLBACK_TEXT: Record<ActionKind, string> = {
     "Cannot be undone by Hearth. The plan says whether Radarr's recycle bin keeps a copy you can restore.",
   "app-plex-delete-media":
     "Cannot be undone by Hearth: Plex deletes the file from disk. Only a duplicate is ever deleted, never the last copy.",
-  "app-sonarr-set-monitored": "If a later step fails, the episode is set back to how it was.",
+  "app-sonarr-set-monitored":
+    "If a later step fails, the episode, season or series is set back to how it was.",
   "app-sonarr-set-upgrades": "If a later step fails, the profile is set back to how it was.",
   "app-sonarr-delete-file":
     "Cannot be undone by Hearth. The plan says whether Sonarr's recycle bin keeps a copy you can restore.",

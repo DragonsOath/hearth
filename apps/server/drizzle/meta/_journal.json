@@ -673,6 +673,13 @@
       "when": 1798576270934,
       "tag": "0095_season_follows",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1798579710329,
+      "tag": "0096_season_news",
+      "breakpoints": true
     }
   ]
 }

@@ -22,6 +22,7 @@ import {
   UNKNOWN_AT_ONCE,
   choose,
   haveAlready,
+  plezyPage,
   questionFor,
   type ArrivalBanner,
   type MediaServerName,
@@ -575,9 +576,15 @@ describe("what Hearth already has", () => {
     await l.texts.incoming({ from: MARY, body: "do you have Harbor Lights?" });
     const pz = (await l.out()).at(-1)!.body;
     // Plezy opens on the title from Hearth's site page (or its store page when not installed).
-    expect(pz).toContain(
-      "Watch on Plezy\nhttps://hearth.dragonsoath.com/open/plezy/?type=movie&tmdb=9101&title=Harbor%20Lights%20(2019)",
-    );
+    // The page shows the title's details itself, so the link carries them (owner 12-29).
+    const page = /Watch on Plezy\n(https:\/\/hearth\.dragonsoath\.com\/open\/plezy\/\?\S+)/.exec(
+      pz,
+    )?.[1];
+    expect(page).toBeTruthy();
+    const q = new URL(page!).searchParams;
+    expect(q.get("type")).toBe("movie");
+    expect(q.get("tmdb")).toBe("9101");
+    expect(q.get("title")).toBe("Harbor Lights (2019)");
     expect(pz).not.toContain("https://app.plex.tv");
     expect(l.banners.at(-1)!.badges?.map((b) => b.label)).toEqual(["Trailer", "Watch on Plezy"]);
     // Only a server or player that is really here can be chosen.
@@ -2440,5 +2447,55 @@ describe("a season the show does not have (owner 12-29)", () => {
     );
     expect((await l.requests())[0]).toMatchObject({ state: "dismissed" });
     expect(l.notices).toEqual([]);
+  });
+});
+
+describe("plezyPage", () => {
+  const base = { mediaType: "movie" as const, tmdbId: 550, title: "Fight Club", year: 1999 };
+  it("carries the details the page shows, and keeps the old fields", () => {
+    const q = new URL(
+      plezyPage(
+        { ...base, poster: "/abc123.jpg" },
+        {
+          runtime: 139,
+          certification: "R",
+          genres: ["Drama", "Thriller", "Crime", "Mystery"],
+          trailer: "https://www.youtube.com/watch?v=qtRKdVHc-cE",
+          overview: "A ticking-time-bomb insomniac and a slippery soap salesman form a club.",
+        },
+      ),
+    ).searchParams;
+    expect(Object.fromEntries(q)).toEqual({
+      type: "movie",
+      tmdb: "550",
+      title: "Fight Club (1999)",
+      p: "/abc123.jpg",
+      r: "139",
+      c: "R",
+      g: "Drama, Thriller, Crime",
+      v: "qtRKdVHc-cE",
+      s: "A ticking-time-bomb insomniac and a slippery soap salesman form a club.",
+    });
+  });
+  it("names the seasons of a show request", () => {
+    const q = new URL(plezyPage({ ...base, mediaType: "tv" }, {}, [3, 2, 2])).searchParams;
+    expect(q.get("type")).toBe("show");
+    expect(q.get("n")).toBe("2,3");
+  });
+  it("leaves out anything that isn't safe or real", () => {
+    const q = new URL(
+      plezyPage(
+        { ...base, poster: "https://evil.example/x.jpg" },
+        { trailer: "https://evil.example/watch?v=12345678901", certification: "<b>", runtime: 0 },
+      ),
+    ).searchParams;
+    expect([...q.keys()]).toEqual(["type", "tmdb", "title"]);
+  });
+  it("shortens a long summary at a sentence or a word", () => {
+    const long = `${"Word ".repeat(30).trim()}. ${"More words here ".repeat(20).trim()}`;
+    const s = new URL(plezyPage(base, { overview: long })).searchParams.get("s")!;
+    expect(s.length).toBeLessThanOrEqual(221);
+    expect(s.endsWith(".") || s.endsWith("…")).toBe(true);
+    expect(s).not.toMatch(/\s…$/);
   });
 });

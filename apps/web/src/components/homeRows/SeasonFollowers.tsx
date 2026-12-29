@@ -8,12 +8,14 @@ import {
 import { useSeasonFollows, useSeasonFollowsCheck } from "../../data/seasonFollows";
 import { agoWords } from "../../lib/format";
 import { Button, Skeleton, cx } from "../ui";
+import { NewSeasons } from "./NewSeasons";
 
 /**
  * Season followers (docs/design/SEASON_FOLLOWING.md, part 1): who has finished a season of which
- * show, on every media server, for every account (the owner's own included). A list to read;
- * the next part adds what to do about a follower's new season. Motion: the skeleton gives way to
- * the rows, the count pops when it changes, and Check now says what it is doing in words.
+ * show, on every media server, for every account (the owner's own included). Part 2 (NewSeasons)
+ * sits under the list: each followed show's next season and the New seasons row. Motion: the
+ * skeleton gives way to the rows, the count pops when it changes, and Check now says what it is
+ * doing in words.
  */
 
 const DOT: Record<MediaServerApp, string> = {
@@ -193,9 +195,13 @@ export function SeasonFollowersCard() {
         )}
       </div>
 
+      {/* Part 2: each followed show's next season, and the New seasons row. */}
+      {v && <NewSeasons view={v} />}
+
       {checked && (
         <p className="mt-2 text-[0.75rem] text-faint" data-testid="season-followers-checked">
-          Last read {agoWords(checked)}. Hearth looks every hour.
+          Last read {agoWords(checked)}. Hearth looks every hour
+          {v?.checkedAt ? `, and for new seasons once a day (last ${agoWords(v.checkedAt)})` : ""}.
         </p>
       )}
     </section>

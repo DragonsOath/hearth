@@ -1805,6 +1805,71 @@ export const autoRows = sqliteTable("auto_rows", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/* ---------- Season following (docs/design/SEASON_FOLLOWING.md) ---------- */
+
+/**
+ * One account's standing in one season of a show on one media server: which episodes it has
+ * watched and whether that finished the season. A row in state "following" makes the account a
+ * follower of the show; "watching" is a partly watched season with a play in the last 60 days,
+ * "stopped" one that went quiet. Every account counts, the server owner's own included.
+ *
+ * `showKey` is the show's identity across servers (tvdb:, tmdb:, imdb:, or server:<service>:<id>
+ * when the server matched it to nothing); `serverShowId` is the server's own id for it. `plays`
+ * is episode number to when it was last played (ms), kept so the next read adds to it. This is
+ * people's viewing: it stays in this database, is never logged, and Ember never reads it.
+ */
+export const seasonFollows = sqliteTable(
+  "season_follows",
+  {
+    serviceId: text("service_id").notNull(),
+    app: text("app", { enum: ["plex", "jellyfin", "emby"] }).notNull(),
+    accountId: text("account_id").notNull(),
+    accountName: text("account_name").notNull(),
+    showKey: text("show_key").notNull(),
+    serverShowId: text("server_show_id").notNull(),
+    title: text("title").notNull(),
+    year: integer("year"),
+    tvdb: integer("tvdb"),
+    tmdb: integer("tmdb"),
+    imdb: text("imdb"),
+    season: integer("season").notNull(),
+    state: text("state", { enum: ["following", "watching", "stopped"] }).notNull(),
+    /** How the finished season was detected: its last episode, or 90% of its episodes. */
+    finishedBy: text("finished_by", { enum: ["last-episode", "most-episodes"] }),
+    finishedAt: text("finished_at"),
+    lastPlayedAt: text("last_played_at").notNull(),
+    plays: text("plays", { mode: "json" }).$type<Record<string, number>>().notNull(),
+    watched: integer("watched").notNull(),
+    total: integer("total").notNull(),
+    /** Where the plays came from: Plex's own history, or a Jellyfin or Emby user's played state. */
+    source: text("source", { enum: ["plex-history", "jellyfin-played", "emby-played"] }).notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.serviceId, t.accountId, t.showKey, t.season] }),
+    index("season_follows_show_idx").on(t.showKey, t.state),
+    index("season_follows_server_show_idx").on(t.serviceId, t.serverShowId),
+  ],
+);
+
+/**
+ * Per media server, where the last read of its watch history stopped, so the next one asks only
+ * for what is new. Plex: the newest play's time (seconds). Jellyfin and Emby: each user's newest
+ * played date (ms) and when everything was last read in full.
+ */
+export const seasonFollowSync = sqliteTable("season_follow_sync", {
+  serviceId: text("service_id").primaryKey(),
+  cursor: text("cursor", { mode: "json" }).$type<{
+    plex?: number;
+    users?: Record<string, number>;
+    fullAt?: number;
+  }>(),
+  lastTriedAt: text("last_tried_at"),
+  lastSyncAt: text("last_sync_at"),
+  error: text("error"),
+  updatedAt: text("updated_at").notNull(),
+});
+
 /* ---------- Hearth Premium (docs/design/PREMIUM.md) ---------- */
 
 /**

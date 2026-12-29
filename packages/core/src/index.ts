@@ -87,6 +87,7 @@ export * from "./release-search";
 export * from "./smart-quality";
 export * from "./home-rows";
 export * from "./auto-rows";
+export * from "./season-follow";
 export * from "./manual-sort";
 export * from "./audiobook-intake";
 export * from "./download-health";

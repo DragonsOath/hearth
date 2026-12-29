@@ -183,6 +183,61 @@ const movieItem = (
 });
 
 /**
+ * A second show, Night Ferry, for season following: who has played which episode. Jellyfin and
+ * Emby keep that per user (UserData), with no server-wide history. Season 1 has six episodes in
+ * five files (the last is a double episode) and one special.
+ */
+const FERRY_SERIES = {
+  Id: "series-ferry",
+  Name: "Night Ferry",
+  Type: "Series",
+  ProductionYear: 2024,
+  Overview: "The last boat of the night never lands where it should.",
+  Genres: ["Mystery"],
+  ProviderIds: { Tvdb: "990002", Tmdb: "880002", Imdb: "tt9900002" },
+};
+const FERRY_EPISODES = () =>
+  [
+    { n: 1, season: 0, name: "Behind the Scenes" },
+    { n: 1, season: 1, name: "Cast Off" },
+    { n: 2, season: 1, name: "Fog" },
+    { n: 3, season: 1, name: "The Other Shore" },
+    { n: 4, season: 1, name: "Low Tide" },
+    { n: 5, end: 6, season: 1, name: "Last Call" },
+  ].map((e) => ({
+    Id: `e-ferry-${e.season}0${e.n}`,
+    Name: e.name,
+    Type: "Episode",
+    SeriesName: FERRY_SERIES.Name,
+    SeriesId: FERRY_SERIES.Id,
+    SeasonId: `season-ferry-${e.season}`,
+    SeasonName: e.season ? `Season ${e.season}` : "Specials",
+    ParentIndexNumber: e.season,
+    IndexNumber: e.n,
+    ...(e.end ? { IndexNumberEnd: e.end } : {}),
+    PremiereDate: `2024-0${e.n}-01T00:00:00.0000000Z`,
+    ProductionYear: 2024,
+    LocationType: "FileSystem",
+    MediaType: "Video",
+    IsFolder: false,
+  }));
+/**
+ * Each user's played episodes and how many days ago: Alex (the administrator) finished season 1
+ * and watched the special; sam is two episodes in; kim sees only the movie library.
+ */
+const FERRY_PLAYED: Record<string, Record<string, number>> = {
+  u1: {
+    "e-ferry-001": 31,
+    "e-ferry-101": 30,
+    "e-ferry-102": 29,
+    "e-ferry-103": 28,
+    "e-ferry-104": 26,
+    "e-ferry-105": 25,
+  },
+  u2: { "e-ferry-101": 9, "e-ferry-102": 8 },
+};
+
+/**
  * A stand-in Jellyfin; with emby, a stand-in Emby 4.10 as well: Emby's own home rows
  * (HomeSections), collections, genres and tags, as the real 4.10.2 answered them (11-09).
  */
@@ -271,6 +326,8 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
   let devices = DEVICES();
   let libraryMovies = MOVIES();
   let libraryEpisodes = EPISODES();
+  // Played dates count back from when this stand-in started: a play's date never moves.
+  let born = Date.now();
   const PLUGINS = () => [
     {
       Id: "p1",
@@ -852,6 +909,51 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
     }
     // Media announcements read each library's newest items with their ids and details.
     const parent = u.searchParams.get("ParentId");
+    // Season following: one user's played episodes, newest play first, a page at a time (as
+    // GET /Items answers with UserId, IncludeItemTypes=Episode and Filters=IsPlayed).
+    if (
+      p === "/Items" &&
+      u.searchParams.get("IncludeItemTypes") === "Episode" &&
+      u.searchParams.get("Filters") === "IsPlayed" &&
+      u.searchParams.get("UserId")
+    ) {
+      const mine = FERRY_PLAYED[u.searchParams.get("UserId")!] ?? {};
+      const list = FERRY_EPISODES()
+        .filter((e) => mine[e.Id] !== undefined)
+        .map((e) => ({
+          ...e,
+          UserData: {
+            PlaybackPositionTicks: 0,
+            PlayCount: 1,
+            IsFavorite: false,
+            LastPlayedDate: new Date(born - mine[e.Id]! * 86_400_000).toISOString(),
+            Played: true,
+            Key: e.Id,
+          },
+        }))
+        .sort((a, b) => b.UserData.LastPlayedDate.localeCompare(a.UserData.LastPlayedDate));
+      const start = Number(u.searchParams.get("StartIndex") ?? 0);
+      const limit = Number(u.searchParams.get("Limit") ?? list.length);
+      return reply(200, {
+        Items: list.slice(start, start + limit),
+        TotalRecordCount: list.length,
+        StartIndex: start,
+      });
+    }
+    // A show's episodes that have a file (GET /Shows/<id>/Episodes with IsMissing=false).
+    const showEpisodes = /^\/Shows\/([\w-]+)\/Episodes$/.exec(p);
+    if (showEpisodes) {
+      const list =
+        showEpisodes[1] === FERRY_SERIES.Id
+          ? FERRY_EPISODES()
+          : showEpisodes[1] === "series-harbor"
+            ? libraryEpisodes
+            : undefined;
+      if (!list) return reply(404, {});
+      return reply(200, { Items: list, TotalRecordCount: list.length, StartIndex: 0 });
+    }
+    if (p === "/Items" && u.searchParams.get("Ids") === FERRY_SERIES.Id)
+      return reply(200, { Items: [FERRY_SERIES], TotalRecordCount: 1, StartIndex: 0 });
     // A library's size: the panel counts each kind with Limit=0.
     if (p === "/Items" && parent && u.searchParams.get("Limit") === "0") {
       const type = u.searchParams.get("IncludeItemTypes");
@@ -963,6 +1065,7 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
     reset: () => {
       libraryMovies = MOVIES();
       libraryEpisodes = EPISODES();
+      born = Date.now();
       sessions = SESSIONS();
       scanning = false;
       tasks = TASKS();

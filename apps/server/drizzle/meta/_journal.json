@@ -666,6 +666,13 @@
       "when": 1798568200530,
       "tag": "0094_text_request_offer",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1798576270934,
+      "tag": "0095_season_follows",
+      "breakpoints": true
     }
   ]
 }

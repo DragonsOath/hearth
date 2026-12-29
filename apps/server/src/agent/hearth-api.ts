@@ -56,6 +56,9 @@ const NEVER = [
   // (What goes where), never the phone's key or its line of notifications.
   /^\/api\/notifications\/app(\/|$)/,
   /^\/api\/app-notify(\/|$)/,
+  // Season following (12-29): what each account on a media server watched. Other people's
+  // viewing never goes to an AI without their consent (the owner, 11-13), so Ember never reads it.
+  /^\/api\/season-follows(\/|$)/,
   // Admin rights for Ember (12-25): the switch, its passkey tap and the computer's password are
   // the owner's alone. Ember asks through her own tool (request_admin_rights) and never comes here.
   /^\/api\/admin\/rights(\/|$)/,

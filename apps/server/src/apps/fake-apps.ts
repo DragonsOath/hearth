@@ -127,6 +127,8 @@ export interface FakeApps {
     plexFamily?: boolean;
     /** A big made-up library (Ember Automated Rows trials). */
     plexBig?: boolean;
+    /** An account on the stand-in Plex plays a title to the end, now (season following). */
+    plexWatch?: { account: number; key: string };
     /** A new movie arrives in the stand-in Jellyfin (media announcements). */
     /** A new movie arrives in the stand-in Jellyfin (true: Quiet Harbor; a string: that title). */
     jellyfinArrival?: boolean | string;
@@ -791,6 +793,7 @@ export function fakeApps(): FakeApps {
           family: c.plexFamily,
           big: c.plexBig,
         });
+      if (c.plexWatch) plex.watch(c.plexWatch.account, c.plexWatch.key);
       if (c.failDelete !== undefined) failing.add(c.failDelete);
       if (c.media) media.control(c.media);
       if (c.zoneminder) zoneminder.control(c.zoneminder);

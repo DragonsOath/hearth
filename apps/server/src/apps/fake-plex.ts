@@ -18,6 +18,8 @@ export interface FakePlex {
   scanning(libraryId: string | undefined): void;
   /** Where a library's rows really are on Home ("id:h" or "id:-"), whatever Plex reports. */
   homeTruth(libraryId: string): string[];
+  /** An account plays a title to the end, now: Plex adds it to its history. */
+  watch(accountId: number, ratingKey: string): void;
 }
 
 interface Item {
@@ -45,6 +47,8 @@ interface Item {
   released?: string;
   /** TMDB's id, as Plex lists it among a film's Guids. */
   tmdb?: string;
+  /** TVDB's id, as Plex lists it among a show's Guids. */
+  tvdb?: string;
   file?: string;
   size?: number;
   genres?: string[];
@@ -263,6 +267,9 @@ const ITEMS = (family = false, big = false): Item[] => {
       genres: ["Mystery"],
       section: 2,
       addedAt: t - 20 * DAY,
+      guid: "plex://show/sample-200",
+      tmdb: "880200",
+      tvdb: "990200",
     },
   ];
   for (const s of [1, 2]) {
@@ -286,6 +293,7 @@ const ITEMS = (family = false, big = false): Item[] => {
         parent: `2${s}0`,
         index: e,
         addedAt: t - 20 * DAY,
+        released: `${2017 + s}-03-0${e}`,
         viewCount: s === 1 ? 1 : undefined,
         lastViewedAt: s === 1 ? t - 10 * DAY : undefined,
         file: `/data/tv/Signal Hill (2018)/Season 0${s}/Signal Hill (2018) - S0${s}E0${e}.mkv`,
@@ -482,6 +490,31 @@ const NEW_HUBS = [
   { identifier: "movie.recentlyreleased", title: "Recently Released Movies", on: "rh-" },
 ];
 
+/** The accounts on the server (GET /accounts). */
+const ACCOUNTS = [
+  { id: 0, name: "" },
+  { id: 1, name: "Alex" },
+  { id: 2, name: "sam" },
+  { id: 103, name: "Kids" },
+];
+
+/**
+ * Who played what, and how many days ago: Plex adds a row to its history when a play counts as
+ * watched, for every account. Alex (the owner) and sam each finished season 1 of Signal Hill;
+ * Kids (a managed user) is two episodes in. Oldest first.
+ */
+const PLAYS: { account: number; key: string; days: number; hours?: number }[] = [
+  { account: 103, key: "211", days: 20 },
+  { account: 103, key: "212", days: 15 },
+  { account: 2, key: "211", days: 14 },
+  { account: 1, key: "211", days: 13 },
+  { account: 2, key: "212", days: 12 },
+  { account: 1, key: "212", days: 11 },
+  { account: 1, key: "213", days: 10, hours: 2 },
+  { account: 2, key: "213", days: 10 },
+  { account: 1, key: "102", days: 3 },
+];
+
 export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
   let extra = opts.newReleases ?? false;
   let family = false;
@@ -503,6 +536,10 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
     /** A smart collection's filter (server://.../library/sections/<id>/all?...): Plex keeps it current. */
     content?: string;
   }[] = [];
+  // The sample history is dated from when this stand-in started: a play's time never moves.
+  let born = now();
+  // Plays since the start (FakePlex.watch), after the sample history.
+  let watched: { account: number; key: string; at: number }[] = [];
   // After the sample rows' own collections (9001, 9002).
   let nextCollection = 9101;
   // Films a library lists once it reads another's folders (11-13).
@@ -541,7 +578,15 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       addedAt: x.addedAt,
       ...(x.guid ? { guid: x.guid } : {}),
       ...(x.released ? { originallyAvailableAt: x.released } : {}),
-      ...(x.tmdb ? { Guid: [{ id: `imdb://tt${x.tmdb}` }, { id: `tmdb://${x.tmdb}` }] } : {}),
+      ...(x.tmdb
+        ? {
+            Guid: [
+              { id: `imdb://tt${x.tmdb}` },
+              { id: `tmdb://${x.tmdb}` },
+              ...(x.tvdb ? [{ id: `tvdb://${x.tvdb}` }] : []),
+            ],
+          }
+        : {}),
       librarySectionID: x.section,
       librarySectionTitle:
         libs.find((l) => l.key === String(x.section))?.title ??
@@ -564,6 +609,7 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       const season = items.find((s) => s.ratingKey === x.parent);
       base.grandparentTitle = "Signal Hill";
       base.parentIndex = season?.index;
+      base.parentRatingKey = x.parent;
       if (season?.parent) base.grandparentRatingKey = season.parent;
     }
     if (x.file)
@@ -589,6 +635,65 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       x.lastViewedAt = watched ? now() : undefined;
     }
     return true;
+  };
+
+  /**
+   * The server's history, with the fields GET /status/sessions/history/all gives a row (an
+   * episode names its show by grandparentKey, not a rating key of its own). The first row is an
+   * episode since deleted from the library: Plex keeps its names, not its keys.
+   */
+  const history = () => {
+    const t = born;
+    const rows: (Record<string, unknown> & { viewedAt: number; accountID: number })[] = [
+      {
+        historyKey: "/status/sessions/history/1",
+        title: "Last Call",
+        grandparentTitle: "Night Ferry",
+        type: "episode",
+        index: 6,
+        parentIndex: 1,
+        viewedAt: t - 400 * DAY,
+        accountID: 2,
+        deviceID: 2,
+      },
+    ];
+    const plays = [
+      ...PLAYS.map((p) => ({
+        account: p.account,
+        key: p.key,
+        at: t - p.days * DAY - (p.hours ?? 0) * 3600,
+      })),
+      ...watched,
+    ];
+    plays.forEach((play, i) => {
+      const x = items.find((m) => m.ratingKey === play.key);
+      if (!x) return;
+      const season = x.type === "episode" ? items.find((m) => m.ratingKey === x.parent) : undefined;
+      rows.push({
+        historyKey: `/status/sessions/history/${i + 2}`,
+        key: `/library/metadata/${x.ratingKey}`,
+        ratingKey: x.ratingKey,
+        librarySectionID: String(x.section),
+        ...(season
+          ? {
+              parentKey: `/library/metadata/${season.ratingKey}`,
+              grandparentKey: `/library/metadata/${season.parent}`,
+              grandparentTitle: items.find((m) => m.ratingKey === season.parent)?.title,
+              parentIndex: season.index,
+              index: x.index,
+              grandparentThumb: `/library/metadata/${season.parent}/thumb/1`,
+            }
+          : {}),
+        title: x.title,
+        type: x.type,
+        thumb: `/library/metadata/${x.ratingKey}/thumb/1`,
+        ...(x.released ? { originallyAvailableAt: x.released } : {}),
+        viewedAt: play.at,
+        accountID: play.account,
+        deviceID: play.account,
+      });
+    });
+    return rows;
   };
 
   /** Plex's library filter (Home Rows): the titles of a section that match, sorted and limited. */
@@ -1028,6 +1133,16 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
           Metadata: items.filter((x) => x.type === "movie").map(meta),
         },
       });
+    // Every episode of a show (or a season), in order, as Plex lists a show's leaves.
+    const allLeaves = /^\/library\/metadata\/(\d+)\/allLeaves$/.exec(p);
+    if (allLeaves) {
+      if (!items.some((x) => x.ratingKey === allLeaves[1])) return reply(404, {});
+      const seasonOf = (e: Item) => items.find((x) => x.ratingKey === e.parent)?.index ?? 0;
+      const list = leaves(allLeaves[1]!).sort(
+        (a, b) => seasonOf(a) - seasonOf(b) || (a.index ?? 0) - (b.index ?? 0),
+      );
+      return reply(200, { MediaContainer: { size: list.length, Metadata: list.map(meta) } });
+    }
     const children = /^\/library\/metadata\/(\d+)\/children$/.exec(p);
     if (children)
       return reply(200, {
@@ -1070,39 +1185,43 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
     }
     if (p === "/status/sessions") return reply(200, { MediaContainer: { size: 0 } });
     if (p === "/status/sessions/history/all") {
-      const t = now();
-      const entries = [
-        {
-          historyKey: "/status/sessions/history/3",
-          ratingKey: "102",
-          title: "Quiet Harbor",
-          type: "movie",
-          viewedAt: t - 3 * DAY,
-          accountID: 1,
-        },
-        {
-          historyKey: "/status/sessions/history/2",
-          ratingKey: "213",
-          title: "Episode 3",
-          grandparentTitle: "Signal Hill",
-          parentIndex: 1,
-          index: 3,
-          type: "episode",
-          viewedAt: t - 10 * DAY,
-          accountID: 2,
-        },
-      ];
+      // Plex's own filters: one account, plays at or after a time (viewedAt>=), a page at a time.
+      const q = u.searchParams;
+      let entries = history();
+      const account = q.get("accountID");
+      if (account) entries = entries.filter((e) => String(e.accountID) === account);
+      const since = Number(q.get("viewedAt>") ?? 0);
+      if (since) entries = entries.filter((e) => e.viewedAt >= since);
+      const up = /^viewedAt(:asc)?$/.test(q.get("sort") ?? "");
+      entries.sort((a, b) => (up ? a.viewedAt - b.viewedAt : b.viewedAt - a.viewedAt));
+      const start = Number(q.get("X-Plex-Container-Start") ?? 0);
+      const size = Number(q.get("X-Plex-Container-Size") ?? entries.length);
+      const page = entries.slice(start, start + size);
       return reply(200, {
-        MediaContainer: { totalSize: entries.length, size: entries.length, Metadata: entries },
+        MediaContainer: {
+          size: page.length,
+          totalSize: entries.length,
+          offset: start,
+          Metadata: page,
+        },
       });
     }
+    // The server's accounts as Plex lists them: 0 is Plex's own nameless one, 1 the server's
+    // owner, the rest shared friends and Plex Home's managed users (Kids).
     if (p === "/accounts")
       return reply(200, {
         MediaContainer: {
-          Account: [
-            { id: 1, name: "Alex" },
-            { id: 2, name: "sam" },
-          ],
+          size: ACCOUNTS.length,
+          Account: ACCOUNTS.map((a) => ({
+            id: a.id,
+            key: `/accounts/${a.id}`,
+            name: a.name,
+            defaultAudioLanguage: "en",
+            autoSelectAudio: true,
+            defaultSubtitleLanguage: "en",
+            subtitleMode: 0,
+            thumb: "",
+          })),
         },
       });
     if (p === "/butler") return reply(200, { ButlerTasks: { ButlerTask: TASKS() } });
@@ -1238,6 +1357,9 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
     fetch: fetchImpl,
     homeTruth: (libraryId) =>
       (hubs[libraryId] ?? []).map((h) => `${h.identifier}:${h.on[1] === "h" ? "h" : "-"}`),
+    watch: (accountId, ratingKey) => {
+      watched.push({ account: accountId, key: ratingKey, at: now() });
+    },
     scanning: (libraryId) => {
       activities = activities.filter((a) => a.type !== "library.update.section");
       const lib = libs.find((l) => l.key === libraryId);
@@ -1265,6 +1387,8 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       collections = OWN();
       nextCollection = 9101;
       nextItem = 5001;
+      born = now();
+      watched = [];
     },
   };
 }

@@ -324,6 +324,8 @@ import { AppKeyError, AppUnreachableError, type Fetch } from "./apps/http";
 import { MediaLibrary } from "./apps/media-library";
 import { CrucibleKeeper } from "./apps/crucible-keeper";
 import { AutoRows, autoRowsSteps } from "./apps/auto-rows";
+import { SeasonFollows } from "./apps/season-follows";
+import { sonarrAired } from "./apps/season-history";
 import { HomeRows } from "./apps/home-rows";
 import { CredentialError } from "./credentials/broker";
 import { Jobs } from "./jobs/engine";
@@ -2111,6 +2113,10 @@ export async function buildApp({
           plexKidsTv: z.boolean().optional(),
           plexFamily: z.boolean().optional(),
           plexBig: z.boolean().optional(),
+          plexWatch: z
+            .object({ account: z.number().int(), key: z.string().regex(/^\d{1,9}$/) })
+            .strict()
+            .optional(),
           zoneminder: z.object({ eventsFail: z.boolean().optional() }).strict().optional(),
           panelIntake: z
             .object({
@@ -4624,6 +4630,85 @@ export async function buildApp({
     );
     autoTimer.unref();
     app.addHook("onClose", async () => clearInterval(autoTimer));
+  }
+
+  // Season following, part 1 (docs/design/SEASON_FOLLOWING.md): who finished which season, from
+  // each media server's own watch history. Every account counts, the server's owner included.
+  // Reads only, on a timer, no AI. It is people's viewing: it stays here, is never logged, and
+  // Ember's door (agent/hearth-api.ts) never opens it.
+  const seasonFollows = new SeasonFollows(handle, {
+    servers: async () => {
+      const rows = (await db.select().from(tables.services)).filter(
+        (x) => x.lifecycle === "active" && ["plex", "jellyfin", "emby"].includes(appOf(x) ?? ""),
+      );
+      // Real servers before sample data, as First-Watch Quality reads them.
+      const real = rows.filter((x) => !x.checkTarget?.startsWith("demo:"));
+      return (real.length ? real : rows).map((x) => ({
+        id: x.id,
+        name: x.name,
+        app: appOf(x) as "plex" | "jellyfin" | "emby",
+      }));
+    },
+    known: async () =>
+      (await db.select({ id: tables.services.id }).from(tables.services)).map((x) => x.id),
+    plexGet: (id, path, purpose) => apps.plexGet(id, path, purpose),
+    jellyfinGet: (id, path, purpose) => apps.jellyfinGet(id, path, purpose),
+    // What a season holds, from a Sonarr that has the show: it knows episodes whose files are
+    // gone (watched, then deleted to save space), which a media server cannot.
+    aired: async (ids) => {
+      if (!ids.tvdb) return undefined;
+      const sonarrs = (await db.select().from(tables.services)).filter(
+        (x) =>
+          x.lifecycle === "active" &&
+          x.localUrl &&
+          appOf(x) === "sonarr" &&
+          !x.checkTarget?.startsWith("demo:"),
+      );
+      for (const x of sonarrs) {
+        const got = await sonarrAired(
+          async <T>(path: string) => {
+            const r = await crucibleLib.arr<T>(
+              { id: x.id, name: x.name, localUrl: x.localUrl! },
+              "GET",
+              path,
+              "read which episodes of a show have aired (season following)",
+            );
+            if (!r.ok) throw new ConflictError(`${x.name} answered ${r.status}.`);
+            return r.data;
+          },
+          ids.tvdb,
+          Date.now(),
+        ).catch(() => undefined);
+        if (got) return got;
+      }
+      return undefined;
+    },
+  });
+  app.get("/api/season-follows", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return seasonFollows.view();
+  });
+  // Check now: reads each media server's new plays straight away. Nothing on any server changes.
+  app.post("/api/season-follows/check", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return seasonFollows.checkNow();
+  });
+  if (process.env.DC_MONITOR !== "off") {
+    const look = () =>
+      void seasonFollows
+        .tick()
+        // Only which server and why: never what anyone watched.
+        .then((failed) => failed.forEach((f) => app.log.warn(`season following: ${f}`)))
+        .catch((error: unknown) => app.log.error({ err: error }, "season following failed"));
+    // Each server is read once an hour; the first look is a minute after starting.
+    const followFirst = setTimeout(look, 60_000);
+    const followTimer = setInterval(look, 10 * 60_000);
+    followFirst.unref();
+    followTimer.unref();
+    app.addHook("onClose", async () => {
+      clearTimeout(followFirst);
+      clearInterval(followTimer);
+    });
   }
 
   // The credential broker's view: per service, whether its credential exists and works. Never values.

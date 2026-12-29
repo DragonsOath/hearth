@@ -129,6 +129,51 @@ describe("migrations", () => {
   });
 });
 
+describe("season following (migration 0095)", () => {
+  it("adds its two tables to an existing install and keeps one row per account, show and season", async () => {
+    const handle = openDatabase(":memory:");
+    cleanup.push(() => handle.close());
+    await runMigrations(handle, migrationsUpTo(95)); // everything before season following
+    handle.sqlite.exec(
+      "INSERT INTO settings (key, value) VALUES ('instance-name', '\"Home lab\"');",
+    );
+    expect(scalar(handle, "SELECT count(*) FROM sqlite_master WHERE name = 'season_follows'")).toBe(
+      0,
+    );
+    expect(pendingMigrations(handle, realMigrations)).toBe(1);
+    await runMigrations(handle, realMigrations);
+    expect(scalar(handle, "SELECT value FROM settings WHERE key = 'instance-name'")).toBe(
+      '"Home lab"',
+    );
+
+    const insert = (season: number, state: string) =>
+      handle.sqlite.exec(`
+        INSERT INTO season_follows (service_id, app, account_id, account_name, show_key,
+          server_show_id, title, tvdb, season, state, last_played_at, plays, watched, total,
+          source, updated_at)
+        VALUES ('plex-1', 'plex', '1', 'Alex', 'tvdb:990200', '200', 'Signal Hill', 990200,
+          ${season}, '${state}', '2026-12-01T00:00:00.000Z', '{"1":1798000000000}', 1, 3,
+          'plex-history', '2026-12-01T00:00:00.000Z');
+      `);
+    insert(1, "following");
+    insert(2, "watching");
+    // The same account, show and season twice is one row, never two.
+    expect(() => insert(2, "stopped")).toThrow(/UNIQUE|constraint/i);
+    expect(scalar(handle, "SELECT count(*) FROM season_follows")).toBe(2);
+    handle.sqlite.exec(`
+      INSERT INTO season_follow_sync (service_id, cursor, updated_at)
+        VALUES ('plex-1', '{"plex":1798000000}', '2026-12-01T00:00:00.000Z');
+    `);
+    expect(scalar(handle, "SELECT cursor FROM season_follow_sync")).toBe('{"plex":1798000000}');
+    expect(
+      scalar(
+        handle,
+        "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('season_follows_show_idx', 'season_follows_server_show_idx')",
+      ),
+    ).toBe(2);
+  });
+});
+
 describe("a copy of the database before an update changes it", () => {
   it("is taken only when this version has changes to make, holds the old data, and keeps the last three", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "dc-snap-"));

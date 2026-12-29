@@ -108,6 +108,8 @@ export interface TitleDetails {
   /** Minutes. */
   runtime?: number;
   certification?: string;
+  /** TMDB's summary of the title, as Seerr gives it. */
+  overview?: string;
 }
 
 /** One media server Hearth watches, and what its owner named it. */
@@ -174,6 +176,53 @@ export interface ArrivalBanner {
 export interface LinkBadge {
   kind: "youtube" | "plex" | "jellyfin" | "emby" | "other";
   label: string;
+}
+
+/**
+ * Hearth's "Open in Plezy" page for a title (owner 12-29: a link in a text should land on the
+ * title's details, never start playing). Plezy has no link to its own details page yet, so the
+ * page itself shows the details from what Hearth already knows: poster, year, length, rating,
+ * genres, seasons, a short summary and the trailer, with Play and Open buttons under them.
+ * `type`, `tmdb` and `title` stay as they were, so links already sent keep working.
+ */
+export function plezyPage(
+  title: TextRequestTitle,
+  details: Pick<
+    TitleDetails,
+    "poster" | "runtime" | "certification" | "genres" | "trailer" | "overview"
+  >,
+  seasons?: number[],
+): string {
+  const q = new URLSearchParams({
+    type: title.mediaType === "tv" ? "show" : "movie",
+    tmdb: String(title.tmdbId),
+    title: `${title.title}${title.year ? ` (${title.year})` : ""}`,
+  });
+  const poster = title.poster ?? details.poster;
+  if (poster && /^\/[\w-]+\.(jpg|jpeg|png|webp)$/i.test(poster)) q.set("p", poster);
+  if (details.runtime && details.runtime > 0 && details.runtime < 1000)
+    q.set("r", String(Math.round(details.runtime)));
+  const rating = details.certification?.trim();
+  if (rating && /^[\w+-]{1,10}$/.test(rating)) q.set("c", rating);
+  const genres = (details.genres ?? []).filter((g) => /^[\w &'-]{1,24}$/.test(g)).slice(0, 3);
+  if (genres.length) q.set("g", genres.join(", "));
+  if (seasons?.length) q.set("n", [...new Set(seasons)].sort((a, b) => a - b).join(","));
+  const trailer = details.trailer?.match(
+    /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/,
+  )?.[1];
+  if (trailer) q.set("v", trailer);
+  // A short summary: whole sentences or words, never cut mid-word, so the link stays short.
+  const words = (details.overview ?? "").replace(/\s+/g, " ").trim();
+  if (words) {
+    let s = words;
+    if (s.length > 220) {
+      const cut = s.slice(0, 220);
+      const end = cut.lastIndexOf(". ");
+      s = end > 120 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(" "))}…`;
+    }
+    q.set("s", s);
+  }
+  return `${OPEN_IN_APP}/plezy/?${q.toString()}`;
 }
 
 /** The badge for a watch link's app. */
@@ -2427,9 +2476,7 @@ export class TextRequests {
         ? [
             {
               app: player.name,
-              url: `${OPEN_IN_APP}/plezy/?type=${title.mediaType === "tv" ? "show" : "movie"}&tmdb=${title.tmdbId}&title=${encodeURIComponent(
-                `${title.title}${title.year ? ` (${title.year})` : ""}`,
-              )}`,
+              url: plezyPage(title, details, Array.isArray(row.seasons) ? row.seasons : undefined),
             },
           ]
         : [];

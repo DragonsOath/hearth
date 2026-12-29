@@ -6,9 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 // in the bottom bar, a plan is approved from the list in one tap, and a Forge lineup gets the
 // screen with its Approve bar always in view above the tab bar.
 
-test.beforeEach(({}, testInfo) => {
-  test.skip(testInfo.project.name !== "mobile", "the phone's own layout");
-});
+// Runs in the phone project only (playwright.config.ts).
 
 const host = (end: number) =>
   `10.${1 + Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}.${end}`;

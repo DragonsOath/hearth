@@ -185,15 +185,19 @@ describe("movies and shows, through Seerr", () => {
     ];
     const d = deps({
       said: list,
-      seerrSearch: async (_id, q) => [
-        {
-          tmdbId: 1000 + Number(q.split(" ")[1]) + (q.startsWith("Gem") ? 500 : 0),
-          mediaType: "movie",
-          title: q,
-          year: q.startsWith("Gem") ? 2015 : 2012,
-          status: q.startsWith("Owned") ? "available" : "not requested",
-        },
-      ],
+      // Only its own titles: a real search has no film called "romcoms".
+      seerrSearch: async (_id, q) =>
+        !/^(Owned|Gem) /.test(q)
+          ? []
+          : [
+              {
+                tmdbId: 1000 + Number(q.split(" ")[1]) + (q.startsWith("Gem") ? 500 : 0),
+                mediaType: "movie",
+                title: q,
+                year: q.startsWith("Gem") ? 2015 : 2012,
+                status: q.startsWith("Owned") ? "available" : "not requested",
+              },
+            ],
     });
     const r = await new Recommend(d).find({ kind: "movie", interest: "romcoms", show: "both" });
     expect(d.asked).toHaveLength(1);
@@ -384,6 +388,138 @@ describe("books and audiobooks, through Chaptarr", () => {
       step: "app-chaptarr-control",
       params: { op: "request", itemId: 13 },
     });
+  });
+});
+
+describe("Find: an exact title or author is searched in the app itself (to-do 15, 12-28)", () => {
+  const lib = [
+    {
+      title: "For We Are Many",
+      foreignBookId: "fw",
+      mediaType: "audiobook",
+      author: { authorName: "Dennis E. Taylor" },
+      statistics: { bookFileCount: 1 },
+    },
+  ];
+  const routes = {
+    "/api/v1/book/lookup?term=The%20Infinite%20Extent": [
+      {
+        title: "The Infinite Extent",
+        foreignBookId: "ie",
+        mediaType: "audiobook",
+        releaseDate: "2026-11-04",
+        author: { authorName: "Dennis E. Taylor" },
+      },
+      {
+        title: "Infinite Jest",
+        foreignBookId: "ij",
+        mediaType: "audiobook",
+        author: { authorName: "David Foster Wallace" },
+      },
+    ],
+    "/api/v1/book/lookup?term=Dennis%20E.%20Taylor": [
+      {
+        title: "We Are Legion (We Are Bob)",
+        foreignBookId: "wl",
+        mediaType: "audiobook",
+        author: { authorName: "Dennis E. Taylor" },
+      },
+      {
+        title: "For We Are Many",
+        foreignBookId: "fw",
+        mediaType: "audiobook",
+        author: { authorName: "Dennis E. Taylor" },
+      },
+      {
+        title: "Outland",
+        foreignBookId: "ol",
+        mediaType: "audiobook",
+        author: { authorName: "Dennis E. Taylor" },
+      },
+      {
+        title: "Some Other Book",
+        foreignBookId: "zz",
+        mediaType: "audiobook",
+        author: { authorName: "Someone Else" },
+      },
+    ],
+    "/api/v1/book/lookup?term=For%20We%20Are%20Many": [
+      {
+        title: "For We Are Many",
+        foreignBookId: "fw",
+        mediaType: "audiobook",
+        author: { authorName: "Dennis E. Taylor" },
+      },
+    ],
+    "/api/v1/book/lookup?term=We%20Are%20Legion": [
+      {
+        title: "We Are Legion (We Are Bob)",
+        foreignBookId: "wl",
+        mediaType: "audiobook",
+        author: { authorName: "Dennis E. Taylor" },
+      },
+    ],
+    "/api/v1/book/lookup?term=Outland": [
+      {
+        title: "Outland",
+        foreignBookId: "ol",
+        mediaType: "audiobook",
+        author: { authorName: "Dennis E. Taylor" },
+      },
+    ],
+    "/api/v1/book": lib,
+  };
+  // The lookups first: "/api/v1/book" would also match them by its start.
+  const arr: RecommendDeps["arr"] = async (_id, _p, fn) =>
+    fn(fakeCall(routes), "http://chaptarr.home");
+
+  it("a very new book Ember doesn't know is found by its exact title, first", async () => {
+    const d = deps({ said: [{ title: "Bobiverse", why: "Ember's guess." }], arr });
+    const r = await new Recommend(d).find({ kind: "audiobook", interest: "The Infinite Extent" });
+    expect(r.items[0]).toMatchObject({
+      title: "The Infinite Extent",
+      creator: "Dennis E. Taylor",
+      match: true,
+      why: "Matches what you typed",
+    });
+    expect(r.items.some((i) => i.title === "Infinite Jest")).toBe(false);
+  });
+
+  it("an author finds their books, and one you own shows as yours instead of being hidden", async () => {
+    const d = deps({ said: [], arr });
+    const r = await new Recommend(d).find({
+      kind: "audiobook",
+      interest: "Dennis E. Taylor",
+      show: "missing",
+    });
+    const titles = r.items.map((i) => i.title);
+    expect(titles).toEqual(
+      expect.arrayContaining(["We Are Legion (We Are Bob)", "For We Are Many", "Outland"]),
+    );
+    expect(titles).not.toContain("Some Other Book");
+    expect(r.items.find((i) => i.title === "For We Are Many")).toMatchObject({
+      have: true,
+      match: true,
+    });
+    expect(r.owned).toEqual([]);
+  });
+
+  it("still answers with the exact match when Ember can't be reached", async () => {
+    const d = deps({
+      arr,
+      ask: async () => {
+        throw new Error("no AI");
+      },
+    });
+    const r = await new Recommend(d).find({ kind: "audiobook", interest: "The Infinite Extent" });
+    expect(r.items[0]).toMatchObject({ title: "The Infinite Extent", match: true });
+  });
+
+  it("a mood finds nothing by itself and changes nothing", async () => {
+    const d = deps({ said: [], arr });
+    await expect(
+      new Recommend(d).find({ kind: "audiobook", interest: "cozy space comedy" }),
+    ).rejects.toThrow(/didn't come back/);
   });
 });
 

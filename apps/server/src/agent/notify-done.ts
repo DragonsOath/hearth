@@ -85,15 +85,17 @@ export class NotifyWhenDone {
     return this.deps.handle.db;
   }
 
-  private async load(): Promise<Armed> {
+  /** Kept as a Map: a conversation id is never a property name (no "__proto__" surprises). */
+  private async load(): Promise<Map<string, Armed[string]>> {
     const row = await this.db.select().from(t.settings).where(eq(t.settings.key, KEY)).get();
-    const all = { ...((row?.value ?? {}) as Armed) };
     const oldest = this.now().getTime() - NOTIFY_DONE_KEEP_MS;
-    for (const [id, a] of Object.entries(all)) if (Date.parse(a.at) < oldest) delete all[id];
-    return all;
+    return new Map(
+      Object.entries((row?.value ?? {}) as Armed).filter(([, a]) => Date.parse(a.at) >= oldest),
+    );
   }
 
-  private async save(value: Armed) {
+  private async save(all: Map<string, Armed[string]>) {
+    const value: Armed = Object.fromEntries(all);
     await this.db
       .insert(t.settings)
       .values({ key: KEY, value })
@@ -107,7 +109,7 @@ export class NotifyWhenDone {
   /** For the chat: whether the owner already said yes here, and whether a notice can reach them. */
   async state(conversationId: string): Promise<{ on: boolean; ready: boolean }> {
     return {
-      on: Boolean((await this.load())[conversationId]),
+      on: (await this.load()).has(conversationId),
       ready: await this.deps.ready(),
     };
   }
@@ -122,7 +124,7 @@ export class NotifyWhenDone {
   ): Promise<{ on: boolean; how?: string }> {
     if (!(await this.deps.ready())) return { on: false, how: APP_NOTICES_HOW };
     const all = await this.load();
-    all[conversationId] = { at: this.now().toISOString(), by };
+    all.set(conversationId, { at: this.now().toISOString(), by });
     await this.save(all);
     return { on: true };
   }
@@ -130,8 +132,8 @@ export class NotifyWhenDone {
   /** No after all (or Stop): nothing is sent for this conversation. */
   async disarm(conversationId: string): Promise<void> {
     const all = await this.load();
-    if (!all[conversationId]) return;
-    delete all[conversationId];
+    if (!all.has(conversationId)) return;
+    all.delete(conversationId);
     await this.save(all);
   }
 
@@ -147,7 +149,7 @@ export class NotifyWhenDone {
     tookMs?: number;
   }): Promise<boolean> {
     const all = await this.load();
-    if (!all[input.conversationId]) return false;
+    if (!all.has(input.conversationId)) return false;
     const name = await this.name();
     const outcome = oneLine(input.text);
     if (input.planOpen) {
@@ -159,7 +161,7 @@ export class NotifyWhenDone {
         outcome,
       });
     }
-    delete all[input.conversationId];
+    all.delete(input.conversationId);
     await this.save(all);
     return this.deps.announce({
       conversationId: input.conversationId,
@@ -180,8 +182,8 @@ export class NotifyWhenDone {
     quiet?: boolean;
   }): Promise<boolean> {
     const all = await this.load();
-    if (!all[input.conversationId]) return false;
-    delete all[input.conversationId];
+    if (!all.has(input.conversationId)) return false;
+    all.delete(input.conversationId);
     await this.save(all);
     if (input.quiet) return false;
     const name = await this.name();

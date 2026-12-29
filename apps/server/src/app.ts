@@ -199,6 +199,10 @@ import { councilOutside, type CouncilOutsideOperations } from "./council/outside
 import { registerCouncilRoutes } from "./council/routes";
 import { makeBanner } from "./media/banner";
 import { registerTextRequestRoutes } from "./texts/routes";
+import { registerAppNoticeRoutes } from "./notify/app-routes";
+import { GrabWatch } from "./notify/grabs";
+import { NotifyWhenDone } from "./agent/notify-done";
+import { readQueues, readSeerrRequests } from "./notify/grab-reads";
 import { RequestLineOperations } from "./texts/ember-ops";
 import { TextRequests, type TitleDetails, type TitleHit, type TitlePlace } from "./texts/service";
 import { isRoomId } from "@dragon-control/core";
@@ -499,6 +503,8 @@ export interface AppDeps {
    * and the timers (index.ts) reach it.
    */
   textRequests?: { current?: TextRequests };
+  /** "Titles grabbed" (notify/grabs.ts): set here once it exists, for its timer (index.ts). */
+  grabWatch?: { current?: GrabWatch };
   /** Ember's changes to the Request line as plan steps, once it is set up (the jobs share it). */
   requestLineSteps?: { current?: RequestLineOperations };
 }
@@ -901,6 +907,7 @@ export async function buildApp({
   driveSteps = {} as { current?: DriveHealthService },
   councilSteps = {} as { current?: CouncilOutsideOperations },
   textRequests = {} as { current?: TextRequests },
+  grabWatch = {} as { current?: GrabWatch },
   requestLineSteps = {} as { current?: RequestLineOperations },
   torrentProtection = new TorrentProtection({
     handle,
@@ -1967,6 +1974,38 @@ export async function buildApp({
     appUrl: () => getSetting(db, "app_url"),
   });
   textRequests.current = texts;
+  // "Notify me when this is done" (owner 12-28): Hearth tells the owner when a task they asked
+  // to hear about has ended, on the "Ember finished a task" destinations (agent/notify-done.ts).
+  agents.notifyDone = new NotifyWhenDone({
+    handle,
+    ready: () => notifier.emberDoneReady(),
+    announce: (notice) => notifier.announceEmberDone(notice),
+    aiName: async () => (await getSetting(db, "ai_name")) || "Ember",
+  });
+  // "Titles grabbed" (owner 12-28): a title someone asked for started downloading. It reads
+  // Radarr's and Sonarr's queues and who asked (the Request line first, then Seerr), and tells
+  // the owner once per title (notify/grabs.ts).
+  const grabReads = new MovieReleases(
+    handle,
+    apps.broker,
+    fakeApps?.fetch ?? (fetch as unknown as Fetch),
+  );
+  grabWatch.current = new GrabWatch({
+    handle,
+    wanted: () => notifier.grabsWanted(),
+    queues: () => readQueues(grabReads),
+    requests: async () => [
+      ...(await texts.awaited()).map(({ title, who }) => ({
+        mediaType: title.mediaType,
+        tmdbId: title.tmdbId,
+        title: title.title,
+        ...(title.year ? { year: title.year } : {}),
+        who: who === "You" ? "you" : who,
+      })),
+      ...(await readSeerrRequests(grabReads)),
+    ],
+    announce: (grab) => notifier.announceGrab(grab),
+  });
   // Ember sets the Request line up through plans the owner approves (texts/ember-ops.ts).
   const requestLine = new RequestLineOperations({
     texts,
@@ -6521,6 +6560,30 @@ export async function buildApp({
       .parse(request.body ?? {});
     return { stopped: agents.stop(request.params.id, followUp ? { followUp } : {}) };
   });
+  // "Would you like to be notified when it's done?" (12-28): the chat asks while Ember works,
+  // and this is the owner's answer. Nothing is kept until they say yes, so no answer is a no.
+  // When no notice could reach them, yes answers with the one line that says how to turn
+  // notifications on, and promises nothing.
+  app.get<{ Params: { id: string } }>("/api/agent/conversations/:id/notify", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return (
+      (await agents.notifyDone?.state(request.params.id.slice(0, 80))) ?? {
+        on: false,
+        ready: false,
+      }
+    );
+  });
+  app.post<{ Params: { id: string } }>("/api/agent/conversations/:id/notify", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const { on } = z.object({ on: z.boolean() }).strict().parse(request.body);
+    const id = request.params.id.slice(0, 80);
+    // Only for a conversation that exists (a 404 otherwise).
+    await agents.conversation(id);
+    if (!agents.notifyDone) return { on: false };
+    if (on) return agents.notifyDone.arm(id, "button");
+    await agents.notifyDone.disarm(id);
+    return { on: false };
+  });
   app.post<{ Params: { id: string } }>(
     "/api/agent/providers/:id/connect",
     async (request, reply) => {
@@ -8358,6 +8421,9 @@ export async function buildApp({
       return reply.code(204).send();
     },
   );
+  // The Hearth app on a phone, turned on per phone (notify/app-notices.ts).
+  registerAppNoticeRoutes(app, notifier, keys);
+  app.addHook("onClose", async () => notifier.app.stop());
   app.put<{ Params: { id: string } }>("/api/notifications/channels/:id", async (request, reply) => {
     const { values } = schemas.channel.parse(request.body);
     await notifier.configure(request.params.id, values, originOf(request).origin);
@@ -8424,6 +8490,8 @@ export async function buildApp({
     "/api/notifications/channels/:id",
     async (request, reply) => {
       await notifier.remove(request.params.id);
+      // A phone with the Hearth app: its key ends with it (nothing happens for other kinds).
+      await keys.revokeAppKey(request.params.id);
       return reply.code(204).send();
     },
   );

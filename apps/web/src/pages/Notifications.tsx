@@ -40,6 +40,7 @@ import { usePanelHref } from "../components/desk/links";
 import { BotSetup } from "../components/notify/BotSetup";
 import { Briefs } from "../components/notify/Briefs";
 import { PushSetup } from "../components/notify/PushSetup";
+import { AppNoticesHint, ThisPhone } from "../components/notify/AppNotices";
 import {
   ChangeDestination,
   useChangeState,
@@ -336,6 +337,8 @@ function ChannelRow({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const configured = channel.status === "configured";
   const enabled = channel.enabled !== false;
+  // A phone with the Hearth app: turned on and off from that phone, never changed to another way.
+  const phone = channel.kind === "app";
   // Its last delivery was turned away for good (a deleted webhook): say so, and how to fix it.
   const broken = configured && enabled ? channel.broken : undefined;
   // The notice's "Fix it" link (#fix-<id>) opens this destination's Change, scrolled into view.
@@ -361,7 +364,9 @@ function ChannelRow({
           <p className="flex flex-wrap items-center gap-2 text-[0.95rem] text-ink">
             {channel.name}
             {channel.added && channel.kind && (
-              <span className="text-[0.75rem] text-faint">{channel.kind}</span>
+              <span className="text-[0.75rem] text-faint">
+                {phone ? "Hearth app" : channel.kind}
+              </span>
             )}
             {channel.audience === "public" && <Tag tone="gold">Friends and family</Tag>}
           </p>
@@ -405,7 +410,7 @@ function ChannelRow({
             </Button>
             {channel.id === "push" ? (
               <PushSetup />
-            ) : (
+            ) : phone ? null : (
               <Button
                 tone="quiet"
                 onClick={() => setEditing(true)}
@@ -414,7 +419,7 @@ function ChannelRow({
                 Change
               </Button>
             )}
-            {recent && channel.id !== "push" && (
+            {recent && channel.id !== "push" && !phone && (
               <Button
                 tone="quiet"
                 onClick={() => undo.mutate(channel.id)}
@@ -440,6 +445,8 @@ function ChannelRow({
           </>
         ) : channel.id === "push" ? (
           <PushSetup />
+        ) : phone ? (
+          <AppNoticesHint />
         ) : channel.supported ? (
           <>
             <Button onClick={() => setEditing(true)}>Set up</Button>
@@ -565,6 +572,9 @@ function NotificationsContent({ ws }: { ws: Workspace }) {
         subtitle="Hearth writes to you only when something matters, and always says what it did and whether you need to act."
       />
       <BrokenNotice channels={ws.channels} />
+
+      {/* Inside the Hearth app: this phone's own notifications, and what it hears about. */}
+      <ThisPhone ws={ws} />
 
       <Section title="Channels" id="channels">
         <Rows>

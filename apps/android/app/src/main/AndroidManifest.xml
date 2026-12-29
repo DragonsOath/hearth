@@ -30,7 +30,9 @@
          only when chat messages are turned on. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- While it is on: one visible notification, a connection that waits for replies to send,
-         and carrying on after the phone restarts. -->
+         and carrying on after the phone restarts. Hearth's own notifications (Notifications, This
+         phone) use the same three, and Android asks for the permission to show them only when
+         you turn them on. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -64,6 +66,14 @@
         <!-- The Request line. None of this runs unless it was turned on from Hearth. -->
         <service
             android:name=".requestline.RequestLineService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+        <!-- Hearth's notifications on this phone (off until you turn them on in Hearth:
+             Notifications, This phone): one connection to your own Hearth that waits for what
+             is new. It runs only while they are on and the Request line is not (the Request
+             line's service carries them when it runs). -->
+        <service
+            android:name=".notices.NoticeService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
         <!-- A picture message is handed to Android's messaging service as a file: this lets that

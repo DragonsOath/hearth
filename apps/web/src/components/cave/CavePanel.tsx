@@ -615,6 +615,8 @@ export function CavePanel({
               draftKey={`dc-cave-draft-${conversationId ?? "new"}`}
               initial={cave.pending}
               onInitialSent={cave.clearPending}
+              suggest={cave.suggested}
+              onSuggestTaken={cave.clearSuggested}
               autoFocus={autoFocus}
               modelInMenu={phone}
             />

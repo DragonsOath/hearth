@@ -35,6 +35,7 @@ import { isClearStop, SentenceStream } from "@dragon-control/core";
 import { canSpeakOnDevice } from "../../lib/device-voice";
 import { Message, Notice, remoteQuestion } from "./Thread";
 import { ConversationPlans, PlanCards, plansIn, Progress } from "./Progress";
+import { NotifyWhenDone } from "./NotifyWhenDone";
 import { BuildNext } from "../plan/BuildNext";
 import { Suggestions } from "../desk/Suggestions";
 import { useOpenPanels } from "../desk/useOpenPanels";
@@ -105,6 +106,8 @@ export function CaveChat({
   draftKey = "dc-ask-draft",
   initial,
   onInitialSent,
+  suggest,
+  onSuggestTaken,
   inputLabel,
   placeholder,
   empty,
@@ -125,6 +128,9 @@ export function CaveChat({
   /** A question to send at once (handed over from the hub or the search bar). */
   initial?: string;
   onInitialSent?: () => void;
+  /** A question to put in the box, not sent (a phone notification's "Ask Ember"). */
+  suggest?: string;
+  onSuggestTaken?: () => void;
   inputLabel?: string;
   placeholder?: string;
   /** Shown before the first message. */
@@ -413,6 +419,18 @@ export function CaveChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial]);
 
+  const [suggestSeen, setSuggestSeen] = useState<string>();
+  if (suggest && suggest !== suggestSeen) {
+    setSuggestSeen(suggest);
+    setDraft(suggest);
+  }
+  useEffect(() => {
+    if (!suggest) return;
+    onSuggestTaken?.();
+    inputRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggest]);
+
   useEffect(() => {
     write(draftKey, draft || undefined);
   }, [draft, draftKey]);
@@ -654,6 +672,8 @@ export function CaveChat({
               </span>
             </li>
           )}
+          {/* "Would you like to be notified when it's done?": asked once Ember has worked a while. */}
+          <NotifyWhenDone conversationId={convo.data?.id ?? conversationId} working={working} />
           <HandoverPrompt conversationId={convo.data?.id ?? conversationId} />
           <VisiblePrompt conversationId={convo.data?.id ?? conversationId} />
           <JumpToLatest target={threadRef} as="li" />

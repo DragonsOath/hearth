@@ -28,6 +28,8 @@ interface FakeMovie {
   hasFile: boolean;
   /** Download progress in percent, when queued. */
   queued?: number;
+  /** The download's id in the download client (a new one each time it is grabbed again). */
+  downloadId?: string;
   grabbedDaysAgo?: number;
 }
 
@@ -175,6 +177,8 @@ export interface FakeMedia {
     forget?: number;
     /** Seerr has a Discover title in the library, or not again (by TMDB id). */
     have?: { tmdbId: number; on: boolean };
+    /** Radarr grabs a release for a requested movie: it joins the queue under this download id. */
+    grab?: { tmdbId: number; downloadId: string };
     /** Seerr has these seasons of a Discover show in the library, and not the rest. */
     haveSeasons?: { tmdbId: number; seasons: number[] };
   }): void;
@@ -759,6 +763,12 @@ export function fakeMedia(): FakeMedia {
             .filter((m) => m.queued !== undefined && !m.hasFile)
             .map((m) => ({
               movieId: m.radarrId,
+              // As Radarr answers: the download client's own id for this grab, and the movie
+              // itself when it is asked for (includeMovie).
+              downloadId: m.downloadId ?? `A1B2C3D4E5F60718293A4B5C6D7E8F90${m.radarrId}`,
+              ...(u.searchParams.get("includeMovie") === "true"
+                ? { movie: { title: m.title, year: 2026, tmdbId: m.tmdbId } }
+                : {}),
               status: "downloading",
               trackedDownloadStatus: "ok",
               trackedDownloadState: "downloading",
@@ -811,6 +821,13 @@ export function fakeMedia(): FakeMedia {
       if (c.unmonitor !== undefined) {
         const m = movies.find((x) => x.tmdbId === c.unmonitor);
         if (m) m.monitored = false;
+      }
+      if (c.grab) {
+        const m = movies.find((x) => x.tmdbId === c.grab!.tmdbId);
+        if (m) {
+          m.queued = 1;
+          m.downloadId = c.grab.downloadId;
+        }
       }
       if (c.arrive !== undefined) {
         const m = movies.find((x) => x.tmdbId === c.arrive);

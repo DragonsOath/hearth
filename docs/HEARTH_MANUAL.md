@@ -124,7 +124,8 @@ Hearth is a homelab control center that lives on your PC (Linux or Windows). In 
 
 - One account across all your PCs; each PC's projects and systems show everywhere.
 - Phones and tablets sign in with a QR code; the Android app is a home-screen app.
-- Notifications to Discord, email, ntfy or a webhook, with quiet hours.
+- Notifications to Discord, email, ntfy, a webhook or the Hearth app on your phone (a switch
+  for each kind of message), with quiet hours. Ember can notify you when a task is done.
 - **Plan my first homelab**: a guided plan for someone starting from nothing.
 
 ---
@@ -3251,8 +3252,9 @@ until it is in your library.
 
 ### Notifications
 
-- **Channels**: Discord, email, ntfy, Telegram, webhook and browser push. **Set up**, **Send
-  test**, **Change**, **Stop**, and an on/off switch each.
+- **Channels**: Discord, email, ntfy, Telegram, webhook, browser push and the Hearth app on
+  your phone (see Notifications in the Hearth app, below). **Set up**, **Send test**,
+  **Change**, **Stop**, and an on/off switch each.
 - **Change** edits everything about a destination in place, in one save, never delete and redo:
   - **Name**, and **Send with**: the way it sends (Discord with the Hearth bot, a Discord webhook
     or your own bot, email, ntfy, Telegram, webhook). Switching asks only for what the new way
@@ -3294,7 +3296,56 @@ until it is in your library.
     developer site, paste its token (**Check it**), **Add** (your bot's name) **to my server**, pick the channel.
 - **What goes where**: each kind of message (needs your attention, repaired automatically,
   repair failed, critical, weekly summary, a word from Hearth, long work, movie releases, Hearth
-  updates, new in your library) and which channels get it.
+  updates, new in your library, titles grabbed, Ember finished a task) and which channels get it.
+  - **Titles grabbed**: when a movie or show someone asked for (a Request line text, or a request
+    in Seerr) starts downloading in Radarr or Sonarr: "Downloading: Harbor Lights (2019) for
+    Mary". Once per title: a season is one message, not one per episode, and what was already
+    downloading when it was turned on is not announced. Not sent during quiet hours. Off until you
+    choose a channel for it.
+  - **Ember finished a task**: only when you asked. While Ember works on something that takes a
+    while, the chat asks **Would you like to be notified when it's done?** with **Yes** and
+    **No**; no answer is a No. Or say it yourself: "notify me when this is done". You hear once
+    when the task ends, with how it ended in one line; when the answer is a plan that waits for
+    your OK, you hear when the plan has run. Sent at any hour, because you asked. With no
+    channel for it, Ember says how to turn notifications on and promises nothing.
+
+<!-- feature: phone-notifications -->
+
+### Notifications in the Hearth app
+
+Hearth's messages as notifications on an Android phone that runs the Hearth app. No Google
+account and nothing outside your home network: the phone fetches them from your Hearth itself,
+within seconds, with a key that opens nothing else.
+
+- Open Hearth inside the app on the phone, then **Notifications**. **This phone** is at the top:
+  **Notifications on this phone** turns them on. Android asks to let Hearth show notifications,
+  after one line saying why; if you say no, nothing is turned on, and the page says how to allow
+  them later.
+- Under it, a switch for each kind of message, for this phone: **Systems down**, **Needs your
+  attention**, **Fixed automatically**, **Repair didn't hold**, **Titles grabbed**, **New in your
+  library**, **Requests waiting for you**, **Hearth updates**, **Long work**, **Weekly summary**,
+  **Ember finished a task**, **Movie releases**, **A word from Hearth**, **Answers from Ember**.
+  Systems down, Needs your attention, Requests waiting for you and Ember finished a task start
+  on; the rest are off until you turn them on.
+- Each kind is also a notification category of its own in Android's settings (**Sounds and more
+  in Android's settings**), where its sound can be changed or it can be switched off. A kind
+  switched off there says so on the page.
+- The phone shows in **Channels** as a destination under its own name, and in **What goes
+  where** beside the other channels: the switches on the phone and the choices there are the same
+  thing. **Send test** sends it a test. Deleting it there turns its notifications off.
+- A tap on a notification opens Hearth on the page it is about (the incident, the conversation
+  with Ember, Releases).
+- A problem (Systems down, Needs your attention, Repair didn't hold) also has an **Ask Ember**
+  button: it opens the same page with Ember's box already holding a question about it ("Hearth
+  told me: Radarr is not answering. What's wrong, and can you fix it?"). Nothing is sent until you
+  press Send, so you can change the words first.
+- New episodes of the shows on your Plex or Jellyfin come under **New in your library**, like new
+  movies.
+- They arrive while the phone can reach Hearth: on your home network, or anywhere with Tailscale
+  on. Away from both, they wait (up to two days) and arrive when the phone is back. While they
+  are on, Android shows one quiet line saying Hearth is listening; it can be hidden in Android's
+  settings without stopping anything. Quiet hours hold routine messages for the phone like for
+  any other channel.
 
 <!-- feature: briefs -->
 

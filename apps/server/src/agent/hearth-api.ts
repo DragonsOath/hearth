@@ -51,6 +51,11 @@ const NEVER = [
   // Request line up from GET /api/request-line (no texts, no key) and request-line plan steps.
   /^\/api\/text-requests(\/|$)/,
   /^\/api\/text-relay(\/|$)/,
+  // Notifications in the Hearth app (12-28): turning a phone on makes that phone's key, and a
+  // key is the owner's alone. Ember changes what goes to a phone like any other destination
+  // (What goes where), never the phone's key or its line of notifications.
+  /^\/api\/notifications\/app(\/|$)/,
+  /^\/api\/app-notify(\/|$)/,
   // Admin rights for Ember (12-25): the switch, its passkey tap and the computer's password are
   // the owner's alone. Ember asks through her own tool (request_admin_rights) and never comes here.
   /^\/api\/admin\/rights(\/|$)/,

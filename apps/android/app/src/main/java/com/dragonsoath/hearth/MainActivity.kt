@@ -39,6 +39,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.dragonsoath.hearth.notices.NoticeProtocol
+import com.dragonsoath.hearth.notices.NoticeStore
+import com.dragonsoath.hearth.notices.Notices
 import com.dragonsoath.hearth.requestline.Approvals
 import com.dragonsoath.hearth.requestline.ChatListener
 import com.dragonsoath.hearth.requestline.LineStore
@@ -62,8 +65,17 @@ class MainActivity : ComponentActivity() {
     /** A decision from a notification's Approve or Decline, waiting for the page to take it. */
     @Volatile private var decision: String? = null
 
+    /** Where the page is loaded from right now (see pageBase), for opening a notification's page. */
+    private var base: String? = null
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A notification from Hearth was tapped: the page it is about opens.
+        Notices.take(this, intent)?.let { path ->
+            val at = base
+            if (at != null) web?.loadUrl(at + path)
+            return
+        }
         val d = Approvals.take(this, intent) ?: return
         decision = d
         // The page is open already: it takes the decision now.
@@ -169,6 +181,69 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Android's answer to "may Hearth show notifications?": the page reads it and carries on. */
+    private val noticePermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            NoticeStore(this).asked = true
+            if (!granted) {
+                Toast.makeText(
+                    this,
+                    "Notifications stay off. You can allow them any time in Android's settings.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+            tellPageAboutNotices()
+        }
+
+    /** The page reads the notifications' status again (Hearth: Notifications, This phone). */
+    private fun tellPageAboutNotices() {
+        web?.evaluateJavascript("window.dispatchEvent(new Event('hearth-notices'))", null)
+    }
+
+    /** Android's own notification settings for Hearth: every category, with its switch and sound. */
+    private fun openNoticeSettings() {
+        awaitingNoticeSettings = true
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+            )
+        } catch (_: Exception) {
+            Toast.makeText(this, "Open Settings, Apps, Hearth, then Notifications.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * Says in one plain line why Android is about to ask, then asks. Once Android stops showing
+     * its question (refused before), or on a phone where it never asks, its own notification
+     * settings for Hearth open instead, where they can be allowed.
+     */
+    private fun askForNotifications() {
+        if (Notices.permission(this) == "granted") {
+            tellPageAboutNotices()
+            return
+        }
+        val canAsk = Build.VERSION.SDK_INT >= 33 &&
+            (!NoticeStore(this).asked || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+        AlertDialog.Builder(this)
+            .setTitle("Let Hearth notify you?")
+            .setMessage(
+                if (canAsk)
+                    "Android will ask to let Hearth show notifications. That is how you hear, on this " +
+                        "phone, when something is down, needs you, or is done."
+                else
+                    "Android is not letting Hearth show notifications. Next, turn on \"Allow " +
+                        "notifications\" for Hearth, then come back here.",
+            )
+            .setNegativeButton("Not now") { _, _ -> tellPageAboutNotices() }
+            .setOnCancelListener { tellPageAboutNotices() }
+            .setPositiveButton(if (canAsk) "Continue" else "Open the setting") { _, _ ->
+                if (canAsk) noticePermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else openNoticeSettings()
+            }
+            .show()
+    }
+
     private val pickFiles =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             filePick?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
@@ -201,14 +276,18 @@ class MainActivity : ComponentActivity() {
                 if (w != null && w.canGoBack()) w.goBack() else finish()
             }
         })
+        // Opened from one of Hearth's notifications: the page it is about opens first.
+        val open = Notices.take(this, intent)
         // Opened from a "waiting for you" notification: the page records the decision.
         decision = Approvals.take(this, intent)
         // The Request line carries on if it was on (it also starts itself after a restart).
         RequestLineService.ensure(this)
+        // So do Hearth's notifications.
+        Notices.ensure(this)
         val saved = prefs.getString("hearth", null)
         // A TV opens Hearth's TV screens, which sign the TV in themselves (a code you approve on
         // your phone), so the first time it only needs your Hearth's address.
-        if (saved != null) openHearth(saved, startPath()) else showConnect(null)
+        if (saved != null) openHearth(saved, open ?: startPath()) else showConnect(null)
     }
 
     override fun onDestroy() {
@@ -227,6 +306,7 @@ class MainActivity : ComponentActivity() {
         val current = prefs.getString("hearth", null)
         web?.destroy()
         web = null
+        base = null
         val pad = dp(24)
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -419,6 +499,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun openHearth(origin: String, path: String) {
         val base = pageBase(origin)
+        this.base = base
         val w = WebView(this)
         web = w
         w.setBackgroundColor(BG)
@@ -522,6 +603,9 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 // The Request line belongs to this Hearth: it stops with the sign-in.
                 RequestLineService.stop(this@MainActivity)
+                // So do its notifications: the phone's key and id are forgotten.
+                Notices.stop(this@MainActivity)
+                NoticeStore(this@MainActivity).forget()
                 prefs.edit().clear().apply()
                 CookieManager.getInstance().removeAllCookies(null)
                 WebStorage.getInstance().deleteAllData()
@@ -593,6 +677,57 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun changeAddress() {
             runOnUiThread { showConnect(null) }
+        }
+
+        /* ---------- Hearth's notifications (Hearth: Notifications, This phone) ---------- */
+
+        /**
+         * Whether this device can show notifications, whether they are on, this phone's id in
+         * Hearth, what Android says about its permission, and which categories are switched off
+         * in Android's own settings. Never the key.
+         */
+        @JavascriptInterface
+        fun noticesStatus(): String = Notices.status(this@MainActivity, supported = !isTv())
+
+        /**
+         * "Turn on": says why in one line, then asks Android for its notification permission.
+         * The page hears the answer ('hearth-notices') and only then has Hearth make this phone's
+         * key, so a refusal leaves nothing behind.
+         */
+        @JavascriptInterface
+        fun noticesAsk() {
+            runOnUiThread { askForNotifications() }
+        }
+
+        /**
+         * Turns notifications on with the key and id Hearth made for this phone. Anything that is
+         * not one of Hearth's is ignored, and so is a key when Android has not allowed
+         * notifications.
+         */
+        @JavascriptInterface
+        fun noticesStart(key: String, id: String) {
+            if (!NoticeProtocol.validKey(key) || !NoticeProtocol.validId(id)) return
+            runOnUiThread {
+                if (Notices.permission(this@MainActivity) == "granted") {
+                    Notices.start(this@MainActivity, key, id)
+                    Toast.makeText(this@MainActivity, "Notifications are on.", Toast.LENGTH_LONG).show()
+                }
+                tellPageAboutNotices()
+            }
+        }
+
+        @JavascriptInterface
+        fun noticesStop() {
+            runOnUiThread {
+                Notices.stop(this@MainActivity)
+                tellPageAboutNotices()
+            }
+        }
+
+        /** Opens Android's notification settings for Hearth (its Notification categories). */
+        @JavascriptInterface
+        fun noticesSettings() {
+            runOnUiThread { openNoticeSettings() }
         }
 
         /* ---------- The Request line (Hearth: Settings, Request line) ---------- */
@@ -699,10 +834,17 @@ class MainActivity : ComponentActivity() {
     /** Back from Android's notification access page: contacts are asked for once it is on. */
     private var awaitingChatAccess = false
 
+    /** Back from Android's notification settings for Hearth: the page reads what changed there. */
+    private var awaitingNoticeSettings = false
+
     override fun onResume() {
         super.onResume()
         // Back from allowing "Install unknown apps": the update carries on by itself.
         AppUpdate.resume(this)
+        if (awaitingNoticeSettings) {
+            awaitingNoticeSettings = false
+            tellPageAboutNotices()
+        }
         if (!awaitingChatAccess) return
         awaitingChatAccess = false
         if (ChatListener.allowed(this)) {

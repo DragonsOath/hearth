@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte } from "drizzle-orm";
 import {
+  APP_NOTICE_CATEGORIES,
+  APP_OTHER_CATEGORY,
+  APP_REQUESTS_CATEGORY,
   CHANNEL_FIELDS,
   PUBLIC_ROUTES,
   isChannelKind,
@@ -32,6 +35,7 @@ import { channelInfo, lookupBot, sendDiscordBot } from "./discord-bot";
 import { relayChannels, relayInvite, relayRegister, relaySend } from "./hearth-bot";
 import { telegramBot, telegramChat } from "./telegram";
 import { newPushKeys, pushEndpointAllowed, readPushVault, type PushDevice } from "./push";
+import { AppNotices, pathOf } from "./app-notices";
 import { channelIdFrom } from "@dragon-control/core";
 
 /**
@@ -82,6 +86,7 @@ const UNDO = (id: string) => `notify_undo:${id}`;
 
 /** What each way is called on screen. */
 export const KIND_NAMES: Record<ChannelKind, string> = {
+  app: "the Hearth app",
   "hearth-bot": "the Hearth bot",
   discord: "a Discord webhook",
   "discord-bot": "your Discord bot",
@@ -101,6 +106,10 @@ export function kindOf(row: Pick<ChannelRow, "id" | "kind">): ChannelKind {
 export function sendable(row: ChannelRow | undefined): row is ChannelRow {
   return row?.status === "configured" && row.enabled !== false;
 }
+
+/** Said wherever a phone's notifications are set up any other way than from that phone. */
+const APP_FROM_THE_PHONE =
+  "Turn these on from the Hearth app on your phone: open Notifications there, then This phone.";
 
 const MAX_ATTEMPTS = 3;
 const RETRY_AFTER_MS = 2 * 60_000;
@@ -137,6 +146,8 @@ export class Notifier {
    * app; the notifier only decides when to send it). Unset: no check-ins.
    */
   checkIn?: (since: string) => Promise<OpeningPoint[]>;
+  /** What waits for each phone that runs the Hearth app (notify/app-notices.ts). */
+  readonly app: AppNotices;
 
   constructor(
     private readonly handle: DbHandle,
@@ -148,6 +159,7 @@ export class Notifier {
     this.defaultPicture = deps.defaultPicture ?? (async () => undefined);
     this.telegramFetch = deps.telegramFetch ?? fetch;
     this.needsYouGraceMs = deps.needsYouGraceMs ?? NEEDS_YOU_GRACE_MS;
+    this.app = new AppNotices(handle, () => this.now());
   }
 
   private get db() {
@@ -200,6 +212,7 @@ export class Notifier {
       throw new InvalidRequestError(
         "Turn browser push on from each device: Notifications, Browser push.",
       );
+    if (kind === "app") throw new InvalidRequestError(APP_FROM_THE_PHONE);
     const fields = CHANNEL_FIELDS[kind];
     const config: ChannelConfig = {};
     let secret: string | undefined;
@@ -411,6 +424,7 @@ export class Notifier {
   }): Promise<string> {
     if (!isChannelKind(input.kind) || !SUPPORTED_CHANNELS.has(input.kind))
       throw new InvalidRequestError("That kind of channel cannot be added yet.");
+    if (input.kind === "app") throw new InvalidRequestError(APP_FROM_THE_PHONE);
     const name = input.name.trim().slice(0, 60);
     if (!name) throw new InvalidRequestError("Give it a name.");
     const all = await this.db.select().from(t.notificationChannels);
@@ -477,6 +491,8 @@ export class Notifier {
         target: "notifications",
       });
     });
+    // A phone's notifications: nothing waits for it any more (its key ends with it, in app.ts).
+    if (kindOf(row) === "app") await this.app.clear(id);
     // What Change kept (the way it sent before, the last change to undo) goes with it.
     const kept = [
       (await this.kvGet<Previous>(PREVIOUS(id)))?.secretId,
@@ -548,6 +564,10 @@ export class Notifier {
     if (from === "push" || draft.kind === "push")
       throw new InvalidRequestError(
         "Browser push is turned on from each device, so it can't be switched to another way.",
+      );
+    if (from === "app" || draft.kind === "app")
+      throw new InvalidRequestError(
+        "A phone's notifications are turned on from the Hearth app on that phone, so they can't be switched to another way.",
       );
     const name = draft.name.trim().slice(0, 60);
     if (!name) throw new InvalidRequestError("Give it a name.");
@@ -801,6 +821,7 @@ export class Notifier {
       ],
       severity: "info",
       link: appUrl,
+      path: "/notifications",
     };
     const result = await this.deliver(row, message);
     await this.log({ event: "test", channelId: id, title: message.title, ...result });
@@ -974,6 +995,16 @@ export class Notifier {
           messageId = await relaySend(secret!, channelId, rich.payload, rich.files, extra);
         }
         result = { ok: true, ...(messageId ? { messageId } : {}) };
+      } else if (kind === "app") {
+        // The owner's own phone: the plain words, and a tap opens Hearth. A movie night's
+        // invitation is not an arrival, so it goes under Other messages there.
+        await this.app.add(
+          row.id,
+          plain,
+          opts.event?.startsWith("movie-night") ? APP_OTHER_CATEGORY : "media-arrivals",
+          "/",
+        );
+        result = { ok: true };
       } else {
         await this.providers[kind].send({ ...plain, link: undefined }, row.config ?? {}, secret);
         result = { ok: true };
@@ -995,9 +1026,23 @@ export class Notifier {
     return result;
   }
 
-  private async deliver(row: ChannelRow, message: Message) {
+  /**
+   * `category`: which kind of message this is (a route's id), for a phone that runs the Hearth
+   * app: there each kind is a notification category of its own (APP_NOTICE_CATEGORIES).
+   */
+  private async deliver(row: ChannelRow, message: Message, category: string = APP_OTHER_CATEGORY) {
     try {
       const kind = kindOf(row);
+      // The Hearth app fetches its own: the message waits in that phone's line.
+      if (kind === "app") {
+        await this.app.add(
+          row.id,
+          message,
+          category,
+          message.path ?? pathOf(message.link, await getSetting(this.db, "app_url")),
+        );
+        return { status: "sent" as const, error: undefined };
+      }
       // Friends and family never get a link into Hearth (it can carry an internal address).
       const safe = row.audience === "public" ? { ...message, link: undefined } : message;
       const r = await this.providers[kind].send(safe, row.config ?? {}, await this.secretOf(row));
@@ -1169,7 +1214,12 @@ export class Notifier {
             });
             continue;
           }
-          const result = await this.deliver(channels.get(channelId)!, message);
+          const result = await this.deliver(
+            channels.get(channelId)!,
+            message,
+            // "It is working again" belongs with the problem it follows up.
+            event === "resolved" ? "needs-you" : event,
+          );
           if (prior) {
             await db
               .update(t.notificationLog)
@@ -1233,9 +1283,10 @@ export class Notifier {
       lines: points.slice(0, 6).map((p) => p.text),
       severity: "info",
       link: appUrl,
+      path: "/",
     };
     for (const channelId of targets) {
-      const result = await this.deliver(channels.get(channelId)!, message);
+      const result = await this.deliver(channels.get(channelId)!, message, "check-in");
       await this.log({ event: "check-in", channelId, title: message.title, ...result });
     }
     await setSetting(this.db, "checkin_sent_on", today);
@@ -1261,7 +1312,8 @@ export class Notifier {
       .get();
     const prefix = sample ? "[Sample data] " : "";
     const sign = `Hearth on ${instance}${sample ? " (sample data, not your systems)" : ""}.`;
-    const link = appUrl ? `${appUrl}/incidents/${incident.id}` : undefined;
+    const path = `/incidents/${incident.id}`;
+    const link = appUrl ? `${appUrl}${path}` : undefined;
     switch (event) {
       case "auto-repaired":
         return {
@@ -1269,6 +1321,7 @@ export class Notifier {
           lines: [incident.resolution ?? "Fixed automatically and verified.", sign],
           severity: "info",
           link,
+          path,
         };
       case "resolved":
         return {
@@ -1276,6 +1329,7 @@ export class Notifier {
           lines: [incident.resolution ?? "It is working again. Nothing is needed from you.", sign],
           severity: "info",
           link,
+          path,
         };
       case "critical":
         return {
@@ -1283,6 +1337,7 @@ export class Notifier {
           lines: [incident.summary, last?.text ?? "", sign].filter(Boolean),
           severity: "critical",
           link,
+          path,
         };
       case "repair-failed":
         return {
@@ -1290,6 +1345,7 @@ export class Notifier {
           lines: [incident.summary, last?.text ?? "Waiting for you.", sign],
           severity: "warning",
           link,
+          path,
         };
       default:
         return {
@@ -1303,6 +1359,7 @@ export class Notifier {
           ],
           severity: "warning",
           link,
+          path,
         };
     }
   }
@@ -1329,6 +1386,7 @@ export class Notifier {
       lines: [last.text],
       severity: "info",
       link: appUrl ? `${appUrl}/agent` : undefined,
+      path: "/agent",
     };
     for (const channelId of route?.channels ?? []) {
       const channel = await db
@@ -1337,7 +1395,7 @@ export class Notifier {
         .where(eq(t.notificationChannels.id, channelId))
         .get();
       if (!sendable(channel)) continue;
-      const result = await this.deliver(channel, message);
+      const result = await this.deliver(channel, message, "agent-replies");
       await this.log({ event: "agent-reply", channelId, title: message.title, ...result });
     }
   }
@@ -1379,6 +1437,7 @@ export class Notifier {
         ],
         severity: kind === "done" ? "info" : "warning",
         link: appUrl ? `${appUrl}/jobs` : undefined,
+        path: "/jobs",
       };
       for (const channelId of route?.channels ?? []) {
         const channel = await db
@@ -1397,7 +1456,7 @@ export class Notifier {
           });
           continue;
         }
-        const result = await this.deliver(channel, message);
+        const result = await this.deliver(channel, message, "long-work");
         await this.log({
           event: "long-work",
           incidentId: `work:${work.id}`,
@@ -1428,6 +1487,11 @@ export class Notifier {
         route.id === "agent-replies" ||
         // Media announcements are for the channels you choose (usually friends and family).
         route.id === "media-arrivals" ||
+        // Every download starting is a lot of messages: on only where you turn it on.
+        route.id === "titles-grabbed" ||
+        // "Ember finished a task" is for the phone that turned notifications on (it starts on
+        // there); anywhere else it is the owner's choice.
+        route.id === "ember-done" ||
         route.channels.includes(id)
       ) {
         continue;
@@ -1547,12 +1611,104 @@ export class Notifier {
     };
   }
 
-  /** The private destinations "Needs your attention" goes to, set up and switched on. */
-  private async needsYouChannels(): Promise<ChannelRow[]> {
+  /* ---------- The Hearth app (notify/app-notices.ts): turned on per phone ---------- */
+
+  /** Every phone that has the Hearth app's notifications turned on. */
+  private async appRows(): Promise<ChannelRow[]> {
+    return (await this.db.select().from(t.notificationChannels)).filter(
+      (r) => kindOf(r) === "app" && r.id !== "app" && r.status === "configured",
+    );
+  }
+
+  /** One phone, by its id; undefined when it was turned off. */
+  async appDevice(id: string): Promise<ChannelRow | undefined> {
+    return (await this.appRows()).find((r) => r.id === id);
+  }
+
+  /** The phones, for the page: names and switches only (a phone's key is never read back). */
+  async appDevices() {
+    const routes = await this.db.select().from(t.notificationRoutes);
+    return (await this.appRows()).map((r) => ({
+      id: r.id,
+      name: r.name,
+      enabled: r.enabled !== false,
+      ...(typeof r.config?.addedAt === "string" ? { addedAt: r.config.addedAt } : {}),
+      /** "Requests waiting for you" has no route of its own: it is this phone's own switch. */
+      requests: r.config?.requests !== false,
+      routes: routes.filter((x) => x.channels.includes(r.id)).map((x) => x.id),
+    }));
+  }
+
+  /**
+   * A phone turns notifications on (from the Hearth app, by the owner, signed in). It becomes a
+   * destination under the phone's name, starting with what matters most (APP_NOTICE_CATEGORIES:
+   * systems down, needs your attention, requests waiting, Ember finished a task); the rest are
+   * off until turned on. A phone that had them on before (`id`) keeps its choices.
+   */
+  async appTurnOn(input: { id?: string; name: string }): Promise<{ id: string }> {
+    const again = input.id ? await this.appDevice(input.id) : undefined;
+    if (again) return { id: again.id };
+    const all = await this.db.select().from(t.notificationChannels);
+    const base = input.name.replace(/\s+/g, " ").trim().slice(0, 50) || "Phone";
+    const taken = new Set(all.map((c) => c.name.toLowerCase()));
+    let name = base;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+    const id = `app-${randomUUID().slice(0, 8)}`;
+    const config = { requests: true, addedAt: this.now().toISOString() };
+    await withTransaction(this.handle, async () => {
+      await this.db.insert(t.notificationChannels).values({
+        id,
+        name,
+        status: "configured",
+        detail: this.providers.app.describe(config),
+        config,
+        kind: "app",
+        audience: "private",
+        enabled: true,
+        sort: 100 + all.length,
+      });
+      const first = new Set(
+        APP_NOTICE_CATEGORIES.filter((c) => c.on && c.route).map((c) => c.route!),
+      );
+      for (const route of await this.db.select().from(t.notificationRoutes)) {
+        if (!first.has(route.id) || route.channels.includes(id)) continue;
+        await this.db
+          .update(t.notificationRoutes)
+          .set({ channels: [...route.channels, id] })
+          .where(eq(t.notificationRoutes.id, route.id));
+      }
+      if (!(await getSetting(this.db, "notify_since")))
+        await setSetting(this.db, "notify_since", this.now().toISOString());
+      await recordAudit(this.db, {
+        actor: "you",
+        action: `Turned on notifications in the Hearth app for ${name}`,
+        target: "notifications",
+      });
+    });
+    return { id };
+  }
+
+  /** "Requests waiting for you", on or off for one phone. */
+  async appSetRequests(id: string, on: boolean) {
+    const row = await this.appDevice(id);
+    if (!row) throw new NotFoundError("That phone no longer has notifications turned on.");
+    await this.db
+      .update(t.notificationChannels)
+      .set({ config: { ...(row.config ?? {}), requests: on } })
+      .where(eq(t.notificationChannels.id, id));
+    await recordAudit(this.db, {
+      actor: "you",
+      action: `${on ? "Turned on" : "Turned off"} "Requests waiting for you" on ${row.name}`,
+      target: "notifications",
+    });
+  }
+
+  /** The private destinations one kind of message goes to, set up and switched on. */
+  private async routed(routeId: string): Promise<ChannelRow[]> {
     const route = await this.db
       .select()
       .from(t.notificationRoutes)
-      .where(eq(t.notificationRoutes.id, "needs-you"))
+      .where(eq(t.notificationRoutes.id, routeId))
       .get();
     const out: ChannelRow[] = [];
     for (const id of route?.channels ?? []) {
@@ -1565,6 +1721,90 @@ export class Notifier {
       if (sendable(row) && row.audience !== "public") out.push(row);
     }
     return out;
+  }
+
+  /**
+   * A requested title started downloading (notify/grabs.ts decides which, once each; owner
+   * 12-28: "notifications when titles are grabbed"). A download that starts in quiet hours is
+   * not announced later: by morning it is old news, and "New in your library" says when it is
+   * there. Returns whether anyone was told.
+   */
+  async announceGrab(grab: { key: string; title: string; who?: string }): Promise<boolean> {
+    const quiet = await this.quietNow();
+    const appUrl = await getSetting(this.db, "app_url");
+    const message: Message = {
+      title: `Downloading: ${grab.title}${grab.who ? ` for ${grab.who}` : ""}`,
+      lines: ["It was found and the download has started. You'll hear when it is ready to watch."],
+      severity: "info",
+      link: appUrl ? `${appUrl}/releases` : undefined,
+      path: "/releases",
+    };
+    let told = false;
+    for (const channel of await this.routed("titles-grabbed")) {
+      const entry = {
+        event: "titles-grabbed",
+        incidentId: `grab:${grab.key}`.slice(0, 200),
+        channelId: channel.id,
+        title: message.title,
+      };
+      if (quiet && channel.config?.quiet !== "any") {
+        await this.log({ ...entry, status: "held" });
+        continue;
+      }
+      const result = await this.deliver(channel, message, "titles-grabbed");
+      await this.log({ ...entry, ...result });
+      if (result.status === "sent") told = true;
+    }
+    return told;
+  }
+
+  /** Whether "Titles grabbed" reaches anyone (the apps are not read while it reaches no one). */
+  async grabsWanted(): Promise<boolean> {
+    return (await this.routed("titles-grabbed")).length > 0;
+  }
+
+  /** Whether "Ember finished a task" reaches anyone: the owner turned notifications on for it. */
+  async emberDoneReady(): Promise<boolean> {
+    return (await this.routed("ember-done")).length > 0;
+  }
+
+  /**
+   * The task the owner asked to be told about is done (agent/notify-done.ts; owner 12-28: "hey
+   * ember notify me when this task is done"). Sent at any hour: they asked for this one.
+   */
+  async announceEmberDone(done: {
+    conversationId: string;
+    title: string;
+    outcome: string;
+    problem?: boolean;
+  }): Promise<boolean> {
+    const appUrl = await getSetting(this.db, "app_url");
+    const path = `/ask/${encodeURIComponent(done.conversationId)}`;
+    const message: Message = {
+      title: done.title,
+      lines: [done.outcome],
+      severity: done.problem ? "warning" : "info",
+      link: appUrl ? `${appUrl}${path}` : undefined,
+      path,
+    };
+    let told = false;
+    for (const channel of await this.routed("ember-done")) {
+      const result = await this.deliver(channel, message, "ember-done");
+      await this.log({
+        event: "ember-done",
+        incidentId: `conversation:${done.conversationId}`,
+        channelId: channel.id,
+        title: message.title,
+        ...result,
+      });
+      if (result.status === "sent") told = true;
+    }
+    return told;
+  }
+
+  /** The private destinations "Needs your attention" goes to, set up and switched on. */
+  private needsYouChannels(): Promise<ChannelRow[]> {
+    return this.routed("needs-you");
   }
 
   /** Whether one of them is a bot, whose messages can carry Approve and Decline buttons. */
@@ -1583,8 +1823,19 @@ export class Notifier {
     message: Message;
     rich?: { payload: Record<string, unknown>; components?: unknown[] };
   }): Promise<void> {
+    // A phone with the Hearth app gets these under "Requests waiting for you", by that phone's
+    // own switch, whether or not it gets "Needs your attention".
+    for (const row of await this.appRows())
+      if (sendable(row) && row.config?.requests !== false)
+        await this.sendTo(
+          row.id,
+          { ...notice.message, path: "/#needs-you" },
+          "text-request",
+          APP_REQUESTS_CATEGORY,
+        );
     for (const row of await this.needsYouChannels()) {
       const kind = kindOf(row);
+      if (kind === "app") continue;
       if ((kind === "discord-bot" || kind === "hearth-bot") && notice.rich) {
         await this.sendMedia(
           row.id,
@@ -1596,7 +1847,7 @@ export class Notifier {
           notice.message,
           { event: "text-request" },
         );
-      } else await this.sendTo(row.id, notice.message, "text-request");
+      } else await this.sendTo(row.id, notice.message, "text-request", "needs-you");
     }
   }
 
@@ -1613,7 +1864,7 @@ export class Notifier {
     const appUrl = await getSetting(this.db, "app_url");
     const message = commandApprovalMessage(pending, appUrl ?? undefined);
     for (const row of await this.needsYouChannels())
-      await this.sendTo(row.id, message, "command-approval");
+      await this.sendTo(row.id, message, "command-approval", "needs-you");
   }
 
   /**
@@ -1641,7 +1892,7 @@ export class Notifier {
   }
 
   /** One message to one channel, logged (briefs and watches, notify/briefs.ts). */
-  async sendTo(channelId: string, message: Message, event: string) {
+  async sendTo(channelId: string, message: Message, event: string, category?: string) {
     const row = await this.db
       .select()
       .from(t.notificationChannels)
@@ -1649,7 +1900,7 @@ export class Notifier {
       .get();
     if (!sendable(row))
       return { status: "failed" as const, error: "That channel isn't set up or is switched off." };
-    const result = await this.deliver(row, message);
+    const result = await this.deliver(row, message, category);
     await this.log({ event, channelId, title: message.title, ...result });
     return result;
   }
@@ -1671,6 +1922,7 @@ export class Notifier {
       lines: [news.text],
       severity: news.problem ? "warning" : "info",
       link: appUrl ? `${appUrl}/releases` : undefined,
+      path: "/releases",
     };
     let sent = false;
     for (const channelId of route?.channels ?? []) {
@@ -1680,7 +1932,7 @@ export class Notifier {
         .where(eq(t.notificationChannels.id, channelId))
         .get();
       if (!sendable(channel)) continue;
-      const result = await this.deliver(channel, message);
+      const result = await this.deliver(channel, message, "releases");
       await this.log({
         event: "release-watch",
         incidentId: `watch:${watchId}`,
@@ -1712,6 +1964,7 @@ export class Notifier {
       ],
       severity: "info",
       link: appUrl ? `${appUrl}/settings#about` : undefined,
+      path: "/settings#about",
     };
     for (const channelId of route?.channels ?? []) {
       const channel = await db
@@ -1720,7 +1973,7 @@ export class Notifier {
         .where(eq(t.notificationChannels.id, channelId))
         .get();
       if (!sendable(channel)) continue;
-      const result = await this.deliver(channel, message);
+      const result = await this.deliver(channel, message, "hearth-updates");
       await this.log({ event: "hearth-updates", channelId, title: message.title, ...result });
     }
   }
@@ -1752,9 +2005,10 @@ export class Notifier {
       ],
       severity: "info",
       link: appUrl,
+      path: "/",
     };
     for (const channelId of targets) {
-      const result = await this.deliver(channels.get(channelId)!, message);
+      const result = await this.deliver(channels.get(channelId)!, message, "weekly");
       await this.log({ event: "weekly", channelId, title: message.title, ...result });
     }
     await setSetting(this.db, "weekly_sent_for", week);

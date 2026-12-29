@@ -1,5 +1,6 @@
 import {
   aiDisplayName,
+  asksToBeNotified,
   CONFIDENT_SCORE,
   findFeatures,
   explainAgentError,
@@ -9,6 +10,7 @@ import {
   type CaveAttachment,
 } from "@dragon-control/core";
 import { INVESTIGATION_METHOD } from "../investigation/method";
+import type { NotifyWhenDone } from "./notify-done";
 import { askNote, hearthGuide, type AskLevel } from "../engine/runners";
 import { COMMAND_WORDS_NOTE } from "../security/command-gate";
 import { secretMask } from "../security/secret-mask";
@@ -510,6 +512,11 @@ export class Agents {
   private inflight = new Set<Promise<unknown>>();
   /** Called when a late conversation reply is ready (so Home Assistant can announce it). */
   onReply: ((conversationId: string) => void) | undefined;
+  /**
+   * "Notify me when this is done" (12-28, wired in app.ts): tells the owner when a task they
+   * asked to hear about has ended. Hearth keeps that promise itself, the same for every AI.
+   */
+  notifyDone?: NotifyWhenDone;
   /** Remote Control (/rc) for Lair conversations (wired in index.ts, with the engine). */
   remote?: import("./lair-remote").LairRemotes;
   /** /login from the chat: Claude Code's sign-in, shared with the War Room. */
@@ -954,11 +961,52 @@ export class Agents {
         .where(eq(t.conversations.id, j.conversationId!));
     });
     this.onReply?.(j.conversationId);
+    // The owner asked to hear when the task is done, and this plan was the task.
+    await this.notifyDone
+      ?.planEnded({
+        conversationId: j.conversationId,
+        line,
+        ok,
+        // A plan they stopped themselves: they are right there.
+        quiet: j.status === "cancelled",
+      })
+      .catch(() => undefined);
     if (ok) {
       this.failedInARow.delete(j.conversationId);
       await this.carryOn(j);
     } else await this.carryOnFailed(j);
     await this.carryOnBuild(j, ok);
+  }
+
+  /**
+   * An answer was given in a conversation the owner asked to be told about (notify-done.ts).
+   * A plan it left waiting or running means the task is not over: the yes stays for its end.
+   */
+  private async tellDone(
+    conversationId: string,
+    text: string,
+    how: { stopped: boolean; problem: boolean; tookMs: number },
+  ) {
+    if (!this.notifyDone) return;
+    if (how.stopped) return this.notifyDone.disarm(conversationId);
+    const open = await this.db
+      .select({ id: t.jobs.id })
+      .from(t.jobs)
+      .where(
+        and(
+          eq(t.jobs.conversationId, conversationId),
+          inArray(t.jobs.status, ["awaiting-approval", "running"]),
+        ),
+      )
+      .limit(1)
+      .get();
+    await this.notifyDone.answered({
+      conversationId,
+      text,
+      problem: how.problem,
+      planOpen: Boolean(open),
+      tookMs: how.tookMs,
+    });
   }
 
   /** Plans that failed in a row in a conversation, for the guard below. */
@@ -2266,12 +2314,29 @@ export class Agents {
       input.focus ??
       (conversationProject ? { kind: "project", id: conversationProject } : undefined);
 
+    // "Notify me when this is done", in the owner's own words (12-28). Hearth keeps the promise
+    // itself. When no notice could reach them, nothing is promised: the answer ends with the one
+    // line that says how to turn notifications on.
+    const turnStarted = Date.now();
+    const notifyAsk =
+      this.notifyDone &&
+      !input.carryOn &&
+      retryOf === undefined &&
+      !input.meet &&
+      asksToBeNotified(words)
+        ? await this.notifyDone.arm(conversationId, "words").catch(() => undefined)
+        : undefined;
+
     const finish = async (
-      text: string,
+      answer: string,
       meta: CaveAnswerMeta,
       evidence: CaveEvidence[] = [],
       session?: { id: string; provider: string; durationMs: number },
     ) => {
+      const text =
+        notifyAsk?.how && !stopper.signal.aborted && !answer.includes(notifyAsk.how)
+          ? `${answer}\n\n${notifyAsk.how}`
+          : answer;
       // Stop already closed this answer: a run that ends late leaves nothing behind.
       if (this.abandoned.has(stopper)) return text;
       await this.activity.settle(turn, "Stopped when the answer was given.");
@@ -2317,6 +2382,13 @@ export class Agents {
       });
       // The page following the answer live now reads the saved one.
       this.liveText.done(conversationId);
+      // The owner asked to hear when this is done: they hear now. Never after Stop (they are
+      // right there), and a failure here never costs them the answer.
+      await this.tellDone(conversationId, stored, {
+        stopped: stopper.signal.aborted,
+        problem: meta.mode === "status" && Boolean(meta.error),
+        tookMs: Date.now() - turnStarted,
+      }).catch(() => undefined);
       return stored;
     };
 
@@ -2480,6 +2552,11 @@ export class Agents {
         : "",
       hearthHint,
       showHint,
+      notifyAsk?.on
+        ? "The owner asked to be told when this is done. Hearth sends them that notification itself when your answer, or the plan you propose, is finished: do the work, and never say you cannot notify them."
+        : notifyAsk?.how
+          ? `The owner asked to be told when this is done, but notifications are not turned on yet. Do the work as asked. Hearth adds this line under your answer, so do not promise a notification: "${notifyAsk.how}"`
+          : "",
       input.carryOn
         ? `Hearth, now (the owner approved this; carry it out without asking again): ${words}`
         : input.followUp

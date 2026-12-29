@@ -9,6 +9,9 @@ import * as t from "../db/schema";
  */
 
 export const CHANNEL_CATALOG = [
+  // The Hearth app on your phone: turned on from each phone, which then shows as a destination
+  // of its own under that phone's name. This entry is where turning it on is explained.
+  { id: "app", name: "Hearth app" },
   { id: "email", name: "Email" },
   { id: "discord", name: "Discord" },
   { id: "ntfy", name: "ntfy" },
@@ -21,6 +24,7 @@ export const CHANNEL_CATALOG = [
 
 /** Channels that can be set up today; the rest are listed as coming later. */
 export const SUPPORTED_CHANNELS = new Set([
+  "app",
   "email",
   "discord",
   "discord-bot",
@@ -92,6 +96,18 @@ export const ROUTE_CATALOG = [
     event: "Answers from your AI operator",
     description:
       "Replies that took more than a moment, so your voice assistant can read them out when ready.",
+  },
+  {
+    id: "titles-grabbed",
+    event: "Titles grabbed",
+    description:
+      "A movie or show someone asked for has started downloading: its name and who asked. One note per title. Not sent during quiet hours.",
+  },
+  {
+    id: "ember-done",
+    event: "Ember finished a task",
+    description:
+      'Only when you asked for it: say yes when Ember asks "Would you like to be notified when it\'s done?", or tell Ember "notify me when this is done". Sent at any hour, because you asked.',
   },
 ] as const;
 

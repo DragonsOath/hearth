@@ -6,7 +6,15 @@
  */
 
 export type ChannelKind =
-  "email" | "discord" | "discord-bot" | "hearth-bot" | "ntfy" | "push" | "telegram" | "webhook";
+  | "app"
+  | "email"
+  | "discord"
+  | "discord-bot"
+  | "hearth-bot"
+  | "ntfy"
+  | "push"
+  | "telegram"
+  | "webhook";
 
 export interface ChannelField {
   key: string;
@@ -21,6 +29,8 @@ export interface ChannelField {
 }
 
 export const CHANNEL_FIELDS: Record<ChannelKind, ChannelField[]> = {
+  // The Hearth app is turned on from each phone (Notifications, This phone), not with a form.
+  app: [],
   email: [
     { key: "to", label: "Send to", type: "text", required: true, placeholder: "you@example.com" },
     {
@@ -154,6 +164,170 @@ export const CHANNEL_FIELDS: Record<ChannelKind, ChannelField[]> = {
 
 export function isChannelKind(id: string): id is ChannelKind {
   return id in CHANNEL_FIELDS;
+}
+
+/**
+ * The Hearth app on a phone (owner 12-28: "You should have a bunch of options for notifications
+ * that you can toggle on or off"). Each kind of message is its own category there: a switch on
+ * Hearth's Notifications page for that phone, and a notification category of its own in Android's
+ * settings, under the plain name here. `route` is where Hearth decides who gets it (What goes
+ * where); a category without one rides another route and is switched per phone. `on`: switched on
+ * when a phone first turns notifications on; the rest start off.
+ */
+export interface AppNoticeCategory {
+  id: string;
+  name: string;
+  description: string;
+  /** How loudly Android shows it until the owner changes that category there. */
+  importance: "high" | "default" | "low";
+  route?: string;
+  on?: boolean;
+}
+
+/** Requests waiting for the owner: the category the phone app has had since the Request line. */
+export const APP_REQUESTS_CATEGORY = "requests-waiting";
+/** Anything with no category of its own (a brief, a watch, a test). */
+export const APP_OTHER_CATEGORY = "other";
+
+export const APP_NOTICE_CATEGORIES: readonly AppNoticeCategory[] = [
+  {
+    id: "critical",
+    name: "Systems down",
+    description: "A machine offline, storage failing, or data at risk. Comes through at any hour.",
+    importance: "high",
+    route: "critical",
+    on: true,
+  },
+  {
+    id: "needs-you",
+    name: "Needs your attention",
+    description: "Something Hearth cannot sort out on its own, and when it is sorted.",
+    importance: "high",
+    route: "needs-you",
+    on: true,
+  },
+  {
+    id: "auto-repaired",
+    name: "Fixed automatically",
+    description: "What went wrong and what Hearth did about it.",
+    importance: "default",
+    route: "auto-repaired",
+  },
+  {
+    id: "repair-failed",
+    name: "Repair didn't hold",
+    description: "Hearth tried a fix and it did not work.",
+    importance: "high",
+    route: "repair-failed",
+  },
+  {
+    id: "titles-grabbed",
+    name: "Titles grabbed",
+    description: "A movie or show someone asked for has started downloading.",
+    importance: "default",
+    route: "titles-grabbed",
+  },
+  {
+    id: "media-arrivals",
+    name: "New in your library",
+    description: "A movie or show is ready to watch.",
+    importance: "default",
+    route: "media-arrivals",
+  },
+  {
+    id: APP_REQUESTS_CATEGORY,
+    name: "Requests waiting for you",
+    description: "A movie or show someone asked for by text, waiting for your yes or no.",
+    importance: "high",
+    on: true,
+  },
+  {
+    id: "hearth-updates",
+    name: "Hearth updates",
+    description: "A new version of Hearth is out.",
+    importance: "low",
+    route: "hearth-updates",
+  },
+  {
+    id: "long-work",
+    name: "Long work",
+    description: "A long job stalled, failed, ran late, or finished.",
+    importance: "default",
+    route: "long-work",
+  },
+  {
+    id: "weekly",
+    name: "Weekly summary",
+    description: "One quiet note each Sunday morning.",
+    importance: "low",
+    route: "weekly",
+  },
+  {
+    id: "ember-done",
+    name: "Ember finished a task",
+    description: "Sent when you asked Ember to tell you once a task is done.",
+    importance: "high",
+    route: "ember-done",
+    on: true,
+  },
+  {
+    id: "releases",
+    name: "Movie releases",
+    description: "Release dates for movies you asked for: announced, moved, or out today.",
+    importance: "default",
+    route: "releases",
+  },
+  {
+    id: "check-in",
+    name: "A word from Hearth",
+    description: "What changed, a real win, or one idea. At most once a day.",
+    importance: "low",
+    route: "check-in",
+  },
+  {
+    id: "agent-replies",
+    name: "Answers from Ember",
+    description: "An answer that took more than a moment is ready.",
+    importance: "default",
+    route: "agent-replies",
+  },
+  {
+    id: APP_OTHER_CATEGORY,
+    name: "Other messages",
+    description: "Briefs, watches and test messages.",
+    importance: "default",
+  },
+];
+
+/** The category a message shows under on the phone: its own, or "Other messages". */
+export function appNoticeCategory(id: string | undefined): AppNoticeCategory {
+  return (
+    APP_NOTICE_CATEGORIES.find((c) => c.id === id) ??
+    APP_NOTICE_CATEGORIES.find((c) => c.id === APP_OTHER_CATEGORY)!
+  );
+}
+
+/** How to turn the Hearth app's notifications on, in one line (Ember says it when they are off). */
+export const APP_NOTICES_HOW =
+  "To get a notification, turn notifications on in the Hearth app on your phone: open Notifications, then This phone.";
+
+const TELLS_ME =
+  /\b(notify|ping|alert|buzz|message|text)\s+me\b|\blet\s+me\s+know\b|\btell\s+me\b|\bsend\s+me\s+a\s+(notification|message|note|text)\b|\bgive\s+me\s+a\s+(shout|heads[- ]up)\b/;
+const DONE_WORD = "(done|finished|finishes|complete|completed|completes|ready|through)";
+/** "when this is done", "once you're finished", "when the update completes", "when done". */
+const WHEN_DONE = new RegExp(
+  `\\b(when|once|as soon as|after)\\s+(${DONE_WORD}\\b|(this|that|it|you|we|everything|all of (this|that|it)|the\\s+\\w+)('s|'re|'ve)?\\s+(\\w+\\s+){0,3}${DONE_WORD}\\b)`,
+);
+
+/**
+ * Whether the owner asked, in their own words, to be told when the task is done ("notify me when
+ * this is done", "let me know once it's finished", "ping me when you're done"). It takes a word
+ * for telling and "when this (it, you, the update...) is done". A question about notifications
+ * in general ("can you notify me when a download finishes?") is not that.
+ */
+export function asksToBeNotified(words: string): boolean {
+  const w = words.toLowerCase().replace(/[‘’]/g, "'");
+  return TELLS_ME.test(w) && WHEN_DONE.test(w);
 }
 
 /**

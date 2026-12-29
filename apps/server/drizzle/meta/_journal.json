@@ -645,6 +645,13 @@
       "when": 1798413413097,
       "tag": "0091_text_people_watch_on",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1798482558312,
+      "tag": "0092_app_notices",
+      "breakpoints": true
     }
   ]
 }

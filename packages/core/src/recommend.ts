@@ -197,6 +197,11 @@ export interface RecommendItem {
   requested?: boolean;
   /** Already in your library (shown when you ask for your library, or both). */
   have?: boolean;
+  /**
+   * Found by searching the app for exactly what was typed (a title, or a book's author), not
+   * suggested by Ember: shown first, and shown even when you have it (to-do 15, 12-28).
+   */
+  match?: boolean;
   /** A show you have some seasons of: the request is for the missing ones. */
   partial?: boolean;
   request?: RecommendAction;

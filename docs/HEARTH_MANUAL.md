@@ -1969,7 +1969,10 @@ Lidarr or Chaptarr is connected).
    heart that aren't strictly on theme (family snow films for Christmas, cozy autumn family films
    for Thanksgiving). Curator answers "On it", and each adjacent pick says how it connects and
    has Ember thinking beside its title.
-5. Press **Find**. Ember suggests titles, each with a one-line reason. Movies and shows come as
+5. Press **Find**. Typing an exact title (or, for books and audiobooks, an author) also
+   searches Seerr, Lidarr or Chaptarr directly, so a brand-new book Ember has never heard of is
+   still found: those come first, marked **Matches what you typed**, and one you already have
+   shows as yours instead of being hidden. Ember suggests titles, each with a one-line reason. Movies and shows come as
    rows of posters, like Plex: **Missing from your collection** and **In your library** (with
    **Both**, one row each). Tap a poster for the title's full page, the same as Seerr's Discover
    (trailer, ratings, cast): a missing one has **Request** (a plan you approve); one you have

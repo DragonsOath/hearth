@@ -34,9 +34,29 @@ const SHOW =
 const EDIT =
   /\b(?:(?:make|set|bump|raise|lower|drop) (?:it|that|this|#?\d+|the \w+ one)(?:'?s)? (?:to |priority to )?(?:high|medium|low|urgent)(?: priority)?|(?:higher|lower) priority|rename (?:it|that)|(?:it|that) belongs (?:to|in)|move (?:it|that) to (?:the )?\w+ project)\b/i;
 
-export function todoCommands(text: string): Set<TodoCommand> {
+/**
+ * Ember's own offer to put something on the list ("Want me to add this to the to-do list?",
+ * "Shall I save that for DC?"): a yes to it is the owner asking (to-do 16, 12-28).
+ */
+const OFFER = new RegExp(
+  String.raw`\b(?:(?:want|would you like|shall|should|do you want) (?:me |i )?(?:to )?(?:add|save|put|log|note|track|keep)\b[^?]{0,140}\?|(?:add|save|put|log)(?: ${IT})? (?:on|to|in|onto) (?:the|our|my|your) (?:to-?do|todo|list|backlog)[^?]{0,80}\?|(?:want|shall|should) (?:i|me)\b[^?]{0,60}(?:to-?do|todo|the list|backlog)[^?]{0,60}\?)`,
+  "i",
+);
+/** A plain yes, at the start or as its own words ("Yes you may do it", "yes I'll have that off to DC"). */
+const YES =
+  /^\s*(?:yes|yeah|yep|yup|ya|sure|ok(?:ay)?|please|please do|do it|go ahead|go for it|sounds good|absolutely|definitely|of course|y)\b|\b(?:yes|go ahead|please do|do it|you may|you can)\b/i;
+const NO = /^\s*(?:no|nope|nah|not now|don'?t|do not|never ?mind|hold off|wait)\b/i;
+
+/** The owner said yes to Ember's offer to save something to the list. */
+export function yesToSaveOffer(text: string, previous?: string): boolean {
+  if (!previous || !OFFER.test(previous)) return false;
+  // Ember's offer may be followed by more words; only the offer matters, not the whole message.
+  return YES.test(text) && !NO.test(text);
+}
+
+export function todoCommands(text: string, previous?: string): Set<TodoCommand> {
   const out = new Set<TodoCommand>();
-  if (SAVE.test(text)) out.add("save");
+  if (SAVE.test(text) || yesToSaveOffer(text, previous)) out.add("save");
   if (DEFER.test(text)) out.add("defer");
   if (DONE.test(text)) out.add("done");
   if (DISMISS.test(text)) out.add("dismiss");

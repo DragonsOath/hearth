@@ -2412,7 +2412,9 @@ export class Agents {
         : undefined
       : focus;
     // What the owner asked about the to-do list (the only grants for changing it).
-    const commands = todoCommands(words);
+    // A yes to Ember's own offer to save something counts as asking (to-do 16, 12-28).
+    const lastEmber = [...history].reverse().find((m) => m.role === "agent")?.text;
+    const commands = todoCommands(words, lastEmber);
     // What this message is. A bare "yes" carries on what was being discussed
     // and is never an approval; in chat and brainstorming nothing is planned.
     const said = history.filter((m) => m.role === "you").map((m) => m.text);

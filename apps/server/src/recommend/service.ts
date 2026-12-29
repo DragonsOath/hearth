@@ -330,9 +330,22 @@ export class Recommend {
     };
     // What you've seen is never suggested again (the most recent, if there are many).
     const firstExclude = [...(r.exclude ?? []), ...seen.slice(-120).map((s) => s.title)];
-    const first = await round(firstExclude, Boolean(r.more));
+    // What was typed, searched in the app itself (to-do 15, 12-28: an exact title or author must
+    // be found even when Ember doesn't know it, a very new book for one). Not on "Show more".
+    const typed = r.more
+      ? Promise.resolve([] as Checked[])
+      : this.direct(app, service.id, r.kind, interest, profiles).catch(() => [] as Checked[]);
+    const [firstOut, matched] = await Promise.all([
+      round(firstExclude, Boolean(r.more)).then(
+        (x) => ({ ok: true as const, x }),
+        (e: unknown) => ({ ok: false as const, e }),
+      ),
+      typed,
+    ]);
+    if (!firstOut.ok && !matched.length) throw firstOut.e;
+    const first = firstOut.ok ? firstOut.x : [];
     // A follow-up may honestly have nothing left; a first ask with nothing is a failed answer.
-    if (!first.length && !r.more)
+    if (!first.length && !matched.length && !r.more)
       throw new RecommendError(
         "Ember didn't come back with a list this time. Try again, or put it another way.",
       );
@@ -356,11 +369,17 @@ export class Recommend {
         }
       }
     };
+    // Exact matches first, and shown even when you have them ("You have this", not hidden).
+    const matches: RecommendItem[] = [];
+    for (const c of matched)
+      if (c.found && !matches.some((m) => m.key === c.item.key))
+        matches.push({ ...c.item, match: true, why: "Matches what you typed" });
     take(first);
+    const rest = [...missing, ...have].filter((i) => !matches.some((m) => m.key === i.key));
     return {
       kind: r.kind,
       // Every one that fits: the rows show the first few and See all shows the rest.
-      items: [...missing, ...have],
+      items: [...matches, ...rest],
       owned,
       unverified,
       // Lidarr lists its profiles on each ask: once each.
@@ -379,6 +398,56 @@ export class Recommend {
    * can check here (years, genres), sends their names and years only, and keeps only answers
    * that match a title you have (anything else is listed as not found, never shown).
    */
+  /**
+   * The app searched for exactly what was typed: a title (every kind), or an author (books and
+   * audiobooks: their books, up to ten). Each hit is checked like any suggestion, so owned titles,
+   * covers and the Request plan work the same. Nothing comes back for a mood ("cozy mysteries").
+   */
+  private async direct(
+    app: "seerr" | "lidarr" | "chaptarr",
+    serviceId: string,
+    kind: RecommendRequest["kind"],
+    typed: string,
+    profiles: { id: number; name: string }[],
+  ): Promise<Checked[]> {
+    if (typed.length > 100) return [];
+    const why = "Matches what you typed";
+    // Only a hit whose title is what was typed: a search answers something for any words.
+    const exact = (h: Checked) => h.found && sameTitle(h.owned ? h.title : h.item.title, typed);
+    if (app === "seerr") {
+      const hits = await this.checkSeerr(serviceId, kind === "show" ? "tv" : "movie", [
+        { title: typed, why },
+      ]);
+      return hits.filter(exact);
+    }
+    if (app === "lidarr") {
+      const hits = await this.checkLidarr(serviceId, "Lidarr", [{ title: typed, why }], profiles);
+      return hits.filter(exact);
+    }
+    const media = kind === "audiobook" ? "audiobook" : "ebook";
+    const want = fold(typed);
+    const found = await this.d.arr(serviceId, "search books for what was typed", async (call) => {
+      const r = await call<
+        { title?: string; author?: { authorName?: string }; authorTitle?: string }[]
+      >("GET", `/api/v1/book/lookup?term=${encodeURIComponent(typed)}`);
+      return Array.isArray(r.data) ? r.data : [];
+    });
+    const strip = (t: string) => t.replace(/\s*\([^)]*#\s*[\d.]+\)\s*$/, "");
+    const list: Suggestion[] = [];
+    for (const b of found) {
+      if (!b.title) continue;
+      const author = b.author?.authorName ?? b.authorTitle;
+      const byTitle = sameTitle(strip(b.title), typed);
+      const byAuthor = Boolean(author && want.length >= 4 && fold(author).includes(want));
+      if ((byTitle || byAuthor) && !list.some((x) => sameTitle(x.title, strip(b.title!))))
+        list.push({ title: strip(b.title), ...(author ? { creator: author } : {}), why });
+      if (list.length >= 10) break;
+    }
+    if (!list.length) return [];
+    const checked = await this.checkChaptarr(serviceId, media, list);
+    return checked.filter((c) => c.found);
+  }
+
   private async fromLibrary(
     r: RecommendRequest,
     seen: RecommendSeen[],

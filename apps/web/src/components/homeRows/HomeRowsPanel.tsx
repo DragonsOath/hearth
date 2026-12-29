@@ -47,6 +47,7 @@ import { useCave } from "../shell/cave-context";
 import { Sheet, Skeleton, cx } from "../ui";
 import { agoWords } from "../../lib/format";
 import { AutoRowsCard } from "./AutoRows";
+import { SeasonFollowersCard } from "./SeasonFollowers";
 import { EmbyHomeEditor } from "./EmbyHome";
 import { ScreenRow, type ScreenItem } from "./HomeScreen";
 import { OpenTitle, useSeerrId, type OpenHint } from "./OpenTitle";
@@ -332,6 +333,8 @@ export function HomeRowsPanel({
               <Editor key={serviceId} serviceId={serviceId} />
             </>
           )}
+          {/* Who follows which show, across every media server: below the rows it will feed. */}
+          <SeasonFollowersCard />
         </div>
       )}
     </WorkspaceFrame>

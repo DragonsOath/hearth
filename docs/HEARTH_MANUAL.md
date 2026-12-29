@@ -49,6 +49,7 @@ Hearth is a homelab control center that lives on your PC (Linux or Windows). In 
   coming, upgrades, collections, and **Search releases** to pick a release yourself.
 - Overseerr / Jellyseerr: requests with release dates, overdue ones flagged, **Stop tracking**.
 - Plex, Jellyfin, Emby, Tautulli: who is watching (stop a stream), libraries, scans, tasks, users.
+- **Season followers**: who has finished a season of which show, on every media server, for every account.
 - qBittorrent, Deluge, Transmission, SABnzbd, NZBGet: every download, with pause, resume, recheck and more as small plans.
 - Wizarr: make invitation links for your media server.
 - Home Assistant: lights and switches, routines, automations and scenes.
@@ -1805,6 +1806,34 @@ Good to know:
 - A Home row is the same for everyone who uses Home on your server, so "unwatched" and
   "rediscover" rows go by your own account.
 - Everything here is free, including talking to Ember. Hearth's refreshes use no AI at all.
+
+<!-- feature: season-following -->
+
+### Season followers
+
+At the bottom of **Home rows**: who has finished a season of which show. Hearth works it out
+from your media servers' own watch history (Plex's history; each Jellyfin or Emby user's played
+episodes), for every account: yours, Plex Home's managed users, shared friends and
+administrators alike. Nothing is installed and nothing on any server changes.
+
+- Someone **finishes a season** by watching its last aired episode, or at least 90% of its
+  episodes. From then on they follow the show, and the list says **Finished season 2** with
+  when. Specials never count.
+- **Show seasons in progress** lists the rest: **Watching** (a play in the last 60 days) and
+  **Stopped** (nothing for longer), with how far they are ("4 of 10").
+- Hearth reads each server once an hour and only asks for what is new. **Check now** reads
+  straight away. If a server could not be read, the card says which and why.
+- When Sonarr has the show, Hearth uses Sonarr's list of aired episodes, so a season you watched
+  and then deleted to save space still counts in full.
+
+Good to know:
+
+- Plex only records real plays in its history. A season marked watched by hand in Plex is not
+  seen; on Jellyfin and Emby it is.
+- This is people's viewing. It stays in Hearth, is never written to a log, and Ember cannot read
+  it.
+- This is the first part. Next: a card to approve when a show someone follows gets a new season,
+  a **New seasons** row on the home screen, and a list of shows nobody watches any more.
 
 <!-- feature: screening-room -->
 

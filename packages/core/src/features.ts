@@ -2178,6 +2178,45 @@ export const FEATURES: Feature[] = [
     },
   },
   {
+    id: "season-following",
+    name: "Season followers",
+    summary:
+      "Who has finished a season of which show, on every linked Plex, Jellyfin and Emby, for every account (the owner's own, Plex Home's managed users, shared friends and administrators alike). Hearth works it out on its own from the servers' watch history, once an hour, reading only what is new: someone who watched a season's last aired episode, or at least 90% of it, follows that show. Seasons in progress show as Watching (a play in the last 60 days) or Stopped. Specials never count. Nothing on any server changes, no AI is involved, and the list never leaves Hearth.",
+    aliases: [
+      "season followers",
+      "who finished a season",
+      "who follows a show",
+      "who is watching what show",
+      "who watched the whole season",
+      "followed shows",
+      "new season for a show someone watches",
+      "shows nobody watches",
+    ],
+    where: {
+      route: "/",
+      path: "The Lair: Home rows, the Season followers card at the bottom",
+    },
+    open: { panel: "home-rows" },
+    labels: ["Season followers", "Check now"],
+    status: "partial",
+    statusNote:
+      "The first of three parts: the list of followers. Still to come: an approval card when a followed show gets a new season (monitor it in Sonarr and search), a New seasons row on the home screen, and a list of stale shows to remove in one batch. Plex records only real plays in its history, so a season marked watched by hand in Plex is not seen (Jellyfin and Emby see it).",
+    evidence: [
+      {
+        file: E2E("season-followers.spec.ts"),
+        test: "the list shows who finished a season, the owner included, and Check now picks up a new play",
+      },
+    ],
+    needs: [
+      {
+        anyApp: ["plex", "jellyfin", "emby"],
+        why: "Plex, Jellyfin or Emby, linked in the vault (read only)",
+      },
+    ],
+    ownerOnly:
+      "The list is other people's viewing, so it is the owner's alone: Ember cannot read it (GET /api/season-follows is refused) and can only say where it is.",
+  },
+  {
     id: "tautulli-panel",
     name: "Tautulli's own tabs",
     summary:

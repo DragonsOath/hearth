@@ -1753,6 +1753,22 @@ html[data-theme="hearth"] .approval-card {
 .ar-link:focus-visible {
   background-size: 100% 1px;
 }
+/* ---------- Season followers (components/homeRows/SeasonFollowers.tsx) ---------- */
+/* Skeleton reveal: the rows rise in, one after another, where the skeleton was. */
+.sf-in {
+  animation: sf-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes sf-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sf-in {
+    animation: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .ar-shimmer-text {
     animation: none;

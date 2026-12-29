@@ -13,7 +13,7 @@ import type { Fetch } from "./http";
 export interface FakePlex {
   fetch: Fetch;
   /** Back to the start; with New Releases, a second movie library (browser tests). */
-  reset(o?: { newReleases?: boolean; kidsTv?: boolean; family?: boolean }): void;
+  reset(o?: { newReleases?: boolean; kidsTv?: boolean; family?: boolean; big?: boolean }): void;
   /** Plex is scanning a library (its Activities list it), as after a folder change. */
   scanning(libraryId: string | undefined): void;
   /** Where a library's rows really are on Home ("id:h" or "id:-"), whatever Plex reports. */
@@ -34,6 +34,9 @@ interface Item {
   index?: number;
   viewCount?: number;
   lastViewedAt?: number;
+  /** Running time (big library), and the content rating. */
+  minutes?: number;
+  contentRating?: string;
   addedAt: number;
   /** The library folder its file is in: a library reading that folder lists it (11-13). */
   folder?: string;
@@ -56,7 +59,118 @@ const GENRES: Record<string, string> = {
   Animation: "1004",
   Family: "1005",
   Comedy: "1006",
+  Action: "1007",
+  Adventure: "1008",
+  "Science Fiction": "1009",
+  Thriller: "1010",
+  Romance: "1011",
+  Crime: "1012",
+  Fantasy: "1013",
+  Documentary: "1014",
+  Western: "1015",
+  War: "1016",
+  History: "1017",
+  Music: "1018",
 };
+
+/**
+ * A big made-up library (Ember Automated Rows trials, 12-28): 320 movies and 40 shows with
+ * spread-out genres, years, running times, ratings and watched state, so row ideas have enough
+ * titles to fill. Names are invented; nothing here is a real film.
+ */
+function bigLibrary(t: number): Item[] {
+  const a = [
+    "Silver",
+    "Last",
+    "Hidden",
+    "Northern",
+    "Quiet",
+    "Broken",
+    "Golden",
+    "Midnight",
+    "Lost",
+    "Crimson",
+    "Distant",
+    "Little",
+    "Iron",
+    "Wild",
+    "Paper",
+    "Velvet",
+  ];
+  const b = [
+    "Coast",
+    "Harbor",
+    "Signal",
+    "Summer",
+    "Kingdom",
+    "Highway",
+    "Garden",
+    "Orbit",
+    "Letter",
+    "Frontier",
+    "Lantern",
+    "Echo",
+    "River",
+    "Station",
+    "Island",
+    "Comet",
+  ];
+  const mixes = [
+    ["Comedy"],
+    ["Action", "Comedy"],
+    ["Drama", "Romance"],
+    ["Horror"],
+    ["Science Fiction", "Thriller"],
+    ["Animation", "Family", "Adventure"],
+    ["Crime", "Thriller"],
+    ["Fantasy", "Adventure"],
+    ["Documentary"],
+    ["Mystery", "Drama"],
+    ["Western"],
+    ["War", "History"],
+    ["Romance", "Comedy"],
+    ["Music", "Drama"],
+    ["Action", "Adventure"],
+  ];
+  const ratings = ["PG", "PG-13", "R", "G", "PG-13", "R"];
+  const out: Item[] = [];
+  for (let i = 0; i < 320; i++) {
+    const year = 1962 + ((i * 7) % 64);
+    const title = `${a[i % a.length]} ${b[(i * 5) % b.length]}${i >= 256 ? ` ${Math.floor(i / 256) + 1}` : ""}`;
+    const watched = i % 3 === 0;
+    out.push({
+      ratingKey: String(20000 + i),
+      type: "movie",
+      title,
+      year,
+      summary: `${title}: a made-up film.`,
+      section: 1,
+      addedAt: t - ((i * 13) % 700) * DAY,
+      folder: "/media/movies",
+      genres: mixes[i % mixes.length]!,
+      audienceRating: Math.round((5 + ((i * 37) % 45) / 10) * 10) / 10,
+      minutes: 78 + ((i * 17) % 100),
+      contentRating: ratings[i % ratings.length],
+      ...(watched ? { viewCount: 1, lastViewedAt: t - ((i * 31) % 900) * DAY } : {}),
+    } as Item);
+  }
+  for (let i = 0; i < 40; i++) {
+    const title = `The ${b[i % b.length]} ${["Files", "Years", "Club", "House"][i % 4]}`;
+    out.push({
+      ratingKey: String(21000 + i),
+      type: "show",
+      title,
+      year: 1984 + ((i * 3) % 40),
+      summary: `${title}: a made-up series.`,
+      section: 2,
+      addedAt: t - ((i * 19) % 500) * DAY,
+      genres: mixes[(i * 2) % mixes.length]!,
+      audienceRating: Math.round((6 + ((i * 29) % 35) / 10) * 10) / 10,
+      contentRating: i % 2 ? "TV-PG" : "TV-14",
+    } as Item);
+  }
+  return out;
+}
 
 /**
  * A family film library for the website's Show & Tell clip (11-19: Ember builds a row of animated
@@ -112,7 +226,7 @@ function posterSvg(title: string, year?: number): string {
 const DAY = 86_400;
 const now = () => Math.floor(Date.now() / 1000);
 
-const ITEMS = (family = false): Item[] => {
+const ITEMS = (family = false, big = false): Item[] => {
   const t = now();
   const movie = (k: string, title: string, year: number, ago: number, extra: Partial<Item> = {}) =>
     ({
@@ -192,6 +306,7 @@ const ITEMS = (family = false): Item[] => {
         }),
       ),
     );
+  if (big) items.push(...bigLibrary(t));
   return items;
 };
 
@@ -420,8 +535,9 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       // The Plezy panel's backdrop and running time (12-12).
       art: `/library/metadata/${x.ratingKey}/art/1`,
       ...(x.type === "movie" || x.type === "episode"
-        ? { duration: x.type === "movie" ? 6_000_000 : 2_700_000 }
+        ? { duration: x.minutes ? x.minutes * 60_000 : x.type === "movie" ? 6_000_000 : 2_700_000 }
         : {}),
+      ...(x.contentRating ? { contentRating: x.contentRating } : {}),
       addedAt: x.addedAt,
       ...(x.guid ? { guid: x.guid } : {}),
       ...(x.released ? { originallyAvailableAt: x.released } : {}),
@@ -1136,7 +1252,7 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
     reset: (o) => {
       extra = o?.newReleases ?? opts.newReleases ?? false;
       family = o?.family ?? false;
-      items = ITEMS(family);
+      items = ITEMS(family, o?.big ?? false);
       settings = SETTINGS();
       kids = o?.kidsTv ?? false;
       hubs = {

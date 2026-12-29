@@ -1,0 +1,20 @@
+CREATE TABLE `auto_rows` (
+	`service_id` text PRIMARY KEY NOT NULL,
+	`state` text NOT NULL,
+	`reason` text,
+	`draft` text,
+	`undo` text,
+	`approved` text,
+	`approved_at` text,
+	`placed` text,
+	`shown` text,
+	`retired` text,
+	`runs` text,
+	`workspace_id` text,
+	`conversation_id` text,
+	`next_category_at` text,
+	`next_content_at` text,
+	`last_run_at` text,
+	`last_run_result` text,
+	`updated_at` text NOT NULL
+);

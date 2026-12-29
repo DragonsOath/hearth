@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   fuzzyScore,
   type WorkspaceItem,
+  type WorkspacePickLayout,
   type WorkspacePlanView,
   type WorkspaceSpec,
 } from "@dragon-control/core";
@@ -46,7 +47,7 @@ export function PickBoard({
   plan?: WorkspacePlanView;
   narrow: boolean;
 }) {
-  const layout = spec.layout!;
+  const layout = spec.layout as WorkspacePickLayout;
   // One list at a time when the board itself is narrow (a phone, a thin desk column).
   const boardRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | undefined>();

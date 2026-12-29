@@ -2087,7 +2087,7 @@ export const FEATURES: Feature[] = [
     ],
     status: "working",
     statusNote:
-      "Plex and Jellyfin. A theme with movies and shows is one row per library (Plex keeps libraries apart). Jellyfin rows of collections (they need the Home Screen Sections plugin), Emby, row schedules and auto-updating Ember rows come later.",
+      "Plex and Jellyfin. A theme with movies and shows is one row per library (Plex keeps libraries apart). Jellyfin rows of collections (they need the Home Screen Sections plugin) come later. Rows that refresh themselves are Ember Automated Rows (Plex first).",
     evidence: [
       {
         file: E2E("home-rows.spec.ts"),
@@ -2116,6 +2116,64 @@ export const FEATURES: Feature[] = [
       prepare: READS("Read the saved rows and what Plex shows now", ["hearth_api", "app_api"]),
       execute: PLAN_CHANGE(
         "Make a row from a request: ask what is missing (theme, about how many), read GET /api/home-rows/catalog, open a Forge pick with posters, then on submission one app-plex-control home-row-apply step per library with params.row; home-row-undo takes it off",
+      ),
+    },
+  },
+  {
+    id: "auto-rows",
+    name: "Ember Automated Rows",
+    summary:
+      "An opt-in lineup of discovery rows on Plex's home screen that stays fresh on its own, from the library you already own: new titles in each row every morning, a new category for rotating rows every week (or two weeks, or a month), never the same titles twice in a row when the library allows. Turning it on opens a lineup in the Forge beside Ember: Surprise me makes a starting lineup from row ideas that really fit your library (Hidden Gems, Need a Good Laugh?, Totally 80s, Movies Under 90 Minutes and about 50 more), and each row can be replaced, refreshed, edited, pinned (its category stays), moved or removed without typing; Ember can change any of it in words, or pick real titles of your library for a theme genres can't find. Approve & enable is one plan you OK; after that Hearth refreshes only these rows each morning, records every refresh, and can put an earlier lineup back. Continue Watching, Recently Added and your own rows are never touched. Pause, Refresh now, History and Turn off (keep the rows, or take them off) are in Home rows.",
+    aliases: [
+      "automated rows",
+      "ember automated rows",
+      "rotating rows",
+      "fresh home screen",
+      "rows that change every day",
+      "discovery rows",
+      "hidden gems row",
+      "rotate my plex rows",
+      "netflix style home screen",
+      "surprise me rows",
+      "home screen feels stale",
+    ],
+    where: {
+      route: "/",
+      path: "The Lair: Home rows, Ember Automated Rows (the switch at the top, then Edit with Ember)",
+    },
+    open: { panel: "home-rows" },
+    labels: [
+      "Ember Automated Rows",
+      "Edit with Ember",
+      "Surprise me",
+      "Replace",
+      "Refresh titles",
+      "Approve & enable",
+      "Apply changes",
+      "Refresh now",
+      "Pause",
+      "History",
+      "Restore this lineup",
+    ],
+    status: "working",
+    statusNote:
+      "Plex. Free, including talking to Ember (owner 12-28); only Ember inventing brand-new themes on a schedule by herself will be Premium, and that is not built yet. Plex keeps libraries apart, so a row with movies and shows is one row per library under the same name, and Home rows are the same for everyone using Home, so watched-state rules use the owner's account. Jellyfin and Emby, seasonal and Top 10 rows come later.",
+    evidence: [
+      {
+        file: E2E("auto-rows.spec.ts"),
+        test: "a lineup is made, refined and approved without typing, and goes on Plex only after approval",
+      },
+    ],
+    needs: [{ anyApp: ["plex"], why: "Plex, linked in the vault (changes you approve)" }],
+    ownerOnly:
+      "Approving the lineup (and any change to it) is the owner's approval of the plan it shows; resuming after a pause is the owner's too.",
+    ember: {
+      prepare: READS(
+        "Read the lineup (GET /api/home-rows/auto?serviceId=), the idea pool with how many titles fit each (GET /api/home-rows/auto/ideas) and the library (GET /api/home-rows/catalog)",
+        ["hearth_api"],
+      ),
+      execute: PLAN_CHANGE(
+        "Edit the draft directly with hearth_api: PUT /api/home-rows/auto/draft (the whole lineup), POST /api/home-rows/auto/rows (add {template} or {name, purpose, kinds, source: {curated: [ratingKeys from the catalog]}}), PUT/DELETE /api/home-rows/auto/rows/<rowId>, POST /api/home-rows/auto/rows/<rowId>/replace or /refresh, POST /api/home-rows/auto/surprise. Never invent titles: curated rows keep only real ids. The owner approves with Approve & enable in the lineup (POST /api/home-rows/auto/approve makes that plan)",
       ),
     },
   },

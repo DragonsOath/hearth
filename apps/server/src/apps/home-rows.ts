@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
+  type AutoRowTitle,
   checkHomeRow,
   describeHomeRow,
   fuzzyRank,
@@ -72,6 +73,18 @@ export interface HomeRowsOptions {
    * to put in the home row"); `row` is its row's id when it has one already.
    */
   collections: Record<string, { key: string; title: string; count: number; row?: string }[]>;
+}
+
+/** One automated row on one library, as it should be on Plex now. */
+export interface ManagedRow {
+  /** rowId|libraryId: how Hearth remembers where it is. */
+  key: string;
+  libraryId: string;
+  kind: "movie" | "show";
+  name: string;
+  titles: string[];
+  /** The collection Hearth made for it before, if any (found by this id, never by name). */
+  collectionKey?: string;
 }
 
 /** A collection's row in a library's row list, found by Plex's ids. */
@@ -600,6 +613,227 @@ export class HomeRows {
             });
       }
       return { serviceId: service.id, libraries, titles };
+    });
+  }
+
+  /* ---------- Ember Automated Rows (auto-rows.ts) ---------- */
+
+  /** Each Plex's titles with what rows are chosen by, kept ten minutes. */
+  private pools = new Map<string, { at: number; titles: AutoRowTitle[] }>();
+
+  /**
+   * Every movie and show with the details automated rows choose by: genres, year, rating,
+   * running time, watched state (the owner's account), when it was added and last watched,
+   * and its content rating. One read per library.
+   */
+  async pool(serviceId: string, fresh = false): Promise<AutoRowTitle[]> {
+    const cached = this.pools.get(serviceId);
+    if (!fresh && cached && Date.now() - cached.at < 10 * 60_000) return cached.titles;
+    const service = await this.plexService(serviceId);
+    const titles = await this.use(
+      service,
+      "read titles for automated rows",
+      "read",
+      async (token) => {
+        const base = service.localUrl;
+        const out: AutoRowTitle[] = [];
+        for (const lib of await this.libraries(base, token)) {
+          const r = await this.json<{
+            MediaContainer?: {
+              Metadata?: {
+                ratingKey?: string;
+                title?: string;
+                year?: number;
+                thumb?: string;
+                audienceRating?: number;
+                rating?: number;
+                duration?: number;
+                viewCount?: number;
+                viewedLeafCount?: number;
+                leafCount?: number;
+                addedAt?: number;
+                lastViewedAt?: number;
+                contentRating?: string;
+                Genre?: { tag?: string }[];
+              }[];
+            };
+          }>(
+            base,
+            token,
+            `/library/sections/${encodeURIComponent(lib.id)}/all?type=${TYPE[lib.type] ?? 1}`,
+          );
+          const show = lib.type === "show";
+          for (const m of r.MediaContainer?.Metadata ?? []) {
+            if (!m.ratingKey || !m.title) continue;
+            const rating = typeof m.audienceRating === "number" ? m.audienceRating : m.rating;
+            // A show counts as watched once every episode is.
+            const watched = show
+              ? Boolean(m.leafCount && m.viewedLeafCount && m.viewedLeafCount >= m.leafCount)
+              : Boolean(m.viewCount);
+            out.push({
+              id: String(m.ratingKey),
+              title: m.title,
+              libraryId: lib.id,
+              kind: show ? "show" : "movie",
+              ...(m.year ? { year: m.year } : {}),
+              genres: (m.Genre ?? []).map((g) => g.tag ?? "").filter(Boolean),
+              ...(typeof rating === "number" ? { rating } : {}),
+              ...(!show && m.duration ? { minutes: Math.round(m.duration / 60_000) } : {}),
+              watched,
+              ...(m.addedAt ? { addedAt: new Date(m.addedAt * 1000).toISOString() } : {}),
+              ...(m.lastViewedAt
+                ? { lastViewedAt: new Date(m.lastViewedAt * 1000).toISOString() }
+                : {}),
+              ...(m.contentRating ? { contentRating: m.contentRating } : {}),
+              ...(m.thumb ? { thumb: m.thumb } : {}),
+            });
+          }
+        }
+        return out;
+      },
+    );
+    this.pools.set(serviceId, { at: Date.now(), titles });
+    return titles;
+  }
+
+  /**
+   * Puts the automated rows on Plex as they should be now, and only those: each is a hand-picked
+   * collection Hearth made, found by Plex's own id (never by title), holding exactly its titles
+   * under its name, shown on Home and in Library Recommended, placed in lineup order after the
+   * library's other Home rows. A managed collection no longer wanted is deleted (its titles stay).
+   * New and changed rows are put in place before old ones are taken away. Everything is read back.
+   * Returns where each row is now, and what did not work (the rest is still done).
+   */
+  async publishManaged(
+    serviceId: string,
+    want: ManagedRow[],
+    drop: { libraryId: string; collectionKey: string }[],
+  ): Promise<{
+    placed: Record<string, { libraryId: string; collectionKey: string; hubId: string }>;
+    problems: string[];
+  }> {
+    const service = await this.plexService(serviceId);
+    return this.use(service, "update Ember's automated rows on Plex", "change", async (token) => {
+      const base = service.localUrl;
+      const placed: Record<string, { libraryId: string; collectionKey: string; hubId: string }> =
+        {};
+      const problems: string[] = [];
+      const machine = await this.machine(base, token);
+      const libs = [...new Set([...want.map((w) => w.libraryId), ...drop.map((d) => d.libraryId)])];
+      for (const library of libs) {
+        const mine = want.filter((w) => w.libraryId === library);
+        for (const w of mine) {
+          try {
+            let key = w.collectionKey;
+            const before = key ? await this.collection(base, token, key) : undefined;
+            if (!before) key = undefined;
+            if (!key) {
+              const q = new URLSearchParams({
+                type: String(TYPE[w.kind] ?? 1),
+                title: w.name,
+                smart: "0",
+                sectionId: library,
+                uri: `server://${machine}/com.plexapp.plugins.library/library/metadata/${w.titles.join(",")}`,
+              });
+              const r = await this.req(base, token, `/library/collections?${q.toString()}`, "POST");
+              if (!r.ok) throw new Error(`Plex refused creating it (${r.status}).`);
+              const made = (await r.json().catch(() => ({}))) as {
+                MediaContainer?: { Metadata?: { ratingKey?: string }[] };
+              };
+              key = made.MediaContainer?.Metadata?.[0]?.ratingKey
+                ? String(made.MediaContainer.Metadata[0].ratingKey)
+                : undefined;
+              if (!key) throw new Error("Plex made it but did not say which collection it is.");
+            } else {
+              if (!(await this.setMembers(base, token, key, before?.members ?? [], w.titles)))
+                throw new Error("Plex refused changing its titles.");
+              if (before?.title !== w.name) {
+                const q = new URLSearchParams({
+                  type: "18",
+                  "title.value": w.name,
+                  "title.locked": "1",
+                });
+                const n = await this.req(
+                  base,
+                  token,
+                  `/library/metadata/${encodeURIComponent(key)}?${q.toString()}`,
+                  "PUT",
+                );
+                if (!n.ok) throw new Error(`Plex refused renaming it (${n.status}).`);
+              }
+            }
+            let hubs = await this.hubs(base, token, library);
+            let hub = rowOfCollection(hubs, library, key);
+            if (!hub) {
+              const q = new URLSearchParams({
+                metadataItemId: key,
+                promotedToRecommended: "1",
+                promotedToOwnHome: "1",
+                promotedToSharedHome: "0",
+              });
+              const r = await this.req(
+                base,
+                token,
+                `/hubs/sections/${encodeURIComponent(library)}/manage?${q.toString()}`,
+                "POST",
+              );
+              if (!r.ok) throw new Error(`Plex refused giving it a row (${r.status}).`);
+              hubs = await this.hubs(base, token, library);
+              hub = rowOfCollection(hubs, library, key);
+              if (!hub) throw new Error("Plex made the collection, but its row does not show.");
+            }
+            if (code(hub) !== "rh-") await this.promote(base, token, library, hub.id, "rh-");
+            // Read back the titles.
+            const got = await this.members(base, token, key);
+            if (got.length !== w.titles.length || w.titles.some((k) => !got.includes(k)))
+              throw new Error("its titles did not read back as asked.");
+            placed[w.key] = { libraryId: library, collectionKey: key, hubId: hub.id };
+          } catch (error) {
+            problems.push(
+              `“${w.name}”: ${error instanceof Error ? error.message : "Plex did not answer."}`,
+            );
+          }
+        }
+        // Old ones go once the new ones are in place.
+        for (const d of drop.filter((x) => x.libraryId === library)) {
+          if (Object.values(placed).some((p) => p.collectionKey === d.collectionKey)) continue;
+          try {
+            if (await this.collection(base, token, d.collectionKey)) {
+              const r = await this.req(
+                base,
+                token,
+                `/library/metadata/${encodeURIComponent(d.collectionKey)}`,
+                "DELETE",
+              );
+              if (!r.ok && r.status !== 404) throw new Error(`Plex refused (${r.status}).`);
+            }
+          } catch (error) {
+            problems.push(
+              `An old automated row could not be removed: ${error instanceof Error ? error.message : "Plex did not answer."}`,
+            );
+          }
+        }
+        // In lineup order, after the library's other rows shown on Home.
+        try {
+          const ours = mine.map((w) => placed[w.key]?.hubId).filter((x): x is string => Boolean(x));
+          if (ours.length) {
+            const hubs = await this.hubs(base, token, library);
+            const others = hubs.map((h) => h.id).filter((id) => !ours.includes(id));
+            const lastHome = [...hubs].reverse().find((h) => h.home && !ours.includes(h.id));
+            const at = lastHome ? others.indexOf(lastHome.id) + 1 : 0;
+            const order = [...others.slice(0, at), ...ours, ...others.slice(at)];
+            await this.order(base, token, library, order);
+            const done = (await this.hubs(base, token, library)).map((h) => h.id).join("|");
+            if (done !== order.join("|"))
+              problems.push("Plex did not keep the rows in lineup order.");
+          }
+        } catch (error) {
+          problems.push(
+            `Putting the rows in order: ${error instanceof Error ? error.message : "Plex did not answer."}`,
+          );
+        }
+      }
+      return { placed, problems };
     });
   }
 

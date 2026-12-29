@@ -46,6 +46,7 @@ import { targetProps } from "../panels/targets";
 import { useCave } from "../shell/cave-context";
 import { Sheet, Skeleton, cx } from "../ui";
 import { agoWords } from "../../lib/format";
+import { AutoRowsCard } from "./AutoRows";
 import { EmbyHomeEditor } from "./EmbyHome";
 import { ScreenRow, type ScreenItem } from "./HomeScreen";
 import { OpenTitle, useSeerrId, type OpenHint } from "./OpenTitle";
@@ -322,7 +323,14 @@ export function HomeRowsPanel({
           ) : isJellyfin ? (
             <JellyfinHomeEditor key={serviceId} serviceId={serviceId} />
           ) : (
-            <Editor key={serviceId} serviceId={serviceId} />
+            <>
+              <AutoRowsCard
+                key={`auto-${serviceId}`}
+                serviceId={serviceId}
+                serverName={plexes.find((p) => p.id === serviceId)?.name ?? "Plex"}
+              />
+              <Editor key={serviceId} serviceId={serviceId} />
+            </>
           )}
         </div>
       )}

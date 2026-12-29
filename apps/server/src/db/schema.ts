@@ -1765,6 +1765,46 @@ export const homeLayouts = sqliteTable("home_layouts", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+/**
+ * Ember Automated Rows (owner spec 12-28): per media server, the opt-in lineup of rotating
+ * discovery rows. `draft` is what is being edited (setup, or changes after approval); `approved`
+ * is what the owner approved and Hearth keeps fresh on its own. `placed` is where each row is on
+ * the server (rowId|libraryId -> Plex's own ids), `shown` when each title was last featured,
+ * `runs` the recent refreshes with what they replaced (for history and rollback).
+ */
+export const autoRows = sqliteTable("auto_rows", {
+  serviceId: text("service_id").primaryKey(),
+  state: text("state", { enum: ["off", "setup", "active", "paused", "error"] }).notNull(),
+  reason: text("reason"),
+  draft: text("draft", { mode: "json" }).$type<import("@dragon-control/core").AutoScheme>(),
+  /** Earlier drafts, newest last, for Undo in the Forge. */
+  undo: text("undo", { mode: "json" }).$type<import("@dragon-control/core").AutoScheme[]>(),
+  approved: text("approved", { mode: "json" }).$type<import("@dragon-control/core").AutoScheme>(),
+  approvedAt: text("approved_at"),
+  placed: text("placed", { mode: "json" }).$type<
+    Record<string, { libraryId: string; collectionKey: string; hubId: string }>
+  >(),
+  shown: text("shown", { mode: "json" }).$type<Record<string, string>>(),
+  /** Categories replaced by rotation, with when (cooldown). */
+  retired: text("retired", { mode: "json" }).$type<Record<string, string>>(),
+  runs: text("runs", { mode: "json" }).$type<
+    {
+      at: string;
+      kind: "publish" | "content" | "category" | "rollback";
+      ok: boolean;
+      result: string;
+      scheme: import("@dragon-control/core").AutoScheme;
+    }[]
+  >(),
+  workspaceId: text("workspace_id"),
+  conversationId: text("conversation_id"),
+  nextCategoryAt: text("next_category_at"),
+  nextContentAt: text("next_content_at"),
+  lastRunAt: text("last_run_at"),
+  lastRunResult: text("last_run_result"),
+  updatedAt: text("updated_at").notNull(),
+});
+
 /* ---------- Hearth Premium (docs/design/PREMIUM.md) ---------- */
 
 /**

@@ -125,6 +125,8 @@ export interface FakeApps {
     plexKidsTv?: boolean;
     /** And made-up animated family films with drawn posters (the website's clips). */
     plexFamily?: boolean;
+    /** A big made-up library (Ember Automated Rows trials). */
+    plexBig?: boolean;
     /** A new movie arrives in the stand-in Jellyfin (media announcements). */
     /** A new movie arrives in the stand-in Jellyfin (true: Quiet Harbor; a string: that title). */
     jellyfinArrival?: boolean | string;
@@ -777,11 +779,17 @@ export function fakeApps(): FakeApps {
         const f = files.find((x) => x.id === c.resize!.id);
         if (f) f.size = Math.round(c.resize.gb * GB);
       }
-      if (c.plexNewReleases !== undefined || c.plexKidsTv !== undefined || c.plexFamily)
+      if (
+        c.plexNewReleases !== undefined ||
+        c.plexKidsTv !== undefined ||
+        c.plexFamily ||
+        c.plexBig
+      )
         plex.reset({
           newReleases: c.plexNewReleases,
           kidsTv: c.plexKidsTv,
           family: c.plexFamily,
+          big: c.plexBig,
         });
       if (c.failDelete !== undefined) failing.add(c.failDelete);
       if (c.media) media.control(c.media);

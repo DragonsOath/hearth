@@ -22,6 +22,7 @@ import { usePanelChrome } from "../desk/chrome";
 import { bytes } from "../../lib/format";
 import { EditDialog, SaveDialog } from "./dialogs";
 import { ITEM_STATUS, ItemBadge, PlanCard } from "./plan";
+import { AutoRowsBoard } from "../homeRows/AutoRows";
 import { PickBoard } from "./pick";
 import { CaptureButton } from "../capture/Capture";
 import { PanelDecoration, brandStyle, hearthPanelBrand } from "../panels/brands";
@@ -522,261 +523,279 @@ export function WorkspacePanel({
         </p>
       )}
 
-      {/* Plan, filters, and list: on a short screen this area scrolls as a whole. */}
-      <div ref={areaRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <PlanCard
-          view={view}
-          nameOf={nameOf}
-          replacing={submit.isPending}
-          onReplace={() => void doSubmit().catch(() => undefined)}
-        />
+      {spec.layout?.kind === "auto-rows" ? (
+        // Ember Automated Rows: the lineup editor, its content is the lineup draft.
+        <div className="min-h-0 flex-1">
+          <AutoRowsBoard serviceId={spec.layout.serviceId} />
+        </div>
+      ) : (
+        <>
+          {/* Plan, filters, and list: on a short screen this area scrolls as a whole. */}
+          <div ref={areaRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <PlanCard
+              view={view}
+              nameOf={nameOf}
+              replacing={submit.isPending}
+              onReplace={() => void doSubmit().catch(() => undefined)}
+            />
 
-        {spec.layout?.kind === "pick" ? (
-          <PickBoard
-            workspaceId={view.id}
-            spec={spec}
-            choiceOf={choiceOf}
-            choose={choose}
-            {...(plan ? { plan } : {})}
-            narrow={size === "mobile" || size === "compact"}
-          />
-        ) : (
-          <>
-            <div className="space-y-2 border-b border-line px-4 pb-3">
-              <label className="flex min-h-10 items-center gap-2 rounded-lg border border-line-strong bg-bg px-3 focus-within:border-gold">
-                <Search strokeWidth={1.5} className="h-4 w-4 shrink-0 text-faint" />
-                <span className="sr-only">Search this workspace</span>
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search"
-                  className="min-w-0 flex-1 bg-transparent text-[0.86rem] text-ink placeholder:text-faint focus:outline-none"
-                />
-              </label>
-              <div className="flex gap-1.5 overflow-x-auto" role="group" aria-label="Show">
-                {filters.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    aria-pressed={filter === f.id}
-                    onClick={() => setFilter(f.id)}
-                    className={cx(
-                      "min-h-8 shrink-0 rounded-full border px-3 text-[0.76rem] tabular-nums",
-                      filter === f.id
-                        ? "border-gold/60 text-gold"
-                        : "border-line text-muted hover:text-ink",
-                    )}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-              {choices.length > 0 && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.76rem] text-faint">
-                  <span>{shown.length === total ? "All" : `${shown.length} shown`}:</span>
-                  {choices.map((c) => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      disabled={!shown.length}
-                      onClick={() => choose(Object.fromEntries(shown.map((i) => [i.id, c.value])))}
-                      className="min-h-8 hover:text-gold disabled:opacity-40"
-                    >
-                      {c.label} all
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    disabled={!shown.length}
-                    onClick={() => choose(Object.fromEntries(shown.map((i) => [i.id, null])))}
-                    className="min-h-8 hover:text-gold disabled:opacity-40"
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* The list scrolls by itself; only the rows in view are drawn. */}
-            <div
-              ref={listRef}
-              onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-              // Solid behind the rows: the window may sit on a theme's moving art.
-              className="relative min-h-[13rem] flex-1 overflow-auto bg-panel/95"
-              data-testid="workspace-list"
-            >
-              <div
-                style={{ minWidth }}
-                role="table"
-                aria-label={spec.title}
-                aria-rowcount={shown.length + 1}
-              >
-                <div
-                  role="row"
-                  aria-rowindex={1}
-                  className="sticky top-0 z-10 grid items-center gap-2 border-b border-line bg-panel px-4 text-[0.72rem] tracking-wide text-faint uppercase"
-                  style={{ gridTemplateColumns: template, height: 34 }}
-                >
-                  {spec.columns.map((c) => {
-                    const on = sort?.key === c.key;
-                    return (
-                      <span
-                        key={c.key}
-                        role="columnheader"
-                        aria-sort={on ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}
-                        className="min-w-0"
+            {spec.layout?.kind === "pick" ? (
+              <PickBoard
+                workspaceId={view.id}
+                spec={spec}
+                choiceOf={choiceOf}
+                choose={choose}
+                {...(plan ? { plan } : {})}
+                narrow={size === "mobile" || size === "compact"}
+              />
+            ) : (
+              <>
+                <div className="space-y-2 border-b border-line px-4 pb-3">
+                  <label className="flex min-h-10 items-center gap-2 rounded-lg border border-line-strong bg-bg px-3 focus-within:border-gold">
+                    <Search strokeWidth={1.5} className="h-4 w-4 shrink-0 text-faint" />
+                    <span className="sr-only">Search this workspace</span>
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search"
+                      className="min-w-0 flex-1 bg-transparent text-[0.86rem] text-ink placeholder:text-faint focus:outline-none"
+                    />
+                  </label>
+                  <div className="flex gap-1.5 overflow-x-auto" role="group" aria-label="Show">
+                    {filters.map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        aria-pressed={filter === f.id}
+                        onClick={() => setFilter(f.id)}
+                        className={cx(
+                          "min-h-8 shrink-0 rounded-full border px-3 text-[0.76rem] tabular-nums",
+                          filter === f.id
+                            ? "border-gold/60 text-gold"
+                            : "border-line text-muted hover:text-ink",
+                        )}
                       >
-                        <button
-                          type="button"
-                          aria-label={`Sort by ${c.label}`}
-                          onClick={() =>
-                            setSort(
-                              !on
-                                ? { key: c.key, dir: 1 }
-                                : sort!.dir === 1
-                                  ? { key: c.key, dir: -1 }
-                                  : undefined,
-                            )
-                          }
-                          className={cx(
-                            "flex w-full min-w-0 items-center gap-1 text-left hover:text-gold",
-                            on && "text-gold",
-                          )}
-                        >
-                          <span className="truncate">{c.label}</span>
-                          {on &&
-                            (sort!.dir === 1 ? (
-                              <ArrowUp strokeWidth={1.5} className="h-3 w-3 shrink-0" />
-                            ) : (
-                              <ArrowDown strokeWidth={1.5} className="h-3 w-3 shrink-0" />
-                            ))}
-                        </button>
-                      </span>
-                    );
-                  })}
-                  {planned && (
-                    <span
-                      role="columnheader"
-                      className={cx("flex items-center", STICKY)}
-                      style={{ right: planRight }}
-                    >
-                      Plan
-                    </span>
-                  )}
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                   {choices.length > 0 && (
-                    <span
-                      role="columnheader"
-                      className={cx("flex items-center", STICKY)}
-                      style={{ right: 0 }}
-                    >
-                      Your choice
-                    </span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.76rem] text-faint">
+                      <span>{shown.length === total ? "All" : `${shown.length} shown`}:</span>
+                      {choices.map((c) => (
+                        <button
+                          key={c.value}
+                          type="button"
+                          disabled={!shown.length}
+                          onClick={() =>
+                            choose(Object.fromEntries(shown.map((i) => [i.id, c.value])))
+                          }
+                          className="min-h-8 hover:text-gold disabled:opacity-40"
+                        >
+                          {c.label} all
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={!shown.length}
+                        onClick={() => choose(Object.fromEntries(shown.map((i) => [i.id, null])))}
+                        className="min-h-8 hover:text-gold disabled:opacity-40"
+                      >
+                        Clear
+                      </button>
+                    </div>
                   )}
                 </div>
-                {shown.length === 0 ? (
-                  <p className="px-4 py-8 text-center text-[0.86rem] text-faint">
-                    Nothing matches.
-                  </p>
-                ) : (
-                  <div role="rowgroup" style={{ height: shown.length * ROW, position: "relative" }}>
-                    {shown.slice(start, end).map((item, n) => {
-                      const c = choiceOf(item);
-                      const band =
-                        item.group !== undefined ? (groupBand.get(item.group) ?? 0) % 2 : 0;
-                      return (
-                        <div
-                          key={item.id}
-                          role="row"
-                          aria-rowindex={start + n + 2}
-                          data-testid="workspace-row"
-                          data-capture-item
-                          data-capture-label={nameOf(item.id)}
-                          data-item={item.id}
-                          className={cx(
-                            "absolute inset-x-0 grid items-center gap-2 border-b border-line/60 px-4 text-[0.84rem] text-ink",
-                            band ? "bg-raised/50" : "",
-                            "hover:bg-raised",
-                          )}
-                          style={{
-                            top: (start + n) * ROW,
-                            height: ROW,
-                            gridTemplateColumns: template,
-                          }}
-                          title={item.warning ? `${item.id}\n${item.warning}` : item.id}
+
+                {/* The list scrolls by itself; only the rows in view are drawn. */}
+                <div
+                  ref={listRef}
+                  onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+                  // Solid behind the rows: the window may sit on a theme's moving art.
+                  className="relative min-h-[13rem] flex-1 overflow-auto bg-panel/95"
+                  data-testid="workspace-list"
+                >
+                  <div
+                    style={{ minWidth }}
+                    role="table"
+                    aria-label={spec.title}
+                    aria-rowcount={shown.length + 1}
+                  >
+                    <div
+                      role="row"
+                      aria-rowindex={1}
+                      className="sticky top-0 z-10 grid items-center gap-2 border-b border-line bg-panel px-4 text-[0.72rem] tracking-wide text-faint uppercase"
+                      style={{ gridTemplateColumns: template, height: 34 }}
+                    >
+                      {spec.columns.map((c) => {
+                        const on = sort?.key === c.key;
+                        return (
+                          <span
+                            key={c.key}
+                            role="columnheader"
+                            aria-sort={on ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}
+                            className="min-w-0"
+                          >
+                            <button
+                              type="button"
+                              aria-label={`Sort by ${c.label}`}
+                              onClick={() =>
+                                setSort(
+                                  !on
+                                    ? { key: c.key, dir: 1 }
+                                    : sort!.dir === 1
+                                      ? { key: c.key, dir: -1 }
+                                      : undefined,
+                                )
+                              }
+                              className={cx(
+                                "flex w-full min-w-0 items-center gap-1 text-left hover:text-gold",
+                                on && "text-gold",
+                              )}
+                            >
+                              <span className="truncate">{c.label}</span>
+                              {on &&
+                                (sort!.dir === 1 ? (
+                                  <ArrowUp strokeWidth={1.5} className="h-3 w-3 shrink-0" />
+                                ) : (
+                                  <ArrowDown strokeWidth={1.5} className="h-3 w-3 shrink-0" />
+                                ))}
+                            </button>
+                          </span>
+                        );
+                      })}
+                      {planned && (
+                        <span
+                          role="columnheader"
+                          className={cx("flex items-center", STICKY)}
+                          style={{ right: planRight }}
                         >
-                          {spec.columns.map((col, k) => (
-                            <span
-                              key={col.key}
-                              role="cell"
-                              className="flex min-w-0 items-center gap-1.5 truncate"
-                            >
-                              {k === 0 && item.warning && (
-                                <TriangleAlert
-                                  strokeWidth={1.5}
-                                  className="h-3.5 w-3.5 shrink-0 text-amber"
-                                  aria-label={item.warning}
-                                />
+                          Plan
+                        </span>
+                      )}
+                      {choices.length > 0 && (
+                        <span
+                          role="columnheader"
+                          className={cx("flex items-center", STICKY)}
+                          style={{ right: 0 }}
+                        >
+                          Your choice
+                        </span>
+                      )}
+                    </div>
+                    {shown.length === 0 ? (
+                      <p className="px-4 py-8 text-center text-[0.86rem] text-faint">
+                        Nothing matches.
+                      </p>
+                    ) : (
+                      <div
+                        role="rowgroup"
+                        style={{ height: shown.length * ROW, position: "relative" }}
+                      >
+                        {shown.slice(start, end).map((item, n) => {
+                          const c = choiceOf(item);
+                          const band =
+                            item.group !== undefined ? (groupBand.get(item.group) ?? 0) % 2 : 0;
+                          return (
+                            <div
+                              key={item.id}
+                              role="row"
+                              aria-rowindex={start + n + 2}
+                              data-testid="workspace-row"
+                              data-capture-item
+                              data-capture-label={nameOf(item.id)}
+                              data-item={item.id}
+                              className={cx(
+                                "absolute inset-x-0 grid items-center gap-2 border-b border-line/60 px-4 text-[0.84rem] text-ink",
+                                band ? "bg-raised/50" : "",
+                                "hover:bg-raised",
                               )}
-                              <span className="truncate">
-                                <Cell column={col} value={item.values[col.key]} />
-                              </span>
-                            </span>
-                          ))}
-                          {planned && (
-                            <span
-                              role="cell"
-                              className={cx("flex min-w-0 items-center", STICKY)}
-                              style={{ right: planRight }}
+                              style={{
+                                top: (start + n) * ROW,
+                                height: ROW,
+                                gridTemplateColumns: template,
+                              }}
+                              title={item.warning ? `${item.id}\n${item.warning}` : item.id}
                             >
-                              {plan!.items[item.id] ? (
-                                <ItemBadge
-                                  status={plan!.items[item.id]!.status}
-                                  result={plan!.items[item.id]!.result}
-                                />
-                              ) : (
-                                <span className="text-[0.7rem] text-faint">-</span>
+                              {spec.columns.map((col, k) => (
+                                <span
+                                  key={col.key}
+                                  role="cell"
+                                  className="flex min-w-0 items-center gap-1.5 truncate"
+                                >
+                                  {k === 0 && item.warning && (
+                                    <TriangleAlert
+                                      strokeWidth={1.5}
+                                      className="h-3.5 w-3.5 shrink-0 text-amber"
+                                      aria-label={item.warning}
+                                    />
+                                  )}
+                                  <span className="truncate">
+                                    <Cell column={col} value={item.values[col.key]} />
+                                  </span>
+                                </span>
+                              ))}
+                              {planned && (
+                                <span
+                                  role="cell"
+                                  className={cx("flex min-w-0 items-center", STICKY)}
+                                  style={{ right: planRight }}
+                                >
+                                  {plan!.items[item.id] ? (
+                                    <ItemBadge
+                                      status={plan!.items[item.id]!.status}
+                                      result={plan!.items[item.id]!.result}
+                                    />
+                                  ) : (
+                                    <span className="text-[0.7rem] text-faint">-</span>
+                                  )}
+                                </span>
                               )}
-                            </span>
-                          )}
-                          {choices.length > 0 && (
-                            <span
-                              role="cell"
-                              className={cx("flex gap-1", STICKY)}
-                              style={{ right: 0 }}
-                              aria-label="Your choice"
-                            >
-                              {choices.map((ch) => {
-                                const on = c.value === ch.value;
-                                return (
-                                  <button
-                                    key={ch.value}
-                                    type="button"
-                                    aria-pressed={on}
-                                    title={on && c.suggested ? `Suggested by ${aiName}` : undefined}
-                                    onClick={() =>
-                                      choose({ [item.id]: on && !c.suggested ? null : ch.value })
-                                    }
-                                    className={cx(
-                                      "min-h-8 flex-1 rounded-md border px-1.5 text-[0.74rem] transition-colors",
-                                      toneClass(ch.tone, on, c.suggested),
-                                    )}
-                                  >
-                                    {ch.label}
-                                  </button>
-                                );
-                              })}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
+                              {choices.length > 0 && (
+                                <span
+                                  role="cell"
+                                  className={cx("flex gap-1", STICKY)}
+                                  style={{ right: 0 }}
+                                  aria-label="Your choice"
+                                >
+                                  {choices.map((ch) => {
+                                    const on = c.value === ch.value;
+                                    return (
+                                      <button
+                                        key={ch.value}
+                                        type="button"
+                                        aria-pressed={on}
+                                        title={
+                                          on && c.suggested ? `Suggested by ${aiName}` : undefined
+                                        }
+                                        onClick={() =>
+                                          choose({
+                                            [item.id]: on && !c.suggested ? null : ch.value,
+                                          })
+                                        }
+                                        className={cx(
+                                          "min-h-8 flex-1 rounded-md border px-1.5 text-[0.74rem] transition-colors",
+                                          toneClass(ch.tone, on, c.suggested),
+                                        )}
+                                      >
+                                        {ch.label}
+                                      </button>
+                                    );
+                                  })}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </div>
-          </>
-        )}
-      </div>
+                </div>
+              </>
+            )}
+          </div>
+        </>
+      )}
 
       {choices.length > 0 && (
         <footer className="border-t border-line bg-panel/95 px-4 py-3 backdrop-blur-sm">

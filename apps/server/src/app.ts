@@ -323,6 +323,7 @@ import { PLEX_VIEWS, type PlexView } from "./apps/plex-panel";
 import { AppKeyError, AppUnreachableError, type Fetch } from "./apps/http";
 import { MediaLibrary } from "./apps/media-library";
 import { CrucibleKeeper } from "./apps/crucible-keeper";
+import { AutoRows, autoRowsSteps } from "./apps/auto-rows";
 import { HomeRows } from "./apps/home-rows";
 import { CredentialError } from "./credentials/broker";
 import { Jobs } from "./jobs/engine";
@@ -2109,6 +2110,7 @@ export async function buildApp({
           plexNewReleases: z.boolean().optional(),
           plexKidsTv: z.boolean().optional(),
           plexFamily: z.boolean().optional(),
+          plexBig: z.boolean().optional(),
           zoneminder: z.object({ eventsFail: z.boolean().optional() }).strict().optional(),
           panelIntake: z
             .object({
@@ -4442,6 +4444,187 @@ export async function buildApp({
     await plainly(() => homeRows.remove(request.params.id));
     return reply.code(204).send();
   });
+
+  // Ember Automated Rows (owner spec 12-28, apps/auto-rows.ts): an opt-in lineup of rotating
+  // discovery rows. Editing the draft changes nothing on Plex; Approve proposes the plan the
+  // owner approves, and only that puts it on Plex. Ember edits drafts like the owner (it is the
+  // owner's own content); resuming automatic changes is the owner's alone.
+  const autoRows = new AutoRows(handle, {
+    pool: (id, fresh) => homeRows.pool(id, fresh),
+    publish: (id, want, drop) => homeRows.publishManaged(id, want, drop),
+    name: async (id) =>
+      (
+        await handle.db
+          .select({ name: tables.services.name })
+          .from(tables.services)
+          .where(eq(tables.services.id, id))
+          .get()
+      )?.name ?? "Plex",
+    sheet: (id, name) => workspaces.createAutoRows(id, name),
+    sheetExists: async (id) =>
+      Boolean(
+        await handle.db
+          .select({ id: tables.workspaces.id })
+          .from(tables.workspaces)
+          .where(eq(tables.workspaces.id, id))
+          .get(),
+      ),
+    propose: async (title, serviceId, params) =>
+      (
+        await jobs.create({
+          title,
+          steps: [{ kind: "app-plex-control", serviceId, params }],
+          requestedBy: "you",
+        })
+      ).id,
+  });
+  autoRowsSteps.current = autoRows;
+  const autoBody = (b: unknown) => (b ?? {}) as Record<string, unknown>;
+  const sid = (request: { query: unknown; body: unknown }) => {
+    const v = String(
+      (request.query as Record<string, unknown>)?.serviceId ??
+        autoBody(request.body).serviceId ??
+        "",
+    );
+    if (!v) throw new InvalidRequestError("Say which Plex (serviceId).");
+    return v;
+  };
+  // A row's id as Hearth makes them (ar-<letters and digits>): anything else is refused.
+  const rowParam = (request: { params: { rowId: string } }) => {
+    const id = String(request.params.rowId);
+    if (!/^ar-[a-z0-9]{4,20}$/.test(id))
+      throw new InvalidRequestError("That is not a row of the lineup.");
+    return id;
+  };
+  const autoSignedIn = (request: { session?: unknown }) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+  };
+  app.get("/api/home-rows/auto", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.view(sid(request)));
+  });
+  app.get("/api/home-rows/auto/ideas", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.ideas(sid(request)));
+  });
+  app.get("/api/home-rows/auto/history", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.history(sid(request)));
+  });
+  app.post("/api/home-rows/auto/enable", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.enable(sid(request)));
+  });
+  app.post("/api/home-rows/auto/conversation", async (request) => {
+    autoSignedIn(request);
+    const c = String(autoBody(request.body).conversationId ?? "");
+    if (!c) throw new InvalidRequestError("Say which conversation.");
+    await plainly(() => autoRows.linkConversation(sid(request), c));
+    return { ok: true };
+  });
+  app.post("/api/home-rows/auto/surprise", async (request) => {
+    autoSignedIn(request);
+    const n = Number(autoBody(request.body).count);
+    return plainly(() =>
+      autoRows.surprise(sid(request), Number.isFinite(n) && n > 0 ? n : undefined),
+    );
+  });
+  app.put("/api/home-rows/auto/draft", async (request) => {
+    autoSignedIn(request);
+    return plainly(() =>
+      autoRows.setDraft(sid(request), autoBody(request.body).draft ?? request.body),
+    );
+  });
+  app.post("/api/home-rows/auto/rows", async (request) => {
+    autoSignedIn(request);
+    const b = autoBody(request.body);
+    return plainly(() =>
+      autoRows.addRow(sid(request), b.row ?? b, typeof b.at === "number" ? b.at : undefined),
+    );
+  });
+  app.put<{ Params: { rowId: string } }>("/api/home-rows/auto/rows/:rowId", async (request) => {
+    autoSignedIn(request);
+    return plainly(() =>
+      autoRows.editRow(sid(request), rowParam(request), autoBody(request.body).row ?? request.body),
+    );
+  });
+  app.delete<{ Params: { rowId: string } }>("/api/home-rows/auto/rows/:rowId", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.removeRow(sid(request), rowParam(request)));
+  });
+  app.post<{ Params: { rowId: string } }>(
+    "/api/home-rows/auto/rows/:rowId/replace",
+    async (request) => {
+      autoSignedIn(request);
+      return plainly(() => autoRows.replace(sid(request), rowParam(request)));
+    },
+  );
+  app.post<{ Params: { rowId: string } }>(
+    "/api/home-rows/auto/rows/:rowId/refresh",
+    async (request) => {
+      autoSignedIn(request);
+      return plainly(() => autoRows.refresh(sid(request), rowParam(request)));
+    },
+  );
+  app.post("/api/home-rows/auto/order", async (request) => {
+    autoSignedIn(request);
+    const ids = autoBody(request.body).ids;
+    if (!Array.isArray(ids)) throw new InvalidRequestError("Send the rows' ids in order (ids).");
+    return plainly(() => autoRows.reorder(sid(request), ids.map(String)));
+  });
+  app.post("/api/home-rows/auto/undo", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.undo(sid(request)));
+  });
+  app.post("/api/home-rows/auto/discard", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.discard(sid(request)));
+  });
+  app.post("/api/home-rows/auto/approve", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.approve(sid(request)));
+  });
+  app.post("/api/home-rows/auto/refresh-now", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.refreshNow(sid(request)));
+  });
+  app.post("/api/home-rows/auto/pause", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.pause(sid(request)));
+  });
+  app.post("/api/home-rows/auto/resume", async (request) => {
+    autoSignedIn(request);
+    // Turning automatic changes back on is the owner's own decision.
+    if ((request.session as { id?: string }).id === "ember")
+      throw new ForbiddenAuthError(
+        "Resuming automated rows is up to you: press Resume in Home rows.",
+      );
+    return plainly(() => autoRows.resume(sid(request)));
+  });
+  app.post("/api/home-rows/auto/disable", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.disable(sid(request), autoBody(request.body).remove === true));
+  });
+  app.post("/api/home-rows/auto/rollback", async (request) => {
+    autoSignedIn(request);
+    const i = Number(autoBody(request.body).index);
+    if (!Number.isInteger(i) || i < 0)
+      throw new InvalidRequestError("Say which earlier lineup (index).");
+    return plainly(async () => ({ jobId: await autoRows.proposeRollback(sid(request), i) }));
+  });
+  if (process.env.DC_MONITOR !== "off") {
+    const autoTimer = setInterval(
+      () =>
+        void autoRows
+          .tick()
+          .catch((error: unknown) =>
+            app.log.error({ err: error }, "automated rows refresh failed"),
+          ),
+      10 * 60_000,
+    );
+    autoTimer.unref();
+    app.addHook("onClose", async () => clearInterval(autoTimer));
+  }
 
   // The credential broker's view: per service, whether its credential exists and works. Never values.
   const credentialSources = new CredentialSources(handle, vault, runner.containerTools);

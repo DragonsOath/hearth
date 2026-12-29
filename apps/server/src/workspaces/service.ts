@@ -129,7 +129,7 @@ function check(spec: WorkspaceSpec): WorkspaceSpec {
   const values = new Set((spec.choices ?? []).map((c) => c.value));
   if (values.size !== (spec.choices ?? []).length)
     throw new InvalidRequestError("Two choices share a value.");
-  if (spec.layout) {
+  if (spec.layout?.kind === "pick") {
     if (!values.has(spec.layout.choice) || !values.has(spec.layout.other))
       throw new InvalidRequestError(
         "A pick layout's choice and other must both be among the choices (for example include and skip).",
@@ -230,6 +230,41 @@ export class Workspaces {
     return toView(row);
   }
 
+  /**
+   * The Forge sheet for Ember Automated Rows on one server (apps/auto-rows.ts): made by Hearth,
+   * never by Ember's spec, beside a conversation when there is one. Its content is the lineup
+   * draft, edited through /api/home-rows/auto.
+   */
+  async createAutoRows(
+    serviceId: string,
+    name: string,
+    conversationId?: string,
+  ): Promise<WorkspaceView> {
+    const now = new Date().toISOString();
+    const row: Row = {
+      id: randomUUID(),
+      conversationId: conversationId ?? null,
+      kind: "temporary",
+      state: "open",
+      spec: {
+        title: `Automated rows: ${name}`.slice(0, 120),
+        description:
+          "Your home screen lineup. Replace, refresh, pin, move or ask Ember about any row.",
+        columns: [{ key: "name", label: "Row" }],
+        items: [],
+        layout: { kind: "auto-rows", serviceId },
+      },
+      selections: {},
+      submission: null,
+      folder: null,
+      savedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.db.insert(t.workspaces).values(row);
+    return toView(row);
+  }
+
   async get(id: string): Promise<WorkspaceView> {
     const r = await this.db.select().from(t.workspaces).where(eq(t.workspaces.id, id)).get();
     if (!r) throw new NotFoundError("That workspace is gone (it was closed or never existed).");
@@ -268,6 +303,10 @@ export class Workspaces {
   async update(id: string, patch: unknown): Promise<WorkspaceView> {
     const p = workspacePatch.parse(patch);
     const cur = await this.get(id);
+    if (cur.spec.layout?.kind === "auto-rows")
+      throw new InvalidRequestError(
+        "This sheet is the automated rows lineup: change it with /api/home-rows/auto (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit).",
+      );
     const spec: WorkspaceSpec = structuredClone(cur.spec);
     if (p.title !== undefined) spec.title = p.title;
     if (p.description !== undefined) spec.description = p.description;

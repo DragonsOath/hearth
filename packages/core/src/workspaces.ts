@@ -42,7 +42,15 @@ export interface WorkspaceItem {
  * choice), with search, add, remove and swap, and the count against `target`. It changes only
  * each item's choice, so submitting, snapshots and plans work exactly as in the table.
  */
-export interface WorkspaceLayout {
+/**
+ * How the sheet is shown: "pick" (below), or "auto-rows": the Ember Automated Rows lineup editor
+ * for one media server (row cards with Replace, Refresh titles, Edit, Pin, Move, Remove). Its
+ * content lives in the lineup draft (GET /api/home-rows/auto), not in the sheet's items; only
+ * Hearth makes this kind of sheet.
+ */
+export type WorkspaceLayout = WorkspacePickLayout | { kind: "auto-rows"; serviceId: string };
+
+export interface WorkspacePickLayout {
   kind: "pick";
   choice: string;
   other: string;

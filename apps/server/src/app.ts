@@ -4489,6 +4489,13 @@ export async function buildApp({
     if (!v) throw new InvalidRequestError("Say which Plex (serviceId).");
     return v;
   };
+  // A row's id as Hearth makes them (ar-<letters and digits>): anything else is refused.
+  const rowParam = (request: { params: { rowId: string } }) => {
+    const id = String(request.params.rowId);
+    if (!/^ar-[a-z0-9]{4,20}$/.test(id))
+      throw new InvalidRequestError("That is not a row of the lineup.");
+    return id;
+  };
   const autoSignedIn = (request: { session?: unknown }) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
   };
@@ -4538,29 +4545,25 @@ export async function buildApp({
   app.put<{ Params: { rowId: string } }>("/api/home-rows/auto/rows/:rowId", async (request) => {
     autoSignedIn(request);
     return plainly(() =>
-      autoRows.editRow(
-        sid(request),
-        request.params.rowId,
-        autoBody(request.body).row ?? request.body,
-      ),
+      autoRows.editRow(sid(request), rowParam(request), autoBody(request.body).row ?? request.body),
     );
   });
   app.delete<{ Params: { rowId: string } }>("/api/home-rows/auto/rows/:rowId", async (request) => {
     autoSignedIn(request);
-    return plainly(() => autoRows.removeRow(sid(request), request.params.rowId));
+    return plainly(() => autoRows.removeRow(sid(request), rowParam(request)));
   });
   app.post<{ Params: { rowId: string } }>(
     "/api/home-rows/auto/rows/:rowId/replace",
     async (request) => {
       autoSignedIn(request);
-      return plainly(() => autoRows.replace(sid(request), request.params.rowId));
+      return plainly(() => autoRows.replace(sid(request), rowParam(request)));
     },
   );
   app.post<{ Params: { rowId: string } }>(
     "/api/home-rows/auto/rows/:rowId/refresh",
     async (request) => {
       autoSignedIn(request);
-      return plainly(() => autoRows.refresh(sid(request), request.params.rowId));
+      return plainly(() => autoRows.refresh(sid(request), rowParam(request)));
     },
   );
   app.post("/api/home-rows/auto/order", async (request) => {

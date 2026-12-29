@@ -1,0 +1,868 @@
+/**
+ * Ember Automated Rows (owner spec 12-28, "Hearth_Ember_Automated_Rows_FEATURE.md"): an opt-in
+ * lineup of discovery rows on the media server's home screen that stays fresh on its own. A row's
+ * category (its theme and rules) rotates on one schedule; the titles featured in it rotate on
+ * another. Hearth does the routine work deterministically from the library's own metadata: a
+ * pool of row ideas (AUTO_ROW_TEMPLATES) is checked against the real library, and titles are
+ * picked with a seeded, exposure-aware shuffle, so no AI call is needed for a refresh. Ember
+ * helps set the lineup up, edits it in words, and curates themes metadata cannot express (an
+ * explicit, validated list of the library's own titles).
+ *
+ * Owner 12-28: setup, edits, Replace, Refresh titles, the idea pool and every schedule are free;
+ * only Ember inventing brand-new themes on a schedule by herself is Premium.
+ */
+
+/** One title of the library, as Hearth reads it for rows. */
+export interface AutoRowTitle {
+  id: string;
+  title: string;
+  libraryId: string;
+  kind: "movie" | "show";
+  year?: number;
+  genres: string[];
+  /** Audience rating, 0 to 10. */
+  rating?: number;
+  minutes?: number;
+  /** Watched by the account Hearth reads with (the owner's). */
+  watched?: boolean;
+  /** When it was added to the library (ISO). */
+  addedAt?: string;
+  /** When the owner last watched it (ISO). */
+  lastViewedAt?: string;
+  /** The library's content rating ("PG-13", "TV-Y7"). */
+  contentRating?: string;
+  thumb?: string;
+}
+
+/**
+ * What a row's titles must have, using only metadata every library carries. Genres match by
+ * name, forgivingly: "Sci-Fi", "Science Fiction" and "Sci-Fi & Fantasy" are one idea.
+ */
+export interface AutoRowFilter {
+  /** At least one of these genres. */
+  anyGenre?: string[];
+  /** Every one of these genres. */
+  allGenres?: string[];
+  /** None of these genres. */
+  noGenre?: string[];
+  yearFrom?: number;
+  yearTo?: number;
+  minRating?: number;
+  maxMinutes?: number;
+  minMinutes?: number;
+  /** true: only unwatched; false: only watched. */
+  unwatched?: boolean;
+  /** Ratings that suit the whole family (G, PG, TV-Y, TV-G, TV-PG and the like). */
+  family?: boolean;
+  /** Watched before, but not for at least this many days. */
+  notWatchedForDays?: number;
+  /** Added in the last this many days. */
+  addedWithinDays?: number;
+}
+
+export type AutoRowKind = "movie" | "show";
+
+/** A row idea from the pool: a name, what it is for, and the rules that find its titles. */
+export interface AutoRowTemplate {
+  id: string;
+  name: string;
+  purpose: string;
+  kinds: AutoRowKind[];
+  filter: AutoRowFilter;
+  /** Seasonal ideas show only in their window (month-day, inclusive, may wrap the year). */
+  season?: { from: string; to: string };
+}
+
+export type CategoryEvery = "never" | "weekly" | "biweekly" | "monthly";
+export type ContentEvery = "never" | "daily" | "weekly";
+
+export const CATEGORY_EVERY: Record<CategoryEvery, string> = {
+  never: "Keep this category",
+  weekly: "New category every week",
+  biweekly: "New category every two weeks",
+  monthly: "New category every month",
+};
+export const CONTENT_EVERY: Record<ContentEvery, string> = {
+  never: "Keep these titles",
+  daily: "Fresh titles every day",
+  weekly: "Fresh titles every week",
+};
+
+/** One row of the lineup. Its source is a template from the pool or Ember's own list. */
+export interface AutoRow {
+  id: string;
+  name: string;
+  purpose: string;
+  /** A pool idea, or Ember's hand-picked list of this library's titles (by id). */
+  source: { template: string } | { curated: string[]; filter?: AutoRowFilter };
+  /** Movies, shows, or both (both: one row per library, under the same name). */
+  kinds: AutoRowKind[];
+  /** How many titles it shows. */
+  size: number;
+  /** Pinned: its category stays; its titles may still refresh. */
+  pinned: boolean;
+  categoryEvery: CategoryEvery;
+  contentEvery: ContentEvery;
+  /** The titles chosen now, by library (set by Hearth, shown in the preview). */
+  titles?: Record<string, string[]>;
+  /** Ideas this row already showed and the owner replaced, this session: not offered again. */
+  replaced?: string[];
+  /** When its category last changed, and its titles (ISO; set by Hearth). */
+  categoryAt?: string;
+  contentAt?: string;
+}
+
+/** The whole lineup and its defaults. */
+export interface AutoScheme {
+  rows: AutoRow[];
+  /** A replaced category stays out of rotation this long. */
+  categoryCooldownDays: number;
+  /** A title featured in a row stays out of rows this long, when the pool allows. */
+  titleCooldownDays: number;
+  /** The owner's time zone, for "daily" and "weekly" (IANA name). */
+  timezone: string;
+}
+
+export const AUTO_ROW_LIMITS = { rows: 12, size: 40, minSize: 5, name: 60, curated: 100 } as const;
+export const AUTO_ROW_DEFAULTS = {
+  size: 20,
+  categoryCooldownDays: 28,
+  titleCooldownDays: 30,
+} as const;
+
+/** Genre spellings libraries use for one idea, lower-cased. */
+const GENRE_ALIASES: Record<string, string[]> = {
+  "sci-fi": ["sci-fi", "science fiction", "sci-fi & fantasy", "science-fiction", "scifi"],
+  fantasy: ["fantasy", "sci-fi & fantasy"],
+  action: ["action", "action & adventure"],
+  adventure: ["adventure", "action & adventure"],
+  family: ["family", "kids", "children"],
+  animation: ["animation", "anime", "animated"],
+  war: ["war", "war & politics"],
+  music: ["music", "musical"],
+  documentary: ["documentary", "documentaries"],
+};
+const genreSet = (name: string) => GENRE_ALIASES[name.toLowerCase()] ?? [name.toLowerCase()];
+const hasGenre = (t: AutoRowTitle, name: string) => {
+  const want = genreSet(name);
+  return t.genres.some((g) => want.includes(g.toLowerCase()));
+};
+
+const FAMILY_RATINGS = new Set([
+  "g",
+  "pg",
+  "tv-y",
+  "tv-y7",
+  "tv-y7-fv",
+  "tv-g",
+  "tv-pg",
+  "u",
+  "uc",
+  "0",
+  "6",
+  "7",
+]);
+const DAY = 86_400_000;
+
+/** Whether one title fits a filter, at `now`. */
+export function matchesFilter(t: AutoRowTitle, f: AutoRowFilter, now: Date): boolean {
+  if (f.anyGenre?.length && !f.anyGenre.some((g) => hasGenre(t, g))) return false;
+  if (f.allGenres?.length && !f.allGenres.every((g) => hasGenre(t, g))) return false;
+  if (f.noGenre?.some((g) => hasGenre(t, g))) return false;
+  if (f.yearFrom !== undefined && !(t.year !== undefined && t.year >= f.yearFrom)) return false;
+  if (f.yearTo !== undefined && !(t.year !== undefined && t.year <= f.yearTo)) return false;
+  if (f.minRating !== undefined && !(t.rating !== undefined && t.rating >= f.minRating))
+    return false;
+  if (f.maxMinutes !== undefined && !(t.minutes !== undefined && t.minutes <= f.maxMinutes))
+    return false;
+  if (f.minMinutes !== undefined && !(t.minutes !== undefined && t.minutes >= f.minMinutes))
+    return false;
+  if (f.unwatched === true && t.watched) return false;
+  if (f.unwatched === false && !t.watched) return false;
+  if (f.family && !FAMILY_RATINGS.has((t.contentRating ?? "").toLowerCase().replace(/^\w+\//, "")))
+    return false;
+  if (f.notWatchedForDays !== undefined) {
+    const last = t.lastViewedAt ? Date.parse(t.lastViewedAt) : NaN;
+    if (!t.watched || Number.isNaN(last) || now.getTime() - last < f.notWatchedForDays * DAY)
+      return false;
+  }
+  if (f.addedWithinDays !== undefined) {
+    const added = t.addedAt ? Date.parse(t.addedAt) : NaN;
+    if (Number.isNaN(added) || now.getTime() - added > f.addedWithinDays * DAY) return false;
+  }
+  return true;
+}
+
+const T = (
+  id: string,
+  name: string,
+  purpose: string,
+  kinds: AutoRowKind[],
+  filter: AutoRowFilter,
+  season?: { from: string; to: string },
+): AutoRowTemplate => ({ id, name, purpose, kinds, filter, ...(season ? { season } : {}) });
+const M: AutoRowKind[] = ["movie"];
+const S: AutoRowKind[] = ["show"];
+const B: AutoRowKind[] = ["movie", "show"];
+
+/**
+ * The pool of row ideas. Each is honest about what it can find: only genres, years, ratings,
+ * running time, watched state and dates. Themes that need a human eye ("Small Towns, Big
+ * Secrets") are Ember's curated rows, never a template pretending.
+ */
+export const AUTO_ROW_TEMPLATES: readonly AutoRowTemplate[] = [
+  // Discovery that suits any library.
+  T("hidden-gems", "Hidden Gems", "Highly rated titles you haven't watched yet.", B, {
+    minRating: 7.5,
+    unwatched: true,
+  }),
+  T("crowd-pleasers", "Crowd Pleasers", "Well-loved picks that rarely miss.", M, { minRating: 8 }),
+  T("rediscover", "Rediscover Your Favorites", "Great titles you watched a while ago.", B, {
+    minRating: 7,
+    notWatchedForDays: 365,
+  }),
+  T("under-90", "Movies Under 90 Minutes", "Short and sweet, for a weeknight.", M, {
+    maxMinutes: 90,
+    minMinutes: 60,
+  }),
+  T("epic-length", "Settle In: Epic Movies", "Long movies for a lazy afternoon.", M, {
+    minMinutes: 150,
+  }),
+  T(
+    "unwatched-recent",
+    "New to the Library, Not Yet Watched",
+    "Added this month and still waiting for you.",
+    B,
+    { unwatched: true, addedWithinDays: 30 },
+  ),
+  T("your-next-binge", "Your Next Binge", "Well-rated shows you haven't started.", S, {
+    unwatched: true,
+    minRating: 7.5,
+  }),
+  // Moods.
+  T("need-a-laugh", "Need a Good Laugh?", "Comedies to lift the mood.", B, {
+    anyGenre: ["Comedy"],
+    noGenre: ["Horror"],
+  }),
+  T("feel-good", "Feel-Good Favorites", "Warm, light and well-liked.", M, {
+    anyGenre: ["Comedy", "Family", "Romance"],
+    noGenre: ["Horror", "Thriller", "War", "Crime"],
+    minRating: 6.5,
+  }),
+  T("edge-of-seat", "Edge of Your Seat", "Thrillers that keep the tension high.", B, {
+    anyGenre: ["Thriller"],
+    noGenre: ["Comedy"],
+  }),
+  T("whodunit", "Whodunits and Mysteries", "Clues, suspects and a twist.", B, {
+    anyGenre: ["Mystery"],
+  }),
+  T("true-crime-drama", "Cops, Crooks and Capers", "Crime stories from both sides of the law.", B, {
+    anyGenre: ["Crime"],
+  }),
+  T("tearjerkers", "Bring Tissues", "Dramas that hit you in the heart.", M, {
+    allGenres: ["Drama", "Romance"],
+  }),
+  T("date-night", "Date Night", "Romance, with or without the comedy.", M, {
+    anyGenre: ["Romance"],
+    noGenre: ["Horror"],
+  }),
+  T("adrenaline", "Pure Adrenaline", "Action, chases and explosions.", M, {
+    anyGenre: ["Action"],
+    noGenre: ["Animation", "Family"],
+  }),
+  T("quest", "Grand Adventures", "Journeys to far-off places.", B, {
+    anyGenre: ["Adventure"],
+    noGenre: ["Horror"],
+  }),
+  T("escape-another-world", "Escape to Another World", "Fantasy worlds and magic.", B, {
+    anyGenre: ["Fantasy"],
+    noGenre: ["Horror"],
+  }),
+  T("space-and-beyond", "Space and Beyond", "Science fiction, near and far.", B, {
+    anyGenre: ["Sci-Fi"],
+  }),
+  T("scary-good", "Scary Good", "Horror for the brave.", M, { anyGenre: ["Horror"] }),
+  T("based-on-history", "History Comes Alive", "Stories from the past.", B, {
+    anyGenre: ["History"],
+  }),
+  T("war-stories", "War Stories", "Courage under fire.", M, { anyGenre: ["War"] }),
+  T("wild-west", "Out West", "Westerns, old and new.", M, { anyGenre: ["Western"] }),
+  T("real-stories", "Real Stories", "Documentaries worth your time.", B, {
+    anyGenre: ["Documentary"],
+  }),
+  T("music-movies", "Turn It Up", "Music, musicals and the people who make it.", M, {
+    anyGenre: ["Music"],
+  }),
+  T("sports", "Game Day", "Sports stories.", M, { anyGenre: ["Sport", "Sports"] }),
+  // Family.
+  T("family-night", "Family Movie Night", "Picks for the whole family.", M, {
+    family: true,
+    anyGenre: ["Family", "Animation", "Adventure", "Comedy"],
+  }),
+  T("animated-favorites", "Animated Favorites", "Animation for every age.", B, {
+    anyGenre: ["Animation"],
+  }),
+  T(
+    "saturday-morning",
+    "Saturday Morning Cartoons",
+    "Animated shows for breakfast in pajamas.",
+    S,
+    { anyGenre: ["Animation"], family: true },
+  ),
+  T("kids-shows", "For the Kids", "Shows made for younger viewers.", S, { family: true }),
+  // Decades and nostalgia.
+  T("back-to-the-70s", "Back to the 70s", "Classics from the 1970s.", M, {
+    yearFrom: 1970,
+    yearTo: 1979,
+  }),
+  T("totally-80s", "Totally 80s", "Big hair, synths and blockbusters.", M, {
+    yearFrom: 1980,
+    yearTo: 1989,
+  }),
+  T("forgotten-90s-comedies", "Forgotten 90s Comedies", "Laughs from the 1990s.", M, {
+    anyGenre: ["Comedy"],
+    yearFrom: 1990,
+    yearTo: 1999,
+  }),
+  T("video-store", "Back to the Video Store", "The 80s and 90s shelf, rewound.", M, {
+    yearFrom: 1980,
+    yearTo: 1999,
+    minRating: 6.5,
+  }),
+  T("y2k", "Turn of the Millennium", "Movies from 2000 to 2009.", M, {
+    yearFrom: 2000,
+    yearTo: 2009,
+  }),
+  T("2010s-hits", "The 2010s", "Well-rated movies from the last decade.", M, {
+    yearFrom: 2010,
+    yearTo: 2019,
+    minRating: 7,
+  }),
+  T("tgif", "Remember TGIF?", "Comedy shows from the 80s and 90s.", S, {
+    anyGenre: ["Comedy"],
+    yearFrom: 1984,
+    yearTo: 2000,
+  }),
+  T("classic-tv", "Classic TV", "Shows that started before 1990.", S, { yearTo: 1989 }),
+  T("golden-age", "Golden Age Classics", "Movies from before 1970.", M, { yearTo: 1969 }),
+  T("brand-new", "Fresh From the Theaters", "Movies from the last two years.", M, {
+    yearFrom: new Date().getUTCFullYear() - 1,
+  }),
+  // Combinations.
+  T("action-comedy", "Action Comedies", "Punches and punchlines.", M, {
+    allGenres: ["Action", "Comedy"],
+  }),
+  T("sci-fi-thrillers", "Sci-Fi Thrillers", "Science fiction with suspense.", B, {
+    allGenres: ["Sci-Fi", "Thriller"],
+  }),
+  T("animated-adventures", "Animated Adventures", "Big animated journeys.", M, {
+    allGenres: ["Animation", "Adventure"],
+  }),
+  T("crime-thrillers", "Crime Thrillers", "Heists, hunts and double-crosses.", B, {
+    allGenres: ["Crime", "Thriller"],
+  }),
+  T("romcoms", "Romantic Comedies", "Love, with laughs.", M, { allGenres: ["Romance", "Comedy"] }),
+  T("sword-sorcery", "Sword, Sorcery and Ancient Kingdoms", "Fantasy adventures of old.", B, {
+    allGenres: ["Fantasy", "Adventure"],
+    noGenre: ["Animation"],
+  }),
+  T("dark-comedies", "Darkly Funny", "Comedy with a crime twist.", M, {
+    allGenres: ["Comedy", "Crime"],
+  }),
+  T("comedy-shows", "Sitcom Night", "Comedy shows to unwind.", S, {
+    anyGenre: ["Comedy"],
+    noGenre: ["Animation"],
+  }),
+  T("drama-series", "Prestige Drama", "Well-rated drama series.", S, {
+    anyGenre: ["Drama"],
+    minRating: 7.5,
+  }),
+  T("mystery-shows", "Detective Shows", "Cases to crack, one episode at a time.", S, {
+    anyGenre: ["Mystery", "Crime"],
+  }),
+  // Seasonal.
+  T(
+    "halloween-horror",
+    "Halloween Horror",
+    "The scary season.",
+    M,
+    { anyGenre: ["Horror"] },
+    { from: "10-01", to: "10-31" },
+  ),
+  T(
+    "summer-blockbusters",
+    "Summer Blockbusters",
+    "Big, loud and fun.",
+    M,
+    { anyGenre: ["Action", "Adventure", "Sci-Fi"], minRating: 6.5 },
+    { from: "06-01", to: "08-31" },
+  ),
+  T(
+    "cozy-winter",
+    "Cozy Winter Nights",
+    "Warm picks for cold nights.",
+    M,
+    { anyGenre: ["Family", "Romance", "Comedy"], noGenre: ["Horror"] },
+    { from: "12-01", to: "02-28" },
+  ),
+] as const;
+
+export const templateById = (id: string) => AUTO_ROW_TEMPLATES.find((t) => t.id === id);
+
+/** Whether a seasonal idea is in season on `now` (month-day, the window may wrap the year). */
+export function inSeason(t: Pick<AutoRowTemplate, "season">, now: Date): boolean {
+  if (!t.season) return true;
+  const md = `${String(now.getUTCMonth() + 1).padStart(2, "0")}-${String(now.getUTCDate()).padStart(2, "0")}`;
+  const { from, to } = t.season;
+  return from <= to ? md >= from && md <= to : md >= from || md <= to;
+}
+
+/** A row's filter: its template's, or the one Ember gave its curated list. */
+export const rowFilter = (row: AutoRow): AutoRowFilter | undefined =>
+  "template" in row.source ? templateById(row.source.template)?.filter : row.source.filter;
+
+/** Titles a row may show, from the whole library (curated rows: only their own list). */
+export function eligible(row: AutoRow, pool: AutoRowTitle[], now: Date): AutoRowTitle[] {
+  const kinds = new Set(row.kinds);
+  if ("curated" in row.source) {
+    const want = new Set(row.source.curated);
+    return pool.filter((t) => want.has(t.id) && kinds.has(t.kind));
+  }
+  const f = rowFilter(row);
+  if (!f) return [];
+  return pool.filter((t) => kinds.has(t.kind) && matchesFilter(t, f, now));
+}
+
+/** A small, stable hash: the same seed gives the same order, so a refresh is reproducible. */
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * The titles a row features, per library: the ones shown least recently come first (never
+ * shown, then oldest), and among equals a seeded order, so a day's lineup is stable (the same
+ * seed gives the same titles) and different days give different ones. Titles shown in the last
+ * `cooldownDays` are used only when the pool would otherwise run short. `taken` keeps a title in
+ * one row of the lineup at a time.
+ */
+export function pickTitles(
+  titles: AutoRowTitle[],
+  size: number,
+  opts: {
+    seed: string;
+    now: Date;
+    shown?: Record<string, string>;
+    cooldownDays?: number;
+    taken?: Set<string>;
+  },
+): string[] {
+  const shown = opts.shown ?? {};
+  const cutoff = opts.now.getTime() - (opts.cooldownDays ?? 0) * DAY;
+  const free = titles.filter((t) => !opts.taken?.has(t.id));
+  const rank = (t: AutoRowTitle) => {
+    const at = shown[t.id] ? Date.parse(shown[t.id]!) : 0;
+    return { t, at: Number.isNaN(at) ? 0 : at, h: hash(`${opts.seed}|${t.id}`) };
+  };
+  const ranked = free.map(rank);
+  const fresh = ranked.filter((r) => r.at <= cutoff).sort((a, b) => a.at - b.at || a.h - b.h);
+  const recent = ranked.filter((r) => r.at > cutoff).sort((a, b) => a.at - b.at || a.h - b.h);
+  const chosen = [...fresh, ...recent].slice(0, size).map((r) => r.t.id);
+  for (const id of chosen) opts.taken?.add(id);
+  return chosen;
+}
+
+/** Fills each row's `titles` for today, by library, keeping one title in one row only. */
+export function fillTitles(
+  scheme: AutoScheme,
+  pool: AutoRowTitle[],
+  opts: { now: Date; day: string; shown?: Record<string, string>; only?: string },
+): AutoScheme {
+  const taken = new Set<string>();
+  // Rows that are not refilled keep their titles, and those stay taken.
+  for (const r of scheme.rows)
+    if (opts.only && r.id !== opts.only)
+      for (const ids of Object.values(r.titles ?? {})) for (const id of ids) taken.add(id);
+  const rows = scheme.rows.map((row) => {
+    if (opts.only && row.id !== opts.only) return row;
+    const byLib = new Map<string, AutoRowTitle[]>();
+    for (const t of eligible(row, pool, opts.now))
+      byLib.set(t.libraryId, [...(byLib.get(t.libraryId) ?? []), t]);
+    const titles: Record<string, string[]> = {};
+    for (const [lib, list] of byLib) {
+      const picked =
+        "curated" in row.source
+          ? list
+              .sort(
+                (a, b) =>
+                  (row.source as { curated: string[] }).curated.indexOf(a.id) -
+                  (row.source as { curated: string[] }).curated.indexOf(b.id),
+              )
+              .slice(0, row.size)
+              .map((t) => t.id)
+          : pickTitles(list, row.size, {
+              seed: `${opts.day}|${row.id}|${lib}`,
+              now: opts.now,
+              shown: opts.shown,
+              cooldownDays: scheme.titleCooldownDays,
+              taken,
+            });
+      // Keeping titles to one row must not leave this one nearly empty: then it may share.
+      const enough = Math.min(row.size, AUTO_ROW_LIMITS.minSize, list.length);
+      const final =
+        picked.length >= enough
+          ? picked
+          : pickTitles(list, row.size, {
+              seed: `${opts.day}|${row.id}|${lib}`,
+              now: opts.now,
+              shown: opts.shown,
+              cooldownDays: scheme.titleCooldownDays,
+            });
+      if (final.length) titles[lib] = final;
+    }
+    return { ...row, titles };
+  });
+  return { ...scheme, rows };
+}
+
+/** How many titles a row could show (all libraries). */
+export const eligibleCount = (row: AutoRow, pool: AutoRowTitle[], now: Date) =>
+  eligible(row, pool, now).length;
+
+/** Too few titles to make a row worth showing. */
+export const tooSmall = (count: number) => count < AUTO_ROW_LIMITS.minSize;
+
+let counter = 0;
+export const newRowId = () =>
+  `ar-${Date.now().toString(36)}${(counter++ % 1296).toString(36).padStart(2, "0")}`;
+
+const rowFromTemplate = (t: AutoRowTemplate, kinds?: AutoRowKind[]): AutoRow => ({
+  id: newRowId(),
+  name: t.name,
+  purpose: t.purpose,
+  source: { template: t.id },
+  kinds: kinds ?? [...t.kinds],
+  size: AUTO_ROW_DEFAULTS.size,
+  pinned: false,
+  categoryEvery: "weekly",
+  contentEvery: "daily",
+});
+
+/** The library kinds present. */
+const kindsIn = (pool: AutoRowTitle[]) => new Set(pool.map((t) => t.kind));
+
+/** Ideas that fit this library now: in season, of a kind the library has, enough titles. */
+function viable(pool: AutoRowTitle[], now: Date, exclude: Set<string>) {
+  const have = kindsIn(pool);
+  return AUTO_ROW_TEMPLATES.filter((t) => !exclude.has(t.id) && inSeason(t, now))
+    .map((t) => {
+      const kinds = t.kinds.filter((k) => have.has(k));
+      if (!kinds.length) return undefined;
+      const row = rowFromTemplate(t, kinds);
+      const count = eligibleCount(row, pool, now);
+      return tooSmall(count) ? undefined : { t, kinds, count };
+    })
+    .filter((v): v is NonNullable<typeof v> => Boolean(v));
+}
+
+/**
+ * "Surprise me": a starting lineup of `count` rows from the pool that fit this library, mixing
+ * evergreen discovery, moods and a decade, a seasonal idea when one is in season. Seeded, so the
+ * same day gives the same lineup.
+ */
+export function surpriseScheme(
+  pool: AutoRowTitle[],
+  opts: { now: Date; seed: string; count?: number; timezone?: string },
+): AutoScheme {
+  const count = Math.min(AUTO_ROW_LIMITS.rows, Math.max(1, opts.count ?? 7));
+  const options = viable(pool, opts.now, new Set());
+  const order = (ids: string[]) =>
+    options
+      .filter((o) => ids.includes(o.t.id))
+      .sort((a, b) => hash(`${opts.seed}|${a.t.id}`) - hash(`${opts.seed}|${b.t.id}`));
+  const lead = ["hidden-gems", "need-a-laugh", "rediscover", "your-next-binge"];
+  const seasonal = options.filter((o) => o.t.season);
+  const decades = [
+    "totally-80s",
+    "forgotten-90s-comedies",
+    "video-store",
+    "y2k",
+    "tgif",
+    "back-to-the-70s",
+  ];
+  const picked: typeof options = [];
+  const add = (o?: (typeof options)[number]) => {
+    if (o && !picked.some((p) => p.t.id === o.t.id) && picked.length < count) picked.push(o);
+  };
+  for (const o of order(lead).slice(0, 3)) add(o);
+  add(seasonal[0]);
+  add(order(decades)[0]);
+  const rest = options
+    .filter((o) => !o.t.season)
+    .sort((a, b) => hash(`${opts.seed}|${a.t.id}`) - hash(`${opts.seed}|${b.t.id}`));
+  for (const o of rest) add(o);
+  return {
+    rows: picked.map((o) => {
+      const row = rowFromTemplate(o.t, o.kinds);
+      // The first discovery row is a steady category; the rest rotate.
+      if (o.t.id === "hidden-gems") return { ...row, categoryEvery: "never" as const };
+      return row;
+    }),
+    categoryCooldownDays: AUTO_ROW_DEFAULTS.categoryCooldownDays,
+    titleCooldownDays: AUTO_ROW_DEFAULTS.titleCooldownDays,
+    timezone: opts.timezone ?? "UTC",
+  };
+}
+
+/**
+ * Replace: a meaningfully different idea for one row, of the kinds the row shows when possible:
+ * not already in the lineup, not one this row showed before (`replaced`), not cooling down.
+ * Undefined when the pool has nothing left that fits.
+ */
+export function replacementFor(
+  scheme: AutoScheme,
+  rowId: string,
+  pool: AutoRowTitle[],
+  opts: { now: Date; seed: string; cooling?: string[] },
+): AutoRow | undefined {
+  const row = scheme.rows.find((r) => r.id === rowId);
+  if (!row) return undefined;
+  const inUse = new Set(
+    scheme.rows.flatMap((r) => ("template" in r.source ? [r.source.template] : [])),
+  );
+  const exclude = new Set([...inUse, ...(row.replaced ?? []), ...(opts.cooling ?? [])]);
+  const options = viable(pool, opts.now, exclude);
+  if (!options.length) return undefined;
+  const sameKind = options.filter((o) => o.kinds.some((k) => row.kinds.includes(k)));
+  const from = sameKind.length ? sameKind : options;
+  from.sort((a, b) => hash(`${opts.seed}|${a.t.id}`) - hash(`${opts.seed}|${b.t.id}`));
+  const o = from[0]!;
+  const was = "template" in row.source ? row.source.template : undefined;
+  return {
+    ...rowFromTemplate(o.t, o.kinds),
+    id: row.id,
+    size: row.size,
+    categoryEvery: row.categoryEvery,
+    contentEvery: row.contentEvery,
+    replaced: [...(row.replaced ?? []), ...(was ? [was] : [])].slice(-40),
+  };
+}
+
+const clean = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const oneOf = <T extends string>(v: unknown, all: readonly T[], fallback: T): T =>
+  all.includes(v as T) ? (v as T) : fallback;
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+/** A row's chosen titles by library, ids only. */
+function cleanTitles(v: unknown): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [lib, ids] of Object.entries(v as Record<string, unknown>))
+    if (/^\d+$/.test(lib) && Array.isArray(ids))
+      out[lib] = ids
+        .map((x) => clean(x, 20))
+        .filter((x) => /^\d+$/.test(x))
+        .slice(0, AUTO_ROW_LIMITS.size);
+  return out;
+}
+
+/** Checks and cleans a filter: only known keys, sane numbers, genre names as words. */
+export function checkFilter(input: unknown): AutoRowFilter {
+  const o = (input ?? {}) as Record<string, unknown>;
+  const genres = (v: unknown) =>
+    Array.isArray(v)
+      ? v
+          .map((g) => clean(g, 40))
+          .filter((g) => /^[\p{L}\p{N} &'-]+$/u.test(g))
+          .slice(0, 12)
+      : undefined;
+  const f: AutoRowFilter = {};
+  const any = genres(o.anyGenre);
+  const all = genres(o.allGenres);
+  const none = genres(o.noGenre);
+  if (any?.length) f.anyGenre = any;
+  if (all?.length) f.allGenres = all;
+  if (none?.length) f.noGenre = none;
+  const year = (v: unknown) => {
+    const n = num(v);
+    return n !== undefined && Number.isInteger(n) && n >= 1870 && n <= 2100 ? n : undefined;
+  };
+  const yf = year(o.yearFrom);
+  const yt = year(o.yearTo);
+  if (yf !== undefined) f.yearFrom = yf;
+  if (yt !== undefined) f.yearTo = yt;
+  const rating = num(o.minRating);
+  if (rating !== undefined && rating >= 0 && rating <= 10) f.minRating = rating;
+  const mins = (v: unknown) => {
+    const n = num(v);
+    return n !== undefined && n > 0 && n <= 1000 ? Math.round(n) : undefined;
+  };
+  const mx = mins(o.maxMinutes);
+  const mn = mins(o.minMinutes);
+  if (mx !== undefined) f.maxMinutes = mx;
+  if (mn !== undefined) f.minMinutes = mn;
+  if (typeof o.unwatched === "boolean") f.unwatched = o.unwatched;
+  if (o.family === true) f.family = true;
+  const days = (v: unknown) => {
+    const n = num(v);
+    return n !== undefined && n > 0 && n <= 36500 ? Math.round(n) : undefined;
+  };
+  const nw = days(o.notWatchedForDays);
+  const aw = days(o.addedWithinDays);
+  if (nw !== undefined) f.notWatchedForDays = nw;
+  if (aw !== undefined) f.addedWithinDays = aw;
+  return f;
+}
+
+/**
+ * Checks and cleans one row from the editor or Ember; throws a plain-English reason. A curated
+ * row's ids must be titles of this library (`known`), so Ember can never invent a title.
+ */
+export function checkAutoRow(input: unknown, known?: Set<string>): AutoRow {
+  const o = (input ?? {}) as Record<string, unknown>;
+  const name = clean(o.name, AUTO_ROW_LIMITS.name);
+  if (!name) throw new Error("Give the row a name.");
+  const src = (o.source ?? {}) as Record<string, unknown>;
+  let source: AutoRow["source"];
+  if (typeof src.template === "string") {
+    if (!templateById(src.template))
+      throw new Error(`There is no row idea called "${src.template}".`);
+    source = { template: src.template };
+  } else if (Array.isArray(src.curated)) {
+    const ids = [...new Set(src.curated.map((v) => clean(v, 20)).filter((v) => /^\d+$/.test(v)))];
+    const real = known ? ids.filter((id) => known.has(id)) : ids;
+    if (real.length < AUTO_ROW_LIMITS.minSize)
+      throw new Error(
+        `"${name}" needs at least ${AUTO_ROW_LIMITS.minSize} titles from the library (it has ${real.length}).`,
+      );
+    source = {
+      curated: real.slice(0, AUTO_ROW_LIMITS.curated),
+      ...(src.filter ? { filter: checkFilter(src.filter) } : {}),
+    };
+  } else throw new Error(`Say where "${name}" gets its titles: a row idea or a list of titles.`);
+  const kinds = (Array.isArray(o.kinds) ? o.kinds : ["movie"]).filter(
+    (k): k is AutoRowKind => k === "movie" || k === "show",
+  );
+  const size = Math.round(num(o.size) ?? AUTO_ROW_DEFAULTS.size);
+  return {
+    id: /^ar-[a-z0-9]{4,20}$/.test(String(o.id)) ? String(o.id) : newRowId(),
+    name,
+    purpose: clean(o.purpose, 200),
+    source,
+    kinds: kinds.length ? [...new Set(kinds)] : ["movie"],
+    size: Math.min(AUTO_ROW_LIMITS.size, Math.max(AUTO_ROW_LIMITS.minSize, size)),
+    pinned: o.pinned === true,
+    categoryEvery: oneOf(o.categoryEvery, ["never", "weekly", "biweekly", "monthly"], "weekly"),
+    contentEvery: oneOf(o.contentEvery, ["never", "daily", "weekly"], "daily"),
+    ...(typeof o.categoryAt === "string" && !Number.isNaN(Date.parse(o.categoryAt))
+      ? { categoryAt: o.categoryAt }
+      : {}),
+    ...(typeof o.contentAt === "string" && !Number.isNaN(Date.parse(o.contentAt))
+      ? { contentAt: o.contentAt }
+      : {}),
+    ...(o.titles && typeof o.titles === "object" ? { titles: cleanTitles(o.titles) } : {}),
+    ...(Array.isArray(o.replaced)
+      ? {
+          replaced: o.replaced
+            .map((v) => clean(v, 60))
+            .filter(Boolean)
+            .slice(-40),
+        }
+      : {}),
+  };
+}
+
+/** Checks a whole lineup; throws a plain-English reason. */
+export function checkScheme(input: unknown, known?: Set<string>): AutoScheme {
+  const o = (input ?? {}) as Record<string, unknown>;
+  const rows = Array.isArray(o.rows) ? o.rows : [];
+  if (rows.length > AUTO_ROW_LIMITS.rows)
+    throw new Error(`A lineup has at most ${AUTO_ROW_LIMITS.rows} rows.`);
+  const checked = rows.map((r) => checkAutoRow(r, known));
+  const ids = new Set<string>();
+  for (const r of checked) {
+    if (ids.has(r.id)) r.id = newRowId();
+    ids.add(r.id);
+  }
+  const days = (v: unknown, d: number) => {
+    const n = num(v);
+    return n !== undefined && n >= 0 && n <= 365 ? Math.round(n) : d;
+  };
+  const tz = clean(o.timezone, 60);
+  return {
+    rows: checked,
+    categoryCooldownDays: days(o.categoryCooldownDays, AUTO_ROW_DEFAULTS.categoryCooldownDays),
+    titleCooldownDays: days(o.titleCooldownDays, AUTO_ROW_DEFAULTS.titleCooldownDays),
+    timezone: /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(tz) ? tz : "UTC",
+  };
+}
+
+/** The states the feature can be in (spec section 3). */
+export type AutoRowsState = "off" | "setup" | "active" | "paused" | "error";
+
+/** What the Home Rows panel and the Forge show. */
+export interface AutoRowsView {
+  serviceId: string;
+  state: AutoRowsState;
+  reason?: string;
+  /** The lineup being edited (setup, or changes after approval). */
+  draft?: AutoScheme;
+  /** The lineup approved and live. */
+  approved?: AutoScheme;
+  approvedAt?: string;
+  /** The conversation the Forge setup belongs to. */
+  conversationId?: string;
+  nextCategoryAt?: string;
+  nextContentAt?: string;
+  lastRunAt?: string;
+  lastRunResult?: string;
+  /** Per row: how many titles fit, for the preview. */
+  counts?: Record<string, number>;
+  /** The draft differs from what is live. */
+  changed?: boolean;
+  updatedAt?: string;
+}
+
+const PERIOD_DAYS: Record<Exclude<CategoryEvery | ContentEvery, "never">, number> = {
+  daily: 1,
+  weekly: 7,
+  biweekly: 14,
+  monthly: 30,
+};
+
+/** Whether a row's category, or its titles, are due for a change at `now`. */
+export function due(row: AutoRow, what: "category" | "content", now: Date): boolean {
+  const every = what === "category" ? row.categoryEvery : row.contentEvery;
+  if (every === "never" || (what === "category" && row.pinned)) return false;
+  const last = Date.parse((what === "category" ? row.categoryAt : row.contentAt) ?? "");
+  if (Number.isNaN(last)) return true;
+  // Half a day of slack: the morning refresh after an evening approval (or one that ran a little
+  // late yesterday) still counts as a new day, and never slips to the day after.
+  return now.getTime() - last >= PERIOD_DAYS[every] * DAY - DAY / 2;
+}
+
+/** The next time it is `hour`:00 in a time zone, after `now`. */
+export function nextLocalHour(now: Date, timeZone: string, hour: number): Date {
+  let tz = timeZone;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+  } catch {
+    tz = "UTC";
+  }
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+  const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  let ahead = (hour - h + 24) % 24;
+  if (ahead === 0 && m > 0) ahead = 24;
+  const at = new Date(now.getTime() + ahead * 3_600_000 - m * 60_000);
+  at.setUTCSeconds(0, 0);
+  return at;
+}

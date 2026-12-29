@@ -4,6 +4,7 @@ import type { DbHandle } from "../db/client";
 import type { PlannedStep, StepOutcome, StepRun } from "../jobs/operations";
 import { recordAudit } from "../store/audit";
 import { AppKeyError, AppUnreachableError, joinUrl, TIMEOUT_MS, type Fetch } from "./http";
+import { autoRowsSteps } from "./auto-rows";
 import { HomeRows, plexMovePath } from "./home-rows";
 import { PlexDigitalDates } from "./plex-digital";
 import { PlexCarry, placesOf, rowsToCarry, type CarryPass, type CarryRow } from "./plex-carry";
@@ -75,6 +76,8 @@ export const PLEX_OPS = [
   "home-layout-apply",
   "home-layout-undo",
   "home-collection-row",
+  "auto-rows-publish",
+  "auto-rows-remove",
 ] as const;
 type Op = (typeof PLEX_OPS)[number];
 
@@ -540,6 +543,67 @@ export class PlexOperations {
     if (op === "home-layout-apply" || op === "home-layout-undo")
       return this.rows.planLayout(op, service, params, base);
     if (op === "home-collection-row") return this.rows.planCollection(service, params, base);
+    if (op === "auto-rows-publish" || op === "auto-rows-remove") {
+      const auto = autoRowsSteps.current;
+      if (!auto) throw new Error("Automated rows are not ready yet.");
+      if (op === "auto-rows-remove")
+        return {
+          ...base,
+          label: `Take Ember's automated rows off ${service.name}`,
+          serviceName: service.name,
+          params: { op },
+          change: {
+            summary: `Take Ember's automated rows off ${service.name}`,
+            settings: [
+              {
+                name: "Automated rows",
+                before: "on Plex",
+                after: "taken off (Hearth's collections deleted; every title stays in the library)",
+              },
+              { name: "Your other rows", before: "as they are", after: "not touched" },
+            ],
+          },
+        };
+      const run = params?.run !== undefined ? Number(params.run) : undefined;
+      const { draft, before, name } = await auto.plannedStep(
+        service.id,
+        String(params?.version ?? ""),
+        run,
+      );
+      const lines = auto.summarize(before, draft);
+      return {
+        ...base,
+        label:
+          run !== undefined
+            ? `Put back an earlier lineup of automated rows on ${name}`
+            : before
+              ? `Change the automated rows on ${name}`
+              : `Turn on Ember's automated rows on ${name}`,
+        serviceName: service.name,
+        params: {
+          op,
+          version: String(params?.version ?? ""),
+          ...(run !== undefined ? { run: String(run) } : {}),
+        },
+        change: {
+          summary: `${draft.rows.length} automated row${draft.rows.length === 1 ? "" : "s"} on ${name}`,
+          settings: [
+            ...lines.map((l) => ({ name: "Row", before: "", after: l })),
+            {
+              name: "Afterwards",
+              before: "",
+              after:
+                "Hearth refreshes these rows each morning on their schedules, only these rows, with no further approval. Pause or turn off any time in Home rows.",
+            },
+            {
+              name: "Your other rows",
+              before: "as they are",
+              after: "not touched (Continue Watching, Recently Added and your own rows stay)",
+            },
+          ],
+        },
+      };
+    }
     const out = (
       label: string,
       p: Record<string, string>,
@@ -1232,6 +1296,20 @@ export class PlexOperations {
     if (op === "home-layout-apply" || op === "home-layout-undo")
       return this.rows.runLayout(step, service);
     if (op === "home-collection-row") return this.rows.runCollection(step, service);
+    if (op === "auto-rows-publish" || op === "auto-rows-remove") {
+      const auto = autoRowsSteps.current;
+      if (!auto)
+        return { ok: false, result: "Automated rows are not ready yet. Nothing was changed." };
+      const out =
+        op === "auto-rows-remove"
+          ? await auto.runRemove(service.id)
+          : await auto.runApproved(
+              service.id,
+              String(p.version ?? ""),
+              p.run !== undefined ? Number(p.run) : undefined,
+            );
+      return { ok: out.ok, result: out.result, ...(out.ok ? { verified: true } : {}) };
+    }
     const outcome = await this.use(
       service,
       `${op} in Plex`,

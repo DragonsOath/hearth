@@ -17,6 +17,9 @@ export interface FakeJellyfin {
   arrive(title?: string): void;
   /** Keys made by signing in, and the sign-ins and sign-outs that made them. */
   keys(): { apiKeys: { token: string; app: string }[]; signIns: string[]; loggedOut: string[] };
+  /** The collections made here, with their titles, and each person's saved home rows (Emby). */
+  collections(): { Id: string; Name: string; Items: string[] }[];
+  homeRows(userId: string): { SectionType: string; ParentId?: string | null; Name?: string }[];
 }
 
 interface FakeTask {
@@ -634,14 +637,55 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
         ],
       });
     if (p === "/Tags") return reply(200, { Items: [{ Id: "t-holiday", Name: "Holiday" }] });
+    return undefined;
+  };
+  /**
+   * Collections (box sets), as Jellyfin and Emby both keep them: made from titles, titles added
+   * and removed (/Collections/<id>/Items), listed by ParentId, and deleted like any item.
+   */
+  let boxIds = 0;
+  const collectionRoute = (u: URL, p: string, method: string) => {
+    const idsOf = () =>
+      (u.searchParams.get("Ids") ?? u.searchParams.get("ids") ?? "").split(",").filter(Boolean);
     if (p === "/Collections" && method === "POST") {
       const c = {
-        Id: `box${boxsets.length + 1}`,
-        Name: u.searchParams.get("Name") ?? "Collection",
-        Items: (u.searchParams.get("Ids") ?? "").split(",").filter(Boolean),
+        Id: `box${++boxIds}`,
+        Name: u.searchParams.get("Name") ?? u.searchParams.get("name") ?? "Collection",
+        Items: idsOf(),
       };
       boxsets.push(c);
       return reply(200, { Id: c.Id, Name: c.Name });
+    }
+    const items = /^\/Collections\/([\w-]+)\/Items$/.exec(p);
+    if (items && (method === "POST" || method === "DELETE")) {
+      const c = boxsets.find((x) => x.Id === items[1]);
+      if (!c) return reply(404, {});
+      const ids = idsOf();
+      if (method === "POST") for (const id of ids) if (!c.Items.includes(id)) c.Items.push(id);
+      if (method === "DELETE") c.Items = c.Items.filter((x) => !ids.includes(x));
+      return reply(204, null);
+    }
+    const one = /^\/Items\/([\w-]+)$/.exec(p);
+    if (one && method === "DELETE" && boxsets.some((c) => c.Id === one[1])) {
+      boxsets = boxsets.filter((c) => c.Id !== one[1]);
+      // A home row of a collection that is gone goes with it.
+      for (const id of Object.keys(homeSections))
+        homeSections[id] = homeSections[id]!.filter((x) => x.ParentId !== one[1]);
+      return reply(204, null);
+    }
+    if (p === "/Items" && method === "GET") {
+      const box = boxsets.find((c) => c.Id === u.searchParams.get("Ids"));
+      if (box)
+        return reply(200, {
+          Items: [{ Id: box.Id, Name: box.Name, Type: "BoxSet", IsFolder: true }],
+          TotalRecordCount: 1,
+        });
+      const inside = boxsets.find((c) => c.Id === u.searchParams.get("ParentId"));
+      if (inside)
+        return reply(200, {
+          Items: inside.Items.map((id) => ({ Id: id })),
+          TotalRecordCount: inside.Items.length,
+        });
     }
     return undefined;
   };
@@ -689,6 +733,8 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
       );
     if (p === "/Items/Counts")
       return reply(200, { MovieCount: 812, SeriesCount: 140, EpisodeCount: 6123 });
+    const collection = collectionRoute(u, p, method);
+    if (collection) return collection;
     if (opts.emby) {
       const answer = embyRoute(u, p, method, init.body);
       if (answer) return answer;
@@ -1085,11 +1131,19 @@ export function fakeJellyfin(opts: { emby?: boolean } = {}): FakeJellyfin {
       userConfig = {};
       homeSections = {};
       boxsets = [];
+      boxIds = 0;
       sectionIds = 0;
       apiKeys = [];
       signIns = [];
       loggedOut = [];
     },
     keys: () => ({ apiKeys, signIns, loggedOut }),
+    collections: () => boxsets.map((c) => ({ ...c, Items: [...c.Items] })),
+    homeRows: (userId) =>
+      (homeSections[userId] ?? []).map((x) => ({
+        SectionType: x.SectionType,
+        ParentId: x.ParentId as string | null | undefined,
+        Name: x.Name as string | undefined,
+      })),
   };
 }

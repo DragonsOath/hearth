@@ -85,6 +85,12 @@ export interface ManagedRow {
   titles: string[];
   /** The collection Hearth made for it before, if any (found by this id, never by name). */
   collectionKey?: string;
+  /** Shown on Friends' Home too, so everyone the server is shared with sees it (New seasons). */
+  shared?: boolean;
+  /** The titles show in this order (Plex's custom collection order), not by release date. */
+  ordered?: boolean;
+  /** Placed among the rows only when it is first made: after that the owner's place for it stays. */
+  keepPlace?: boolean;
 }
 
 /** A collection's row in a library's row list, found by Plex's ids. */
@@ -722,8 +728,11 @@ export class HomeRows {
       const libs = [...new Set([...want.map((w) => w.libraryId), ...drop.map((d) => d.libraryId)])];
       for (const library of libs) {
         const mine = want.filter((w) => w.libraryId === library);
+        /** Rows given a row of their own in this run (a new one is always put in place). */
+        const fresh = new Set<string>();
         for (const w of mine) {
           try {
+            const flags = w.shared ? "rhs" : "rh-";
             let key = w.collectionKey;
             const before = key ? await this.collection(base, token, key) : undefined;
             if (!before) key = undefined;
@@ -769,7 +778,7 @@ export class HomeRows {
                 metadataItemId: key,
                 promotedToRecommended: "1",
                 promotedToOwnHome: "1",
-                promotedToSharedHome: "0",
+                promotedToSharedHome: w.shared ? "1" : "0",
               });
               const r = await this.req(
                 base,
@@ -781,12 +790,17 @@ export class HomeRows {
               hubs = await this.hubs(base, token, library);
               hub = rowOfCollection(hubs, library, key);
               if (!hub) throw new Error("Plex made the collection, but its row does not show.");
+              fresh.add(w.key);
             }
-            if (code(hub) !== "rh-") await this.promote(base, token, library, hub.id, "rh-");
+            if (code(hub) !== flags) await this.promote(base, token, library, hub.id, flags);
+            if (w.ordered && !(await this.setOrder(base, token, key, w.titles)))
+              throw new Error("Plex refused putting its titles in order.");
             // Read back the titles.
             const got = await this.members(base, token, key);
             if (got.length !== w.titles.length || w.titles.some((k) => !got.includes(k)))
               throw new Error("its titles did not read back as asked.");
+            if (w.ordered && got.join("|") !== w.titles.join("|"))
+              throw new Error("its titles did not read back in order.");
             placed[w.key] = { libraryId: library, collectionKey: key, hubId: hub.id };
           } catch (error) {
             problems.push(
@@ -815,7 +829,10 @@ export class HomeRows {
         }
         // In lineup order, after the library's other rows shown on Home.
         try {
-          const ours = mine.map((w) => placed[w.key]?.hubId).filter((x): x is string => Boolean(x));
+          const ours = mine
+            .filter((w) => !w.keepPlace || fresh.has(w.key))
+            .map((w) => placed[w.key]?.hubId)
+            .filter((x): x is string => Boolean(x));
           if (ours.length) {
             const hubs = await this.hubs(base, token, library);
             const others = hubs.map((h) => h.id).filter((id) => !ours.includes(id));
@@ -1103,6 +1120,35 @@ export class HomeRows {
         token,
         `/library/collections/${encodeURIComponent(key)}/children/${encodeURIComponent(k)}`,
         "DELETE",
+      );
+      if (!r.ok) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Puts a hand-picked collection's titles in this order: Plex's custom order for the collection
+   * (PUT /library/collections/<key>/prefs?collectionSort=2), then each title moved after the one
+   * before it (PUT .../items/<title>/move, with no `after` for the first). False if Plex refused.
+   */
+  private async setOrder(base: string, token: string, key: string, want: string[]) {
+    const c = encodeURIComponent(key);
+    const sort = await this.req(
+      base,
+      token,
+      `/library/collections/${c}/prefs?collectionSort=2`,
+      "PUT",
+    );
+    if (!sort.ok) return false;
+    const cur = await this.members(base, token, key);
+    if (cur.join("|") === want.join("|")) return true;
+    for (let i = 0; i < want.length; i++) {
+      const after = i ? `?${new URLSearchParams({ after: want[i - 1]! }).toString()}` : "";
+      const r = await this.req(
+        base,
+        token,
+        `/library/collections/${c}/items/${encodeURIComponent(want[i]!)}/move${after}`,
+        "PUT",
       );
       if (!r.ok) return false;
     }

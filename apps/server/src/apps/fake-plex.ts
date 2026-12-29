@@ -20,6 +20,16 @@ export interface FakePlex {
   homeTruth(libraryId: string): string[];
   /** An account plays a title to the end, now: Plex adds it to its history. */
   watch(accountId: number, ratingKey: string): void;
+  /** A new episode of a show arrives (a new season with it, when the show has not got it yet). */
+  addEpisode(showKey: string, season: number, episode: number): void;
+  /** The collections Plex has now, with their titles in order. */
+  collections(): {
+    key: string;
+    title: string;
+    section: number;
+    members: string[];
+    sort?: number;
+  }[];
 }
 
 interface Item {
@@ -535,6 +545,8 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
     members: string[];
     /** A smart collection's filter (server://.../library/sections/<id>/all?...): Plex keeps it current. */
     content?: string;
+    /** collectionSort: 0 by release date (as made), 1 by name, 2 the custom order. */
+    sort?: number;
   }[] = [];
   // The sample history is dated from when this stand-in started: a play's time never moves.
   let born = now();
@@ -863,6 +875,30 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
       // As on a real Plex 1.43: a new collection has no row in its library until one is asked
       // for (POST /hubs/sections/<id>/manage?metadataItemId=<key>).
       return reply(200, { MediaContainer: { Metadata: [{ ratingKey: c.key, title }] } });
+    }
+    // A collection's own settings: collectionSort 0 by release date, 1 by name, 2 custom order.
+    const collPrefs = /^\/library\/collections\/(\d+)\/prefs$/.exec(p);
+    if (collPrefs && method === "PUT") {
+      const c = collections.find((x) => x.key === collPrefs[1]);
+      if (!c) return reply(404, {});
+      const sort = u.searchParams.get("collectionSort");
+      if (sort !== null) {
+        if (!["0", "1", "2"].includes(sort)) return reply(400, {});
+        c.sort = Number(sort);
+      }
+      return reply(200, {});
+    }
+    // One title moved in a collection's custom order: after another, or to the front.
+    const collMove = /^\/library\/collections\/(\d+)\/items\/(\d+)\/move$/.exec(p);
+    if (collMove && method === "PUT") {
+      const c = collections.find((x) => x.key === collMove[1]);
+      if (!c || c.content || !c.members.includes(collMove[2]!)) return reply(404, {});
+      const after = u.searchParams.get("after");
+      if (after && !c.members.includes(after)) return reply(400, {});
+      const rest = c.members.filter((m) => m !== collMove[2]);
+      rest.splice(after ? rest.indexOf(after) + 1 : 0, 0, collMove[2]!);
+      c.members = rest;
+      return reply(200, {});
     }
     const coll = /^\/library\/collections\/(\d+)\/(children|items)(?:\/(\d+))?$/.exec(p);
     if (coll) {
@@ -1360,6 +1396,37 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
     watch: (accountId, ratingKey) => {
       watched.push({ account: accountId, key: ratingKey, at: now() });
     },
+    addEpisode: (showKey, season, episode) => {
+      const show = items.find((x) => x.ratingKey === showKey && x.type === "show");
+      if (!show) return;
+      const seasonKey = `${showKey}-s${season}`;
+      if (!items.some((x) => x.ratingKey === seasonKey))
+        items.push({
+          ratingKey: seasonKey,
+          type: "season",
+          title: `Season ${season}`,
+          summary: "",
+          section: show.section,
+          parent: showKey,
+          index: season,
+          addedAt: now(),
+        });
+      // Plex's rating keys are numbers: new ones follow the library's last.
+      items.push({
+        ratingKey: String(nextItem++),
+        type: "episode",
+        title: `Episode ${episode}`,
+        summary: "",
+        section: show.section,
+        parent: seasonKey,
+        index: episode,
+        addedAt: now(),
+        released: new Date().toISOString().slice(0, 10),
+        file: `/data/tv/${show.title} (${show.year ?? ""})/Season 0${season}/${show.title} - S0${season}E0${episode}.mkv`,
+        size: 900_000_000,
+      });
+    },
+    collections: () => collections.map((c) => ({ ...c, members: [...membersOf(c)] })),
     scanning: (libraryId) => {
       activities = activities.filter((a) => a.type !== "library.update.section");
       const lib = libs.find((l) => l.key === libraryId);

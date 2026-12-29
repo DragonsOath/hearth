@@ -325,6 +325,7 @@ import { MediaLibrary } from "./apps/media-library";
 import { CrucibleKeeper } from "./apps/crucible-keeper";
 import { AutoRows, autoRowsSteps } from "./apps/auto-rows";
 import { SeasonFollows } from "./apps/season-follows";
+import { SeasonNews } from "./apps/season-news";
 import { sonarrAired } from "./apps/season-history";
 import { HomeRows } from "./apps/home-rows";
 import { CredentialError } from "./credentials/broker";
@@ -4684,14 +4685,171 @@ export async function buildApp({
       return undefined;
     },
   });
+  // Season following, part 2: a followed show's next season. Once a day, in plain code, Hearth
+  // asks the request app (TMDB's dates) and Sonarr about every followed show; a season that is
+  // neither monitored nor in the library gets ONE approval card (the owner's own plan, so it
+  // always waits), and a season that arrives goes in the New seasons row through Home rows' own
+  // machinery. Nobody is texted. What is kept is the show and the season, never anyone's plays.
+  const followServers = async () => {
+    const rows = (await db.select().from(tables.services)).filter(
+      (x) => x.lifecycle === "active" && ["plex", "jellyfin", "emby"].includes(appOf(x) ?? ""),
+    );
+    const real = rows.filter((x) => !x.checkTarget?.startsWith("demo:"));
+    return (real.length ? real : rows).map((x) => ({
+      id: x.id,
+      name: x.name,
+      app: appOf(x) as "plex" | "jellyfin" | "emby",
+    }));
+  };
+  const seasonNews = new SeasonNews(handle, {
+    servers: followServers,
+    known: async () =>
+      (await db.select({ id: tables.services.id }).from(tables.services)).map((x) => x.id),
+    sonarrs: async () =>
+      (await db.select().from(tables.services))
+        .filter(
+          (r) =>
+            r.lifecycle === "active" &&
+            r.localUrl &&
+            appOf(r) === "sonarr" &&
+            !r.checkTarget?.startsWith("demo:"),
+        )
+        .map((x) => ({ id: x.id, name: x.name })),
+    arrGet: async <T>(serviceId: string, path: string) => {
+      const x = await db
+        .select()
+        .from(tables.services)
+        .where(eq(tables.services.id, serviceId))
+        .get();
+      if (!x?.localUrl) throw new ConflictError("Hearth does not know that Sonarr's address.");
+      const r = await crucibleLib.arr<T>(
+        { id: x.id, name: x.name, localUrl: x.localUrl },
+        "GET",
+        path,
+        "check followed shows for a new season (season following)",
+      );
+      if (!r.ok) throw new ConflictError(`${x.name} answered ${r.status}.`);
+      return r.data;
+    },
+    // The same title read the Request line uses: TMDB's seasons, dates and status through the
+    // first request app linked (a real, active one before sample data).
+    details: async (tmdb) => {
+      const seerr = (await db.select().from(tables.services)).find(
+        (x) =>
+          appOf(x) === "seerr" && x.lifecycle === "active" && !x.checkTarget?.startsWith("demo:"),
+      );
+      if (!seerr) return undefined;
+      return (await apps.seerrPanel(seerr.id, "title", {
+        type: "tv",
+        id: String(tmdb),
+      })) as unknown as TitleDetails;
+    },
+    jobs,
+    plexGet: (id, path, purpose) => apps.plexGet(id, path, purpose),
+    jellyfinGet: (id, path, purpose) => apps.jellyfinGet(id, path, purpose),
+    plexLibraries: async (id) =>
+      new Map(
+        (await homeRows.pool(id, true))
+          .filter((x) => x.kind === "show")
+          .map((x) => [x.id, x.libraryId]),
+      ),
+    plexPublish: (id, want, drop) => homeRows.publishManaged(id, want, drop),
+    jellyfinChange: (id, purpose, work) => apps.jellyfinChange(id, purpose, (call) => work(call)),
+    // On by default only where Home rows is already set up: a row Hearth published on that Plex
+    // (or automated rows approved there), or a home screen saved to that Jellyfin or Emby.
+    homeRowsSetUp: async (server) => {
+      if (server.app === "plex") {
+        const saved = await db
+          .select({ published: tables.homeRows.published })
+          .from(tables.homeRows)
+          .where(eq(tables.homeRows.serviceId, server.id));
+        if (saved.some((r) => r.published)) return true;
+        const auto = await db
+          .select({ approved: tables.autoRows.approved })
+          .from(tables.autoRows)
+          .where(eq(tables.autoRows.serviceId, server.id))
+          .get();
+        return Boolean(auto?.approved);
+      }
+      const steps = await db
+        .select({ params: tables.jobSteps.params })
+        .from(tables.jobSteps)
+        .where(
+          and(
+            eq(tables.jobSteps.serviceId, server.id),
+            eq(tables.jobSteps.kind, "app-jellyfin-control"),
+            eq(tables.jobSteps.status, "succeeded"),
+          ),
+        );
+      return steps.some((x) => x.params?.op === "home-screen");
+    },
+    // Hearth's own upkeep of the row is on the record, under Hearth's name.
+    audit: (action, serviceId, detail) =>
+      recordAudit(db, {
+        actor: "dragon-control",
+        action,
+        target: `service:${serviceId}`,
+        detail,
+      }),
+  });
+  // A card follows its plan wherever it was decided (the Lair, the Jobs page, a notification).
+  const afterJobs = jobs.onChange;
+  jobs.onChange = () => {
+    afterJobs?.();
+    void seasonNews.jobsChanged().catch(() => undefined);
+  };
+  // Browser tests start from nothing: no followers read yet, no seasons, no rows. (Every Plex a
+  // test adds reads the same stand-in, so one test's plays would otherwise reach the next.)
+  if (fakeApps)
+    app.post("/api/test/season-news-reset", async (request) => {
+      if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+      await db.delete(tables.seasonFollows);
+      await db.delete(tables.seasonFollowSync);
+      await seasonNews.forgetForTests();
+      return { ok: true };
+    });
+  // The owner's list: who follows what (names), each show's next season, each server's row.
   app.get("/api/season-follows", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    return seasonFollows.view();
+    await seasonNews.jobsChanged().catch(() => undefined);
+    return { ...(await seasonFollows.view()), ...(await seasonNews.view(true)) };
   });
-  // Check now: reads each media server's new plays straight away. Nothing on any server changes.
+  // Check now: reads each media server's new plays straight away, then looks at every followed
+  // show for a new season. Nothing on any server changes; a card may be put in front of the owner.
   app.post("/api/season-follows/check", async (request) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
-    return seasonFollows.checkNow();
+    const view = await seasonFollows.checkNow();
+    await seasonNews.checkNow().catch(() => undefined);
+    return { ...view, ...(await seasonNews.view(true)) };
+  });
+  // New seasons, without anyone's name: each followed show's next season and where it stands,
+  // and each server's New seasons row. Ember reads this (the list of followers stays hers never).
+  app.get("/api/home-rows/new-seasons", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    await seasonNews.jobsChanged().catch(() => undefined);
+    return seasonNews.view(false);
+  });
+  // The row's switch for one server, and how long a show stays in it. The owner's own tap acts at
+  // once; Ember changes it through a plan the owner approves (hearth-api-call), like any setting.
+  app.post("/api/home-rows/new-seasons", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const body = z
+      .object({
+        serviceId: z.string().min(1).max(80).optional(),
+        enabled: z.boolean().optional(),
+        rowWeeks: z.number().int().optional(),
+      })
+      .strict()
+      .refine((b) => b.rowWeeks !== undefined || (b.serviceId && b.enabled !== undefined), {
+        message: "Say a server and whether its row is on, or how many weeks a show stays.",
+      })
+      .parse(request.body);
+    await plainly(async () => {
+      if (body.rowWeeks !== undefined) await seasonNews.setWeeks(body.rowWeeks);
+      if (body.serviceId && body.enabled !== undefined)
+        await seasonNews.setRow(body.serviceId, body.enabled);
+    });
+    return seasonNews.view(false);
   });
   if (process.env.DC_MONITOR !== "off") {
     const look = () =>
@@ -4699,6 +4857,14 @@ export async function buildApp({
         .tick()
         // Only which server and why: never what anyone watched.
         .then((failed) => failed.forEach((f) => app.log.warn(`season following: ${f}`)))
+        .then(() => seasonNews.tick())
+        // How many and why: never which show.
+        .then((failed) => {
+          if (failed.length)
+            app.log.warn(
+              `season following: ${failed.length} new-season check${failed.length === 1 ? "" : "s"} did not finish`,
+            );
+        })
         .catch((error: unknown) => app.log.error({ err: error }, "season following failed"));
     // Each server is read once an hour; the first look is a minute after starting.
     const followFirst = setTimeout(look, 60_000);

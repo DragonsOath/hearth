@@ -94,16 +94,23 @@ const SHOWS: ShowSeed[] = [
   },
 ];
 
-/** Shows Sonarr's search would find that are not in the library yet. */
-const LOOKUP: Json[] = [
-  ["Lantern Bay", 2024, "continuing", 2],
-  ["Lantern Bay Stories", 2026, "upcoming", 1],
-  ["The Orchard Road", 2020, "ended", 3],
-].map(([title, year, status, seasons], i) => ({
+/**
+ * Shows Sonarr's search would find that are not in the library yet. Signal Hill is the stand-in
+ * Plex's show (its TVDB and TMDB ids there), for season following.
+ */
+const LOOKUP: Json[] = (
+  [
+    ["Lantern Bay", 2024, "continuing", 2],
+    ["Lantern Bay Stories", 2026, "upcoming", 1],
+    ["The Orchard Road", 2020, "ended", 3],
+    ["Signal Hill", 2018, "continuing", 3, 990200, 880200],
+  ] as const
+).map(([title, year, status, seasons, tvdb, tmdb], i) => ({
   title,
   year,
   status,
-  tvdbId: 99000 + i,
+  tvdbId: tvdb ?? 99000 + i,
+  ...(tmdb ? { tmdbId: tmdb } : {}),
   overview: `${String(title)} is a stand-in show used by Hearth's tests.`,
   network: "Stand-in Four",
   images: [],
@@ -367,6 +374,13 @@ export interface FakeSonarr {
   reset(): void;
   series(): Json[];
   episodes(): Json[];
+  /**
+   * Sonarr learns of a show's next season (its metadata refresh lists it): not monitored, its
+   * episodes airing from `daysOut` days from now, or with no air date yet when left out.
+   */
+  addSeason(tvdbId: number, opts?: { daysOut?: number; episodes?: number }): number | undefined;
+  /** An episode of a season is downloaded and imported: it has a file now. */
+  importEpisode(tvdbId: number, season: number, episode?: number): void;
 }
 
 export function fakeSonarr(): FakeSonarr {
@@ -393,14 +407,10 @@ export function fakeSonarr(): FakeSonarr {
       ...season,
       statistics: stats(eps.filter((e) => e.seasonNumber === season.seasonNumber)),
     }));
-    const aired = eps
-      .map((e) => String(e.airDateUtc))
-      .filter((d) => d < iso(0))
-      .sort();
-    const coming = eps
-      .map((e) => String(e.airDateUtc))
-      .filter((d) => d >= iso(0))
-      .sort();
+    // An episode with no air date yet (a season only announced) is neither aired nor coming.
+    const dated = eps.filter((e) => e.airDateUtc).map((e) => String(e.airDateUtc));
+    const aired = dated.filter((d) => d < iso(0)).sort();
+    const coming = dated.filter((d) => d >= iso(0)).sort();
     return {
       ...show,
       seasons,
@@ -502,9 +512,11 @@ export function fakeSonarr(): FakeSonarr {
         return reply(400, [{ errorMessage: "This series has already been added" }]);
       const id = nextId();
       const folder = `${String(body.title)} (${String(body.year)})`;
+      // What to monitor is applied once Sonarr has read the new show: nothing ticks no season.
+      const nothing = (body.addOptions as Json | undefined)?.monitor === "none";
       const seasons = ((body.seasons as Json[]) ?? []).map((x) => ({
         seasonNumber: x.seasonNumber,
-        monitored: x.monitored !== false,
+        monitored: !nothing && x.monitored !== false,
       }));
       const show: Json = {
         ...body,
@@ -689,7 +701,13 @@ export function fakeSonarr(): FakeSonarr {
     if (p === "/api/v3/wanted/missing") {
       const missing = s.episodes.filter((e) => {
         const show = s.series.find((x) => x.id === e.seriesId);
-        return !e.hasFile && e.monitored && show?.monitored && String(e.airDateUtc) < iso(0);
+        return (
+          !e.hasFile &&
+          e.monitored &&
+          show?.monitored &&
+          e.airDateUtc &&
+          String(e.airDateUtc) < iso(0)
+        );
       });
       const page = paged(missing, u);
       return reply(200, {
@@ -731,7 +749,7 @@ export function fakeSonarr(): FakeSonarr {
       return reply(
         200,
         s.episodes
-          .filter((e) => String(e.airDateUtc) >= iso(0))
+          .filter((e) => e.airDateUtc && String(e.airDateUtc) >= iso(0))
           .map((e) => withSeries({ ...e, episodeId: e.id })),
       );
 
@@ -804,5 +822,50 @@ export function fakeSonarr(): FakeSonarr {
     },
     series: () => s.series.map(full),
     episodes: () => s.episodes,
+    addSeason(tvdbId, opts = {}) {
+      const show = s.series.find((x) => x.tvdbId === tvdbId);
+      if (!show) return undefined;
+      const seasons = show.seasons as Json[];
+      const n = Math.max(0, ...seasons.map((x) => Number(x.seasonNumber))) + 1;
+      show.seasons = [...seasons, { seasonNumber: n, monitored: false }];
+      for (let e = 1; e <= (opts.episodes ?? 3); e++) {
+        const aired = opts.daysOut === undefined ? undefined : iso(opts.daysOut + (e - 1) * 7);
+        s.episodes.push({
+          id: s.nextEpisode++,
+          seriesId: show.id,
+          seasonNumber: n,
+          episodeNumber: e,
+          title: aired ? `Chapter ${e}` : "TBA",
+          ...(aired ? { airDate: aired.slice(0, 10), airDateUtc: aired } : {}),
+          monitored: false,
+          hasFile: false,
+          episodeFileId: 0,
+        });
+      }
+      return n;
+    },
+    importEpisode(tvdbId, season, episode = 1) {
+      const show = s.series.find((x) => x.tvdbId === tvdbId);
+      const ep = s.episodes.find(
+        (e) => e.seriesId === show?.id && e.seasonNumber === season && e.episodeNumber === episode,
+      );
+      if (!show || !ep) return;
+      const id = s.nextFile++;
+      const name = `${String(show.title)} - S0${season}E0${episode}.mkv`;
+      s.files.push({
+        id,
+        seriesId: show.id,
+        seasonNumber: season,
+        relativePath: `Season ${season}/${name}`,
+        path: `${String(show.path)}/Season ${season}/${name}`,
+        size: Math.round(2 * GB),
+        dateAdded: iso(0),
+        quality: { quality: QUALITIES.web1080, revision: { version: 1, real: 0, isRepack: false } },
+        customFormats: [],
+        customFormatScore: 0,
+      });
+      ep.hasFile = true;
+      ep.episodeFileId = id;
+    },
   };
 }

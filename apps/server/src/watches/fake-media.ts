@@ -444,6 +444,23 @@ export function fakeMedia(): FakeMedia {
             : undefined,
         });
       }
+      // Signal Hill as the stand-in Plex has it (its TMDB id there, 880200), for season
+      // following: two seasons out, and a third announced for a date ten weeks from now.
+      if (p === "/api/v1/tv/880200")
+        return reply(200, {
+          id: 880200,
+          name: "Signal Hill",
+          firstAirDate: "2018-03-01",
+          status: "Returning Series",
+          posterPath: "/poster880200.jpg",
+          seasons: ["2018-03-01", "2019-03-01", nextSeasonDate()].map((airDate, i) => ({
+            seasonNumber: i + 1,
+            name: `Season ${i + 1}`,
+            episodeCount: i < 2 ? 3 : 0,
+            airDate,
+          })),
+          credits: { cast: [], crew: [] },
+        });
       if (p === `/api/v1/tv/${NEXT_SHOW.id}`) {
         const m = disc.media.get(NEXT_SHOW.id);
         return reply(200, {

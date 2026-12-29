@@ -99,15 +99,39 @@ export class SonarrSteps {
     const what = known?.label ?? `Run "${String(task?.name ?? name)}" now`;
     const body: Json = {};
     let scope = service.name;
+    // A show named by its TVDB id that an earlier step of the same plan adds (season following):
+    // it is looked up now for its name and seasons, and found in the library when the step runs.
+    let pendingTvdb: number | undefined;
     if (known?.needs === "series" || known?.needs === "season") {
-      const id = Number(params?.seriesId);
-      const show =
-        Number.isInteger(id) && id > 0
-          ? await this.h.get(service, `/api/v3/series/${id}`, "the series")
-          : undefined;
-      if (!show) throw new SonarrPlanError("Say which series (params.seriesId).");
+      let id = Number(params?.seriesId);
+      const tvdb = Number(params?.tvdbId);
+      const byTvdb = !(Number.isInteger(id) && id > 0) && Number.isInteger(tvdb) && tvdb > 0;
+      let show: Json | undefined;
+      if (byTvdb) {
+        show = (await this.list(service, `/api/v3/series?tvdbId=${tvdb}`, "find the series"))[0];
+        if (show) id = Number(show.id);
+        else if (params?.afterAdd === true) {
+          show = (
+            await this.list(
+              service,
+              `/api/v3/series/lookup?term=tvdb:${tvdb}`,
+              "look the series up (plan)",
+            )
+          )[0];
+          if (show?.title) pendingTvdb = tvdb;
+          else show = undefined;
+        }
+      } else if (Number.isInteger(id) && id > 0)
+        show = await this.h.get(service, `/api/v3/series/${id}`, "the series");
+      if (!show)
+        throw new SonarrPlanError(
+          byTvdb
+            ? `${service.name} does not have that show (TVDB ${tvdb}).`
+            : "Say which series (params.seriesId).",
+        );
       scope = seriesName(show, id);
-      if (name === "RenameSeries") body.seriesIds = [id];
+      if (pendingTvdb !== undefined) scope = seriesName(show, pendingTvdb);
+      else if (name === "RenameSeries") body.seriesIds = [id];
       else body.seriesId = id;
       if (known.needs === "season") {
         const season = Number(params?.seasonNumber);
@@ -137,13 +161,32 @@ export class SonarrSteps {
         summary: `${what} in ${service.name}${scope !== service.name ? `: ${scope}` : ""}`,
         settings: [{ name: what, before: "Not running", after: `Runs once for ${scope}` }],
       },
-      { command: name, commandBody: JSON.stringify(body), what },
+      {
+        command: name,
+        commandBody: JSON.stringify(body),
+        what,
+        ...(pendingTvdb !== undefined ? { tvdbId: pendingTvdb, scope } : {}),
+      },
     ];
   }
 
   async runCommand(step: StepRun, service: Service, what: string, p: StepParams) {
     if (p.command === "ManualImport") return this.runImport(step, service, what, p);
     const extra = typeof p.commandBody === "string" ? (JSON.parse(p.commandBody) as Json) : {};
+    // A show an earlier step added: it is in the library now, under an id of its own.
+    if (p.tvdbId !== undefined && extra.seriesId === undefined && extra.seriesIds === undefined) {
+      const show = (
+        await this.list(service, `/api/v3/series?tvdbId=${Number(p.tvdbId)}`, "find the series")
+      )[0];
+      if (!show)
+        return {
+          ok: false,
+          stale: true,
+          result: `${String(p.scope ?? "That show")} is not in ${service.name}, so nothing was searched for.`,
+        };
+      if (p.command === "RenameSeries") extra.seriesIds = [Number(show.id)];
+      else extra.seriesId = Number(show.id);
+    }
     const sent = await this.h.lib.arr<Json>(
       service,
       "POST",

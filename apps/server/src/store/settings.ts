@@ -17,6 +17,11 @@ export interface SettingValues {
   proxy_addresses?: string[];
   /** Speaker names the owner gave in Hearth (11-13), by Home Assistant entity. */
   speaker_names?: Record<string, string>;
+  /**
+   * Season following, part 2 (apps/season-news.ts): how many weeks a show stays in the New
+   * seasons row, and when every followed show was last checked for a new season.
+   */
+  season_following?: { rowWeeks?: number; checkedAt?: string };
   /** Media Importer (12-14): its settings. */
   media_importer?: import("@dragon-control/core").ImporterSettings;
   /** "Turn on persona": Ember talks as her chosen picture (Ember Personas design, 11-07). */

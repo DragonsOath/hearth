@@ -193,7 +193,7 @@ export class AppOperations {
     // signed in with Plex): an approved change is sent with that sign-in too (11-19).
     this.sessions = new AppSessions(handle, vault, this.broker, () => fetchImpl);
     this.torrents = new TorrentOperations(handle, this.broker, fetchImpl, memory, wait);
-    this.media = new MediaOperations(handle, this.broker, fetchImpl, memory);
+    this.media = new MediaOperations(handle, this.broker, fetchImpl, memory, wait);
     this.resources = new ArrResourceOperations(handle, this.broker, fetchImpl, memory);
     this.arr = new ArrOperations(handle, new MediaLibrary(this.broker, fetchImpl), memory, wait);
     this.wizarr = new WizarrOperations(handle, this.broker, fetchImpl);

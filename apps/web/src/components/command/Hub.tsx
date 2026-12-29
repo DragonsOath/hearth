@@ -333,7 +333,7 @@ export function CommandHub({ className }: { className?: string }) {
         <h2 className="font-display text-[1.2rem] text-gold">Active projects</h2>
         <Link
           to="/projects"
-          className="text-[0.82rem] text-muted hover:text-gold"
+          className="inline-flex min-h-10 items-center text-[0.82rem] text-muted hover:text-gold"
           data-testid="hub-all-projects"
         >
           {hidden > 0 ? `+${hidden} more · View all ${total}` : "View all"} →

@@ -22,6 +22,7 @@ import {
   ServerCog,
   Settings2,
   SlidersHorizontal,
+  Stamp,
   UsersRound,
   type LucideIcon,
 } from "lucide-react";
@@ -32,10 +33,14 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-/** Phones: four places in the bottom bar (asking comes first after Home), the rest behind More. */
+/**
+ * Phones: the bottom bar, the rest behind More. The Lair's chat and the approvals are one tap
+ * away (owner 12-28: "I also need quick access to the lair chat and wherever the approvals go").
+ */
 export const mobilePrimaryNav: NavItem[] = [
   { to: "/", label: "Home", icon: House },
-  { to: "/ask", label: "Ask", icon: MessageCircle },
+  { to: "/ask", label: "Lair chat", icon: MessageCircle },
+  { to: "/#needs-you", label: "Approvals", icon: Stamp },
   { to: "/projects", label: "Projects", icon: FolderKanban },
   { to: "/services", label: "Systems", icon: Server },
 ];

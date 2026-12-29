@@ -272,7 +272,7 @@ function ProxyAddressEditor({ service }: { service: Service }) {
         </span>
         <button
           type="button"
-          className="text-gold hover:underline"
+          className="inline-flex min-h-10 items-center text-gold hover:underline"
           onClick={() => {
             setValue(service.publicUrl ?? "");
             setEditing(true);

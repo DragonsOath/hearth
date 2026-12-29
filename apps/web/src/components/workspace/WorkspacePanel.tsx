@@ -365,6 +365,12 @@ export function WorkspacePanel({
       : itemId;
   };
   const temporary = view.kind === "temporary";
+  // On a phone the lineup and pick boards scroll as one page with the header, so the work gets
+  // the screen instead of a sliver under a pinned header (owner 12-28: "On the phone I can't see
+  // the work"). The list layout keeps its own scroller (it only draws the rows in view).
+  const flow =
+    (size === "mobile" || size === "compact") &&
+    (spec.layout?.kind === "auto-rows" || spec.layout?.kind === "pick");
   const submittedAt = view.submission?.at;
   const filters: { id: Filter; label: string }[] = [
     { id: "all", label: `All ${total}` },
@@ -417,10 +423,12 @@ export function WorkspacePanel({
       style={brandStyle(hearthPanelBrand(spec.title))}
       className={cx(
         "cc-slide-in relative isolate flex h-full min-h-0 flex-col rounded-2xl border bg-panel/95 cc-glow",
+        flow && "overflow-y-auto overscroll-contain",
         chrome && !chrome.focused ? "border-gold/20" : "border-gold/35",
       )}
     >
-      <PanelDecoration brand={hearthPanelBrand(spec.title)} size={size} />
+      {/* Its frame art is drawn for a panel that holds still: scrolling, it would cross the rows. */}
+      {!flow && <PanelDecoration brand={hearthPanelBrand(spec.title)} size={size} />}
       <header
         className={cx(
           // A narrow panel: the buttons wrap under the title instead of squeezing it (11-19).
@@ -525,13 +533,16 @@ export function WorkspacePanel({
 
       {spec.layout?.kind === "auto-rows" ? (
         // Ember Automated Rows: the lineup editor, its content is the lineup draft.
-        <div className="min-h-0 flex-1">
-          <AutoRowsBoard serviceId={spec.layout.serviceId} />
+        <div className={flow ? "shrink-0" : "min-h-0 flex-1"}>
+          <AutoRowsBoard serviceId={spec.layout.serviceId} flow={flow} />
         </div>
       ) : (
         <>
           {/* Plan, filters, and list: on a short screen this area scrolls as a whole. */}
-          <div ref={areaRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div
+            ref={areaRef}
+            className={cx("flex flex-col", flow ? "shrink-0" : "min-h-0 flex-1 overflow-y-auto")}
+          >
             <PlanCard
               view={view}
               nameOf={nameOf}

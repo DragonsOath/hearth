@@ -50,6 +50,7 @@ import {
   parseCancel,
   parseDecision,
   parseMoreSeasons,
+  parseSeasonReply,
   parseStatus,
   looserQueries,
   plainTitle,
@@ -90,7 +91,15 @@ export interface TitleDetails {
   poster?: string;
   /** not requested, requested, processing, partly available, available, blocklisted, deleted. */
   status: string;
-  seasons?: { number: number; status: string }[];
+  /**
+   * A show's seasons. `airDate` is the day its first episode airs (TMDB's, "2027-03-04"); missing
+   * for a season announced with no date yet.
+   */
+  seasons?: { number: number; status: string; airDate?: string }[];
+  /** First billed first: who is in it ("the one with Owen Wilson"). */
+  cast?: { name: string }[];
+  /** A show's TMDB status: Returning Series, In Production, Planned, Pilot, Ended, Canceled. */
+  showStatus?: string;
   /** TMDB's backdrop file name, for the arrival banner. */
   backdrop?: string;
   /** The title's own YouTube trailer, when TMDB has one (never a search). */
@@ -289,6 +298,8 @@ export type IncomingOutcome =
 export interface IncomingResult {
   outcome: IncomingOutcome;
   requestId?: string;
+  /** The requester was already answered (a season not out yet, say). */
+  told?: boolean;
 }
 
 /** Discord's own formatting characters, so a text shows as it was written. */
@@ -521,7 +532,7 @@ export class TextRequests {
       text: row.text,
       state: row.state as TextRequestState,
       ...(row.title ? { title: row.title } : {}),
-      ...(row.seasons && row.seasons !== "latest" ? { seasons: row.seasons } : {}),
+      ...(chosen(row.seasons) ? { seasons: chosen(row.seasons)! } : {}),
       ...(row.serviceId ? { serviceId: row.serviceId } : {}),
       ...(appName ? { serviceName: appName } : {}),
       ...(row.jobId ? { jobId: row.jobId } : {}),
@@ -1265,10 +1276,7 @@ export class TextRequests {
     // Still being checked with them: the one title Ember asked about.
     const title = row.title ?? (row.candidates?.length === 1 ? row.candidates[0] : undefined);
     if (!title) return fallback ? `"${fallback.slice(0, 60)}"` : "that one";
-    const what = textRequestTitle(
-      title,
-      row.seasons === "latest" ? undefined : (row.seasons ?? undefined),
-    );
+    const what = textRequestTitle(title, chosen(row.seasons));
     return title.year && !what.includes(String(title.year)) ? `${what} (${title.year})` : what;
   }
 
@@ -1316,7 +1324,7 @@ export class TextRequests {
     const onWay = rows.filter(
       (r) =>
         (settings.answerHave && r.state === "have" && r.have === "requested") ||
-        (r.state === "dismissed" && r.title),
+        (r.state === "dismissed" && r.title && !r.note?.startsWith("Nothing to request")),
     );
     const sent = rows.filter((r) => r.state === "pending");
     const lost = rows.filter((r) => r.state === "failed" && !r.title);
@@ -1383,7 +1391,11 @@ export class TextRequests {
         case "failed":
           return "hit a snag, and it's been passed on";
         case "dismissed":
-          return r.note?.includes("never mind") ? "taken off the list" : "already on its way";
+          return r.note?.includes("never mind")
+            ? "taken off the list"
+            : r.note?.startsWith("Nothing to request")
+              ? "nothing to request"
+              : "already on its way";
         default:
           return "being looked at";
       }
@@ -1532,7 +1544,7 @@ export class TextRequests {
     const settings = await this.settings();
     const r = await this.found(id, show.title, seasons, settings, app);
     const row = await this.row(id);
-    if (row.state === "pending")
+    if (row.state === "pending" && !r.told)
       await this.send(
         phone,
         `Got it: ${TextRequests.named(row)}. I've sent it for an OK${settings.tellWhenReady ? ", and I'll text you when it lands" : ""}.`,
@@ -1859,6 +1871,12 @@ export class TextRequests {
     const mayAsk = settings.askQuestions && !row.question;
     if (pick.winner) {
       // Checked with them first: "Do you mean Harry Potter, the 2026 show? Reply yes or no."
+      // A show is checked once its seasons are known: a question about which seasons names the
+      // show too, so it is the only question ("Do you mean Tracker season 2? Reply yes or no.").
+      if (pick.winner.mediaType === "tv")
+        return this.found(id, pick.winner, ask.seasons, settings, app, loose, several, {
+          confirm: settings.confirmTitle && mayAsk && !several,
+        });
       if (settings.confirmTitle && mayAsk && !several) {
         const options = [pick.winner];
         const question = questionFor(options, ask.seasons);
@@ -1900,6 +1918,24 @@ export class TextRequests {
     settings: RequestLineSettings,
   ): Promise<IncomingResult> {
     const candidates = row.candidates ?? [];
+    // Ember offered seasons: "yes", "all", "2", "2 and 3", "no".
+    if (row.offer && candidates.length) {
+      const reply = parseSeasonReply(body);
+      if (reply === "no") {
+        await this.set(row.id, { state: "dismissed", note: "They said never mind.", offer: null });
+        await this.send(row.phone, "No problem.", { requestId: row.id, test: row.test });
+        return { outcome: "ignored", requestId: row.id };
+      }
+      const app = reply ? await this.deps.requestApp().catch(() => undefined) : undefined;
+      if (reply && app)
+        return this.found(
+          row.id,
+          candidates[0]!,
+          reply === "yes" ? row.offer.yes : reply,
+          settings,
+          app,
+        );
+    }
     // Asked for the name and told "never mind": that is the end of it.
     if (
       !candidates.length &&
@@ -1951,6 +1987,8 @@ export class TextRequests {
     guess = false,
     /** One title of several: the answer for the whole text says it (and sends the card). */
     several = false,
+    /** Check the title with them first when no question about its seasons does. */
+    opts: { confirm?: boolean } = {},
   ): Promise<IncomingResult> {
     const row = await this.row(id);
     let details: TitleDetails;
@@ -1973,42 +2011,46 @@ export class TextRequests {
       ...(title.year === undefined && details.year ? { year: details.year } : {}),
       ...(title.poster === undefined && details.poster ? { poster: details.poster } : {}),
     };
-    const numbers = (details.seasons ?? []).map((s) => s.number).filter((n) => n > 0);
     let seasons: number[] | "all" | undefined;
     let note: string | undefined = guess
       ? "The text was unclear, so this is Ember's best guess."
       : undefined;
-    if (full.mediaType === "tv") {
-      if (wanted === "latest") seasons = numbers.length ? [Math.max(...numbers)] : "all";
-      else if (Array.isArray(wanted)) {
-        const real = wanted.filter((n) => numbers.includes(n));
-        if (real.length) seasons = real;
-        else {
-          seasons = "all";
-          note = `They asked for season ${wanted.join(", ")}, which ${full.title} does not have, so this asks for all of it.`;
-        }
-      } else seasons = "all";
-    }
-    // Part of the show is already there (owner 12-28): only the seasons it lacks are asked for,
-    // and they hear which ones they already have.
     let already: number[] = [];
-    if (full.mediaType === "tv" && seasons === "all") {
-      const known = (details.seasons ?? []).filter((s) => s.number > 0);
-      const missing = known
-        .filter((s) => !IN_LIBRARY.has(s.status) && !ON_ITS_WAY.has(s.status))
-        .map((s) => s.number);
-      already = known.filter((s) => IN_LIBRARY.has(s.status)).map((s) => s.number);
-      if (missing.length && missing.length < known.length && already.length) {
-        seasons = missing;
-        note = [
-          note,
-          `${seasonWords(already, true)} already there, so this asks for ${seasonWords(missing)}.`,
-        ]
-          .filter(Boolean)
-          .join(" ");
-      } else already = [];
+    let listed: SeasonOut[] = [];
+    const mayAsk = settings.askQuestions && !row.question;
+    if (full.mediaType === "tv") {
+      listed = seasonsOut(details, this.at().slice(0, 10));
+      const plan = await this.seasonPlan({
+        id,
+        row,
+        title,
+        full,
+        details,
+        listed,
+        wanted,
+        app,
+        mayAsk,
+        several,
+      });
+      if ("done" in plan) return plan.done;
+      seasons = plan.seasons;
+      already = plan.already ?? [];
+      if (plan.note) note = [note, plan.note].filter(Boolean).join(" ");
     }
-    const base = { title: full, seasons: seasons ?? null, serviceId: app.id, note: note ?? null };
+    // Checked with them first: "Did you mean Tracker, the 2024 show, season 2? Reply yes or no."
+    if (opts.confirm && mayAsk && !several) {
+      const question = questionFor([title], wanted);
+      return this.askThem(id, { serviceId: app.id, question, candidates: [title] });
+    }
+    const notOut = notOutWords(listed, seasons, full.title);
+    if (notOut) note = [note, notOut.owner].filter(Boolean).join(" ");
+    const base = {
+      title: full,
+      seasons: seasons ?? null,
+      serviceId: app.id,
+      note: note ?? null,
+      offer: null,
+    };
     if (details.status === "blocklisted") {
       await this.set(id, {
         ...base,
@@ -2062,7 +2104,7 @@ export class TextRequests {
         // Never the text itself: only the name the owner gave and the title the request app has.
         title: `${name} ${name === "You" ? "want" : "wants"} ${what}`.slice(0, 200),
         reason: `A text request through the Request line${row.test ? " (a test text)" : ""}.`,
-        impact: `${app.name} is asked for ${what}. Approving sends the request; declining sends nothing.`,
+        impact: `${app.name} is asked for ${what}.${notOut ? ` ${notOut.owner}` : ""} Approving sends the request; declining sends nothing.`,
         steps: [
           {
             kind: "app-seerr-request",
@@ -2107,13 +2149,219 @@ export class TextRequests {
     if (!several) await this.announce(id);
     // They checked the title with Ember, so they hear it went on (owner 12-27: "it responds with
     // either we have it or the request has been sent").
+    // A season not out yet: they hear when it comes out (owner 12-29).
     if (row.question)
       await this.send(
         row.phone,
-        `Got it: ${title.title}${title.year ? ` (${title.year})` : ""}.${already.length && Array.isArray(seasons) ? ` You've already got ${seasonWords(already)}, so I asked for ${seasonWords(seasons)}.` : ""} I've sent it for an OK, and I'll text you when it's on its way.`,
+        `Got it: ${title.title}${title.year ? ` (${title.year})` : ""}.${already.length && Array.isArray(seasons) ? ` You've already got ${seasonWords(already)}, so I asked for ${seasonWords(seasons)}.` : ""}${notOut ? ` ${notOut.asked}` : ""} I've sent it for an OK, and I'll text you when it's on its way.`,
         { requestId: id, test: row.test },
       );
+    else if (notOut && !several) {
+      await this.send(
+        row.phone,
+        `${notOut.asked} I've sent it for an OK${settings.tellWhenReady ? ", and I'll text you when it lands" : ""}.`,
+        { requestId: id, test: row.test },
+      );
+      return { outcome: "pending", requestId: id, told: true };
+    }
     return { outcome: "pending", requestId: id };
+  }
+
+  /**
+   * Which seasons of a show to ask for (owner 12-29). A season they named is that season; one
+   * the show does not have gets why (cancelled, ended, no date yet) and an offer of what the
+   * library lacks. "The next season", "the new season", or the show's name when part of it is
+   * there: every season that is out and missing is offered, and a season still to come is
+   * mentioned (and asked for only when they name it or say all). Either an answer (`done`: a
+   * question went out, or there is nothing to request) or the seasons for the plan.
+   */
+  private async seasonPlan(p: {
+    id: string;
+    row: RequestRow;
+    /** As it was offered or found (the answer to a question names it again). */
+    title: TextRequestTitle;
+    full: TextRequestTitle;
+    details: TitleDetails;
+    listed: SeasonOut[];
+    wanted: Ask["seasons"];
+    app: { id: string; name: string };
+    mayAsk: boolean;
+    several: boolean;
+  }): Promise<
+    { done: IncomingResult } | { seasons: number[] | "all"; already?: number[]; note?: string }
+  > {
+    const { id, row, full, details, listed, wanted, app, mayAsk, several } = p;
+    const name = full.title;
+    const numbers = listed.map((s) => s.number);
+    const inLib = listed.filter((s) => IN_LIBRARY.has(s.status)).map((s) => s.number);
+    const onWay = listed.filter((s) => ON_ITS_WAY.has(s.status)).map((s) => s.number);
+    const free = listed.filter((s) => !IN_LIBRARY.has(s.status) && !ON_ITS_WAY.has(s.status));
+    const missingOut = free.filter((s) => s.out).map((s) => s.number);
+    const upcoming = free.filter((s) => !s.out);
+    const actor = details.cast
+      ?.find((c) => c.name?.trim())
+      ?.name.trim()
+      .slice(0, 40);
+    const server = await this.server();
+    const coming = (after = 0) => {
+      const next = upcoming.find((s) => s.number > after);
+      return next ? `${comingLine(next)} ` : "";
+    };
+    const be = (n: number[]) => (n.length === 1 ? "is" : "are");
+    /** "Plex has season 1." or "Season 1 is already on its way." */
+    const haveLine = inLib.length
+      ? `${server} has ${seasonWords(inLib)}.`
+      : onWay.length
+        ? `${seasonWords(onWay, true)} already on its way.`
+        : "";
+    /** "Want season 2? Reply yes or no." or the offer of several. */
+    const want = (lead: string) =>
+      missingOut.length === 1
+        ? `${lead}Want season ${missingOut[0]}? ${coming(missingOut[0])}Reply yes or no.`
+        : `${lead}Want ${seasonWords(missingOut)}? ${coming(Math.max(...missingOut))}Reply yes for ${missingOut.length === 2 ? "both" : "all of them"}, or the season number you want.`;
+    const offer = async (question: string, yes: number[] | "all") => ({
+      done: await this.askThem(
+        id,
+        { serviceId: app.id, title: full, question, candidates: [p.title], offer: { yes } },
+        several,
+      ),
+    });
+    /** Nothing to request: they hear why, and the owner reads it in the list (no notice). */
+    const nothing = async (said: string, why: string) => {
+      await this.set(id, {
+        title: full,
+        seasons: Array.isArray(wanted) ? wanted : null,
+        serviceId: app.id,
+        state: "dismissed",
+        offer: null,
+        note: `Nothing to request: ${why}`,
+      });
+      await this.send(row.phone, said, { requestId: id, test: row.test });
+      return { done: { outcome: "have" as const, requestId: id, told: true } };
+    };
+    /** After an offer they answered, they hear which seasons they already had. */
+    const kept = (seasons: number[]) =>
+      row.offer && inLib.length
+        ? {
+            already: inLib,
+            note: `${seasonWords(inLib, true)} already there, so this asks for ${seasonWords(seasons)}.`,
+          }
+        : {};
+
+    if (Array.isArray(wanted)) {
+      const real = wanted.filter((n) => numbers.includes(n));
+      if (real.length) return { seasons: real, ...kept(real) };
+      if (!numbers.length)
+        return {
+          seasons: "all",
+          note: `They asked for season ${wanted.join(", ")}, which ${name} does not list, so this asks for all of it.`,
+        };
+      // A season the show does not have (owner 12-29): why, and what the library lacks instead.
+      const end = noSeasonWords(details.showStatus, name, numbers.length, Math.min(...wanted));
+      if (missingOut.length && mayAsk)
+        return offer(`${end.said} ${want(haveLine ? `${haveLine} ` : "")}`, missingOut);
+      return nothing(end.said, end.why);
+    }
+    if (wanted === "all") {
+      // Part of the show is already there (owner 12-28): only the seasons it lacks are asked
+      // for, and they hear which ones they already have.
+      const missing = free.map((s) => s.number);
+      if (missing.length && missing.length < numbers.length && inLib.length)
+        return {
+          seasons: missing,
+          already: inLib,
+          note: `${seasonWords(inLib, true)} already there, so this asks for ${seasonWords(missing)}.`,
+        };
+      return { seasons: "all" };
+    }
+
+    // Inferred: "the next season", "the new season", or just the show.
+    if (!numbers.length) return { seasons: "all" };
+    if (!inLib.length && !onWay.length) {
+      // None of it is there: the whole show when they named only the show.
+      if (wanted === undefined) return { seasons: "all" };
+      // "The next season" of a show they have none of: the first, or all of it?
+      if (wanted === "next" && numbers.length > 1) {
+        if (mayAsk)
+          return offer(
+            `${server} doesn't have any of ${name} yet. Want season 1, or all ${numbers.length} seasons? Reply 1 or all.`,
+            [1],
+          );
+        return { seasons: [1] };
+      }
+      // "The new season": the newest one out (or the newest listed, when none is out yet).
+      const out = listed.filter((s) => s.out).map((s) => s.number);
+      const newest = out.length ? Math.max(...out) : Math.max(...numbers);
+      if (mayAsk)
+        return offer(
+          `Do you mean ${name} season ${newest}${actor ? `, with ${actor}` : ""}? ${coming(newest)}Reply yes or no.`,
+          [newest],
+        );
+      return { seasons: [newest] };
+    }
+    if (!missingOut.length && !upcoming.length) {
+      // Nothing more to get. Just the show: the usual "already there" answer.
+      if (wanted === undefined) return { seasons: "all" };
+      // A season on its way: they hear it is coming.
+      if (onWay.length) return { seasons: [Math.min(...onWay)] };
+      const end = noSeasonWords(details.showStatus, name, numbers.length, Math.max(...numbers) + 1);
+      return nothing(`${end.said} ${server} already has ${seasonWords(inLib)}.`, end.why);
+    }
+    if (!missingOut.length) {
+      // Everything out is there and a season is announced: "Did you mean season 2?"
+      const next = upcoming[0]!;
+      if (mayAsk) {
+        const there = inLib.length ? inLib : onWay;
+        const lead = `${capital(seasonWords(there))} of ${name} ${be(there)} already ${inLib.length ? `in ${server}` : "on its way"}.`;
+        return offer(`${lead} Did you mean season ${next.number}? Reply yes or no.`, [next.number]);
+      }
+      return { seasons: [next.number], ...kept([next.number]) };
+    }
+    if (mayAsk) {
+      if (missingOut.length === 1)
+        return offer(
+          `Do you mean ${name} season ${missingOut[0]}${actor ? `, with ${actor}` : ""}? ${coming(missingOut[0])}Reply yes or no.`,
+          missingOut,
+        );
+      const out = listed.filter((s) => s.out).length;
+      const has = inLib.length
+        ? `${server} has ${seasonWords(inLib)}`
+        : `${seasonWords(onWay)} ${be(onWay)} already on its way`;
+      return offer(
+        want(`${name}${actor ? ` (with ${actor})` : ""} has ${out} seasons out, and ${has}. `),
+        missingOut,
+      );
+    }
+    return {
+      seasons: missingOut,
+      ...(inLib.length
+        ? {
+            already: inLib,
+            note: `${seasonWords(inLib, true)} already there, so this asks for ${seasonWords(missingOut)}.`,
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * The approved text, with when a season not out yet comes out (owner 12-29: "Season 2 of The
+   * Stick comes out March 4, 2027, so look for it then"). The owner's own wording is kept: the
+   * date goes before "I'll text you when it lands" when that is there, else at the end.
+   */
+  private async approvedText(row: RequestRow): Promise<string> {
+    const text = await this.wordingFor(row, "approved");
+    if (row.title?.mediaType !== "tv" || !Array.isArray(row.seasons) || !row.serviceId) return text;
+    const details = await this.deps
+      .details(row.serviceId, "tv", row.title.tmdbId)
+      .catch(() => undefined);
+    const later = details
+      ? notOutWords(seasonsOut(details, this.at().slice(0, 10)), row.seasons, row.title.title)
+      : undefined;
+    if (!later) return text;
+    const promise = /\s*I'll text you when it lands\.?/i.exec(text);
+    return promise
+      ? `${text.slice(0, promise.index)} ${later.approved}${text.slice(promise.index)}`
+      : `${text} ${later.approved}`;
   }
 
   private async wordingFor(
@@ -2129,12 +2377,7 @@ export class TextRequests {
         ? TEXT_REQUEST_APPROVED_QUIET
         : s.wording[key];
     return fillWording(template, {
-      title: row.title
-        ? textRequestTitle(
-            row.title,
-            row.seasons === "latest" ? undefined : (row.seasons ?? undefined),
-          )
-        : "that",
+      title: row.title ? textRequestTitle(row.title, chosen(row.seasons)) : "that",
       name: await this.nameOf(row),
       server: await this.server(landed),
     });
@@ -2214,7 +2457,7 @@ export class TextRequests {
         ? this.deps.art?.(details.backdrop, "backdrop").catch(() => undefined)
         : undefined,
     ]);
-    const seasons = row.seasons === "latest" || row.seasons === "all" ? undefined : row.seasons;
+    const seasons = Array.isArray(row.seasons) ? row.seasons : undefined;
     const runtime = details.runtime
       ? `${Math.floor(details.runtime / 60) ? `${Math.floor(details.runtime / 60)}h ` : ""}${details.runtime % 60}m`
       : undefined;
@@ -2291,12 +2534,7 @@ export class TextRequests {
     if (await this.deps.quiet?.().catch(() => false)) return;
     const settings = await this.settings();
     const name = await this.nameOf(row);
-    const what = row.title
-      ? textRequestTitle(
-          row.title,
-          row.seasons === "latest" ? undefined : (row.seasons ?? undefined),
-        )
-      : "something";
+    const what = row.title ? textRequestTitle(row.title, chosen(row.seasons)) : "something";
     const appUrl = await this.deps.appUrl?.().catch(() => undefined);
     const link = appUrl ? `${appUrl.replace(/\/+$/, "")}/#needs-you` : undefined;
     const testNote = row.test ? ["This was a test text from Settings."] : [];
@@ -2568,7 +2806,7 @@ export class TextRequests {
     if (row.state !== "approved" || !JOB_DONE.includes(job.status)) return;
     if (job.status === "succeeded") {
       await this.set(row.id, { state: "requested" });
-      await this.send(row.phone, await this.wordingFor(row, "approved"), {
+      await this.send(row.phone, await this.approvedText(row), {
         requestId: row.id,
         test: row.test,
       });
@@ -2609,12 +2847,7 @@ export class TextRequests {
       await this.send(phone, "Nothing is waiting for you right now.", { test });
       return;
     }
-    const what = newest.title
-      ? textRequestTitle(
-          newest.title,
-          newest.seasons === "latest" ? undefined : (newest.seasons ?? undefined),
-        )
-      : "it";
+    const what = newest.title ? textRequestTitle(newest.title, chosen(newest.seasons)) : "it";
     const name = await this.nameOf(newest);
     try {
       await this.decideNow(newest.id, decision, "text");
@@ -2631,7 +2864,7 @@ export class TextRequests {
     }
     const next = waiting[1];
     const nextWords = next
-      ? ` Next: ${await this.nameOf(next)} wants ${next.title ? textRequestTitle(next.title, next.seasons === "latest" ? undefined : (next.seasons ?? undefined)) : "something"}. Reply YES or NO.`
+      ? ` Next: ${await this.nameOf(next)} wants ${next.title ? textRequestTitle(next.title, chosen(next.seasons)) : "something"}. Reply YES or NO.`
       : "";
     await this.send(
       phone,
@@ -2912,7 +3145,7 @@ export class TextRequests {
         .details(row.serviceId, row.title.mediaType, row.title.tmdbId)
         .catch(() => undefined);
       if (!details) continue;
-      const seasons = row.seasons === "latest" ? undefined : (row.seasons ?? undefined);
+      const seasons = chosen(row.seasons);
       if (haveAlready(details, row.title.mediaType, seasons) !== "available") continue;
       await this.set(row.id, { state: "ready" });
       if (settings.tellWhenReady) {
@@ -3058,7 +3291,9 @@ export function questionFor(options: TextRequestTitle[], seasons?: Ask["seasons"
     ? `, season${seasons.length === 1 ? "" : "s"} ${seasons.join(", ")}`
     : seasons === "latest"
       ? ", the newest season"
-      : "";
+      : seasons === "next"
+        ? ", the next season"
+        : "";
   const label = (x: TextRequestTitle) =>
     `${x.title}${x.year ? ` (${x.year} ${kindWord(x)})` : ` (${kindWord(x)})`}`;
   if (options.length === 1) {
@@ -3091,6 +3326,142 @@ export function seasonWords(numbers: number[], be = false): string {
   );
 }
 const ON_ITS_WAY = new Set(["requested", "processing"]);
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** "March 4, 2027" for "2027-03-04"; undefined when it is not a day. */
+export function friendlyDate(day: string | undefined): string | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day ?? "");
+  const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
+  return m && month ? `${month} ${Number(m[3])}, ${m[1]}` : undefined;
+}
+
+/** A show's season, and whether it is out yet. */
+export interface SeasonOut {
+  number: number;
+  status: string;
+  airDate?: string;
+  out: boolean;
+}
+
+/**
+ * A show's seasons (never the specials), each saying whether it is out on `today` ("2026-12-24").
+ * A season airs on its own date. One with no date is out when a later season has one (TMDB
+ * left a gap), and announced but not out when it comes after every dated season. A show with no
+ * dates at all is taken as out, as before Hearth read them.
+ */
+export function seasonsOut(details: TitleDetails, today: string): SeasonOut[] {
+  const known = (details.seasons ?? [])
+    .filter((s) => s.number > 0)
+    .sort((a, b) => a.number - b.number);
+  const dated = known.filter((s) => s.airDate).map((s) => s.number);
+  const lastDated = dated.length ? Math.max(...dated) : undefined;
+  return known.map((s) => ({
+    number: s.number,
+    status: s.status,
+    ...(s.airDate ? { airDate: s.airDate.slice(0, 10) } : {}),
+    out: s.airDate
+      ? s.airDate.slice(0, 10) <= today
+      : lastDated === undefined || s.number < lastDated,
+  }));
+}
+
+/** "Season 4 is coming March 4, 2027." or "Season 4 is announced, with no date yet." */
+function comingLine(s: SeasonOut): string {
+  const when = friendlyDate(s.airDate);
+  return when
+    ? `Season ${s.number} is coming ${when}.`
+    : `Season ${s.number} is announced, with no date yet.`;
+}
+
+/**
+ * The seasons of a plan that are not out yet, said three ways: to the requester when it goes for
+ * an OK, to the owner in the plan, and in the approved text.
+ */
+function notOutWords(
+  listed: SeasonOut[],
+  seasons: number[] | "all" | undefined,
+  title: string,
+): { asked: string; owner: string; approved: string } | undefined {
+  const later = listed.filter(
+    (s) =>
+      !s.out &&
+      !IN_LIBRARY.has(s.status) &&
+      (seasons === "all" || (Array.isArray(seasons) && seasons.includes(s.number))),
+  );
+  if (!later.length) return undefined;
+  const each = later.map((s) => ({ n: s.number, when: friendlyDate(s.airDate) }));
+  return {
+    asked: each
+      .map(({ n, when }) =>
+        when
+          ? `Season ${n} isn't out yet. If it's approved, it comes out on ${when}.`
+          : `Season ${n} has been announced, but it has no date yet.`,
+      )
+      .join(" "),
+    owner: each
+      .map(({ n, when }) =>
+        when
+          ? `Season ${n} isn't out yet: it comes out ${when}.`
+          : `Season ${n} is announced, with no date yet.`,
+      )
+      .join(" "),
+    approved: each
+      .map(({ n, when }) =>
+        when
+          ? `Season ${n} of ${title} comes out ${when}, so look for it then.`
+          : `Season ${n} of ${title} has no date yet, so it'll come once it's out.`,
+      )
+      .join(" "),
+  };
+}
+
+/**
+ * Why there is no such season, from the show's TMDB status: cancelled, ended, or no date yet
+ * (still running, or nobody knows). `said` goes to the requester, `why` into the owner's note.
+ */
+function noSeasonWords(
+  status: string | undefined,
+  title: string,
+  count: number,
+  asked: number,
+): { said: string; why: string } {
+  const s = (status ?? "").toLowerCase();
+  const only = `there ${count === 1 ? "is" : "are"} only ${count} season${count === 1 ? "" : "s"}`;
+  if (s === "canceled" || s === "cancelled")
+    return {
+      said: `Sorry, ${title} was cancelled, so ${only}.`,
+      why: `${title} was cancelled after ${count} season${count === 1 ? "" : "s"}, so there is no season ${asked}.`,
+    };
+  if (s === "ended")
+    return {
+      said: `${title} has ended, so ${only}.`,
+      why: `${title} has ended after ${count} season${count === 1 ? "" : "s"}, so there is no season ${asked}.`,
+    };
+  return {
+    said: `There's no date for a season ${asked} of ${title} yet.`,
+    why: `${title} has no season ${asked} announced yet.`,
+  };
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A row's seasons once a title is known: never "latest" or "next". */
+const chosen = (s: number[] | "all" | "latest" | "next" | null | undefined) =>
+  Array.isArray(s) || s === "all" ? s : undefined;
 
 /**
  * Whether the library already has what was asked for ("available"), or it is already requested

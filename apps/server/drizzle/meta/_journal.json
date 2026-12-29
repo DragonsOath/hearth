@@ -659,6 +659,13 @@
       "when": 1798512897800,
       "tag": "0093_auto_rows",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1798568200530,
+      "tag": "0094_text_request_offer",
+      "breakpoints": true
     }
   ]
 }

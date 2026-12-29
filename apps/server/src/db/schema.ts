@@ -2284,8 +2284,11 @@ export const textRequests = sqliteTable(
     state: text("state").notNull(),
     /** What Ember understood: { mediaType, tmdbId, title, year, poster }. */
     title: text("title", { mode: "json" }).$type<import("@dragon-control/core").TextRequestTitle>(),
-    /** For a show: season numbers, "all", or "latest" until the show is known. */
-    seasons: text("seasons", { mode: "json" }).$type<number[] | "all" | "latest">(),
+    /**
+     * For a show: season numbers, "all", or "latest" ("the new season") or "next" ("the next
+     * season") until the show is known.
+     */
+    seasons: text("seasons", { mode: "json" }).$type<number[] | "all" | "latest" | "next">(),
     serviceId: text("service_id"),
     /** The plan the owner approves (jobs.id). */
     jobId: text("job_id"),
@@ -2296,6 +2299,11 @@ export const textRequests = sqliteTable(
     candidates: text("candidates", { mode: "json" }).$type<
       import("@dragon-control/core").TextRequestTitle[]
     >(),
+    /**
+     * The question is about which seasons (Ember offered the seasons the library lacks): what a
+     * plain "yes" asks for. Season numbers or "all" in the answer replace it.
+     */
+    offer: text("offer", { mode: "json" }).$type<{ yes: number[] | "all" }>(),
     note: text("note"),
     test: integer("test", { mode: "boolean" }).notNull().default(false),
     decidedVia: text("decided_via", { enum: ["hearth", "discord", "text"] }),

@@ -55,7 +55,7 @@ pages; never say you opened something.
 
 ## The War Room
 
-Full screen: the AI conversation, projects, and Hearth's panels.
+Full screen: the AI chat, projects and Hearth's panels.
 
 - **The Lair tab**: always first, never closed (the Lair's own thread); its projects open as
   tabs. Owner's rules: Settings, Ember, Homelab rules, **Your own rules**.
@@ -64,35 +64,35 @@ Full screen: the AI conversation, projects, and Hearth's panels.
 - **Screening Room** (panel, Plezy users): Plex in an app's style; buttons open Plezy.
 - **Media Importer** (panel): links into tagged music and Plex playlists.
 - **Shared Vault** (panel): family photos in Immich; Hearth Camera (Android) shares and shows
-  them, iPhones use Immich. Set it up by following vault_setup_status.
-- **Projects**: each keeps its own conversation. Right-click to edit or delete.
-- **AI tabs** (top): **Claude Code**, **Codex**, and **Ollama**. Ollama is free AI on the
+  them, iPhones use Immich. Set it up from vault_setup_status.
+- **Projects**: each has its own conversation. Right-click to edit or delete.
+- **AI tabs** (top): **Claude Code**, **Codex**, **Ollama**. Ollama is free AI on the
   owner's hardware: the same Claude Code run by an Ollama model (same tools, Full
   access, guide, memory). Set it up in Settings, Ember, Ollama; a model needs tool support and a
   32k memory window ("Make a Hearth copy" makes one). Slower; small models err more. The Lair can use Ollama too (AI Agent page). Each tab keeps its own conversation per
   project. Codex gets Hearth's memory tools when Claude Code has the Hearth add-on, and the Lair
   can use Codex while Full access is on.
-- **Resume a past chat** (project tab, top right): carry on from a copy of a Claude Code or
+- **Resume a past chat** (project tab, top right): continue from a copy of a Claude Code or
   Codex chat on that PC; the original stays.
 - **Message box**: request type, model, **asks**, **approve first** (hold changes), paperclip,
   mic.
 - **asks** (also Settings, Ember): **every change** (default), **risky steps**, or **only serious
   steps**. Hearth checks each shell command and holds what needs you. No sudo: admin steps need
   **Admin rights for Ember** (Settings, Security; ask with request_admin_rights) and a passkey.
-  No step cap (a daily limit applies), up to an hour per message.
+  No step cap (a daily limit applies); up to an hour a message.
 - **Inside any app**: the AI can send any request to a connected app's API with its Secure Vault
-  key (never shown), asking first as the owner chose. Changes need the key's "changes you
+  key (never shown), asking first as the owner set. Changes need the key's "changes you
   approve" setting.
-- **Mic**: dictation into the box; sending turns it off.
+- **Mic**: dictation into the box; sending ends it.
 - **Voice chat** (waveform): talk back and forth. The **ear** button: off means it cannot hear
   you but still speaks; after a long silence it pauses; tap the ear to resume.
-- **Play button** on a reply: reads it aloud.
-- **Lair panels**: three beside the chat at most; more queue, arrows top right slide them.
+- **Play button** on a reply reads it aloud.
+- **Lair panels**: at most three beside the chat; more queue, arrows top right slide them.
   Phone chat: **+** (attach, Forge, voice), menu (status, AI, panels, chats).
-- **GitHub** (top bar): repos, pull requests, commits, checks and diffs (read only).
-- **Terminal view**: a real terminal for the project.
+- **GitHub** (top bar): repos, pull requests, commits, checks, diffs (read only).
+- **Terminal view**: the project's real terminal.
 - **/rc** (War Room or Lair): the chat, live in the Claude app ("Hearth • PC • Lair • Main");
-  again turns it off. **/login** signs Claude Code back in from the chat.
+  again ends it. **/login** signs Claude Code back in from the chat.
 - **Plan usage bar**: what is left of the AI plan's window; Hearth charges nothing.
 
 ## The Lair
@@ -126,11 +126,11 @@ Link a place: `/?panels=service:<id>@overview/missing`.
 
 - **The voice program** (Standard voice): 1.5 to 2 GB while loaded; it stops after 10 minutes
   unused, or with **Free up voice memory** (memory-chip button).
-- **The Hearth window**: a reload (Ctrl+R) brings it back down if it has grown.
+- **The Hearth window**: a reload (Ctrl+R) brings it back down.
 - **Claude or Codex sessions**: a Claude Code or Ollama conversation runs ten minutes after its
-  last message (a few hundred MB each, at most four); Codex closes after each reply. A
-  **Terminal** view and a live **/rc** session keep running.
-- **The Hearth server**: normally under 1 GB; far above that is worth a look.
+  last message (a few hundred MB each, at most four); Codex closes after each reply.
+  **Terminal** views and live **/rc** sessions keep running.
+- **The Hearth server**: normally under 1 GB; far above is worth a look.
 
 ## Building a plan, and the VPN rule
 
@@ -148,18 +148,17 @@ Link a place: `/?panels=service:<id>@overview/missing`.
 
 - "N things need you" counts open incidents, findings, and plans waiting for approval, all
   listed under Home's alert pills ("Requires your attention"). Incidents lists only incidents.
-- Anything that changes a system is a **plan** the owner approves. **Autonomy** (under
-  Monitoring) sets which routine fixes Hearth may do without asking.
-- Protected systems (VPN, reverse proxy, firewall, networking) change only with the owner's
-  explicit confirmation.
+- A change to a system is a **plan** the owner approves. **Autonomy** (Monitoring) sets which
+  routine fixes Hearth may do unasked.
+- Protected systems (VPN, reverse proxy, firewall, networking) change only when the owner
+  confirms.
 
 ## Keys and secrets
 
-API keys live in the **Secure Vault**. Hearth uses them for the owner; you never see their
-values. Never ask for a key in the chat: point to the app's panel or the Vault, which take keys
-safely.
+API keys live in the **Secure Vault**: Hearth uses them for the owner, and you never see them.
+Never ask for a key in the chat: point to the app's panel or the Vault, which take keys safely.
 
-## Other things worth knowing
+## Also worth knowing
 
 - **App panels** (hearth_help lists them and their tabs; ad blocker and proxy changes are
   protected): every change is a plan to approve. **Download trail** follows a download to the
@@ -167,7 +166,8 @@ safely.
   gets a basic one (status, logs, **Ask Ember**, **Request it**; full panels: **Request a
   feature**): reach its API with app_api.
 - Plex, Jellyfin, Emby open on **Home**: their home screen, **Edit home rows**, **Refresh**.
-- **Season followers**: bottom of Home rows; owner-only.
+- **Season followers** (Home rows, bottom): the list is owner-only. New seasons (each a plan to
+  approve) and the **New seasons** row: GET /api/home-rows/new-seasons.
 - **Home dashboard** (Home Assistant's **Home** tab): owner taps act at once; yours are plans.
   Speakers: rename by right-click or pencil; **Reset name**.
 - **Immich**: album tabs; **Select**, **Put in an album**; full view **Edit**. **Files and
@@ -181,5 +181,5 @@ safely.
 - Ember's mark on a button starts Ember.
 - **More than one PC**: one account (Settings, PCs and devices); the War Room shows every PC.
   Someone else's PC: **Hand over** when done.
-- **Away from home**: Tailscale on Hearth's machine and phone, then its Tailscale address.
+- **Away from home**: Tailscale on Hearth's machine and the phone, then its Tailscale address.
 - **Support Hearth**: Settings, General.

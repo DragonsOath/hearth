@@ -123,14 +123,10 @@ export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; ser
         >
           <Sparkles strokeWidth={1.5} className="h-4.5 w-4.5" />
         </span>
-        <div className="min-w-0 flex-1">
-          <h3 className="text-[0.95rem] font-semibold text-ink">Ember Automated Rows</h3>
-          <p className="text-[0.82rem] text-muted">
-            Fresh discovery rows from the library you already own: new titles every morning, new
-            categories every week. Your own rows and Continue Watching stay as they are.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+        <h3 className="min-w-0 flex-1 basis-32 pt-1.5 text-[0.95rem] font-semibold text-ink">
+          Ember Automated Rows
+        </h3>
+        <div className="ml-auto flex items-center gap-2">
           <span
             className={cx(
               "rounded-full border px-2.5 py-0.5 text-[0.72rem] font-medium",
@@ -153,6 +149,11 @@ export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; ser
             }}
           />
         </div>
+        {/* Its own line, full width: beside the switch a phone squeezed it to a word a line. */}
+        <p className="w-full text-[0.82rem] text-muted">
+          Fresh discovery rows from the library you already own: new titles every morning, new
+          categories every week. Your own rows and Continue Watching stay as they are.
+        </p>
       </div>
 
       {v?.reason && <p className="mt-3 text-[0.82rem] text-bad">{v.reason}</p>}
@@ -339,7 +340,11 @@ function HistoryList({ serviceId, onPlan }: { serviceId: string; onPlan: (id: st
 /* The lineup editor in the Forge                                          */
 /* ---------------------------------------------------------------------- */
 
-export function AutoRowsBoard({ serviceId }: { serviceId: string }) {
+/**
+ * `flow`: on a phone the sheet scrolls as one page (owner 12-28: "On the phone I can't see the
+ * work"), so the board has no scroll area of its own and only the Approve bar stays pinned.
+ */
+export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: boolean }) {
   const view = useAutoRows(serviceId);
   const act = useAutoAction(serviceId);
   const [busy, setBusy] = useState<string>();
@@ -390,7 +395,11 @@ export function AutoRowsBoard({ serviceId }: { serviceId: string }) {
   const rows = v.draft?.rows ?? [];
 
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="auto-rows-board">
+    <div
+      className={cx("flex flex-col", !flow && "h-full min-h-0")}
+      data-testid="auto-rows-board"
+      data-flow={flow ? "true" : undefined}
+    >
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
         <p className="mr-auto text-[0.85rem] text-muted" aria-live="polite">
           {rows.length ? (
@@ -430,7 +439,7 @@ export function AutoRowsBoard({ serviceId }: { serviceId: string }) {
         )}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+      <div className={cx("space-y-3 p-4", !flow && "min-h-0 flex-1 overflow-y-auto")}>
         {!rows.length && (
           <div className="ar-empty rounded-2xl border border-dashed border-gold/30 p-6 text-center">
             <Sparkles strokeWidth={1.5} className="mx-auto h-7 w-7 text-gold" aria-hidden />
@@ -517,6 +526,13 @@ export function AutoRowsBoard({ serviceId }: { serviceId: string }) {
             )}
           </div>
         )}
+        {flow && rows.length > 0 && (
+          // On a phone this says it once, after the lineup, so the pinned bar is only the button.
+          <p className="text-[0.74rem] text-faint">
+            Approving makes a plan you OK once. After that Hearth refreshes only these rows each
+            morning; pause or turn off any time in Home rows.
+          </p>
+        )}
         {error && !error.row && (
           <p role="alert" className="ar-shake text-[0.82rem] text-bad">
             {error.text}
@@ -525,7 +541,15 @@ export function AutoRowsBoard({ serviceId }: { serviceId: string }) {
       </div>
 
       {rows.length > 0 && (
-        <div className="space-y-2 border-t border-line px-4 py-3">
+        <div
+          className={cx(
+            "space-y-2 border-t border-line px-4 py-3",
+            // Pinned to the bottom of the phone screen while the lineup scrolls under it.
+            // Not once a plan card shows: it is tall, and it is what you read next.
+            flow && !jobId && "sticky bottom-0 z-10 bg-panel/95 backdrop-blur-md",
+          )}
+          data-testid="auto-rows-footer"
+        >
           {summary && (
             <ul className="space-y-0.5 text-[0.78rem] text-muted" aria-label="What approving does">
               {summary.map((l) => (
@@ -571,7 +595,7 @@ export function AutoRowsBoard({ serviceId }: { serviceId: string }) {
               </Button>
             </div>
           )}
-          <p className="text-[0.74rem] text-faint">
+          <p className={cx("text-[0.74rem] text-faint", flow && "hidden")}>
             Approving makes a plan you OK once. After that Hearth refreshes only these rows each
             morning; pause or turn off any time in Home rows.
           </p>

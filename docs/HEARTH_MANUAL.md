@@ -458,7 +458,12 @@ Home fits on one screen on a computer (no scrolling); phones and tablets stack i
 
 <!-- feature: lair-phone -->
 
-- **On a phone**, **Ask** in the bottom bar opens Ember's chat in the Lair (with your panels, the
+- **On a phone** the bottom bar is **Home**, **Lair chat**, **Approvals**, **Projects**,
+  **Systems** and **More**. **Approvals** shows how many things wait for you and opens that list,
+  where a plan has **Approve and run** and **Decline** right on it (**What it does** opens its
+  steps). A Forge sheet scrolls as one page on a phone, so the work has the screen, and its
+  **Approve & enable** bar stays in view above the bottom bar.
+- **On a phone**, **Lair chat** in the bottom bar opens Ember's chat in the Lair (with your panels, the
   Lair you used last when you come from elsewhere). Ember and every open panel form a ring, in the order they were opened. Swipe
   sideways to go round it, either way; it wraps (right from Ember is the last panel). Scrolling up
   and down never switches, and neither does a swipe on something that moves sideways itself (a tab

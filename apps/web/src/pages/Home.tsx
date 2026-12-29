@@ -49,6 +49,7 @@ import { useDashboardBriefing } from "../data/findings";
 import { attentionItems } from "../lib/attention";
 import { FindingCard, refLink } from "../components/findings/FindingCard";
 import { AddToTodo } from "../components/todos/AddToTodo";
+import { JobCard } from "../components/cave/Progress";
 import { RemoveItem } from "../components/findings/RemoveItem";
 import { WaitingTextRequests } from "../components/texts/WaitingTextRequests";
 import { WaitingAdminRights } from "../components/admin/AdminRightsAsk";
@@ -329,22 +330,13 @@ function AttentionList({ items, byIncident }: { items: Items; byIncident: Groups
           key={job.id}
           className="rounded-xl border border-gold/25 bg-panel px-4 py-3 transition-colors hover:border-gold/50"
         >
-          <Link to={`/jobs/${job.id}`} className="group block">
-            <div className="mb-1 flex flex-wrap items-center gap-2">
-              <Tag tone="gold">Job awaiting your approval</Tag>
-              <span className="text-[0.76rem] text-faint">{shortAgo(job.createdAt)} ago</span>
-            </div>
-            <p className="text-[0.98rem] font-medium text-ink group-hover:text-gold">{job.title}</p>
-            <p className="mt-0.5 text-[0.82rem] text-muted">
-              {job.steps} {job.steps === 1 ? "step" : "steps"},{" "}
-              {job.requestedBy === "agent"
-                ? "proposed by the AI"
-                : job.requestedBy === "you"
-                  ? "planned by you"
-                  : "proposed by Hearth"}
-              . Review it before anything runs.
-            </p>
-          </Link>
+          {/* Approve or Decline right here (owner 12-28: approvals one tap away on a phone),
+              with the same plan card, protected-step check and expiry as in the chat. */}
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Tag tone="gold">Waiting for your approval</Tag>
+            <span className="text-[0.76rem] text-faint">{shortAgo(job.createdAt)} ago</span>
+          </div>
+          <JobCard id={job.id} inRows brief />
           <div className="mt-1.5 flex justify-end">
             <AddToTodo
               draft={{
@@ -439,6 +431,8 @@ function AttentionSheet({
     <Sheet
       label="Requires your attention"
       eyebrow="Needs you"
+      // Solid on every theme: Home's page showed through the cards on a phone (owner 12-28).
+      solid
       title={
         group === "all"
           ? g.count
@@ -960,7 +954,7 @@ function RecentActivity({ ws, onBriefing }: { ws: Workspace; onBriefing: () => v
         <button
           type="button"
           onClick={onBriefing}
-          className="text-[0.76rem] text-gold hover:text-gold-bright"
+          className="inline-flex min-h-10 items-center text-[0.76rem] text-gold hover:text-gold-bright"
           data-testid="open-briefing"
         >
           Briefing →

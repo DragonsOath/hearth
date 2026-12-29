@@ -8,8 +8,16 @@ import { useLayoutEffect, type RefObject } from "react";
  */
 const FIT = "chatFit";
 
-/** Gives `ref` the height left on the screen below it, while `on`. */
-export function useFitToScreen(ref: RefObject<HTMLElement | null>, on: boolean): void {
+/**
+ * Gives `ref` the height left on the screen below it, while `on`. `collapse` (the chat) also tucks
+ * the rows above into the chat's menu; a Forge sheet keeps them, so the arrows still go round the
+ * ring (owner 12-28: the sheet ran under the tab bar, and its Approve bar with it).
+ */
+export function useFitToScreen(
+  ref: RefObject<HTMLElement | null>,
+  on: boolean,
+  collapse = true,
+): void {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !on) return;
@@ -32,7 +40,7 @@ export function useFitToScreen(ref: RefObject<HTMLElement | null>, on: boolean):
       // a little scroll under the chat: take back what the chat already leaves.
       el.style.marginBottom = padding > below ? `${below - padding}px` : "";
     };
-    root.dataset[FIT] = "1";
+    if (collapse) root.dataset[FIT] = "1";
     fit();
     window.addEventListener("resize", fit);
     const sized = new ResizeObserver(fit);
@@ -42,7 +50,7 @@ export function useFitToScreen(ref: RefObject<HTMLElement | null>, on: boolean):
       sized.disconnect();
       el.style.height = "";
       el.style.marginBottom = "";
-      delete root.dataset[FIT];
+      if (collapse) delete root.dataset[FIT];
     };
-  }, [ref, on]);
+  }, [ref, on, collapse]);
 }

@@ -95,6 +95,10 @@ function MobileTopBar() {
   );
 }
 
+/** One tab of the phone's bar: six fit a small phone (360 wide) with their words on one line. */
+const TAB =
+  "relative flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-0.5 text-[0.66rem] leading-none tracking-wide whitespace-nowrap";
+
 function MobileTabBar() {
   const overall = useOverall();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -107,6 +111,8 @@ function MobileTabBar() {
     (location.pathname === "/" && here.get("view") === "chat") ||
     location.pathname === "/ask" ||
     location.pathname.startsWith("/ask/");
+  const approving = location.pathname === "/" && location.hash === "#needs-you";
+  const waiting = overall?.needYou ?? 0;
 
   useEffect(() => {
     dialogRef.current?.close();
@@ -122,6 +128,33 @@ function MobileTabBar() {
         <div className="mx-auto flex max-w-lg">
           {mobilePrimaryNav.map((item) => {
             const Icon = item.icon;
+            if (item.to === NEEDS_YOU_HREF)
+              return (
+                <Link
+                  key={item.to}
+                  to={NEEDS_YOU_HREF}
+                  aria-current={approving ? "page" : undefined}
+                  aria-label={waiting ? `Approvals, ${waiting} waiting for you` : "Approvals"}
+                  data-testid="tab-approvals"
+                  className={cx(TAB, approving ? "text-gold" : "text-faint")}
+                >
+                  <span className="relative">
+                    <Icon strokeWidth={1.25} className="h-[22px] w-[22px]" />
+                    {waiting > 0 && (
+                      <span
+                        // The number pops when it changes, so a new one is noticed.
+                        key={waiting}
+                        className="ar-pop absolute -top-1.5 -right-2.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-amber px-1 text-[0.64rem] font-semibold text-bg tabular-nums"
+                        aria-hidden
+                        data-testid="tab-approvals-count"
+                      >
+                        {waiting > 99 ? "99+" : waiting}
+                      </span>
+                    )}
+                  </span>
+                  {item.label}
+                </Link>
+              );
             if (item.to === "/ask")
               return (
                 <button
@@ -130,10 +163,7 @@ function MobileTabBar() {
                   onClick={openChat}
                   aria-current={asking ? "page" : undefined}
                   data-testid="tab-ask"
-                  className={cx(
-                    "relative flex min-h-16 flex-1 flex-col items-center justify-center gap-1 text-[0.7rem] tracking-wide",
-                    asking ? "text-gold" : "text-faint",
-                  )}
+                  className={cx(TAB, asking ? "text-gold" : "text-faint")}
                 >
                   <Icon strokeWidth={1.25} className="h-[22px] w-[22px]" />
                   {item.label}
@@ -146,8 +176,10 @@ function MobileTabBar() {
                 end={item.to === "/"}
                 className={({ isActive }) =>
                   cx(
-                    "relative flex min-h-16 flex-1 flex-col items-center justify-center gap-1 text-[0.7rem] tracking-wide",
-                    isActive && !(item.to === "/" && asking) ? "text-gold" : "text-faint",
+                    TAB,
+                    isActive && !(item.to === "/" && (asking || approving))
+                      ? "text-gold"
+                      : "text-faint",
                   )
                 }
               >
@@ -159,19 +191,10 @@ function MobileTabBar() {
           <button
             type="button"
             onClick={() => dialogRef.current?.showModal()}
-            className={cx(
-              "relative flex min-h-16 flex-1 flex-col items-center justify-center gap-1 text-[0.7rem] tracking-wide",
-              moreActive ? "text-gold" : "text-faint",
-            )}
+            className={cx(TAB, moreActive ? "text-gold" : "text-faint")}
           >
             <Ellipsis strokeWidth={1.25} className="h-[22px] w-[22px]" />
             More
-            {overall?.needYou ? (
-              <span
-                className="absolute top-3 right-[calc(50%-18px)] h-1.5 w-1.5 rounded-full bg-amber"
-                aria-label={`${overall.needYou} need you`}
-              />
-            ) : null}
           </button>
         </div>
       </nav>

@@ -174,7 +174,7 @@ export function PcsSection() {
                 <div className="mt-auto flex flex-wrap justify-center gap-x-3 pt-3 text-[0.78rem]">
                   <button
                     type="button"
-                    className="text-muted hover:text-gold"
+                    className="inline-flex min-h-10 items-center text-muted hover:text-gold"
                     onClick={() => setEditing(pc.id)}
                   >
                     Icon and name
@@ -182,7 +182,7 @@ export function PcsSection() {
                   {pc.online && (
                     <button
                       type="button"
-                      className="text-muted hover:text-gold"
+                      className="inline-flex min-h-10 items-center text-muted hover:text-gold"
                       onClick={() => setFolderOf(pc)}
                       data-testid="pc-projects-folder"
                     >
@@ -202,7 +202,7 @@ export function PcsSection() {
                   {!pc.hub && (
                     <button
                       type="button"
-                      className="text-muted hover:text-gold"
+                      className="inline-flex min-h-10 items-center text-muted hover:text-gold"
                       onClick={() => setRemoving(pc)}
                     >
                       Remove
@@ -211,7 +211,7 @@ export function PcsSection() {
                   {pc.canUninstall && (
                     <button
                       type="button"
-                      className="text-muted hover:text-gold"
+                      className="inline-flex min-h-10 items-center text-muted hover:text-gold"
                       onClick={() => setUninstalling(pc)}
                     >
                       Uninstall

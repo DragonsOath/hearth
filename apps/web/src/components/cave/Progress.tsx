@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
-import { Check, ChevronDown, Clock3, Eye, Minus, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Clock3, Eye, Minus, X } from "lucide-react";
 import { planEffect, type CaveActivity, type Job, type JobStep } from "@dragon-control/core";
 import { cx } from "../ui";
 import { EffectLine, ShowCode } from "../jobs/PlainWords";
@@ -120,6 +120,32 @@ function Elapsed({ since }: { since: string }) {
   );
 }
 
+/** A plan's steps, folded behind one line in a list of approvals (owner 12-28). */
+function StepsFold({
+  brief,
+  count,
+  children,
+}: {
+  brief: boolean;
+  count: number;
+  children: ReactNode;
+}) {
+  if (!brief) return <>{children}</>;
+  return (
+    <details className="group mt-1">
+      <summary className="inline-flex min-h-9 cursor-pointer list-none items-center gap-1 text-[0.8rem] text-gold [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          strokeWidth={1.75}
+          className="h-4 w-4 transition-transform duration-150 group-open:rotate-90 motion-reduce:transition-none"
+          aria-hidden
+        />
+        {count === 1 ? "What it does" : `What it does, ${count} steps`}
+      </summary>
+      {children}
+    </details>
+  );
+}
+
 function seconds(from: string, to: string) {
   const s = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
@@ -136,8 +162,11 @@ export function JobCard({
   beside,
   inRows,
   dock,
+  brief,
 }: {
   id: string;
+  /** In a list of approvals (Home's Needs you): the steps fold away, so Approve is in reach. */
+  brief?: boolean;
   fallback?: CaveActivity;
   /** Shown on screen next to the setting it changes (Show & Tell): no "Show me" needed. */
   beside?: boolean;
@@ -241,74 +270,78 @@ export function JobCard({
           )}
         </div>
       )}
-      {/* A long plan scrolls inside its own list, so Approve stays in view on a laptop (11-22). */}
-      <ol
-        className={cx(
-          "mt-2 space-y-1.5",
-          j.steps.length > 4 && "max-h-[min(40dvh,22rem)] overflow-y-auto pr-1",
-        )}
-        {...(j.steps.length > 4 ? { tabIndex: 0, "aria-label": "The plan's steps, scrolls" } : {})}
-        data-testid="job-steps"
-      >
-        {j.steps.map((s) => {
-          const tone = stepTone(s);
-          return (
-            <li key={s.seq} className="flex items-start gap-2 text-[0.82rem]">
-              <Mark tone={tone} />
-              <span className="min-w-0 flex-1">
-                <span className={tone === "pending" ? "text-muted" : "text-ink"}>{s.label}</span>
-                <span className="text-faint"> · {STEP_TEXT[s.status] ?? TONE_TEXT[tone]}</span>
-                {s.verified && (
-                  <span className="text-live" data-testid="step-verified">
-                    {" "}
-                    · Verified by reading it back
-                  </span>
-                )}
-                {s.change && isRawRequest(s) && (
-                  // A request to an app's own API is code: the step's plain words lead, and the
-                  // request itself is one tap away (open already for developers).
-                  <ShowCode
-                    what="request"
-                    open={showCommands}
-                    code={s.change.settings.map((c) => `${c.name}\n${c.after}`).join("\n\n")}
-                  />
-                )}
-                {s.change && !isRawRequest(s) && (
-                  <span
-                    className="mt-1 block space-y-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]"
-                    data-testid="step-change"
-                  >
-                    {s.change.settings.map((c) =>
-                      waiting ? (
-                        <span key={c.name} className="block text-[0.76rem] text-muted">
-                          {c.name}: now <span className="text-ink">{c.before}</span>, proposed{" "}
-                          <span className="text-gold">{c.after}</span>
+      <StepsFold brief={Boolean(brief)} count={j.steps.length}>
+        {/* A long plan scrolls inside its own list, so Approve stays in view on a laptop (11-22). */}
+        <ol
+          className={cx(
+            "mt-2 space-y-1.5",
+            j.steps.length > 4 && "max-h-[min(40dvh,22rem)] overflow-y-auto pr-1",
+          )}
+          {...(j.steps.length > 4
+            ? { tabIndex: 0, "aria-label": "The plan's steps, scrolls" }
+            : {})}
+          data-testid="job-steps"
+        >
+          {j.steps.map((s) => {
+            const tone = stepTone(s);
+            return (
+              <li key={s.seq} className="flex items-start gap-2 text-[0.82rem]">
+                <Mark tone={tone} />
+                <span className="min-w-0 flex-1">
+                  <span className={tone === "pending" ? "text-muted" : "text-ink"}>{s.label}</span>
+                  <span className="text-faint"> · {STEP_TEXT[s.status] ?? TONE_TEXT[tone]}</span>
+                  {s.verified && (
+                    <span className="text-live" data-testid="step-verified">
+                      {" "}
+                      · Verified by reading it back
+                    </span>
+                  )}
+                  {s.change && isRawRequest(s) && (
+                    // A request to an app's own API is code: the step's plain words lead, and the
+                    // request itself is one tap away (open already for developers).
+                    <ShowCode
+                      what="request"
+                      open={showCommands}
+                      code={s.change.settings.map((c) => `${c.name}\n${c.after}`).join("\n\n")}
+                    />
+                  )}
+                  {s.change && !isRawRequest(s) && (
+                    <span
+                      className="mt-1 block space-y-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]"
+                      data-testid="step-change"
+                    >
+                      {s.change.settings.map((c) =>
+                        waiting ? (
+                          <span key={c.name} className="block text-[0.76rem] text-muted">
+                            {c.name}: now <span className="text-ink">{c.before}</span>, proposed{" "}
+                            <span className="text-gold">{c.after}</span>
+                          </span>
+                        ) : (
+                          <span key={c.name} className="block text-[0.76rem] text-muted">
+                            {c.name}: <span className="text-ink">{c.before}</span>
+                            {" to "}
+                            <span className="text-gold">{c.after}</span>
+                          </span>
+                        ),
+                      )}
+                      {waiting && (
+                        <span className="block text-[0.72rem] text-faint">
+                          Current values read from {s.serviceName} when the plan was made,{" "}
+                          {clockTime(j.createdAt)}. Hearth checks them again before it changes
+                          anything.
                         </span>
-                      ) : (
-                        <span key={c.name} className="block text-[0.76rem] text-muted">
-                          {c.name}: <span className="text-ink">{c.before}</span>
-                          {" to "}
-                          <span className="text-gold">{c.after}</span>
-                        </span>
-                      ),
-                    )}
-                    {waiting && (
-                      <span className="block text-[0.72rem] text-faint">
-                        Current values read from {s.serviceName} when the plan was made,{" "}
-                        {clockTime(j.createdAt)}. Hearth checks them again before it changes
-                        anything.
-                      </span>
-                    )}
-                  </span>
-                )}
-                {s.result && tone !== "pending" && (
-                  <span className="block text-[0.76rem] text-muted">{s.result}</span>
-                )}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
+                      )}
+                    </span>
+                  )}
+                  {s.result && tone !== "pending" && (
+                    <span className="block text-[0.76rem] text-muted">{s.result}</span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </StepsFold>
       {j.status === "running" && (
         <p
           role="status"

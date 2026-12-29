@@ -321,7 +321,13 @@ export function SplitView({ ws }: { ws: Workspace }) {
   // A phone (11-16): with the chat in front it fits the screen, so the header stays and the
   // thread scrolls by itself; panels scroll with the page as before.
   const phoneBox = useRef<HTMLDivElement>(null);
-  useFitToScreen(phoneBox, phone && (side === "chat" || !current));
+  const chatFront = side === "chat" || !current;
+  useFitToScreen(phoneBox, phone && chatFront);
+  // A Forge sheet in front fits too: it scrolls by itself, with its Approve bar kept in view.
+  const sheetFront =
+    phone && !chatFront && Boolean(current && keyOf(current).startsWith("workspace:"));
+  const sheetBox = useRef<HTMLDivElement>(null);
+  useFitToScreen(sheetBox, sheetFront, false);
 
   if (phone) {
     // Ember first, then the panels in the address's order; the one showing is the focused panel,
@@ -341,7 +347,13 @@ export function SplitView({ ws }: { ws: Workspace }) {
       setParams(next, { replace: true });
     };
     return (
-      <div ref={phoneBox} className="flex h-full flex-col">
+      <div
+        ref={(el) => {
+          phoneBox.current = el;
+          sheetBox.current = el;
+        }}
+        className="flex h-full flex-col"
+      >
         <MinimizedWorkspaces
           conversationId={cave.conversationId}
           onOpen={(id) => openWorkspaces([id])}

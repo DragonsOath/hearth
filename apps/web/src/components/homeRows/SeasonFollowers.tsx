@@ -9,11 +9,13 @@ import { useSeasonFollows, useSeasonFollowsCheck } from "../../data/seasonFollow
 import { agoWords } from "../../lib/format";
 import { Button, Skeleton, cx } from "../ui";
 import { NewSeasons } from "./NewSeasons";
+import { StaleShowsSection } from "./StaleShowsCard";
 
 /**
  * Season followers (docs/design/SEASON_FOLLOWING.md, part 1): who has finished a season of which
  * show, on every media server, for every account (the owner's own included). Part 2 (NewSeasons)
- * sits under the list: each followed show's next season and the New seasons row. Motion: the
+ * sits under the list: each followed show's next season and the New seasons row. Part 3
+ * (StaleShowsSection) is last: shows nobody is watching, gone through in the Forge. Motion: the
  * skeleton gives way to the rows, the count pops when it changes, and Check now says what it is
  * doing in words.
  */
@@ -197,6 +199,9 @@ export function SeasonFollowersCard() {
 
       {/* Part 2: each followed show's next season, and the New seasons row. */}
       {v && <NewSeasons view={v} />}
+
+      {/* Part 3: shows nobody is watching, gone through in the Forge. */}
+      <StaleShowsSection />
 
       {checked && (
         <p className="mt-2 text-[0.75rem] text-faint" data-testid="season-followers-checked">

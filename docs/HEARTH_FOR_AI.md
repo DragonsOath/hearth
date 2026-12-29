@@ -166,8 +166,8 @@ Never ask for a key in the chat: point to the app's panel or the Vault, which ta
   gets a basic one (status, logs, **Ask Ember**, **Request it**; full panels: **Request a
   feature**): reach its API with app_api.
 - Plex, Jellyfin, Emby open on **Home**: their home screen, **Edit home rows**, **Refresh**.
-- **Season followers** (Home rows, bottom): the list is owner-only. New seasons (each a plan to
-  approve) and the **New seasons** row: GET /api/home-rows/new-seasons.
+- **Season followers** (Home rows, bottom): owner-only list. New seasons (plans), **New seasons**
+  row: GET /api/home-rows/new-seasons. **Shows nobody is watching**: GET /api/stale-shows.
 - **Home dashboard** (Home Assistant's **Home** tab): owner taps act at once; yours are plans.
   Speakers: rename by right-click or pencil; **Reset name**.
 - **Immich**: album tabs; **Select**, **Put in an album**; full view **Edit**. **Files and

@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { pauseOthers, resumeOthers } from "./fixtures/other-apps";
 
 // Season followers (docs/design/SEASON_FOLLOWING.md, part 1), against the stand-in Plex: Alex
 // (the server's owner, Plex's account 1) and sam each finished season 1 of Signal Hill; Kids, a
@@ -157,6 +158,8 @@ test("a followed show's next season shows on the card, and one approval monitors
     "Media",
     `e2e-seasons-${run}`,
   );
+  // A Sonarr another test left behind would be the one the show is added to: paused meanwhile.
+  const paused = await pauseOthers(request, [plex, sonarr, seerr]);
   const SHOW = "tvdb:990200";
   const view = async (path = "/api/season-follows") =>
     (await (await request.get(path)).json()) as {
@@ -295,6 +298,7 @@ test("a followed show's next season shows on the card, and one approval monitors
     await page.getByTestId("season-followers").first().screenshot({ path: done });
     await testInfo.attach("new-seasons-monitored", { path: done, contentType: "image/png" });
   } finally {
+    await resumeOthers(request, paused);
     for (const id of [plex, sonarr, seerr])
       await request.post(`/api/services/${id}/remove`, { data: {} });
     await request.post("/api/test/fake-apps", { data: { reset: true } });

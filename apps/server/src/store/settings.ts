@@ -22,6 +22,21 @@ export interface SettingValues {
    * seasons row, and when every followed show was last checked for a new season.
    */
   season_following?: { rowWeeks?: number; checkedAt?: string };
+  /**
+   * Season following, part 3 (apps/stale-shows.ts): the owner's settings, the shows they marked
+   * Keep, when Hearth last looked and what it found, the review sheet in the Forge, and what it
+   * remembers of drives reading low. Nobody's viewing is kept here.
+   */
+  stale_shows?: {
+    settings?: Partial<import("@dragon-control/core").StaleSettings>;
+    kept?: import("@dragon-control/core").StaleKept[];
+    lastLookAt?: string;
+    /** When a look could not be made (a server unread, an app silent): tried again later. */
+    triedAt?: string;
+    lastResult?: string;
+    sheetId?: string;
+    low?: import("@dragon-control/core").LowSpaceMemory;
+  };
   /** Media Importer (12-14): its settings. */
   media_importer?: import("@dragon-control/core").ImporterSettings;
   /** "Turn on persona": Ember talks as her chosen picture (Ember Personas design, 11-07). */

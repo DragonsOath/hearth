@@ -85,6 +85,10 @@ const CHANGES = [
   // Shared Vault's setup (12-21, part E): checking outside access's names (public DNS and HTTPS)
   // and describing its steps only look; setting it up is still the plan the owner approves.
   /^\/api\/shared-vault\/outside\/(names|steps)$/,
+  // Looking for shows nobody is watching (12-29): it only reads Sonarr, the request app and
+  // Hearth's own counts, and fills the Forge sheet. Choosing what goes, the Kept list, the
+  // settings and the removal itself stay the owner's (the removal is a plan they approve).
+  /^\/api\/stale-shows\/look$/,
 ];
 
 export type HearthMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

@@ -2181,7 +2181,7 @@ export const FEATURES: Feature[] = [
     id: "season-following",
     name: "Season followers",
     summary:
-      "Who has finished a season of which show, on every linked Plex, Jellyfin and Emby, for every account (the owner's own, Plex Home's managed users, shared friends and administrators alike). Hearth works it out on its own from the servers' watch history, once an hour, reading only what is new: someone who watched a season's last aired episode, or at least 90% of it, follows that show. Seasons in progress show as Watching (a play in the last 60 days) or Stopped. Specials never count. Once a day, in plain code, Hearth also looks at every followed show for a season after the last one anybody finished (announced, with or without a date, or already out), from the request app's dates and Sonarr. A new season that is neither monitored nor in the library gets ONE approval for the owner: approving monitors that season in Sonarr (adding the show first, monitoring nothing else, when Sonarr has not got it) and searches when it has aired; declining is remembered for that season. When an episode of the new season arrives, the show goes in a New seasons row on that server for four weeks: a row on Plex's Home for everyone, a row on every Emby home screen, a collection on Jellyfin. Nobody is texted, no AI is involved, and the list of followers never leaves Hearth.",
+      "Who has finished a season of which show, on every linked Plex, Jellyfin and Emby, for every account (the owner's own, Plex Home's managed users, shared friends and administrators alike). Hearth works it out on its own from the servers' watch history, once an hour, reading only what is new: someone who watched a season's last aired episode, or at least 90% of it, follows that show. Seasons in progress show as Watching (a play in the last 60 days) or Stopped. Specials never count. Once a day, in plain code, Hearth also looks at every followed show for a season after the last one anybody finished (announced, with or without a date, or already out), from the request app's dates and Sonarr. A new season that is neither monitored nor in the library gets ONE approval for the owner: approving monitors that season in Sonarr (adding the show first, monitoring nothing else, when Sonarr has not got it) and searches when it has aired; declining is remembered for that season. When an episode of the new season arrives, the show goes in a New seasons row on that server for four weeks: a row on Plex's Home for everyone, a row on every Emby home screen, a collection on Jellyfin. Nobody is texted, no AI is involved, and the list of followers never leaves Hearth. The same card holds Shows nobody is watching (its own entry: stale-shows).",
     aliases: [
       "season followers",
       "who finished a season",
@@ -2194,7 +2194,6 @@ export const FEATURES: Feature[] = [
       "when does the next season come out",
       "monitor the next season",
       "monitor a season in sonarr when someone finishes the last one",
-      "shows nobody watches",
     ],
     where: {
       route: "/",
@@ -2210,9 +2209,9 @@ export const FEATURES: Feature[] = [
       "The New seasons row",
       "A show stays in the row for",
     ],
-    status: "partial",
+    status: "working",
     statusNote:
-      "Two of three parts: the list of followers, and new seasons (the daily check, one approval per season, the New seasons row). Still to come: a list of stale shows to remove in one batch. Plex records only real plays in its history, so a season marked watched by hand in Plex is not seen (Jellyfin and Emby see it). Sonarr can monitor a season only once it lists it, which can be a little after the season is announced. Jellyfin, and Emby before 4.8, have no home rows of collections of their own, so there the New seasons row is a collection.",
+      "Plex records only real plays in its history, so a season marked watched by hand in Plex is not seen (Jellyfin and Emby see it). Sonarr can monitor a season only once it lists it, which can be a little after the season is announced. Jellyfin, and Emby before 4.8, have no home rows of collections of their own, so there the New seasons row is a collection.",
     evidence: [
       {
         file: E2E("season-followers.spec.ts"),
@@ -2231,6 +2230,66 @@ export const FEATURES: Feature[] = [
     ],
     ownerOnly:
       "The list of who follows what is other people's viewing, so it is the owner's alone: Ember cannot read it (GET /api/season-follows is refused) and can only say where it is. Ember can read each followed show's next season, where it stands and the New seasons row, without anyone's name (GET /api/home-rows/new-seasons), sees a season's approval like any plan, and changes the row's switch only through a plan the owner approves. Sonarr is needed for the approvals (without one Hearth only reports the new season), and a request app (Seerr) for the dates.",
+  },
+  {
+    id: "stale-shows",
+    name: "Shows nobody is watching",
+    summary:
+      "Once a week, and when a drive Hearth watches runs low on space, Hearth looks in plain code for shows nobody is watching: asked for (the request app or the Request line) and never started by anyone 90 days after it was added, or started and dropped by everyone (no play by any account for 90 days, and nobody finished the latest season the library has). Never stale: a show anyone is watching (any account, the owner's included), one added or asked for again in the last 30 days, one the owner kept, one with a new season waiting for their OK or approved, and anything downloading. What it finds is laid out in ONE sheet in the Forge: each show with its poster, who asked for it, when it was added, when it was last watched and by how many accounts (counts, never names), the episodes watched, and the space it would give back, with the total at the top. The owner unticks a show to keep it (remembered, never suggested again until undone in the Kept list) and chooses what goes for the rest: the whole show, only the seasons nobody reached, or the files with the show kept in Sonarr unmonitored. Review the plan makes one plan they approve; each show is checked again just before it goes, and one that was watched since or is downloading is skipped. The request app is cleared so the show can be asked for again. Nothing is ever removed without that approval, and no AI decides what is stale.",
+    aliases: [
+      "shows nobody watches",
+      "shows nobody is watching",
+      "stale shows",
+      "clean up shows",
+      "remove shows nobody watched",
+      "what can i delete to free space",
+      "free up space on my media drive",
+      "requested and never watched",
+      "dropped shows",
+      "kept shows",
+      "delete seasons nobody watched",
+    ],
+    where: {
+      route: "/",
+      path: "The Lair: Home rows, the Season followers card, Shows nobody is watching (Look now opens the list in the Forge)",
+    },
+    open: { panel: "home-rows" },
+    // The card's heading is the feature's own name ("Shows nobody is watching").
+    labels: [
+      "Look now",
+      "Open the list",
+      "What counts as stale",
+      "Suggest again",
+      "You get back",
+      "Review the plan",
+    ],
+    status: "working",
+    statusNote:
+      "Shows in Sonarr only (not movies). Plex records only real plays, so a season marked watched by hand in Plex looks unwatched: the owner's own look at the sheet is the safeguard. A show nobody asked for and nobody started is left alone. When a media server has not been read in the last day, Hearth decides nothing and says why. There is no notification yet: the sheet waits in the Forge and on the card.",
+    evidence: [
+      {
+        file: E2E("stale-shows.spec.ts"),
+        test: "the stale list is gone through in the Forge: untick to keep, change what goes, approve one plan",
+      },
+    ],
+    needs: [
+      { anyApp: ["sonarr"], why: "Sonarr, linked in the vault (changes you approve)" },
+      {
+        anyApp: ["plex", "jellyfin", "emby"],
+        why: "Plex, Jellyfin or Emby, so Hearth knows what anybody watched",
+      },
+    ],
+    ember: {
+      prepare: READS(
+        "Read what the last look found, the settings, the Kept list and the sheet (GET /api/stale-shows, and the sheet with workspace_read: counts and who asked, never who watched), and look again when asked (POST /api/stale-shows/look fills the Forge sheet and changes nothing on any app)",
+        ["hearth_api", "workspace_read"],
+      ),
+      execute: HEARTH_PLAN(
+        "The owner unticks, chooses and presses Review the plan on the sheet themselves; a setting or the Kept list changes through a plan (POST /api/stale-shows/settings or /keep). The removal is always the one plan the owner approves",
+      ),
+    },
+    ownerOnly:
+      "Who watched what stays out of it: the sheet and GET /api/stale-shows hold counts only, and the list of followers (GET /api/season-follows) is still refused to Ember. A request app (Seerr) is needed to know who asked for a show; without one only dropped shows can be found.",
   },
   {
     id: "tautulli-panel",

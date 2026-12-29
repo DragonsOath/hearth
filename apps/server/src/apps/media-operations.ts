@@ -10,6 +10,12 @@ import { recordAudit } from "../store/audit";
 import type { Fetch } from "./http";
 import { isSeasonStep, planSeason, runSeason, SeasonPlanError } from "./sonarr-season-step";
 import {
+  isSeasonFilesStep,
+  planSeasonFiles,
+  runSeasonFiles,
+  SeasonFilesPlanError,
+} from "./sonarr-season-files-step";
+import {
   MediaLibrary,
   NAMING_SETTINGS,
   gb,
@@ -25,6 +31,8 @@ import {
  * - app-radarr-set-monitored: monitor or stop monitoring one movie (stops re-grabs).
  * - app-sonarr-set-monitored: one episode, a whole series (params.seriesId), or one season of
  *   a show by its TVDB id (params.tvdbId, params.seasonNumber: sonarr-season-step.ts).
+ * - app-sonarr-delete-file: one episode file, or every file of whole seasons of one show
+ *   (params.seriesId, params.seasons: sonarr-season-files-step.ts).
  * - app-radarr-set-upgrades: allow or stop upgrades in one quality profile
  *   (the plan says how many movies use it).
  * - app-radarr-delete-file: delete one movie file Radarr tracks. The plan says
@@ -172,6 +180,17 @@ export class MediaOperations {
         },
         { episodeId, title: name, monitored },
       );
+    }
+
+    if (kind === "app-sonarr-delete-file" && isSeasonFilesStep(params)) {
+      // Whole seasons of one show (stale shows).
+      try {
+        const [change, p] = await planSeasonFiles(this.lib, service, params);
+        return done(change, p);
+      } catch (e) {
+        if (e instanceof SeasonFilesPlanError) throw new PlanError(e.message);
+        throw e;
+      }
     }
 
     if (kind === "app-sonarr-delete-file") {
@@ -584,6 +603,10 @@ export class MediaOperations {
         before: change.settings[0]!.before,
         after: yes(after?.monitored ?? !want),
       };
+    } else if (step.kind === "app-sonarr-delete-file" && isSeasonFilesStep(p)) {
+      const out = await runSeasonFiles(this.lib, service, p);
+      if ("ok" in out) return out;
+      ({ result, verified, detail, freed } = out);
     } else if (step.kind === "app-sonarr-delete-file") {
       const fileId = num(p.episodeFileId)!;
       const f = await this.lib.episodeFile(service, fileId);

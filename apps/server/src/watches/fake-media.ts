@@ -196,6 +196,18 @@ export interface FakeMedia {
      * "Ended", "Canceled").
      */
     backNine?: { aired?: (string | null)[]; status?: string };
+    /**
+     * Seerr holds these show requests too (stale shows): shows of the stand-in Sonarr, by their
+     * TVDB ids, each asked for by someone a number of days ago and in the library since.
+     */
+    showRequests?: {
+      tvdbId: number;
+      tmdbId: number;
+      title: string;
+      by: string;
+      daysAgo: number;
+      seasons?: number[];
+    }[];
   }): void;
   movies(): { tmdbId: number; title: string; hasFile: boolean }[];
 }
@@ -236,6 +248,27 @@ export function fakeMedia(): FakeMedia {
     status: "Returning Series",
   });
   let backNine = freshBackNine();
+  /** Show requests a test added (the showRequests control), as Seerr lists them. */
+  let asks: {
+    id: number;
+    mediaId: number;
+    tvdbId: number;
+    tmdbId: number;
+    title: string;
+    by: string;
+    daysAgo: number;
+    seasons: number[];
+  }[] = [];
+  const askRequest = (a: (typeof asks)[number]) => ({
+    id: a.id,
+    status: 2,
+    type: "tv",
+    createdAt: ago(a.daysAgo),
+    requestedBy: { id: 2, displayName: a.by },
+    // In the library: Seerr's scan found it long ago.
+    media: { id: a.mediaId, mediaType: "tv", tmdbId: a.tmdbId, tvdbId: a.tvdbId, status: 5 },
+    seasons: a.seasons.map((n) => ({ seasonNumber: n })),
+  });
   const reply = (status: number, data: unknown) => ({
     ok: status < 400,
     status,
@@ -668,6 +701,7 @@ export function fakeMedia(): FakeMedia {
         const listed = [
           ...movies.filter((m) => !removed.has(m.requestId)).map(request),
           ...(removed.has(SHOW_REQUEST) ? [] : [showRequest()]),
+          ...asks.map(askRequest),
         ];
         const results = listed.slice(skip, skip + take);
         return reply(200, {
@@ -692,6 +726,44 @@ export function fakeMedia(): FakeMedia {
           networks: [{ name: "CBS" }],
           status: "Returning Series",
           externalIds: { tvdbId: SHOW_TVDB },
+        });
+      // A show request a test added: read, or removed (DELETE /api/v1/request/{id}).
+      const askOne = /^\/api\/v1\/request\/(\d+)$/.exec(p);
+      const ask = askOne ? asks.find((a) => a.id === Number(askOne[1])) : undefined;
+      if (ask) {
+        if (init.method === "DELETE") {
+          asks = asks.filter((a) => a !== ask);
+          return reply(204, {});
+        }
+        return reply(200, askRequest(ask));
+      }
+      // Seerr's Clear Data: the title's record goes, and every request for it with it.
+      const mediaOne = /^\/api\/v1\/media\/(\d+)$/.exec(p);
+      if (mediaOne && init.method === "DELETE") {
+        const id = Number(mediaOne[1]);
+        if (!asks.some((a) => a.mediaId === id))
+          return reply(404, { message: "Media does not exist." });
+        asks = asks.filter((a) => a.mediaId !== id);
+        return reply(204, {});
+      }
+      const askTitle = /^\/api\/v1\/tv\/(\d+)$/.exec(p);
+      const asked = askTitle ? asks.filter((a) => a.tmdbId === Number(askTitle[1])) : [];
+      if (asked.length)
+        return reply(200, {
+          id: asked[0]!.tmdbId,
+          name: asked[0]!.title,
+          posterPath: `/poster${asked[0]!.tmdbId}.jpg`,
+          status: "Ended",
+          externalIds: { tvdbId: asked[0]!.tvdbId },
+          mediaInfo: {
+            id: asked[0]!.mediaId,
+            status: 5,
+            requests: asked.map((a) => ({
+              id: a.id,
+              status: 2,
+              seasons: a.seasons.map((n) => ({ seasonNumber: n })),
+            })),
+          },
         });
       if (p === `/api/v1/request/${SHOW_REQUEST}`) {
         if (removed.has(SHOW_REQUEST)) return reply(404, {});
@@ -888,7 +960,19 @@ export function fakeMedia(): FakeMedia {
         disc = initialDiscover();
         dvrState = freshDvr();
         backNine = freshBackNine();
+        asks = [];
       }
+      if (c.showRequests)
+        asks = c.showRequests.map((r, i) => ({
+          id: 700 + i,
+          mediaId: 900 + i,
+          tvdbId: r.tvdbId,
+          tmdbId: r.tmdbId,
+          title: r.title,
+          by: r.by,
+          daysAgo: r.daysAgo,
+          seasons: r.seasons ?? [1],
+        }));
       if (c.moveDigital) {
         const m = movies.find((x) => x.tmdbId === c.moveDigital!.tmdbId);
         if (m) m.digital = c.moveDigital.days;

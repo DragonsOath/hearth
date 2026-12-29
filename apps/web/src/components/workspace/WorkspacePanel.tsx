@@ -24,6 +24,7 @@ import { EditDialog, SaveDialog } from "./dialogs";
 import { ITEM_STATUS, ItemBadge, PlanCard } from "./plan";
 import { AutoRowsBoard } from "../homeRows/AutoRows";
 import { PickBoard } from "./pick";
+import { StaleShowsBoard } from "./StaleShows";
 import { CaptureButton } from "../capture/Capture";
 import { PanelDecoration, brandStyle, hearthPanelBrand } from "../panels/brands";
 import { useMeasuredSize } from "../panels/size";
@@ -370,7 +371,9 @@ export function WorkspacePanel({
   // the work"). The list layout keeps its own scroller (it only draws the rows in view).
   const flow =
     (size === "mobile" || size === "compact") &&
-    (spec.layout?.kind === "auto-rows" || spec.layout?.kind === "pick");
+    (spec.layout?.kind === "auto-rows" ||
+      spec.layout?.kind === "pick" ||
+      spec.layout?.kind === "stale-shows");
   const submittedAt = view.submission?.at;
   const filters: { id: Filter; label: string }[] = [
     { id: "all", label: `All ${total}` },
@@ -535,6 +538,11 @@ export function WorkspacePanel({
         // Ember Automated Rows: the lineup editor, its content is the lineup draft.
         <div className={flow ? "shrink-0" : "min-h-0 flex-1"}>
           <AutoRowsBoard serviceId={spec.layout.serviceId} flow={flow} />
+        </div>
+      ) : spec.layout?.kind === "stale-shows" ? (
+        // Shows nobody is watching: its own rows, its own Approve (one plan the owner OKs).
+        <div className={flow ? "shrink-0" : "min-h-0 flex-1"}>
+          <StaleShowsBoard view={view} flow={flow} />
         </div>
       ) : (
         <>
@@ -808,7 +816,7 @@ export function WorkspacePanel({
         </>
       )}
 
-      {choices.length > 0 && (
+      {choices.length > 0 && spec.layout?.kind !== "stale-shows" && (
         <footer className="border-t border-line bg-panel/95 px-4 py-3 backdrop-blur-sm">
           <div className="mb-2 flex items-center gap-3">
             <div

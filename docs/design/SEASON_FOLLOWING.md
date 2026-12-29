@@ -1,7 +1,7 @@
 # Season following: watch-driven new seasons and stale-show cleanup
 
-Status (2026-12-29): parts 1 and 2 built (part 1 on branch `feat/season-followers`, part 2 on
-`feat/season-followers-2`), not merged. Part 3 is the plan below, not built.
+Status (2026-12-29): all three parts built (part 1 on branch `feat/season-followers`, part 2 on
+`feat/season-followers-2`, part 3 on `feat/season-followers-3`), not merged.
 
 The owner keeps shows unmonitored in Sonarr to save space. That means a new season does not
 arrive on its own, and nobody notices until someone asks. The feature closes that loop from what
@@ -12,8 +12,8 @@ people actually watch:
 2. **Part 2 (built): new seasons.** A daily check of followed shows for a new season, one
    approval card for the owner that monitors that season in Sonarr and searches, and a "New
    seasons" row through Home rows so viewers see it on screen. No texts.
-3. **Part 3 (planned): stale shows.** A Forge sheet of shows nobody is watching, for removal in
-   one batch, only with the owner's approval.
+3. **Part 3 (built): stale shows.** Once a week, and when a drive runs low, one Forge sheet of
+   shows nobody is watching, for removal in one batch, only with the owner's approval.
 
 No AI is involved in any routine check. Everything Hearth learns here stays in Hearth.
 
@@ -163,7 +163,7 @@ This is people's viewing, so:
 ### What part 1 never does
 
 Change anything on Plex, Jellyfin, Emby or Sonarr. Part 1 only reads. Monitoring a season and
-searching are part 2, and only in a plan the owner approves; removing a show is part 3.
+searching are part 2, and removing a show is part 3: each only in a plan the owner approves.
 
 ## Part 2: a follower's new season
 
@@ -365,15 +365,192 @@ anyone. Unmonitor anything, delete anything, or change a season the owner did no
 unticking other seasons in the same approved save, when the series was not monitored, which the
 plan lists). Send anyone's viewing anywhere.
 
-## Part 3 (planned): stale shows
+## Part 3: stale shows
 
-A Forge sheet of shows nobody is watching, for removal in one batch, owner-approved only:
+Agreed with the owner on 12-29. Hearth looks for shows nobody is watching and lays them out in
+ONE sheet in the Forge, never a card per show. The owner unticks what to keep, chooses what goes
+for the rest and approves one plan. Nothing is ever removed without that approval.
 
-- **Requested, never started:** requested (Seerr) N days ago, and no account has a play.
-- **Dropped:** no row `following` or `watching`, and no play for 90 days or more.
-- **Never stale while anyone watches:** one account watching or following keeps a show.
+### What the apps really provide (part 3)
 
-`last_played_at` and `state` in part 1's table are what this needs.
+| Need | Where it comes from | Checked in |
+| --- | --- | --- |
+| Every show, what it takes on disk, per season, and when it was added | Sonarr `GET /api/v3/series`: `added`, `monitored`, `tvdbId`, `tmdbId`, `statistics.sizeOnDisk`, `seasons[].monitored`, `seasons[].statistics.sizeOnDisk` and `.episodeFileCount` | `sonarr-panel.ts` (the Library tab reads the same list) |
+| What is downloading now | Sonarr `GET /api/v3/queue?page=1&pageSize=1000`: `records[].seriesId` | `media-library.ts` (`arrQueue`), Download Health |
+| Who asked for a show, and when | Seerr `GET /api/v1/request?take=&skip=&filter=all&sort=added`: `type`, `createdAt`, `requestedBy.displayName`, `media.id`, `media.tvdbId`, `media.tmdbId`, `seasons[].seasonNumber` | `seerr-ops.ts` (`movieRequesters` reads the same list for films) |
+| Who texted for a show | Hearth's own Request line record (`text_requests` approved, requested or ready, with `text_people.name`) | `texts/service.ts` |
+| Who watched what | Part 1's `season_follows` (every server, every account) | `season-follows.ts` |
+| A poster | Sonarr's own image when it is TMDB's, the Request line's, else Seerr `GET /api/v1/tv/{tmdbId}` `posterPath`; shown through Hearth's poster route | `servarr-panel.ts` (`posterOf`) |
+| Free space on the drives Hearth watches | Hearth's own `volumes` table (Storage and Drive Health keep it current) | `monitor/engine.ts`, `storage/center-service.ts` |
+| Removing a show with its files | Sonarr `DELETE /api/v3/series/{id}?deleteFiles=true` | the existing `app-arr-delete` step (`arr-resource-operations.ts`) |
+| Deleting whole seasons' files | Sonarr `GET /api/v3/episodefile?seriesId=`, then `DELETE /api/v3/episodefile/bulk` with `{ "episodeFileIds": [...] }` | Sonarr's own season delete; new here (`sonarr-season-files-step.ts`) |
+| Unticking seasons, or the series | Sonarr `PUT /api/v3/series/{id}` | the existing series edit (`monitoredSeasons` in `app-arr-edit`) and `app-sonarr-set-monitored` |
+| Letting a title be asked for again | Seerr `DELETE /api/v1/media/{id}` (its Clear Data: the title's record and every request for it), or `DELETE /api/v1/request/{id}` for one request | `seerr-ops.ts` (the request delete is the existing Stop tracking) |
+
+**Not available, so not invented:**
+
+- Sonarr does not say when a show's files arrived without a read per show, so "landing" is the
+  day Sonarr got the show (`added`).
+- Plex does not record a season marked watched by hand (see part 1), so on Plex such a show can
+  look unwatched. This is why nothing goes without the owner's own look at the sheet.
+- Seerr has no "requested by" for a show Hearth's Request line asked for on someone's behalf: the
+  Request line's own record names who texted.
+
+### What is stale
+
+`packages/core/src/stale-shows.ts` (`staleShow`, pure and unit tested). A show in Sonarr with
+files on disk is stale when either:
+
+- **Requested, never started:** it was asked for (the request app or the Request line) and no
+  account on any media server has played any of it, **90 days** or more after it was added (the
+  owner sets 30 to 365).
+- **Everyone stopped watching:** somebody started it, nobody has played any of it for **90 days**
+  or more (30 to 365), and nobody finished the latest season the library has.
+
+Never stale, checked first:
+
+| Why not | What it means |
+| --- | --- |
+| Anyone is watching it | Any account on any server partway through a season (a play in the last 60 days), the owner's own included; or any play inside the dropped days |
+| Somebody finished the latest season on disk | They follow the show and are waiting for the next season |
+| Added lately | The show was added, or asked for again, within the grace period (**30 days**; 7 to 180) |
+| Kept | The owner unticked it once; it is on the Kept list until they undo that |
+| A new season card | Part 2 has a card for it waiting for the owner's OK, or approved |
+| Downloading | Sonarr's queue has something of it now |
+| Nothing on disk | There is nothing to get back |
+| Not asked for, never started | The owner added it by hand; Hearth leaves it alone |
+
+Plays are matched to a Sonarr show by TVDB, TMDB or IMDb id, and, for a show a media server
+matched to nothing or to something else, by name and year. A doubt counts as a play: it can only
+keep a show off the sheet.
+
+Hearth decides nothing at all when it cannot be sure: a media server not read in the last 26
+hours (or whose last read failed), no media server linked, or a request app that does not
+answer. The card then says why. A Sonarr that does not answer is left out, and that is said too.
+
+### When Hearth looks
+
+`apps/server/src/apps/stale-shows.ts` (`StaleShows`), plain code, on part 1's ten-minute timer:
+
+- **Once a week.** A look that could not be made is tried again six hours later.
+- **When a watched drive runs low:** less than **10%** free (the owner sets up to 50, or never)
+  on two looks in a row, so one odd reading opens nothing. One review each time a drive drops
+  below the line; not again until it has been back above it. The sheet says which drive. A
+  review that could not be made then (a server unread) is not spent: it is tried again.
+- **Look now** on the card (and Ember, when asked): reads the media servers first.
+
+A look changes nothing on any app.
+
+### The sheet
+
+One Forge sheet, made by Hearth (layout `stale-shows`, like the Automated Rows lineup: no AI
+writes it), with no conversation of its own. It waits under the Forge like any sheet. While no
+plan has been made from it, the next look fills the same sheet again and keeps the owner's
+choices; when nothing is stale any more, an untouched sheet is taken away. While a plan made from
+it waits for the owner or runs, a look leaves it alone (one review at a time); once that plan
+has ended the sheet is a record, and the next look makes a new one. At most 50 shows, the most
+space first; the rest are on the next sheet.
+
+The words:
+
+- Title: "Shows nobody is watching".
+- Under it: "3 shows nobody is watching, about 65.5 GB to get back. Untick a show to keep it:
+  Hearth remembers, and will not suggest it again. Choose what goes for the rest, then approve
+  one plan. Nothing is removed before that." With "Opened because Film is down to 5% free." when
+  low space opened it.
+- At the top: "You get back 65.5 GB" (it follows every tick and choice) and "3 of 3 ticked to
+  go".
+- Each show: a tick, its poster, its name and year, "Requested, never started" or "Everyone
+  stopped watching", "Requested by jordan_p (Seerr) · Added Nov 24, 2025" (or "Nobody asked for
+  it"), "Nobody has started it" or "Last watched Aug 31, 2026 by 1 account, 3 episodes watched",
+  what goes, and what that gets back.
+- What goes, per show: **Remove the whole show** ("Sonarr removes the show and deletes its
+  files."), **Remove the seasons nobody reached** ("Season 2 is deleted and no longer monitored.
+  The rest stays."; offered only when somebody started the show and a season on disk has no play
+  by anyone), **Remove the files, keep it in Sonarr** ("Its files are deleted. The show stays
+  listed in Sonarr, not monitored.").
+- Suggested: the seasons nobody reached when somebody watched some of it (the whole show when
+  every season on disk was started), the whole show when nobody started it.
+- Unticked: "Kept. Hearth will not suggest it again." It is on the Kept list at once; ticking it
+  again takes it off.
+- The button: **Review the plan**, then the plan's own card with **Approve and run**.
+
+### The plan
+
+One of Hearth's ordinary plans, made with `requestedBy: "you"` so it always waits, from the
+sheet's choices frozen at that moment (the Forge's own snapshot, so each step belongs to one
+show). Before it is made, the media servers are read and every ticked show is decided again: one
+that is no longer stale is left out, and the sheet says which and why.
+
+- Title: "Remove 3 shows nobody is watching (65.5 GB)".
+- Why: "You went through the shows nobody is watching in the Forge: 3 to remove, 1 kept. About
+  65.5 GB comes back."
+- If you approve: "Each show is checked again just before it goes: one that was watched since, or
+  is downloading now, is skipped. Deleted files go to Sonarr's recycle bin if it has one,
+  otherwise they are gone for good. If you decline, nothing changes."
+
+The steps per show, in order:
+
+| What goes | Steps |
+| --- | --- |
+| The whole show | `app-arr-delete` (series, `deleteFiles: true`); then, for each request app that has it, `app-seerr-remove` with `clear: "title"` |
+| The seasons nobody reached | `app-arr-edit` (series, `monitoredSeasons` without those seasons), only when one of them is ticked; `app-sonarr-delete-file` with `seriesId` and `seasons: "2,3"`; then `app-seerr-remove` with `clear: "request"` for a request that asked only for seasons now gone |
+| The files, show kept | `app-sonarr-set-monitored` (`seriesId`, `monitored: false`), only when the series is monitored; `app-sonarr-delete-file` with `seriesId` and `seasons: "all"`; then `app-seerr-remove` with `clear: "title"` |
+
+New steps, both variants of ones Hearth had:
+
+- **`app-sonarr-delete-file` by series and seasons** (`sonarr-season-files-step.ts`): the plan
+  counts the files and their size and says where deleted files go; the run reads again and stops
+  if a file has arrived in those seasons since (something was downloaded: nothing is deleted),
+  deletes in one call, and reads back. The space freed is counted only when verified.
+- **`app-seerr-remove` with `clear`**: unlike Stop tracking, nothing is marked as in the library,
+  because the point is that it can be asked for again. `title` clears the title with every
+  request for it; `request` removes one request.
+
+One existing step says more than it did: `app-arr-delete` with `deleteFiles` now reports the
+space the removed title took (as the app said just before removing it), so the plan's "Verified
+space freed" counts whole shows too.
+
+Each show stands alone (the Forge's per-item plans): a show that is skipped or fails never stops
+the others, and a later step for a show whose earlier step did not complete is skipped.
+
+**Before each step** (`StaleShows.check`, beside the Forge's own check that the owner did not
+change their mind):
+
+| Since the sheet was made | What happens |
+| --- | --- |
+| The owner changed it to Keep, or it is on the Kept list | Skipped: "You changed it to "Keep" after this plan was made." |
+| Somebody played some of it | Skipped: "It was watched since the sheet was made." |
+| Sonarr is downloading some of it | Skipped: "It is downloading now." |
+| A new season of it got a card, or was approved | Skipped: "A new season of it is waiting for your OK or was approved." |
+| A media server could not be read as the plan started | Every show skipped: Hearth cannot be sure nobody watched it since |
+
+The media servers are read once for the plan, before its first show.
+
+### The data (part 3)
+
+No new table. The setting `stale_shows` holds the owner's numbers, the Kept list (show, title,
+year, when), when Hearth last looked and what it said, the sheet's id, and what it remembers of
+drives reading low. The sheet is an ordinary Forge sheet; its rows carry counts (accounts that
+watched, episodes watched), the requester's name, and which Sonarr series each is.
+
+### Who sees what (part 3)
+
+- **The owner:** the sheet, and the **Shows nobody is watching** part of the Season followers
+  card (what the last look found, **Look now**, **Open the list**, the numbers, the Kept list
+  with **Suggest again**).
+- **Ember:** reads `GET /api/stale-shows` and the sheet like any Forge sheet: counts, never who
+  watched. The name of whoever asked for a show is there, as the owner asked. Ember may look
+  (`POST /api/stale-shows/look`), which changes nothing on any app; the choices, the Kept list,
+  the settings and Approve are the owner's (through a plan otherwise), and the removal is always
+  a plan the owner approves. Part 1's rule stands: the list of followers stays on her never-list.
+- **Viewers:** nothing.
+
+### What part 3 never does
+
+Remove, unmonitor or clear anything without the owner's approval of that one plan. Remove a show
+anyone is watching. Suggest a show the owner kept. Send anyone's viewing anywhere, or show who
+watched. Call an AI to decide what is stale.
 
 ## Decisions for the owner (made provisionally, easy to change)
 
@@ -406,3 +583,23 @@ Part 2:
     Alternative: say "2 people finished Season 1".
 14. **Still to tighten:** every season of a followed show is decided again only when it gets a
     new play; a Sonarr linked later corrects earlier guesses at the next play, not daily.
+
+Part 3:
+
+15. **A show nobody asked for and nobody started is never stale.** The agreed rule names requested
+    shows; one the owner added by hand is left alone. Alternative: list those too.
+16. **"Landing" is the day Sonarr got the show.** Alternative: the day its first file arrived (a
+    read per show).
+17. **A dropped show with no season nobody reached suggests the whole show.** Somebody got a few
+    episodes into its only season and stopped: there is no smaller thing to remove.
+18. **Specials are never "a season nobody reached"** (part 1 does not count their plays); they go
+    only with the whole show or all its files.
+19. **Keep is remembered the moment a show is unticked,** not at Approve, so closing the sheet
+    never loses it.
+20. **Clearing the request app uses its Clear Data for a show that went** (so it can be asked for
+    again at once), and only removes a request when seasons went.
+21. **Low space is a share of the drive (10%),** on any drive Hearth watches, not only the one the
+    shows are on: Hearth cannot always tell which drive a Sonarr folder is on.
+22. **Hearth decides nothing when a media server was not read in the last day.** Safer than
+    guessing; the card says why.
+23. **No notification yet.** The sheet waits in the Forge (its count shows there) and on the card.

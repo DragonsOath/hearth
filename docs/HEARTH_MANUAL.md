@@ -50,6 +50,7 @@ Hearth is a homelab control center that lives on your PC (Linux or Windows). In 
 - Overseerr / Jellyseerr: requests with release dates, overdue ones flagged, **Stop tracking**.
 - Plex, Jellyfin, Emby, Tautulli: who is watching (stop a stream), libraries, scans, tasks, users.
 - **Season followers**: who has finished a season of which show, on every media server, for every account; a new season of a followed show asks you once before Sonarr monitors it, and shows in a **New seasons** row when it arrives.
+- **Shows nobody is watching**: once a week, and when a drive runs low, Hearth lists the shows nobody started or everyone dropped in one Forge sheet, with what each would give back. Untick to keep, choose what goes, approve one plan.
 - qBittorrent, Deluge, Transmission, SABnzbd, NZBGet: every download, with pause, resume, recheck and more as small plans.
 - Wizarr: make invitation links for your media server.
 - Home Assistant: lights and switches, routines, automations and scenes.
@@ -1832,7 +1833,8 @@ Good to know:
   seen; on Jellyfin and Emby it is.
 - This is people's viewing. It stays in Hearth, is never written to a log, and Ember cannot read
   it.
-- Still to come: a list of shows nobody watches any more, to remove in one go.
+- Shows nobody watches any more are at the bottom of the same card: see **Shows nobody is
+  watching** below.
 
 #### New seasons
 
@@ -1892,6 +1894,81 @@ does not rely on them and does not change them.
 Ember can see that a season's approval is waiting, where each followed show's next season
 stands, and the row's switch (it changes the switch only through a plan you approve). It cannot
 read the list of who follows what.
+
+<!-- feature: stale-shows -->
+
+### Shows nobody is watching
+
+At the bottom of the **Season followers** card in **Home rows**. Hearth looks for shows that are
+taking space and that nobody is watching, and lays them out in one sheet in the Forge for you to
+go through. Nothing is ever removed until you approve the plan there. No AI decides what is
+stale; it is plain rules.
+
+A show in Sonarr is stale when:
+
+- **Requested, never started:** somebody asked for it (through Seerr or the Request line) and
+  nobody on any server has played any of it, 90 days after it was added.
+- **Everyone stopped watching:** somebody started it, nobody has played any of it for 90 days,
+  and nobody finished the latest season you have.
+
+Never on the list: a show anyone is watching (any account on any server, yours included), one
+somebody finished the latest season of (they are waiting for more), one added or asked for again
+in the last 30 days, one with a new season waiting for your OK or approved, anything downloading,
+a show you added yourself that nobody asked for, and any show you kept.
+
+When Hearth looks:
+
+- **Once a week**, on its own.
+- **When a drive runs low:** less than 10% free on a drive Hearth watches, seen twice in a row.
+  The sheet says which drive.
+- **Look now** on the card, any time. It reads your media servers first, then opens the list.
+
+On the card:
+
+- What the last look found and when, and **Open the list** while a sheet is waiting.
+- **What counts as stale**: the days for **Asked for, and nobody started it after** (30 to 365),
+  **Started, and nobody has watched it for** (30 to 365), **Leave a show alone for its first**
+  (7 to 180), and **Also look when a drive has less than** (a share of the drive that is free,
+  or **Never for low space**).
+- **Kept shows**: every show you kept, with **Suggest again** to undo it.
+
+On the sheet, called **Shows nobody is watching**:
+
+- **You get back** at the top: the total, which follows every tick and choice.
+- Each show has its poster, its name, why it is there, who asked for it, when it was added, when
+  it was last watched and by how many accounts, how many episodes were watched, and what
+  removing it gives back. It shows how many accounts watched, never who.
+- **Untick** a show to keep it. Hearth remembers at once and does not suggest it again, until
+  you press **Suggest again** in **Kept shows**.
+- Choose what goes for each ticked show:
+  - **Remove the whole show**: Sonarr removes it and deletes its files.
+  - **Remove the seasons nobody reached**: those seasons' files are deleted and they are no
+    longer monitored; the rest stays. Offered when somebody started the show and a season on
+    disk has no play by anyone.
+  - **Remove the files, keep it in Sonarr**: its files are deleted and the show stays listed,
+    not monitored.
+- Hearth suggests the seasons nobody reached when somebody watched some of it, and the whole
+  show when nobody started it.
+- **Review the plan** makes one plan for every ticked show. It waits for you like any plan:
+  **Approve and run**, or decline and nothing changes.
+
+When the plan runs, each show is checked again just before it goes. A show that was watched
+since the sheet was made, is downloading now, got a new season approved, or that you changed to
+Keep is skipped, and its row says so. One show being skipped never stops the others. Deleted
+files go to Sonarr's recycle bin if you set one up, otherwise they are gone for good. The show's
+request in Seerr is cleared, so anyone can ask for it again.
+
+Good to know:
+
+- It is about shows in Sonarr, not movies.
+- One list at a time. Until you have gone through it, each look fills the same list again and
+  keeps your choices. While its plan is waiting for you, Hearth leaves it alone.
+- Hearth decides nothing when it has not read a media server in the last day, or when Seerr does
+  not answer: the card says why, and it tries again later.
+- Plex does not record a season marked watched by hand, so such a show can look unwatched. That
+  is one reason nothing goes without your own look at the list.
+- Ember can read the list (counts, and who asked for a show), can look again when you ask, and
+  can explain any row. Choosing, keeping and approving are yours.
 
 <!-- feature: screening-room -->
 

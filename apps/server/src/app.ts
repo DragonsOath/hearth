@@ -68,7 +68,7 @@ import { serviceTimeline } from "./store/timeline";
 import { readHostCounters } from "./monitor/host-counters";
 import { PlexLink } from "./credentials/plex-link";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, like } from "drizzle-orm";
+import { and, desc, eq, inArray, like } from "drizzle-orm";
 import { z, ZodError } from "zod";
 import {
   AI_NAME_PATTERN,
@@ -326,6 +326,7 @@ import { CrucibleKeeper } from "./apps/crucible-keeper";
 import { AutoRows, autoRowsSteps } from "./apps/auto-rows";
 import { SeasonFollows } from "./apps/season-follows";
 import { SeasonNews } from "./apps/season-news";
+import { StaleShows } from "./apps/stale-shows";
 import { sonarrAired } from "./apps/season-history";
 import { HomeRows } from "./apps/home-rows";
 import { CredentialError } from "./credentials/broker";
@@ -2154,6 +2155,22 @@ export async function buildApp({
               unmonitor: z.number().int().optional(),
               forget: z.number().int().optional(),
               have: z.object({ tmdbId: z.number().int(), on: z.boolean() }).strict().optional(),
+              /** Show requests the stand-in Seerr holds as well (stale shows). */
+              showRequests: z
+                .array(
+                  z
+                    .object({
+                      tvdbId: z.number().int(),
+                      tmdbId: z.number().int(),
+                      title: z.string().max(120),
+                      by: z.string().max(60),
+                      daysAgo: z.number().int().min(0).max(5000),
+                      seasons: z.array(z.number().int()).max(40).optional(),
+                    })
+                    .strict(),
+                )
+                .max(20)
+                .optional(),
             })
             .strict()
             .optional(),
@@ -4792,6 +4809,187 @@ export async function buildApp({
         detail,
       }),
   });
+  // Season following, part 3: shows nobody is watching. Once a week, and when a drive Hearth
+  // watches runs low, plain code decides every Sonarr show again and lays the stale ones out in
+  // ONE Forge sheet. The owner unticks what to keep and approves one plan; nothing is removed
+  // before that, and each show is checked again just before its step runs.
+  const seerrServices = async () =>
+    (await db.select().from(tables.services))
+      .filter(
+        (x) =>
+          appOf(x) === "seerr" &&
+          x.lifecycle === "active" &&
+          x.localUrl &&
+          !x.checkTarget?.startsWith("demo:"),
+      )
+      .map((x) => ({ id: x.id, name: x.name }));
+  const staleShows = new StaleShows(handle, {
+    servers: followServers,
+    sonarrs: async () =>
+      (await db.select().from(tables.services))
+        .filter(
+          (r) =>
+            r.lifecycle === "active" &&
+            r.localUrl &&
+            appOf(r) === "sonarr" &&
+            !r.checkTarget?.startsWith("demo:"),
+        )
+        .map((x) => ({ id: x.id, name: x.name })),
+    arrGet: async <T>(serviceId: string, path: string) => {
+      const x = await db
+        .select()
+        .from(tables.services)
+        .where(eq(tables.services.id, serviceId))
+        .get();
+      if (!x?.localUrl) throw new ConflictError("Hearth does not know that Sonarr's address.");
+      const r = await crucibleLib.arr<T>(
+        { id: x.id, name: x.name, localUrl: x.localUrl },
+        "GET",
+        path,
+        "look for shows nobody is watching (season following)",
+      );
+      if (!r.ok) throw new ConflictError(`${x.name} answered ${r.status}.`);
+      return r.data;
+    },
+    seerrs: seerrServices,
+    // Seerr takes its key the way Sonarr does (X-Api-Key), so the same broker read serves both.
+    seerrGet: async <T>(serviceId: string, path: string) => {
+      const x = await db
+        .select()
+        .from(tables.services)
+        .where(eq(tables.services.id, serviceId))
+        .get();
+      if (!x?.localUrl) throw new ConflictError("Hearth does not know the request app's address.");
+      const r = await crucibleLib.arr<T>(
+        { id: x.id, name: x.name, localUrl: x.localUrl },
+        "GET",
+        path,
+        "read who asked for each show (season following)",
+      );
+      if (!r.ok) throw new ConflictError(`${x.name} answered ${r.status}.`);
+      return r.data;
+    },
+    // The Request line's own record of who texted for a show the owner then approved.
+    texted: async () => {
+      const people = await db.select().from(tables.textPeople);
+      const rows = await db
+        .select()
+        .from(tables.textRequests)
+        .where(inArray(tables.textRequests.state, ["approved", "requested", "ready"]));
+      return rows
+        .filter((r) => r.title?.mediaType === "tv" && !r.test)
+        .map((r) => ({
+          tmdbId: r.title!.tmdbId,
+          by: people.find((p) => p.id === r.personId)?.name ?? "Someone",
+          at: r.at,
+          ...(r.title!.poster ? { poster: r.title!.poster } : {}),
+        }));
+    },
+    drives: async () =>
+      (await db.select().from(tables.volumes)).map((v) => ({
+        label: v.label,
+        mount: v.mount,
+        totalTb: v.totalTb,
+        usedTb: v.usedTb,
+      })),
+    // Every media server's new plays, read now; the names of the ones that could not be read.
+    sync: async () => {
+      const failed: string[] = [];
+      for (const server of await followServers())
+        await seasonFollows.sync(server).catch(() => failed.push(server.name));
+      return failed;
+    },
+    sheets: {
+      create: (spec) => workspaces.createStaleShows(spec),
+      rewrite: (id, spec) => workspaces.rewriteStaleShows(id, spec),
+      get: (id) => workspaces.get(id),
+      select: (id, changes) => workspaces.select(id, changes),
+      submit: (id) => workspaces.submit(id),
+      remove: (id) => workspaces.remove(id),
+    },
+    jobs: {
+      create: (input) => jobs.create(input),
+      supersede: (id, by) => jobs.supersede(id, by),
+    },
+  });
+  // Before each step of a plan made from that sheet: the show must still be stale.
+  const sheetCheck = jobs.itemCheck;
+  jobs.itemCheck = async (job, step) =>
+    (await sheetCheck?.(job, step)) ?? (await staleShows.check(job, step));
+  // What Hearth found, the settings, the Kept list and the sheet waiting in the Forge. Counts
+  // only: no account's name is in it, so Ember may read it too.
+  app.get("/api/stale-shows", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    return staleShows.view();
+  });
+  // Look now: reads the media servers, decides every show again and fills the sheet. Nothing on
+  // any app changes.
+  app.post("/api/stale-shows/look", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const out = await plainly(() => staleShows.look({ fresh: true }));
+    return { ...out, view: await staleShows.view() };
+  });
+  // The owner's own taps act at once; Ember changes a setting or the Kept list only through a
+  // plan the owner approves (hearth-api-call), like any setting.
+  app.post("/api/stale-shows/settings", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const body = z
+      .object({
+        neverStartedDays: z.number().int().optional(),
+        droppedDays: z.number().int().optional(),
+        graceDays: z.number().int().optional(),
+        lowSpacePercent: z.number().int().optional(),
+      })
+      .strict()
+      .parse(request.body);
+    await plainly(() => staleShows.setSettings(body));
+    return staleShows.view();
+  });
+  app.post("/api/stale-shows/keep", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const body = z
+      .object({
+        showKey: z.string().min(1).max(200),
+        keep: z.boolean(),
+        title: z.string().max(200).optional(),
+        year: z.number().int().optional(),
+      })
+      .strict()
+      .parse(request.body);
+    await plainly(() =>
+      staleShows.setKept(
+        {
+          showKey: body.showKey,
+          ...(body.title ? { title: body.title } : {}),
+          ...(body.year ? { year: body.year } : {}),
+        },
+        body.keep,
+      ),
+    );
+    return staleShows.view();
+  });
+  // One show's choice on the sheet (keep is remembered at once), and Approve: the ONE plan for
+  // every ticked show, the owner's own, so it always waits for their OK.
+  app.post("/api/stale-shows/choose", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const body = z
+      .object({
+        workspaceId: z.string().min(1).max(80),
+        itemId: z.string().min(1).max(400),
+        choice: z.enum(["whole", "seasons", "files", "keep"]),
+      })
+      .strict()
+      .parse(request.body);
+    return plainly(() => staleShows.choose(body.workspaceId, body.itemId, body.choice));
+  });
+  app.post("/api/stale-shows/approve", async (request) => {
+    if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
+    const body = z
+      .object({ workspaceId: z.string().min(1).max(80) })
+      .strict()
+      .parse(request.body);
+    return plainly(() => staleShows.approve(body.workspaceId));
+  });
   // A card follows its plan wherever it was decided (the Lair, the Jobs page, a notification).
   const afterJobs = jobs.onChange;
   jobs.onChange = () => {
@@ -4806,6 +5004,7 @@ export async function buildApp({
       await db.delete(tables.seasonFollows);
       await db.delete(tables.seasonFollowSync);
       await seasonNews.forgetForTests();
+      await staleShows.forgetForTests();
       return { ok: true };
     });
   // The owner's list: who follows what (names), each show's next season, each server's row.
@@ -4865,6 +5064,8 @@ export async function buildApp({
               `season following: ${failed.length} new-season check${failed.length === 1 ? "" : "s"} did not finish`,
             );
         })
+        // The weekly look for shows nobody is watching, and the look when a drive runs low.
+        .then(() => staleShows.tick())
         .catch((error: unknown) => app.log.error({ err: error }, "season following failed"));
     // Each server is read once an hour; the first look is a minute after starting.
     const followFirst = setTimeout(look, 60_000);

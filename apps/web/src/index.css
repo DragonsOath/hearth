@@ -1639,3 +1639,135 @@ html[data-theme="hearth"] .approval-card {
     animation: none;
   }
 }
+
+/* ---------- Ember Automated Rows (components/homeRows/AutoRows.tsx) ---------- */
+/* Shimmer text: something is working right now ("Finding a different idea…"). */
+.ar-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--color-muted) 0%,
+    var(--color-gold) 50%,
+    var(--color-muted) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.4s linear infinite;
+}
+/* Number pop-in: a count that changed. */
+.ar-pop {
+  display: inline-block;
+  animation: ar-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes ar-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Text state swap: a row's new name arrives. */
+.ar-swap {
+  animation: ar-swap 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes ar-swap {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+/* Icon swap with a small burst when a row is pinned (pin only, unpin is quiet). */
+.ar-icon-swap {
+  display: inline-grid;
+  animation: ar-icon 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes ar-icon {
+  from {
+    opacity: 0;
+    transform: rotate(-20deg) scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ar-burst::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 9999px;
+  border: 2px solid var(--color-gold);
+  animation: ar-burst 450ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  pointer-events: none;
+}
+@keyframes ar-burst {
+  from {
+    opacity: 0.8;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+/* Posters arrive in order after a refresh. */
+.ar-poster {
+  animation: fade-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+/* A refused action: the message shakes once beside its words. */
+.ar-shake {
+  animation: ar-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+@keyframes ar-shake {
+  10%,
+  90% {
+    transform: translateX(-1px);
+  }
+  30%,
+  70% {
+    transform: translateX(-3px);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+}
+.ar-menu {
+  animation: fade-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-origin: top left;
+}
+.ar-link {
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 100% / 0 1px;
+  transition: background-size 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ar-link:hover,
+.ar-link:focus-visible {
+  background-size: 100% 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ar-shimmer-text {
+    animation: none;
+    color: var(--color-gold);
+    background: none;
+  }
+  .ar-pop,
+  .ar-swap,
+  .ar-icon-swap,
+  .ar-poster,
+  .ar-shake,
+  .ar-menu {
+    animation: none;
+  }
+  .ar-burst::after {
+    display: none;
+  }
+}

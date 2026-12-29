@@ -821,6 +821,8 @@ export interface AutoRowsView {
   lastRunResult?: string;
   /** Per row: how many titles fit, for the preview. */
   counts?: Record<string, number>;
+  /** The first titles of each row, for posters in the preview (id -> name, year, Plex poster path). */
+  samples?: Record<string, { title: string; year?: number; thumb?: string }>;
   /** The draft differs from what is live. */
   changed?: boolean;
   updatedAt?: string;

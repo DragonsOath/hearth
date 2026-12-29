@@ -1,0 +1,944 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Clock,
+  History,
+  MessageCircle,
+  Pause,
+  Pencil,
+  Pin,
+  Play,
+  Plus,
+  RefreshCw,
+  Shuffle,
+  Sparkles,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import {
+  CATEGORY_EVERY,
+  CONTENT_EVERY,
+  type AutoRow,
+  type AutoRowsView,
+  type CategoryEvery,
+  type ContentEvery,
+} from "@dragon-control/core";
+import { plexArt } from "../../data/dashboards";
+import {
+  useAutoAction,
+  useAutoHistory,
+  useAutoIdeas,
+  useAutoRows,
+  type AutoIdea,
+} from "../../data/autoRows";
+import { agoWords } from "../../lib/format";
+import { JobCard } from "../cave/Progress";
+import { useCave } from "../shell/cave-context";
+import { Button, Skeleton, Switch, cx } from "../ui";
+import { useOpenWorkspace } from "../workspace/dock";
+
+/**
+ * Ember Automated Rows (owner spec 12-28). Two places, one draft: the card in Home rows (the
+ * switch, what is live, when it refreshes next, pause, history, off) and the lineup editor in the
+ * Forge beside Ember (row cards to replace, refresh, edit, pin, move and remove, then approve).
+ * Nothing on Plex changes until the owner approves the plan Approve makes.
+ */
+
+const STATE_WORDS: Record<AutoRowsView["state"], string> = {
+  off: "Off",
+  setup: "Setting up",
+  active: "On",
+  paused: "Paused",
+  error: "Needs a look",
+};
+
+const when = (iso?: string) =>
+  iso
+    ? new Date(iso).toLocaleString(undefined, {
+        weekday: "short",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : undefined;
+
+const kindsWord = (r: AutoRow) =>
+  r.kinds.length === 2 ? "Movies and shows" : r.kinds[0] === "show" ? "Shows" : "Movies";
+
+/** A short line for a row's two schedules. */
+const scheduleWords = (r: AutoRow) =>
+  [
+    r.pinned || r.categoryEvery === "never" ? "Category stays" : CATEGORY_EVERY[r.categoryEvery],
+    r.contentEvery === "never" ? "Titles stay" : CONTENT_EVERY[r.contentEvery],
+  ].join(" · ");
+
+/** The prompt that starts (or resumes) the setup conversation with Ember. */
+const setupPrompt = (name: string, fresh: boolean) =>
+  fresh
+    ? `I turned on Ember Automated Rows for ${name}. Help me set up a home screen that stays fresh without adding a single movie: keep my essential rows, and rotate discovery rows around them. Read my lineup draft (GET /api/home-rows/auto?serviceId=...) and the idea pool (GET /api/home-rows/auto/ideas), ask me only what really helps, then edit the draft (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit routes). For a theme the library's genres can't find, pick real titles from GET /api/home-rows/catalog as a curated row. Don't approve anything; I approve in the lineup.`
+    : `Let's change my Ember Automated Rows lineup for ${name}. Read the current draft (GET /api/home-rows/auto?serviceId=...) and help me adjust it; edit the draft directly, and I'll approve the changes in the lineup.`;
+
+/* ---------------------------------------------------------------------- */
+/* The card in Home rows                                                   */
+/* ---------------------------------------------------------------------- */
+
+export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; serverName: string }) {
+  const view = useAutoRows(serviceId);
+  const act = useAutoAction(serviceId);
+  const open = useOpenWorkspace();
+  const cave = useCave();
+  const [offAsk, setOffAsk] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [jobId, setJobId] = useState<string>();
+  const v = view.data;
+
+  const edit = async () => {
+    const fresh = !v || v.state === "off";
+    const out = (await act.mutateAsync({ path: "/enable" })) as {
+      workspaceId: string;
+      view: AutoRowsView;
+    };
+    open({
+      id: out.workspaceId,
+      ...(out.view.conversationId ? { conversationId: out.view.conversationId } : {}),
+    });
+    if (fresh || !out.view.conversationId)
+      cave.ask(setupPrompt(serverName, fresh).replace("serviceId=...", `serviceId=${serviceId}`));
+  };
+
+  if (view.isLoading) return <Skeleton className="h-24" />;
+  const state = v?.state ?? "off";
+  const on = state !== "off";
+
+  return (
+    <section
+      aria-label="Ember Automated Rows"
+      data-testid="auto-rows-card"
+      className="ar-card rounded-2xl border border-gold/25 bg-panel/90 p-4"
+    >
+      <div className="flex flex-wrap items-start gap-3">
+        <span
+          className="mt-0.5 grid h-9 w-9 place-items-center rounded-xl bg-gold/12 text-gold"
+          aria-hidden
+        >
+          <Sparkles strokeWidth={1.5} className="h-4.5 w-4.5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[0.95rem] font-semibold text-ink">Ember Automated Rows</h3>
+          <p className="text-[0.82rem] text-muted">
+            Fresh discovery rows from the library you already own: new titles every morning, new
+            categories every week. Your own rows and Continue Watching stay as they are.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={cx(
+              "rounded-full border px-2.5 py-0.5 text-[0.72rem] font-medium",
+              state === "active" && "border-good/40 text-good",
+              state === "error" && "border-bad/40 text-bad",
+              (state === "setup" || state === "paused") && "border-gold/40 text-gold",
+              state === "off" && "border-line text-faint",
+            )}
+            data-testid="auto-rows-state"
+            aria-live="polite"
+          >
+            {STATE_WORDS[state]}
+          </span>
+          <Switch
+            checked={on}
+            label="Ember Automated Rows"
+            onChange={(next) => {
+              if (next) void edit();
+              else setOffAsk(true);
+            }}
+          />
+        </div>
+      </div>
+
+      {v?.reason && <p className="mt-3 text-[0.82rem] text-bad">{v.reason}</p>}
+
+      {on && (
+        <div className="mt-3 space-y-3">
+          {v?.approved && (
+            <dl className="grid gap-2 text-[0.8rem] sm:grid-cols-3">
+              <div>
+                <dt className="text-faint">Rows</dt>
+                <dd className="text-ink tabular">{v.approved.rows.length}</dd>
+              </div>
+              <div>
+                <dt className="text-faint">Next refresh</dt>
+                <dd className="text-ink">
+                  {state === "active" ? (when(v.nextContentAt) ?? "Soon") : "Paused"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-faint">Last refresh</dt>
+                <dd className="text-ink" title={v.lastRunResult}>
+                  {v.lastRunAt ? agoWords(v.lastRunAt) : "Not yet"}
+                </dd>
+              </div>
+            </dl>
+          )}
+          {v?.lastRunResult && <p className="text-[0.78rem] text-faint">{v.lastRunResult}</p>}
+          {state === "setup" && !v?.approved && (
+            <p className="text-[0.82rem] text-muted">
+              Your lineup is a draft in the Forge. Nothing on Plex changes until you approve it
+              there.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button tone="primary" onClick={() => void edit()} data-testid="auto-rows-edit">
+              <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Edit with Ember
+            </Button>
+            {(state === "active" || state === "error") && (
+              <>
+                <Button
+                  onClick={() => act.mutate({ path: "/refresh-now" })}
+                  disabled={act.isPending}
+                  data-testid="auto-rows-refresh-now"
+                >
+                  <RefreshCw
+                    strokeWidth={1.5}
+                    className={cx(
+                      "h-4 w-4",
+                      act.isPending && "animate-spin motion-reduce:animate-none",
+                    )}
+                  />
+                  {act.isPending ? "Refreshing…" : "Refresh now"}
+                </Button>
+                <Button
+                  onClick={() => act.mutate({ path: "/pause" })}
+                  data-testid="auto-rows-pause"
+                >
+                  <Pause strokeWidth={1.5} className="h-4 w-4" /> Pause
+                </Button>
+              </>
+            )}
+            {state === "paused" && (
+              <Button
+                onClick={() => act.mutate({ path: "/resume" })}
+                data-testid="auto-rows-resume"
+              >
+                <Play strokeWidth={1.5} className="h-4 w-4" /> Resume
+              </Button>
+            )}
+            {v?.approved && (
+              <Button onClick={() => setHistoryOpen((o) => !o)} aria-expanded={historyOpen}>
+                <History strokeWidth={1.5} className="h-4 w-4" /> History
+              </Button>
+            )}
+          </div>
+          {act.error && (
+            <p role="alert" className="text-[0.8rem] text-bad">
+              {act.error.message}
+            </p>
+          )}
+          {historyOpen && <HistoryList serviceId={serviceId} onPlan={setJobId} />}
+        </div>
+      )}
+
+      {offAsk && (
+        <div
+          className="mt-3 space-y-2 rounded-xl border border-line bg-raised/60 p-3"
+          role="group"
+          aria-label="Turn off automated rows"
+        >
+          <p className="text-[0.85rem] text-ink">Turn off automated rows?</p>
+          <p className="text-[0.8rem] text-muted">
+            Refreshes stop right away. Keep the rows on Plex as they are now, or take them off (a
+            plan you approve; every title stays in the library).
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              onClick={() => {
+                setOffAsk(false);
+                act.mutate({ path: "/disable", body: { remove: false } });
+              }}
+              data-testid="auto-rows-off-keep"
+            >
+              Keep the rows
+            </Button>
+            <Button
+              onClick={async () => {
+                setOffAsk(false);
+                const out = (await act.mutateAsync({
+                  path: "/disable",
+                  body: { remove: true },
+                })) as { jobId?: string };
+                if (out.jobId) setJobId(out.jobId);
+              }}
+              data-testid="auto-rows-off-remove"
+            >
+              Take them off Plex
+            </Button>
+            <Button tone="quiet" onClick={() => setOffAsk(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {jobId && (
+        <div className="mt-3">
+          <JobCard id={jobId} inRows />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function HistoryList({ serviceId, onPlan }: { serviceId: string; onPlan: (id: string) => void }) {
+  const h = useAutoHistory(serviceId, true);
+  const act = useAutoAction(serviceId);
+  if (h.isLoading) return <Skeleton className="h-16" />;
+  const runs = h.data ?? [];
+  if (!runs.length) return <p className="text-[0.8rem] text-faint">No refreshes yet.</p>;
+  const words = {
+    publish: "Approved",
+    content: "Fresh titles",
+    category: "New categories",
+    rollback: "Put back",
+  };
+  return (
+    <ol className="space-y-1.5" aria-label="Refresh history">
+      {runs.map((r, i) => (
+        <li
+          key={r.at}
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-line px-3 py-2 text-[0.8rem]"
+        >
+          <Clock strokeWidth={1.5} className="h-3.5 w-3.5 text-faint" aria-hidden />
+          <span className="text-ink">{words[r.kind]}</span>
+          <span className="text-faint">{agoWords(r.at)}</span>
+          <span
+            className={cx("min-w-0 flex-1 truncate", r.ok ? "text-muted" : "text-bad")}
+            title={r.rows.join(", ")}
+          >
+            {r.rows.join(", ")}
+          </span>
+          {i > 0 && r.ok && (
+            <button
+              type="button"
+              className="ar-link text-gold"
+              onClick={async () => {
+                const out = (await act.mutateAsync({
+                  path: "/rollback",
+                  body: { index: r.index },
+                })) as { jobId: string };
+                onPlan(out.jobId);
+              }}
+            >
+              Restore this lineup
+            </button>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* The lineup editor in the Forge                                          */
+/* ---------------------------------------------------------------------- */
+
+export function AutoRowsBoard({ serviceId }: { serviceId: string }) {
+  const view = useAutoRows(serviceId);
+  const act = useAutoAction(serviceId);
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<{ row?: string; text: string }>();
+  const [jobId, setJobId] = useState<string>();
+  const [summary, setSummary] = useState<string[]>();
+  const [adding, setAdding] = useState(false);
+  const cave = useCave();
+  const v = view.data;
+  // The conversation the setup happens in: remembered, so the sheet reopens beside it.
+  const linked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const c = cave.conversationId;
+    if (!v || v.state === "off" || !c || v.conversationId === c || linked.current === c) return;
+    linked.current = c;
+    void act
+      .mutateAsync({ path: "/conversation", body: { conversationId: c } })
+      .catch(() => undefined);
+  }, [v, cave.conversationId, act]);
+
+  const run = async (key: string, req: Parameters<typeof act.mutateAsync>[0], row?: string) => {
+    setBusy(key);
+    setError(undefined);
+    try {
+      return await act.mutateAsync(req);
+    } catch (e) {
+      setError({ ...(row ? { row } : {}), text: (e as Error).message });
+      return undefined;
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  if (view.isLoading)
+    return (
+      <div className="space-y-3 p-4" aria-busy>
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-28" />
+        ))}
+      </div>
+    );
+  if (!v || v.state === "off")
+    return (
+      <p className="p-4 text-[0.9rem] text-muted">
+        Automated rows are off for this server. Turn them on in Home rows.
+      </p>
+    );
+  const rows = v.draft?.rows ?? [];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-testid="auto-rows-board">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+        <p className="mr-auto text-[0.85rem] text-muted" aria-live="polite">
+          {rows.length ? (
+            <>
+              <span className="ar-pop text-ink tabular" key={rows.length}>
+                {rows.length}
+              </span>{" "}
+              row{rows.length === 1 ? "" : "s"}
+              {v.changed
+                ? v.approved
+                  ? " · changes not live yet"
+                  : " · not live yet"
+                : " · live on Plex"}
+            </>
+          ) : (
+            "No rows yet"
+          )}
+        </p>
+        <Button
+          onClick={() => void run("undo", { path: "/undo" })}
+          disabled={Boolean(busy)}
+          aria-label="Undo the last change"
+        >
+          <Undo2 strokeWidth={1.5} className="h-4 w-4" /> Undo
+        </Button>
+        {rows.length > 0 && (
+          <Button
+            onClick={() => void run("surprise", { path: "/surprise" })}
+            disabled={Boolean(busy)}
+            data-testid="auto-rows-surprise"
+          >
+            <Shuffle strokeWidth={1.5} className="h-4 w-4" />
+            <span className={cx(busy === "surprise" && "ar-shimmer-text")}>
+              {busy === "surprise" ? "Shuffling…" : "Surprise me"}
+            </span>
+          </Button>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        {!rows.length && (
+          <div className="ar-empty rounded-2xl border border-dashed border-gold/30 p-6 text-center">
+            <Sparkles strokeWidth={1.5} className="mx-auto h-7 w-7 text-gold" aria-hidden />
+            <p className="mt-3 text-[0.95rem] text-ink">Let's make your home screen feel fresh.</p>
+            <p className="mx-auto mt-1 max-w-md text-[0.84rem] text-muted">
+              Tell Ember what you like in the chat, or let Hearth put together a starting lineup
+              from your library. You can change every row before anything goes on Plex.
+            </p>
+            <Button
+              tone="primary"
+              className="mt-4"
+              onClick={() => void run("surprise", { path: "/surprise" })}
+              disabled={Boolean(busy)}
+              data-testid="auto-rows-surprise"
+            >
+              <Shuffle strokeWidth={1.5} className="h-4 w-4" />
+              <span className={cx(busy === "surprise" && "ar-shimmer-text")}>
+                {busy === "surprise"
+                  ? "Putting a lineup together…"
+                  : "Surprise me with a starting lineup"}
+              </span>
+            </Button>
+          </div>
+        )}
+
+        <ol className="space-y-3" aria-label="Lineup">
+          {rows.map((row, i) => (
+            <RowCard
+              key={row.id}
+              row={row}
+              index={i}
+              last={i === rows.length - 1}
+              view={v}
+              serviceId={serviceId}
+              busy={busy}
+              error={error?.row === row.id ? error.text : undefined}
+              onReplace={() =>
+                void run(`replace:${row.id}`, { path: `/rows/${row.id}/replace` }, row.id)
+              }
+              onRefresh={() =>
+                void run(`refresh:${row.id}`, { path: `/rows/${row.id}/refresh` }, row.id)
+              }
+              onEdit={(patch) =>
+                void run(
+                  `edit:${row.id}`,
+                  { method: "PUT", path: `/rows/${row.id}`, body: { row: patch } },
+                  row.id,
+                )
+              }
+              onRemove={() =>
+                void run(`remove:${row.id}`, { method: "DELETE", path: `/rows/${row.id}` }, row.id)
+              }
+              onMove={(to) => {
+                const ids = rows.map((r) => r.id);
+                ids.splice(i, 1);
+                ids.splice(to, 0, row.id);
+                void run(`move:${row.id}`, { path: "/order", body: { ids } }, row.id);
+              }}
+              onAsk={() =>
+                cave.ask(
+                  `About my automated row “${row.name}” (row id ${row.id}, lineup for serviceId=${serviceId}): `,
+                  { typed: true },
+                )
+              }
+            />
+          ))}
+        </ol>
+
+        {rows.length > 0 && rows.length < 12 && (
+          <div>
+            {adding ? (
+              <IdeaPicker
+                serviceId={serviceId}
+                onPick={(idea) => {
+                  setAdding(false);
+                  void run("add", { path: "/rows", body: { row: { template: idea.id } } });
+                }}
+                onClose={() => setAdding(false)}
+              />
+            ) : (
+              <Button onClick={() => setAdding(true)} data-testid="auto-rows-add">
+                <Plus strokeWidth={1.5} className="h-4 w-4" /> Add a row
+              </Button>
+            )}
+          </div>
+        )}
+        {error && !error.row && (
+          <p role="alert" className="ar-shake text-[0.82rem] text-bad">
+            {error.text}
+          </p>
+        )}
+      </div>
+
+      {rows.length > 0 && (
+        <div className="space-y-2 border-t border-line px-4 py-3">
+          {summary && (
+            <ul className="space-y-0.5 text-[0.78rem] text-muted" aria-label="What approving does">
+              {summary.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          )}
+          {jobId ? (
+            <JobCard id={jobId} inRows />
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              {v.approved && v.changed && (
+                <Button
+                  onClick={() => void run("discard", { path: "/discard" })}
+                  disabled={Boolean(busy)}
+                >
+                  Drop changes
+                </Button>
+              )}
+              <Button
+                tone="primary"
+                className="ml-auto"
+                disabled={Boolean(busy) || (Boolean(v.approved) && !v.changed)}
+                onClick={async () => {
+                  const out = (await run("approve", { path: "/approve" })) as
+                    { jobId: string; summary: string[] } | undefined;
+                  if (out) {
+                    setSummary(out.summary);
+                    setJobId(out.jobId);
+                  }
+                }}
+                data-testid="auto-rows-approve"
+              >
+                <span className={cx(busy === "approve" && "ar-shimmer-text")}>
+                  {busy === "approve"
+                    ? "Checking the lineup…"
+                    : v.approved
+                      ? v.changed
+                        ? "Apply changes"
+                        : "Live on Plex"
+                      : "Approve & enable"}
+                </span>
+              </Button>
+            </div>
+          )}
+          <p className="text-[0.74rem] text-faint">
+            Approving makes a plan you OK once. After that Hearth refreshes only these rows each
+            morning; pause or turn off any time in Home rows.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RowCard({
+  row,
+  index,
+  last,
+  view,
+  serviceId,
+  busy,
+  error,
+  onReplace,
+  onRefresh,
+  onEdit,
+  onRemove,
+  onMove,
+  onAsk,
+}: {
+  row: AutoRow;
+  index: number;
+  last: boolean;
+  view: AutoRowsView;
+  serviceId: string;
+  busy?: string;
+  error?: string;
+  onReplace: () => void;
+  onRefresh: () => void;
+  onEdit: (patch: Partial<AutoRow>) => void;
+  onRemove: () => void;
+  onMove: (to: number) => void;
+  onAsk: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(row.name);
+  const [burst, setBurst] = useState(false);
+  const titles = Object.values(row.titles ?? {}).flat();
+  const count = view.counts?.[row.id];
+  const replacing = busy === `replace:${row.id}`;
+  const refreshing = busy === `refresh:${row.id}`;
+  const any = Boolean(busy);
+  const prevName = useRef(row.name);
+  const [swapped, setSwapped] = useState(false);
+  useEffect(() => {
+    if (prevName.current !== row.name) {
+      prevName.current = row.name;
+      setName(row.name);
+      setSwapped(true);
+      const t = setTimeout(() => setSwapped(false), 400);
+      return () => clearTimeout(t);
+    }
+  }, [row.name]);
+  const curated = "curated" in row.source;
+
+  return (
+    <li
+      className={cx(
+        "ar-row rounded-2xl border bg-raised/40 p-3",
+        row.pinned ? "border-gold/40" : "border-line",
+      )}
+      data-testid="auto-rows-row"
+      aria-label={row.name}
+    >
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 w-5 text-right text-[0.78rem] text-faint tabular" aria-hidden>
+          {index + 1}
+        </span>
+        <div className="min-w-0 flex-1">
+          {editing ? (
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setEditing(false);
+                if (name.trim() && name.trim() !== row.name) onEdit({ name: name.trim() });
+              }}
+            >
+              <label className="sr-only" htmlFor={`ar-name-${row.id}`}>
+                Row name
+              </label>
+              <input
+                id={`ar-name-${row.id}`}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={60}
+                autoFocus
+                className="min-h-10 min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 text-[0.9rem] text-ink"
+              />
+              <Button type="submit">Save</Button>
+            </form>
+          ) : (
+            <h4
+              className={cx(
+                "text-[0.95rem] font-semibold text-ink",
+                swapped && "ar-swap",
+                replacing && "ar-shimmer-text",
+              )}
+            >
+              {replacing ? "Finding a different idea…" : row.name}
+            </h4>
+          )}
+          <p className="text-[0.8rem] text-muted">
+            {row.purpose || (curated ? "Picked by Ember from your library." : "")}
+          </p>
+          <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[0.74rem] text-faint">
+            <span>{kindsWord(row)}</span>
+            <span>
+              <span className="ar-pop tabular" key={titles.length}>
+                {titles.length}
+              </span>{" "}
+              showing
+              {count !== undefined && (
+                <>
+                  {" "}
+                  of <span className="tabular">{count}</span> that fit
+                </>
+              )}
+            </span>
+            <span>{scheduleWords(row)}</span>
+            {curated && <span className="text-gold">Ember's list</span>}
+          </p>
+          {count !== undefined && count < 5 && (
+            <p className="mt-1 text-[0.76rem] text-gold">
+              Few titles fit this row. Replace it, or ask Ember for a wider theme.
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          aria-pressed={row.pinned}
+          aria-label={
+            row.pinned ? `Unpin “${row.name}”` : `Pin “${row.name}” so its category stays`
+          }
+          title={
+            row.pinned
+              ? "Pinned: the category stays (titles still refresh)"
+              : "Pin: keep this category"
+          }
+          disabled={any}
+          onClick={() => {
+            if (!row.pinned) {
+              setBurst(true);
+              setTimeout(() => setBurst(false), 500);
+            }
+            onEdit({ pinned: !row.pinned });
+          }}
+          className={cx(
+            "ar-pin relative grid min-h-11 min-w-11 place-items-center rounded-lg",
+            row.pinned ? "text-gold" : "text-faint hover:text-ink",
+            burst && "ar-burst",
+          )}
+        >
+          <span className="ar-icon-swap" key={String(row.pinned)}>
+            <Pin
+              strokeWidth={1.5}
+              className={cx("h-4 w-4", row.pinned && "fill-current")}
+              aria-hidden
+            />
+          </span>
+        </button>
+      </div>
+
+      {titles.length > 0 && (
+        <ul
+          className={cx(
+            "mt-3 flex gap-2 overflow-hidden",
+            refreshing && "opacity-50 transition-opacity",
+          )}
+          aria-label={`Titles in ${row.name}`}
+        >
+          {titles.slice(0, 8).map((id, i) => {
+            const s = view.samples?.[id];
+            return (
+              <li
+                key={`${id}-${i}`}
+                className="ar-poster w-[4.5rem] shrink-0"
+                style={{ animationDelay: `${i * 30}ms` }}
+              >
+                <Poster serviceId={serviceId} thumb={s?.thumb} title={s?.title} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {editing && (
+        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+          <label className="text-[0.76rem] text-muted">
+            Category
+            <select
+              value={row.categoryEvery}
+              onChange={(e) => onEdit({ categoryEvery: e.target.value as CategoryEvery })}
+              className="mt-1 block min-h-10 w-full rounded-lg border border-line bg-panel px-2 text-[0.84rem] text-ink"
+            >
+              {Object.entries(CATEGORY_EVERY).map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-[0.76rem] text-muted">
+            Titles
+            <select
+              value={row.contentEvery}
+              onChange={(e) => onEdit({ contentEvery: e.target.value as ContentEvery })}
+              className="mt-1 block min-h-10 w-full rounded-lg border border-line bg-panel px-2 text-[0.84rem] text-ink"
+            >
+              {Object.entries(CONTENT_EVERY).map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-[0.76rem] text-muted">
+            How many
+            <select
+              value={row.size}
+              onChange={(e) => onEdit({ size: Number(e.target.value) })}
+              className="mt-1 block min-h-10 w-full rounded-lg border border-line bg-panel px-2 text-[0.84rem] text-ink"
+            >
+              {[10, 15, 20, 25, 30, 40].map((n) => (
+                <option key={n} value={n}>
+                  {n} titles
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="ar-shake mt-2 text-[0.8rem] text-bad">
+          {error}
+        </p>
+      )}
+
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        <Button onClick={onReplace} disabled={any} className="px-3" data-testid="auto-rows-replace">
+          <Shuffle strokeWidth={1.5} className="h-4 w-4" /> {replacing ? "Replacing…" : "Replace"}
+        </Button>
+        <Button onClick={onRefresh} disabled={any} className="px-3" data-testid="auto-rows-refresh">
+          <RefreshCw
+            strokeWidth={1.5}
+            className={cx("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")}
+          />
+          {refreshing ? "Refreshing…" : "Refresh titles"}
+        </Button>
+        <Button onClick={() => setEditing((e) => !e)} aria-expanded={editing} className="px-3">
+          <Pencil strokeWidth={1.5} className="h-4 w-4" /> {editing ? "Done" : "Edit"}
+        </Button>
+        <Button onClick={onAsk} className="px-3">
+          <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Ask Ember
+        </Button>
+        <span className="ml-auto flex gap-1">
+          <button
+            type="button"
+            className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30"
+            onClick={() => onMove(index - 1)}
+            disabled={any || index === 0}
+            aria-label={`Move “${row.name}” up`}
+          >
+            <ArrowUp strokeWidth={1.5} className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30"
+            onClick={() => onMove(index + 1)}
+            disabled={any || last}
+            aria-label={`Move “${row.name}” down`}
+          >
+            <ArrowDown strokeWidth={1.5} className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-bad"
+            onClick={onRemove}
+            disabled={any}
+            aria-label={`Remove “${row.name}”`}
+          >
+            <Trash2 strokeWidth={1.5} className="h-4 w-4" />
+          </button>
+        </span>
+      </div>
+    </li>
+  );
+}
+
+function IdeaPicker({
+  serviceId,
+  onPick,
+  onClose,
+}: {
+  serviceId: string;
+  onPick: (idea: AutoIdea) => void;
+  onClose: () => void;
+}) {
+  const ideas = useAutoIdeas(serviceId, true);
+  if (ideas.isLoading) return <Skeleton className="h-40" />;
+  const list = (ideas.data ?? [])
+    .filter((i) => !i.inUse && !i.tooSmall && i.inSeason)
+    .sort((a, b) => b.count - a.count);
+  return (
+    <div
+      className="ar-menu rounded-2xl border border-line bg-panel p-2"
+      role="listbox"
+      aria-label="Row ideas"
+    >
+      <div className="flex items-center justify-between px-2 py-1">
+        <p className="text-[0.82rem] text-muted">Ideas that fit your library</p>
+        <button type="button" className="ar-link text-[0.8rem] text-gold" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <ul className="max-h-72 overflow-y-auto">
+        {list.map((idea) => (
+          <li key={idea.id}>
+            <button
+              type="button"
+              role="option"
+              aria-selected={false}
+              onClick={() => onPick(idea)}
+              className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left hover:bg-raised focus-visible:bg-raised"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-[0.86rem] text-ink">{idea.name}</span>
+                <span className="block truncate text-[0.74rem] text-faint">{idea.purpose}</span>
+              </span>
+              <span className="text-[0.74rem] text-faint tabular">{idea.count} titles</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** A title's poster; a picture that fails to load becomes a quiet tile with its name. */
+function Poster({
+  serviceId,
+  thumb,
+  title,
+}: {
+  serviceId: string;
+  thumb?: string;
+  title?: string;
+}) {
+  const [broken, setBroken] = useState(false);
+  if (thumb && !broken)
+    return (
+      <img
+        src={plexArt(serviceId, thumb)}
+        alt={title ?? ""}
+        loading="lazy"
+        onError={() => setBroken(true)}
+        className="aspect-[2/3] w-full rounded-md bg-panel object-cover"
+      />
+    );
+  return (
+    <div className="grid aspect-[2/3] w-full place-items-center rounded-md bg-panel p-1 text-center text-[0.65rem] leading-tight text-faint">
+      {title ?? "…"}
+    </div>
+  );
+}

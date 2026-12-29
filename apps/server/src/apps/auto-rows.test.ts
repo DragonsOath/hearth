@@ -154,6 +154,13 @@ describe("Ember Automated Rows: setup changes nothing on Plex", () => {
     expect(s.published).toHaveLength(0);
   });
 
+  it("Surprise me on a tiny library says why instead of leaving an empty lineup", async () => {
+    const s = await setup();
+    await s.auto.enable("plex");
+    s.setPool(library(4));
+    await expect(s.auto.surprise("plex")).rejects.toThrow(/Ask Ember to pick titles by hand/);
+  });
+
   it("Ember's own list keeps only real titles of the library", async () => {
     const s = await setup();
     await s.auto.enable("plex");

@@ -1751,6 +1751,56 @@ shares.
 
 Emby, row schedules and rows that keep themselves up to date come later.
 
+<!-- feature: auto-rows -->
+
+### Ember Automated Rows
+
+A home screen that feels fresh without adding a single movie. Discovery rows rotate on their
+own, picked from the library you already own; Continue Watching, Recently Added and your own
+rows stay exactly as they are. Plex for now.
+
+**Turn it on** with the switch at the top of **Home rows**. Nothing on Plex changes yet: the
+lineup opens in the Forge beside Ember.
+
+- **Surprise me** puts together a starting lineup from row ideas that really fit your library
+  (Hidden Gems, Need a Good Laugh?, Totally 80s, Movies Under 90 Minutes, Your Next Binge and
+  about 50 more). Each card shows the row's purpose, how many titles fit, its schedules and
+  its first posters.
+- **Replace** swaps one row for a different idea, in the same place, without touching the
+  others. Press it again for another; an idea you passed over is not offered again.
+- **Refresh titles** keeps the idea and shows different titles.
+- **Edit** renames a row and sets its schedules: a new category every week, two weeks or
+  month (or never), and fresh titles every day or week (or never), and how many titles it shows.
+- **Pin** keeps a row's category; its titles still refresh.
+- Move rows up and down, remove them, **Add a row** from the ideas, and **Undo** any step.
+- **Ask Ember** about any row, or tell Ember in the chat what you want ("more medieval
+  fantasy, no animation"). Ember edits the same lineup you see. For a theme the library's
+  genres can't find, Ember picks real titles of your library by hand; it can never add a title
+  you don't have.
+
+**Approve & enable** makes one plan that lists every row it adds. Once you approve it, the rows
+go on Plex's Home after its own rows, and Hearth refreshes them each morning at 5:00 your
+time: fresh titles in each row, new categories for rotating rows when they are due, and the
+titles featured least recently first, so you keep seeing ones you forgot you had. Later changes
+to the lineup are **Apply changes**, another plan to approve.
+
+The **Ember Automated Rows** card in Home rows shows the next and last refresh, with **Edit with
+Ember**, **Refresh now**, **Pause** (and **Resume**), and **History**: every refresh with its
+rows, and **Restore this lineup** to put an earlier one back (a plan to approve). If a refresh
+can't reach Plex, the rows stay as they were and Hearth tries again the next morning.
+
+**Turning it off** stops refreshes at once. Keep the rows on Plex as they are, or take them off
+(a plan to approve; only the collections Hearth made for these rows are deleted, every title
+stays in the library).
+
+Good to know:
+
+- Plex keeps libraries apart, so a row with movies and shows is two rows with the same name,
+  one in each library.
+- A Home row is the same for everyone who uses Home on your server, so "unwatched" and
+  "rediscover" rows go by your own account.
+- Everything here is free, including talking to Ember. Hearth's refreshes use no AI at all.
+
 <!-- feature: screening-room -->
 
 ### Screening Room

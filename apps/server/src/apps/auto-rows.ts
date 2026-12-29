@@ -134,12 +134,27 @@ export class AutoRows {
     const r = await this.row(serviceId);
     if (!r) return { serviceId, state: "off" };
     let counts: Record<string, number> | undefined;
+    let samples: Record<string, { title: string; year?: number; thumb?: string }> | undefined;
     const scheme = r.draft ?? r.approved ?? undefined;
     if (withCounts && scheme?.rows.length) {
       const pool = await this.deps.pool(serviceId).catch(() => undefined);
       if (pool) {
         const now = this.now();
         counts = Object.fromEntries(scheme.rows.map((x) => [x.id, eligibleCount(x, pool, now)]));
+        const byId = new Map(pool.map((x) => [x.id, x]));
+        samples = {};
+        for (const row of scheme.rows)
+          for (const id of Object.values(row.titles ?? {})
+            .flat()
+            .slice(0, 12)) {
+            const x = byId.get(id);
+            if (x)
+              samples[id] = {
+                title: x.title,
+                ...(x.year ? { year: x.year } : {}),
+                ...(x.thumb ? { thumb: x.thumb } : {}),
+              };
+          }
       }
     }
     return {
@@ -155,6 +170,7 @@ export class AutoRows {
       ...(r.lastRunAt ? { lastRunAt: r.lastRunAt } : {}),
       ...(r.lastRunResult ? { lastRunResult: r.lastRunResult } : {}),
       ...(counts ? { counts } : {}),
+      ...(samples ? { samples } : {}),
       changed: Boolean(
         r.draft && (!r.approved || schemeVersion(r.draft) !== schemeVersion(r.approved)),
       ),
@@ -231,10 +247,18 @@ export class AutoRows {
 
   /** "Surprise me": a starting lineup; pinned rows stay where they are. */
   async surprise(serviceId: string, count?: number) {
+    const pool = await this.deps.pool(serviceId);
+    const sample = surpriseScheme(pool, { now: this.now(), seed: "check" });
+    if (!sample.rows.length)
+      throw new Error(
+        pool.length
+          ? `None of Hearth's row ideas has at least ${AUTO_ROW_LIMITS.minSize} titles in this library yet. Ask Ember to pick titles by hand for a row instead.`
+          : "Hearth couldn't find any movies or shows on this Plex.",
+      );
     return this.edit(serviceId, (s, pool) => {
       const fresh = surpriseScheme(pool, {
         now: this.now(),
-        seed: `${day(this.now())}|${s.rows.map((r) => r.id).join(",")}|${Math.random()}`,
+        seed: `${day(this.now())}|${s.rows.map((r) => r.id).join(",")}|${Date.now()}`,
         count: count ?? 7,
         timezone: s.timezone,
       });

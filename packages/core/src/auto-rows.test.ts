@@ -223,11 +223,11 @@ describe("Ember Automated Rows: picking titles", () => {
   });
 
   it("is quick on a big library", () => {
-    const start = performance.now();
+    const start = Date.now();
     const s = surpriseScheme(pool, { now: NOW, seed: "p" });
     fillTitles(s, pool, { now: NOW, day: "p" });
     for (let i = 0; i < 5; i++) replacementFor(s, s.rows[0]!.id, pool, { now: NOW, seed: `p${i}` });
-    expect(performance.now() - start).toBeLessThan(3000);
+    expect(Date.now() - start).toBeLessThan(3000);
   });
 });
 

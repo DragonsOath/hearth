@@ -2110,6 +2110,7 @@ export async function buildApp({
           plexNewReleases: z.boolean().optional(),
           plexKidsTv: z.boolean().optional(),
           plexFamily: z.boolean().optional(),
+          plexBig: z.boolean().optional(),
           zoneminder: z.object({ eventsFail: z.boolean().optional() }).strict().optional(),
           panelIntake: z
             .object({

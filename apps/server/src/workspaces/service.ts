@@ -265,6 +265,45 @@ export class Workspaces {
     return toView(row);
   }
 
+  /**
+   * The Forge sheet of shows nobody is watching (apps/stale-shows.ts): made by Hearth's own
+   * weekly look, never from Ember's spec, with no conversation of its own. Its rows carry what
+   * the plan needs (which Sonarr, which series), so only Hearth rewrites them.
+   */
+  async createStaleShows(spec: WorkspaceSpec): Promise<WorkspaceView> {
+    const now = new Date().toISOString();
+    const row: Row = {
+      id: randomUUID(),
+      conversationId: null,
+      kind: "temporary",
+      state: "open",
+      spec: { ...spec, layout: { kind: "stale-shows" } },
+      selections: {},
+      submission: null,
+      folder: null,
+      savedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.db.insert(t.workspaces).values(row);
+    return toView(row);
+  }
+
+  /** A later look found a different list: the rows change, the owner's choices for them stay. */
+  async rewriteStaleShows(id: string, spec: WorkspaceSpec): Promise<WorkspaceView> {
+    const cur = await this.get(id);
+    if (cur.spec.layout?.kind !== "stale-shows")
+      throw new InvalidRequestError("That is not the sheet of shows nobody is watching.");
+    const ids = new Set(spec.items.map((i) => i.id));
+    const selections = Object.fromEntries(
+      Object.entries(cur.selections).filter(([itemId]) => ids.has(itemId)),
+    );
+    return this.write(id, {
+      spec: { ...spec, title: cur.spec.title, layout: { kind: "stale-shows" } },
+      selections,
+    });
+  }
+
   async get(id: string): Promise<WorkspaceView> {
     const r = await this.db.select().from(t.workspaces).where(eq(t.workspaces.id, id)).get();
     if (!r) throw new NotFoundError("That workspace is gone (it was closed or never existed).");
@@ -306,6 +345,10 @@ export class Workspaces {
     if (cur.spec.layout?.kind === "auto-rows")
       throw new InvalidRequestError(
         "This sheet is the automated rows lineup: change it with /api/home-rows/auto (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit).",
+      );
+    if (cur.spec.layout?.kind === "stale-shows")
+      throw new InvalidRequestError(
+        "This sheet is Hearth's own list of shows nobody is watching: Hearth fills it (POST /api/stale-shows/look looks again), and the owner chooses what goes.",
       );
     const spec: WorkspaceSpec = structuredClone(cur.spec);
     if (p.title !== undefined) spec.title = p.title;

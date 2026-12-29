@@ -1420,11 +1420,15 @@ export class ArrResourceOperations {
       result = verified
         ? `Removed ${name} from ${service.name}${p.deleteFiles === true ? " with its files" : ""}, verified: it is gone.`
         : `${service.name} accepted the removal, but ${name} is still there.`;
-      return this.finish(step, service, what, verified, verified, result, {
+      const out = await this.finish(step, service, what, verified, verified, result, {
         resource,
         id,
         deleteFiles: p.deleteFiles === true,
       });
+      // The files went with it: what they took, as the app said just before removing it.
+      const stats = (current.statistics as Json | undefined) ?? {};
+      const size = Number(stats.sizeOnDisk ?? current.sizeOnDisk) || 0;
+      return verified && p.deleteFiles === true && size > 0 ? { ...out, freedBytes: size } : out;
     }
 
     // app-arr-edit

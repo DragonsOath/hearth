@@ -89,6 +89,7 @@ export * from "./home-rows";
 export * from "./auto-rows";
 export * from "./season-follow";
 export * from "./season-news";
+export * from "./stale-shows";
 export * from "./manual-sort";
 export * from "./audiobook-intake";
 export * from "./download-health";

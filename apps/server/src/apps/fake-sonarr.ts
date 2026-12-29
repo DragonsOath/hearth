@@ -661,6 +661,18 @@ export function fakeSonarr(): FakeSonarr {
         s.files.filter((f) => f.seriesId === seriesId),
       );
     }
+    // Several files at once, as Sonarr's own season delete does (DELETE with a body of ids).
+    if (p === "/api/v3/episodefile/bulk" && method === "DELETE") {
+      const ids = Array.isArray(body.episodeFileIds) ? body.episodeFileIds.map(Number) : [];
+      if (!ids.length) return reply(400, { message: "'Episode File Ids' must not be empty." });
+      s.files = s.files.filter((x) => !ids.includes(Number(x.id)));
+      for (const e of s.episodes)
+        if (ids.includes(Number(e.episodeFileId))) {
+          e.hasFile = false;
+          e.episodeFileId = 0;
+        }
+      return reply(200, {});
+    }
     const fileOne = /^\/api\/v3\/episodefile\/(\d+)$/.exec(p);
     if (fileOne) {
       const id = Number(fileOne[1]);

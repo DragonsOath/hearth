@@ -48,7 +48,15 @@ export interface WorkspaceItem {
  * content lives in the lineup draft (GET /api/home-rows/auto), not in the sheet's items; only
  * Hearth makes this kind of sheet.
  */
-export type WorkspaceLayout = WorkspacePickLayout | { kind: "auto-rows"; serviceId: string };
+export type WorkspaceLayout =
+  | WorkspacePickLayout
+  | { kind: "auto-rows"; serviceId: string }
+  /**
+   * Shows nobody is watching (season following, part 3): one row per show with its poster, who
+   * asked for it, when it was last watched and by how many accounts, and what removing it gets
+   * back. Untick to keep, choose what goes, approve one plan. Only Hearth makes this sheet.
+   */
+  | { kind: "stale-shows" };
 
 export interface WorkspacePickLayout {
   kind: "pick";

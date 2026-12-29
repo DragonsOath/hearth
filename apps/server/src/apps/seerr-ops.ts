@@ -252,6 +252,45 @@ export class SeerrOperations {
       };
     }
     const { request, title, by } = await this.read(service, id);
+    if (kind === "app-seerr-remove" && (params?.clear === "title" || params?.clear === "request")) {
+      // After its files were removed (stale shows): the point is that it can be asked for again,
+      // so nothing is marked as in the library. "title" clears everything Seerr holds about it
+      // (its Clear Data: DELETE /api/v1/media/{id}, which takes every request for it along);
+      // "request" removes this one request and leaves the rest of the title as Seerr has it.
+      const all = params.clear === "title";
+      const mediaId = request.media?.id;
+      if (all && !(typeof mediaId === "number" && mediaId > 0))
+        throw new Error(`${service.name} did not say which title request #${id} belongs to.`);
+      const was =
+        MEDIA_WORDS[request.media?.status ?? 0] ?? STATUS_WORDS[request.status ?? 0] ?? "Requested";
+      return {
+        ...base,
+        label: all
+          ? `Clear ${title} in ${service.name}, so it can be requested again`
+          : `Remove ${by}'s request for ${title} from ${service.name}, so it can be requested again`,
+        serviceName: service.name,
+        params: {
+          requestId: id,
+          title,
+          clear: params.clear,
+          ...(all ? { mediaId: mediaId! } : {}),
+        },
+        change: {
+          summary: all
+            ? `Clear ${title} in ${service.name}, so it can be requested again`
+            : `Remove the request for ${title} from ${service.name}, so it can be requested again`,
+          settings: [
+            {
+              name: `${title} in ${service.name}`,
+              before: `${was[0]!.toUpperCase()}${was.slice(1)} (asked for by ${by})`,
+              after: all
+                ? `Cleared, with every request for it: ${service.name} shows it as not requested, so anyone can ask for it again`
+                : `This request removed. Nothing is marked as in your library, so those seasons can be asked for again`,
+            },
+          ],
+        },
+      };
+    }
     // Stop tracking: the request leaves Seerr's list; the movie and its files are not touched.
     if (kind === "app-seerr-remove") {
       // Seerr resets a title to "not requested" when its last request goes before Seerr marked it
@@ -881,6 +920,43 @@ export class SeerrOperations {
         ok: true,
         result: `The request for ${title} was already gone from ${service.name}.`,
       };
+    if (step.params?.clear === "title") {
+      // Everything Seerr holds about the title, its requests included (Seerr's Clear Data).
+      const media = Number(step.params.mediaId);
+      const now = (before.data as SeerrRequest | undefined)?.media?.id;
+      if (!(media > 0) || now !== media)
+        return {
+          ok: false,
+          stale: true,
+          result: `Request #${id} in ${service.name} is no longer for ${title}. Nothing was changed.`,
+        };
+      const cleared = await this.call(
+        service,
+        "DELETE",
+        `/api/v1/media/${media}`,
+        "clear a title so it can be requested again",
+      );
+      if (!cleared.ok)
+        return {
+          ok: false,
+          result: `${service.name} refused (${cleared.status}). Nothing was changed.`,
+        };
+      const gone = await this.call(service, "GET", `/api/v1/request/${id}`, "read a request");
+      const ok = gone.status === 404;
+      await recordAudit(this.handle.db, {
+        actor: step.requestedBy,
+        action: `Cleared ${title} in ${service.name}, so it can be requested again`,
+        target: `service:${service.id}`,
+        detail: { requestId: id, mediaId: media, verified: ok },
+      });
+      return ok
+        ? {
+            ok: true,
+            verified: true,
+            result: `Cleared ${title} in ${service.name}, verified: its requests are gone, so it can be requested again.`,
+          }
+        : { ok: false, result: `${service.name} accepted it, but still lists the request.` };
+    }
     const mediaId = Number(step.params?.markAvailable);
     if (Number.isInteger(mediaId) && mediaId > 0) {
       const marked = await this.call(

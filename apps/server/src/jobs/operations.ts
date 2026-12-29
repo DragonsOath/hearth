@@ -130,7 +130,8 @@ export const VERIFY_TEXT: Record<ActionKind, string> = {
     "Sonarr must report the episode, season or series in the new monitored state when read back.",
   "app-sonarr-set-upgrades":
     "Sonarr must report the quality profile with upgrades in the new state when read back.",
-  "app-sonarr-delete-file": "Sonarr must no longer have that episode file when read back.",
+  "app-sonarr-delete-file":
+    "Sonarr must no longer have that episode file (or those seasons' files) when read back.",
   "app-arr-import":
     "Each episode or movie must have its file when read back; the app accepting the import is not enough.",
   "app-arr-search":
@@ -291,7 +292,8 @@ export const VERIFY_TEXT: Record<ActionKind, string> = {
   "app-radarr-set-root-folder":
     "Radarr must report the movie in the new root folder when read back; moving files is reported, not assumed.",
   "app-seerr-decline": "Seerr must report the request declined when read back.",
-  "app-seerr-remove": "Seerr must no longer have the request when read back.",
+  "app-seerr-remove":
+    "Seerr must no longer have the request (or any request for a cleared title) when read back.",
   "app-seerr-request": "Seerr must list the new request for that title when read back.",
   "app-seerr-retry": "Seerr must no longer report the request as failed when read back.",
   "app-seerr-mark-available": "Seerr must report the title as available when read back.",

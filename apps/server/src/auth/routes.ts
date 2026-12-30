@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { markOwnerSeen } from "./presence";
 import { noteDirectReach } from "./exposure";
 import fastifyCookie from "@fastify/cookie";
 import type { SecretLink } from "./link-secret";
@@ -491,6 +492,8 @@ export async function registerAuth(
         (await auth.claimed()) ? "Sign in to continue." : "Hearth is not set up yet.",
       );
     }
+    // The owner is in Hearth: a question Ember asks shows here, not also on Discord.
+    if (isFullSession(request.session)) markOwnerSeen();
     // The owner, signed in on this name: it is one of Hearth's own (trustedHost).
     if (
       isFullSession(request.session) &&

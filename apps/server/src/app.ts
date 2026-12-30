@@ -7,6 +7,7 @@ import {
   type WatchApp,
   type WatchPlace,
 } from "./recommend/watch";
+import { ownerInHearth } from "./auth/presence";
 import {
   ALWAYS_ON,
   applyPreset,
@@ -9464,7 +9465,12 @@ export async function buildApp({
           }),
         // Where "Needs your attention" goes (Discord, ntfy and the rest): the plain words, never
         // the code. A notice that fails is logged by the notifier and never holds the question.
-        held: (p) => void notifier.announceCommandApproval(p).catch(() => undefined),
+        // Only when the owner is away from Hearth: in Hearth they see the question already
+        // (12-29: a Discord message for every question was too much).
+        held: (p) => {
+          if (ownerInHearth()) return;
+          void notifier.announceCommandApproval(p).catch(() => undefined);
+        },
       });
     } catch (e) {
       app.log.warn({ err: (e as Error).message }, "The command hook could not be written");

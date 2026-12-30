@@ -441,7 +441,8 @@ export function AutoSwitches({ serviceId, view }: { serviceId: string; view: Aut
     <div
       role="radiogroup"
       aria-label={label}
-      className="flex flex-wrap gap-1 rounded-xl border border-line bg-bg/60 p-1"
+      // One row even on a phone (12-30): a long choice wraps inside its own button instead.
+      className="flex gap-1 rounded-xl border border-line bg-bg/60 p-1"
     >
       {choices.map((c) => (
         <button
@@ -452,7 +453,7 @@ export function AutoSwitches({ serviceId, view }: { serviceId: string; view: Aut
           disabled={saving !== undefined}
           onClick={() => value !== c && save(what, c)}
           className={cx(
-            "hr-lift min-h-10 flex-1 basis-24 rounded-lg px-3 text-[0.82rem] font-medium whitespace-nowrap",
+            "hr-lift min-h-11 min-w-0 flex-1 basis-0 rounded-lg px-1.5 text-[0.8rem] leading-tight font-medium",
             value === c ? "bg-gold text-bg" : "text-muted hover:text-ink",
           )}
           data-testid={`auto-rows-${what}-${c}`}
@@ -542,7 +543,6 @@ export function AutoSchedule({ serviceId }: { serviceId: string }) {
     );
   return (
     <div className="space-y-3">
-      <h3 className="font-display text-[1.05rem] font-bold text-ink">Schedule</h3>
       {v.state === "setup" && !v.approved && (
         <p className="text-[0.8rem] text-muted">
           Saved with your lineup. It starts once you approve the lineup in the Forge.

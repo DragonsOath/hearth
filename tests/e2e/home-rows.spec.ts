@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 // Home rows, the editor (11-07, from the mockup the owner chose), against the stand-in Plex (port
 // 32400). Your Home on one side (Plex's rows in order, with posters), Add a row on the other:
@@ -36,6 +36,14 @@ async function cleanUp(request: APIRequestContext, id: string) {
   await request.post("/api/test/fake-apps", { data: { reset: true } });
 }
 
+/** One of the panel's own tabs (12-30: one job per tab); a narrow desk column has a menu. */
+async function openTab(panel: Locator, name: RegExp) {
+  const tab = panel.getByRole("tab", { name });
+  if (!(await tab.isVisible())) await panel.locator('[data-hearth-target="sections"]').click();
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
 /** On a narrow panel, Home and Add are two tabs. */
 async function side(page: Page, which: "home" | "add") {
   const tab = page.getByTestId(`home-rows-tab-${which}`);
@@ -57,7 +65,13 @@ test("Home rows: add Plex's own row and a collection, take one off, send it in o
     const panel = page.getByTestId("home-rows-panel");
     await expect(panel).toBeVisible({ timeout: 20_000 });
     const home = panel.getByTestId("home-rows-home");
-    // One library of each kind: nothing to share, so no Home screen setup.
+    // One library of each kind: nothing to merge, so no Merged rows tab, and the panel opens on
+    // the rows themselves.
+    await expect(panel.getByRole("tab", { name: /Merged rows/ })).toHaveCount(0);
+    await expect(panel.getByRole("tab", { name: /Your Home/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(home.getByTestId("home-rows-setup")).toHaveCount(0);
     const movies = home.getByTestId("home-rows-library").filter({ hasText: "Movies" });
     await expect(movies.getByTestId("home-row").first()).toBeVisible({ timeout: 20_000 });
@@ -222,11 +236,18 @@ test("Merge rows on Home: Recently Added and Recently Released are separate choi
     await page.getByTestId("plex-home-rows").click({ timeout: 20_000 });
     const panel = page.getByTestId("home-rows-panel");
     const home = panel.getByTestId("home-rows-home");
-    const setup = home.getByTestId("home-rows-setup");
+    const setup = panel.getByTestId("home-rows-setup");
     if (testInfo.project.name === "desktop") {
       await page.setViewportSize({ width: 1440, height: 2000 });
       await panel.getByRole("button", { name: "Expand panel" }).click();
     }
+    // Nothing set up yet: the guide opens on its first step, Merged rows (12-30).
+    await expect(panel.getByRole("tab", { name: "1. Merged rows" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+      { timeout: 20_000 },
+    );
+    await expect(panel.getByTestId("home-rows-intro")).toContainText("Step 1.");
     const lib = (name: string) =>
       home.getByTestId("home-rows-library").filter({
         has: page.getByRole("heading", { name, exact: true }),
@@ -234,17 +255,13 @@ test("Merge rows on Home: Recently Added and Recently Released are separate choi
     const movies = setup.locator('[data-testid="home-rows-setup-kind"][data-kind="movie"]');
     // One show library: nothing to merge there.
     await expect(setup.getByTestId("home-rows-setup-kind")).toHaveCount(1, { timeout: 20_000 });
-    // The arrow folds the card to one line, and unfolds it again.
-    await setup.getByTestId("home-rows-setup-toggle").click();
-    await expect(setup.getByTestId("home-rows-setup-kind")).toHaveCount(0);
-    await expect(setup.getByTestId("home-rows-setup-summary")).toContainText(
-      "Movies: separate row for each library",
-    );
-    await setup.getByTestId("home-rows-setup-toggle").click();
-    await expect(setup.getByTestId("home-rows-setup-kind")).toHaveCount(1);
+    // On its own tab it is always open: no fold.
+    await expect(setup.getByTestId("home-rows-setup-toggle")).toHaveCount(0);
     await expect(movies.getByTestId("home-rows-setup-status")).toHaveText("Saved in Plex");
     await expect(movies.getByTestId("home-rows-setup-menu")).toContainText("None");
+    await openTab(panel, /Your Home/);
     await expect(lib("New Releases")).toBeVisible();
+    await openTab(panel, /Merged rows/);
     const added = setup.locator('[data-testid="home-rows-setup-added"][data-kind="movie"]');
     const choice = (name: string) =>
       added.getByTestId("home-rows-setup-added-choice").filter({ hasText: name });
@@ -255,6 +272,13 @@ test("Merge rows on Home: Recently Added and Recently Released are separate choi
     await movies.getByTestId("home-rows-setup-menu").click();
     const pick = (name: string) =>
       movies.getByTestId("home-rows-setup-lib").filter({ hasText: name });
+    // Back on Merged rows from another tab, the library list is closed again: open it.
+    const backToMerged = async () => {
+      await openTab(panel, /Merged rows/);
+      await expect(setup).toBeVisible();
+      if (!(await pick("Movies").isVisible()))
+        await movies.getByTestId("home-rows-setup-menu").click();
+    };
     await pick("Movies").click();
     await expect(pick("Movies")).toHaveAttribute("aria-pressed", "true");
     await pick("New Releases").click();
@@ -263,14 +287,20 @@ test("Merge rows on Home: Recently Added and Recently Released are separate choi
       "Movies and New Releases",
     );
     await expect(movies.getByTestId("home-rows-setup-status")).toHaveText("Changed, not saved yet");
+    // Not saved yet: a dot on the tab, and Your Home already shows it (the change is kept).
+    await expect(panel.getByTestId("home-rows-merged-unsaved")).toBeVisible();
+    await openTab(panel, /Your Home/);
     await expect(lib("New Releases")).toHaveCount(0);
     await expect(lib("Movies")).toContainText("Recently Released Movies");
+    await backToMerged();
+    await expect(pick("New Releases")).toHaveAttribute("aria-pressed", "true");
     // Tap again: out, and back on Home; tap once more to merge it.
     await pick("New Releases").click();
     await expect(pick("New Releases")).toHaveAttribute("aria-pressed", "false");
+    await openTab(panel, /Your Home/);
     await expect(lib("New Releases")).toBeVisible();
+    await backToMerged();
     await pick("New Releases").click();
-    await expect(lib("New Releases")).toHaveCount(0);
     // Recently Added is its own choice: merged too, and back.
     await choice("One merged row").click();
     await expect(choice("One merged row")).toHaveAttribute("aria-checked", "true");
@@ -304,7 +334,12 @@ test("Merge rows on Home: Recently Added and Recently Released are separate choi
     );
     await expect(added.getByTestId("home-rows-setup-status")).toHaveText("Saved in Plex");
     await expect(added).toContainText("In Plex now: one merged row.");
+    await expect(panel.getByTestId("home-rows-merged-unsaved")).toHaveCount(0);
+    // A saved merge is a finished step: a check on the tab.
+    await expect(panel.getByTestId("home-rows-step-done-merged")).toBeVisible();
+    await openTab(panel, /Your Home/);
     await expect(lib("New Releases")).toHaveCount(0);
+    await openTab(panel, /Merged rows/);
     await setup.screenshot({
       path: `test-results/screens/${testInfo.project.name}/home-rows-setup-saved.png`,
     });
@@ -407,7 +442,7 @@ test("Saved home screens: save two, switch between them, and undo a switch", asy
     const home = panel.getByTestId("home-rows-home");
     const movies = home.getByTestId("home-rows-library").filter({ hasText: "Movies" });
     await expect(home).toContainText("Continue Watching", { timeout: 20_000 });
-    await panel.getByTestId("home-rows-saved").locator("summary").click();
+    await openTab(panel, /Saved screens/);
     const layouts = panel.getByTestId("home-layouts");
     // The home screen as it is: "Everyday".
     await layouts.getByTestId("home-layout-name").fill("Everyday");
@@ -437,11 +472,14 @@ test("Saved home screens: save two, switch between them, and undo a switch", asy
         ],
       },
     });
+    // Ember's plan shows on Your Home, the rows' own tab.
+    await openTab(panel, /Your Home/);
     const building = panel.getByTestId("home-rows-building");
     await building.getByRole("button", { name: /Approve and run/ }).click({ timeout: 20_000 });
     await expect(movies.getByTestId("home-row").first()).toContainText("Movie Night Picks", {
       timeout: 30_000,
     });
+    await openTab(panel, /Saved screens/);
     await layouts.getByTestId("home-layout-name").fill("Movie night");
     await layouts.getByTestId("home-layout-save").click();
     await expect(layouts.getByTestId("home-layout")).toHaveCount(2);
@@ -455,14 +493,21 @@ test("Saved home screens: save two, switch between them, and undo a switch", asy
     await expect(layouts.getByTestId("home-layout-plan")).toContainText("Home → Hidden");
     await layouts.getByTestId("panel-confirm").click();
     await expect(everyday).toContainText("On now", { timeout: 30_000 });
+    await openTab(panel, /Your Home/);
     await expect(movies).not.toContainText("Movie Night Picks", { timeout: 15_000 });
 
     // Undo the switch: Movie night's screen is back.
+    await openTab(panel, /Saved screens/);
     await layouts.getByTestId("home-layout-undo").click();
     await layouts.getByTestId("panel-confirm").click();
+    await expect(
+      layouts.getByTestId("home-layout").filter({ hasText: "Movie night" }),
+    ).toContainText("On now", { timeout: 30_000 });
+    await openTab(panel, /Your Home/);
     await expect(movies.getByTestId("home-row").first()).toContainText("Movie Night Picks", {
       timeout: 30_000,
     });
+    await openTab(panel, /Saved screens/);
     await expect(
       layouts.getByTestId("home-layout").filter({ hasText: "Movie night" }),
     ).toContainText("On now");
@@ -470,6 +515,51 @@ test("Saved home screens: save two, switch between them, and undo a switch", asy
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
+  } finally {
+    await cleanUp(request, id);
+  }
+});
+
+test("Home rows guide: a first visit goes step by step, then the panel opens on Your Home", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(90_000);
+  const request = page.request;
+  const id = await plexFor(request, `${testInfo.project.name}${Date.now() % 100000}`, 28);
+  try {
+    await page.goto(`/?panels=${encodeURIComponent(`tool:home-rows@${id}`)}`);
+    const panel = page.getByTestId("home-rows-panel");
+    // One library of each kind: no merging, so Your Home is step 1.
+    const first = panel.getByRole("tab", { name: "1. Your Home" });
+    await expect(first).toHaveAttribute("aria-selected", "true", { timeout: 20_000 });
+    await expect(panel.getByTestId("home-rows-intro")).toContainText("Home is the screen");
+    await panel.getByTestId("home-rows-guide-next").click();
+    await expect(panel.getByRole("tab", { name: /^2\. Automatic rows/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(panel.getByTestId("home-rows-step-done-home")).toBeVisible();
+    await expect(panel.getByTestId("home-rows-guide-skip")).toBeVisible();
+    // The tab row wraps instead of scrolling sideways.
+    const row = panel.getByRole("tablist").first();
+    expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({
+      path: `test-results/screens/${testInfo.project.name}/home-rows-guide.png`,
+    });
+    await panel.getByRole("button", { name: "I know my way around" }).click();
+    await expect(panel.getByRole("tab", { name: "Your Home" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(panel.getByTestId("home-rows-guide")).toHaveCount(0);
+    // Next time it opens on Your Home, no numbers.
+    await page.goto(`/?panels=${encodeURIComponent(`tool:home-rows@${id}`)}`);
+    await expect(panel.getByRole("tab", { name: "Your Home" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+      { timeout: 20_000 },
+    );
+    await expect(panel.getByRole("tab", { name: /^\d\./ })).toHaveCount(0);
   } finally {
     await cleanUp(request, id);
   }

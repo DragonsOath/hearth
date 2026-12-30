@@ -2081,7 +2081,11 @@ export const FEATURES: Feature[] = [
       "Your collections",
       "Save to Plex",
       "Saved home screens",
+      "Saved screens",
       "Merge rows on Home",
+      "Merged rows",
+      "Automatic rows",
+      "I know my way around",
       "Whose home screen",
       "Save to Jellyfin",
     ],
@@ -2115,7 +2119,7 @@ export const FEATURES: Feature[] = [
     ember: {
       prepare: READS("Read the saved rows and what Plex shows now", ["hearth_api", "app_api"]),
       execute: PLAN_CHANGE(
-        "Make a row from a request: ask what is missing (theme, about how many), read GET /api/home-rows/catalog, open a Forge pick with posters, then on submission one app-plex-control home-row-apply step per library with params.row; home-row-undo takes it off",
+        "Make a row from a request: ask what is missing (theme, about how many), read GET /api/home-rows/catalog, open a Forge pick with posters, then on submission one app-plex-control home-row-apply step per library with params.row (libraries merged on Home are one library: one step, in the library the catalog lists their titles under); home-row-undo takes it off",
       ),
     },
   },
@@ -2139,12 +2143,17 @@ export const FEATURES: Feature[] = [
     ],
     where: {
       route: "/",
-      path: "The Lair: Home rows, Ember Automated Rows (the switch at the top, then Edit with Ember)",
+      path: "The Lair: Home rows, the Automatic rows tab (the switch or Build with Ember, which opens the Forge), and the Schedule tab for how often it changes",
     },
     open: { panel: "home-rows" },
     labels: [
       "Ember Automated Rows",
       "Edit with Ember",
+      "Build with Ember",
+      "Refresh titles automatically",
+      "Change rows automatically",
+      "Next title refresh",
+      "Next new rows",
       "Surprise me",
       "Replace",
       "Refresh titles",
@@ -2157,7 +2166,7 @@ export const FEATURES: Feature[] = [
     ],
     status: "working",
     statusNote:
-      "Plex. Free, including talking to Ember (owner 12-28); only Ember inventing brand-new themes on a schedule by herself will be Premium, and that is not built yet. Plex keeps libraries apart, so a row with movies and shows is one row per library under the same name, and Home rows are the same for everyone using Home, so watched-state rules use the owner's account. Jellyfin and Emby, seasonal and Top 10 rows come later.",
+      "Plex. Free, including talking to Ember (owner 12-28); only Ember inventing brand-new themes on a schedule by herself will be Premium, and that is not built yet. Plex keeps libraries apart, so a row with movies and shows is one row per library under the same name, and Home rows are the same for everyone using Home, so watched-state rules use the owner's account. The Schedule tab's two switches (Refresh titles automatically: daily, weekly or monthly; Change rows automatically: daily, weekly, every two weeks or monthly) set every row's schedule; with Change rows automatically on, new categories go on Plex by themselves on that schedule (the owner's switch is the permission), and off nothing changes the rows without the owner. Only the owner sets them (POST /api/home-rows/auto/schedule refuses Ember). Libraries merged on Home are one library: their titles are only in the library they are merged into. Jellyfin and Emby, seasonal and Top 10 rows come later.",
     evidence: [
       {
         file: E2E("auto-rows.spec.ts"),
@@ -2166,7 +2175,7 @@ export const FEATURES: Feature[] = [
     ],
     needs: [{ anyApp: ["plex"], why: "Plex, linked in the vault (changes you approve)" }],
     ownerOnly:
-      "Approving the lineup (and any change to it) is the owner's approval of the plan it shows; resuming after a pause is the owner's too.",
+      "Approving the lineup (and any change to it) is the owner's approval of the plan it shows; resuming after a pause, and the Schedule tab's switches, are the owner's too.",
     ember: {
       prepare: READS(
         "Read the lineup (GET /api/home-rows/auto?serviceId=), the idea pool with how many titles fit each (GET /api/home-rows/auto/ideas) and the library (GET /api/home-rows/catalog)",

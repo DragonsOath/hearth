@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AutoRow, AutoRowsView } from "@dragon-control/core";
-import { lineupGroups, movedWithin } from "./AutoRows";
+import { lineupGroups, movedWithin, scheduleSummary } from "./AutoRows";
 
 // 12-29: the lineup editor shows one ordered list per library, as Plex keeps each library's rows
 // together on Home; the arrows move a row only within its library.
@@ -74,5 +74,16 @@ describe("the automated rows lineup, library by library", () => {
     // The same row in TV Shows moves there on its own.
     expect(movedWithin(tv!, "ar-both", -1)).toEqual(["ar-both", "ar-t1"]);
     expect(movedWithin(tv!, "ar-m1", -1)).toBeUndefined();
+  });
+});
+
+describe("the schedule in words (12-30)", () => {
+  it("says the same as the Schedule tab's switches, in the Forge and on the card", () => {
+    expect(scheduleSummary({ content: "daily", category: "biweekly" })).toBe(
+      "Titles refresh daily, rows change every two weeks.",
+    );
+    expect(scheduleSummary({ content: "never", category: "never" })).toBe(
+      "Titles stay, rows stay.",
+    );
   });
 });

@@ -15,6 +15,8 @@ export interface TabDef<T extends string> {
   label: string;
   /** Optional icon beside the label (Storage & Files, Hearth's tools). */
   icon?: ReactNode;
+  /** A small mark after the label (Home rows: unsaved changes on Merged rows). */
+  badge?: ReactNode;
   /** A few words on what it is for, shown under its name in the Hearth menu. */
   hint?: string;
   /**
@@ -45,6 +47,7 @@ export function WorkspaceFrame<T extends string>({
   help,
   brand,
   actions,
+  wrapTabs,
 }: {
   label: string;
   icon: ReactNode;
@@ -68,6 +71,11 @@ export function WorkspaceFrame<T extends string>({
   brand?: { kind?: AppKind; name: string; image?: string | null };
   /** The panel's own header controls (Improve this panel on a basic panel), before Hearth's. */
   actions?: ReactNode;
+  /**
+   * The tab row wraps onto a second line instead of scrolling sideways (Home rows, 12-30: the
+   * owner would "rather click than scroll", and never a side scroller on a phone).
+   */
+  wrapTabs?: boolean;
 }) {
   const frame = useRef<HTMLElement>(null);
   const theme = brand ? brandFor(brand) : hearthPanelBrand(title);
@@ -138,10 +146,11 @@ export function WorkspaceFrame<T extends string>({
             : "text-muted hover:text-ink",
       )}
     >
-      {t.icon ? (
+      {t.icon || t.badge ? (
         <span className="inline-flex items-center gap-1.5">
           {t.icon}
           {t.label}
+          {t.badge}
         </span>
       ) : (
         t.label
@@ -257,7 +266,14 @@ export function WorkspaceFrame<T extends string>({
             aria-orientation={vertical ? "vertical" : "horizontal"}
             onKeyDown={onKey(own)}
             data-size={size}
-            className={cx("flex gap-1", vertical ? "flex-col" : "min-w-0 flex-1 overflow-x-auto")}
+            className={cx(
+              "flex gap-1",
+              vertical
+                ? "flex-col"
+                : wrapTabs
+                  ? "min-w-0 flex-1 flex-wrap"
+                  : "min-w-0 flex-1 overflow-x-auto",
+            )}
           >
             {own.map(tabButton)}
           </div>

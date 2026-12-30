@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -13,8 +13,10 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import {
   fuzzyScore,
+  groupColumn,
+  groupOf,
+  inPlaceOrder,
   placeColumn,
-  placeOf,
   type WorkspaceItem,
   type WorkspacePickLayout,
   type WorkspacePlanView,
@@ -79,6 +81,8 @@ export function PickBoard({
   const label = (key: string) => spec.columns.find((c) => c.key === key)?.label ?? key;
   const details = layout.details ?? spec.columns.slice(1, 4).map((c) => c.key);
   const placeKey = placeColumn(spec);
+  // Rows on Plex Home are grouped by library: each library is its own ordered list (12-29).
+  const grouped = Boolean(groupColumn(spec));
   const move = useMoveInPick(workspaceId);
 
   const { selected, alternatives } = useMemo(() => {
@@ -94,13 +98,9 @@ export function PickBoard({
     const sel: WorkspaceItem[] = [];
     const alt: WorkspaceItem[] = [];
     for (const i of list) (choiceOf(i).value === layout.choice ? sel : alt).push(i);
-    // A sheet with a Place column shows the selection in its order, 1 at the top.
-    if (placeKey && !sort)
-      sel.sort(
-        (a, b) =>
-          (placeOf(a.values[placeKey]) ?? Infinity) - (placeOf(b.values[placeKey]) ?? Infinity),
-      );
-    return { selected: sel, alternatives: alt };
+    // A sheet with a Place column shows the selection in its order, 1 at the top (each library
+    // on its own when it has a Library column).
+    return { selected: placeKey && !sort ? inPlaceOrder(spec, sel) : sel, alternatives: alt };
   }, [spec, search, sort, choiceOf, layout.choice, first, placeKey]);
   const shown = selected.length + alternatives.length;
 
@@ -226,8 +226,12 @@ export function PickBoard({
               {placeKey && (
                 <span className="flex flex-col" role="group" aria-label={`Move ${name}`}>
                   {([-1, 1] as const).map((by) => {
-                    const at = selected.findIndex((x) => x.id === i.id);
-                    const end = by < 0 ? at <= 0 : at >= selected.length - 1;
+                    // Up and down stay inside the row's own library.
+                    const mine = grouped
+                      ? selected.filter((x) => groupOf(spec, x) === groupOf(spec, i))
+                      : selected;
+                    const at = mine.findIndex((x) => x.id === i.id);
+                    const end = by < 0 ? at <= 0 : at >= mine.length - 1;
                     return (
                       <button
                         key={by}
@@ -319,7 +323,29 @@ export function PickBoard({
           </p>
         ) : (
           <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
-            {list.map((i) => card(i, which === "selected"))}
+            {list.map((i, n) => {
+              const g = groupOf(spec, i);
+              // A heading where each library's rows start: Plex keeps them together on Home.
+              const head =
+                which === "selected" && grouped && placeKey && !sort && !search.trim()
+                  ? n === 0 || groupOf(spec, list[n - 1]!) !== g
+                  : false;
+              return (
+                <Fragment key={i.id}>
+                  {head && (
+                    <li className="list-none px-1 pt-1.5" data-testid="pick-group">
+                      <span className="text-[0.74rem] font-medium text-muted">
+                        {g || "Other rows"}
+                      </span>
+                      <span className="ml-1.5 text-[0.72rem] text-faint">
+                        in this order on Plex Home
+                      </span>
+                    </li>
+                  )}
+                  {card(i, which === "selected")}
+                </Fragment>
+              );
+            })}
           </ul>
         )}
       </section>

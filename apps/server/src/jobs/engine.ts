@@ -15,6 +15,7 @@ import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { withTransaction } from "../db/tx";
 import { approvalExpiry } from "../actions/approval";
+import { plexPlanConflict } from "../apps/plex-plan-chain";
 import { addTimeline } from "../monitor/engine";
 import { recordAudit } from "../store/audit";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
@@ -238,6 +239,15 @@ export class Jobs {
     }
     const planned: PlannedStep[] = [];
     for (const step of input.steps) planned.push(await this.ops.plan(step, input.requestedBy));
+    // Steps that cannot both be right, found before approval (Plex rows: plex-plan-chain.ts).
+    const conflict = plexPlanConflict(
+      input.steps.map((s, i) => ({
+        kind: s.kind,
+        serviceId: s.serviceId,
+        params: planned[i]!.params ?? s.params,
+      })),
+    );
+    if (conflict) throw new InvalidRequestError(conflict);
     if (input.workspace) {
       for (const [i, p] of planned.entries()) {
         if (p.policy === "refuse") continue;

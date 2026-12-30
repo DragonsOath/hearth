@@ -113,3 +113,43 @@ describe("moving selected rows up and down (12-29)", () => {
     await expect(w.move(plain.id, "100", 1)).rejects.toThrow(/no order/);
   });
 });
+
+describe("Plex Home rows are ordered within their own library (12-29)", () => {
+  // Plex groups Home rows by library: an order that mixes Movies and TV Shows can't be shown.
+  const rows = {
+    title: "Build your own Plex rows",
+    columns: [
+      { key: "row", label: "Row" },
+      { key: "library", label: "Library" },
+      { key: "place", label: "Place", kind: "number" },
+    ],
+    choices: [
+      { value: "pick", label: "Pick", acts: true },
+      { value: "skip", label: "Skip" },
+    ],
+    items: [
+      { id: "m1", values: { row: "Continue Watching", library: "Movies", place: 1 } },
+      { id: "m2", values: { row: "Date Night", library: "Movies", place: 2 } },
+      { id: "t1", values: { row: "On Deck", library: "TV Shows", place: 1 } },
+      { id: "t2", values: { row: "Binge Worthy", library: "TV Shows", place: 2 } },
+    ],
+    suggested: { m1: "pick", m2: "pick", t1: "pick", t2: "pick" },
+    layout: { kind: "pick", choice: "pick", other: "skip" },
+  };
+  const places = async (w: Workspaces, id: string) =>
+    Object.fromEntries((await w.get(id)).spec.items.map((i) => [i.id, i.values.place]));
+
+  it("never moves a row across into another library, and numbers each library on its own", async () => {
+    const w = await workspaces();
+    const made = await w.create({ spec: rows });
+    // The top TV row going up, and the last Movies row going down, stay where they are.
+    await w.move(made.id, "t1", -1);
+    await w.move(made.id, "m2", 1);
+    expect(await places(w, made.id)).toEqual({ m1: 1, m2: 2, t1: 1, t2: 2 });
+    // Within a library they move as before.
+    await w.move(made.id, "t2", -1);
+    expect(await places(w, made.id)).toEqual({ m1: 1, m2: 2, t1: 2, t2: 1 });
+    await w.move(made.id, "m2", -1);
+    expect(await places(w, made.id)).toEqual({ m1: 2, m2: 1, t1: 2, t2: 1 });
+  });
+});

@@ -17,6 +17,7 @@ import type { PlannedStep, StepOutcome, StepRun } from "../jobs/operations";
 import { recordAudit } from "../store/audit";
 import { AppKeyError, AppUnreachableError, joinUrl, TIMEOUT_MS, type Fetch } from "./http";
 import { hubOf, type RawHub } from "./plex-panel";
+import { PlexPlanChain, rowsSignature } from "./plex-plan-chain";
 
 /**
  * Home Rows on Plex (design "Home Rows: design for DC", phase one): the owner's rows, saved in
@@ -127,6 +128,8 @@ export interface CatalogTitle {
 }
 
 export class HomeRows {
+  /** What each running plan has done so far to each library's rows (plex-plan-chain.ts). */
+  readonly chain = new PlexPlanChain();
   constructor(
     private readonly handle: DbHandle,
     private readonly broker: CredentialBroker,
@@ -911,7 +914,7 @@ export class HomeRows {
     return this.use(service, `read Plex to plan ${op}`, "read", async (token) => {
       const url = service.localUrl;
       const now = await this.hubs(url, token, row.libraryId);
-      const snapshot = JSON.stringify(now.map((h) => `${h.id}:${code(h)}`));
+      const snapshot = rowsSignature(now);
       if (op === "home-row-undo") {
         const cap = await this.capture(row.id);
         if (!cap) throw new Error("There is nothing to undo for this row.");
@@ -933,7 +936,13 @@ export class HomeRows {
           ...base,
           label: `Undo the Home row “${row.name}” in ${service.name}`,
           serviceName: service.name,
-          params: { op, rowId: row.id, from: snapshot },
+          params: {
+            op,
+            rowId: row.id,
+            libraryId: row.libraryId,
+            title: row.name,
+            from: snapshot,
+          },
           change: { summary: `Undo “${row.name}”`, settings },
         };
       }
@@ -1060,6 +1069,63 @@ export class HomeRows {
       cur.splice(at, 1);
       cur.splice(i ? cur.indexOf(after) + 1 : 0, 0, id);
     }
+  }
+
+  /**
+   * Plex's live Home for one library (GET /hubs/promoted), against the rows just read back from the
+   * library's settings: the rows set to show on Home must show there in that order, and `must`
+   * (a new row with titles) must show at all. The note says plainly what differs, or that Home
+   * could not be read; ok is false then, so the step is not called verified.
+   */
+  async homeCheck(
+    base: string,
+    token: string,
+    library: string,
+    rows: Hub[],
+    must?: string,
+  ): Promise<{ ok: boolean; note: string }> {
+    let live: { id: string; title: string }[];
+    try {
+      const q = new URLSearchParams({
+        contentDirectoryID: library,
+        pinnedContentDirectoryID: library,
+        includeEmpty: "1",
+        count: "1",
+      });
+      const r = await this.json<{
+        MediaContainer?: {
+          Hub?: { hubIdentifier?: string; title?: string; librarySectionID?: number | string }[];
+        };
+      }>(base, token, `/hubs/promoted?${q.toString()}`);
+      live = (r.MediaContainer?.Hub ?? [])
+        .filter(
+          (h) =>
+            h.hubIdentifier &&
+            (h.librarySectionID === undefined || String(h.librarySectionID) === library),
+        )
+        .map((h) => ({ id: h.hubIdentifier!, title: h.title ?? h.hubIdentifier! }));
+    } catch (e) {
+      if (e instanceof AppKeyError) throw e;
+      return { ok: false, note: " Plex's live Home could not be read to check it there." };
+    }
+    // Plex names a library's own rows with or without the library's number (11-10).
+    const same = (a: string, b: string) =>
+      a === b || a === `${b}.${library}` || b === `${a}.${library}`;
+    const want = rows.filter((h) => h.home);
+    const shown = live
+      .map((l) => want.find((w) => same(w.id, l.id)))
+      .filter((h): h is Hub => Boolean(h));
+    const set = want.filter((w) => shown.includes(w));
+    const notes: string[] = [];
+    const gone = must ? want.find((w) => w.id === must && !shown.includes(w)) : undefined;
+    if (gone) notes.push(`Plex's live Home does not show “${gone.title}” yet`);
+    if (shown.map((h) => h.id).join("|") !== set.map((h) => h.id).join("|"))
+      notes.push(
+        `Plex's live Home shows this library's rows as ${shown.map((h) => `“${h.title}”`).join(", ")}, not as set (${set.map((h) => `“${h.title}”`).join(", ")})`,
+      );
+    return notes.length
+      ? { ok: false, note: ` But ${notes.join("; and ")}. Check Home in Plex.` }
+      : { ok: true, note: " Plex's live Home shows it in that order." };
   }
 
   private async promote(base: string, token: string, library: string, hub: string, c: string) {
@@ -1201,255 +1267,30 @@ export class HomeRows {
       "change",
       async (token): Promise<StepOutcome> => {
         const base = service.localUrl;
-        const now = await this.hubs(base, token, row.libraryId);
-        if (JSON.stringify(now.map((h) => `${h.id}:${code(h)}`)) !== String(p.from))
+        const lib = row.libraryId;
+        const from = String(p.from);
+        const now = await this.hubs(base, token, lib);
+        // What this step must find: as planned, or as an earlier step of this plan left it.
+        const found = this.chain.expect(step, service.id, lib, from);
+        const libName = row.libraryName ? `${row.libraryName} library` : "library";
+        if (found === undefined)
           return {
             ok: false,
             stale: true,
-            result: `The ${row.libraryName ?? "library"}'s rows changed in Plex since this was planned. Nothing was changed; plan it again.`,
+            result: `An earlier step of this plan on the ${libName} did not finish, so this one was not tried. Nothing was changed; plan the rest again.`,
           };
-        if (op === "home-row-undo") {
-          const cap = await this.capture(row.id);
-          if (!cap)
-            return {
-              ok: false,
-              stale: true,
-              result: "There is nothing to undo. Nothing was changed.",
-            };
-          const off = await this.restore(base, token, cap);
-          if (off.length)
-            return {
-              ok: false,
-              result: `Plex put most of it back, but not ${off.join(", ")}. Check the Rows tab in the Plex panel.`,
-            };
-          await this.handle.db
-            .update(t.homeRows)
-            .set({
-              undo: null,
-              ...(cap.created ? { published: null } : {}),
-              updatedAt: new Date().toISOString(),
-            })
-            .where(eq(t.homeRows.id, row.id));
-          return {
-            ok: true,
-            verified: true,
-            result: cap.created
-              ? `“${row.name}” is off Plex and the rows are back as they were (read back).`
-              : `“${row.name}” and the rows are back as they were (read back).`,
-          };
-        }
-        // Apply.
-        const library = String(p.libraryId);
-        const key = p.collectionKey ? String(p.collectionKey) : undefined;
-        const before = key ? await this.collection(base, token, key) : undefined;
-        if (key && !before)
+        if (rowsSignature(now) !== found)
           return {
             ok: false,
             stale: true,
-            result: `Hearth's collection for “${row.name}” is gone from Plex. Nothing was changed; plan it again to make a new one.`,
+            result: this.chain.chained(step, service.id, lib)
+              ? `The ${libName}'s rows were changed in Plex during this plan, by something other than this plan. Nothing more was changed; plan the rest again.`
+              : `The ${libName}'s rows changed in Plex since this was planned. Nothing was changed; plan it again.`,
           };
-        const cap: Capture = {
-          libraryId: library,
-          hubs: now.map((h) => ({ id: h.id, code: code(h) })),
-          ...(before ? { collection: before } : {}),
-          ...(key ? { collectionKey: key } : {}),
-          created: !key,
-          at: new Date().toISOString(),
-        };
-        const picks = p.titles ? (JSON.parse(String(p.titles)) as string[]) : undefined;
-        const machine = await this.machine(base, token);
-        const uri = picks
-          ? `server://${machine}/com.plexapp.plugins.library/library/metadata/${picks.join(",")}`
-          : `server://${machine}/com.plexapp.plugins.library/library/sections/${encodeURIComponent(library)}/all?${String(p.query)}`;
-        const title = String(p.title);
-        const fail = async (why: string): Promise<StepOutcome> => {
-          const off = await this.restore(base, token, cap).catch(() => [
-            "everything (Plex stopped answering)",
-          ]);
-          return {
-            ok: false,
-            result: off.length
-              ? `${why} Hearth tried to put things back, but not ${off.join(", ")} came back. Check the Rows tab in the Plex panel.`
-              : `${why} Hearth put everything back as it was (read back).`,
-          };
-        };
-        try {
-          let collectionKey = key;
-          if (!collectionKey) {
-            const q = new URLSearchParams({
-              type: String(p.type ?? String(p.query).match(/^type=(\d+)/)?.[1] ?? "1"),
-              title,
-              smart: picks ? "0" : "1",
-              sectionId: library,
-              uri,
-            });
-            const r = await this.req(base, token, `/library/collections?${q.toString()}`, "POST");
-            if (!r.ok) return await fail(`Plex refused creating the collection (${r.status}).`);
-            const made = (await r.json().catch(() => ({}))) as {
-              MediaContainer?: { Metadata?: { ratingKey?: string }[] };
-            };
-            collectionKey = made.MediaContainer?.Metadata?.[0]?.ratingKey
-              ? String(made.MediaContainer.Metadata[0].ratingKey)
-              : undefined;
-            if (!collectionKey) {
-              // Found by Plex's ids: the one row of this library that was not there before.
-              const fresh = (await this.hubs(base, token, library)).find(
-                (h) =>
-                  !cap.hubs.some((x) => x.id === h.id) &&
-                  /^custom\.collection\.\d+\.\d+$/.test(h.id),
-              );
-              collectionKey = fresh ? fresh.id.split(".").at(-1) : undefined;
-            }
-            if (!collectionKey)
-              return await fail("Plex accepted the collection but did not say which it is.");
-            cap.collectionKey = collectionKey;
-          } else if (picks) {
-            if (!(await this.setMembers(base, token, collectionKey, before?.members ?? [], picks)))
-              return await fail("Plex refused changing the collection's titles.");
-          } else {
-            const r = await this.req(
-              base,
-              token,
-              `/library/collections/${encodeURIComponent(collectionKey)}/items?${new URLSearchParams({ uri }).toString()}`,
-              "PUT",
-            );
-            if (!r.ok)
-              return await fail(`Plex refused updating the collection's rules (${r.status}).`);
-            if (before && before.title !== title) {
-              const q = new URLSearchParams({
-                type: "18",
-                "title.value": title,
-                "title.locked": "1",
-              });
-              const n = await this.req(
-                base,
-                token,
-                `/library/metadata/${encodeURIComponent(collectionKey)}?${q.toString()}`,
-                "PUT",
-              );
-              if (!n.ok) return await fail(`Plex refused renaming the collection (${n.status}).`);
-            }
-          }
-          // Plex gives a new collection a row only when asked (the owner's server 11-06: the row was not
-          // there): ask it to, with the row's places, then find the row by the collection's id.
-          const own = (list: Hub[]) =>
-            list.find(
-              (h) =>
-                h.id === `custom.collection.${library}.${collectionKey}` ||
-                (h.id.includes("collection") && h.id.endsWith(`.${collectionKey}`)),
-            );
-          let hubs = await this.hubs(base, token, library);
-          // Shown nowhere: a collection only, no row (11-07). A row it already had is hidden.
-          const only = String(p.flags) === "---";
-          let hubId = "";
-          let order: string[] = [];
-          if (only) {
-            const had = own(hubs);
-            if (had && code(had) !== "---") await this.promote(base, token, library, had.id, "---");
-            hubId = had?.id ?? "";
-          } else {
-            if (!own(hubs)) {
-              const f = flagsOf(String(p.flags));
-              const q = new URLSearchParams({
-                metadataItemId: collectionKey,
-                promotedToRecommended: f.recommended ? "1" : "0",
-                promotedToOwnHome: f.home ? "1" : "0",
-                promotedToSharedHome: f.shared ? "1" : "0",
-              });
-              const r = await this.req(
-                base,
-                token,
-                `/hubs/sections/${encodeURIComponent(library)}/manage?${q.toString()}`,
-                "POST",
-              );
-              if (!r.ok)
-                return await fail(`Plex refused giving the collection a row (${r.status}).`);
-              hubs = await this.hubs(base, token, library);
-            }
-            const mineHub = own(hubs);
-            if (!mineHub)
-              return await fail(
-                "Plex made the collection, but its row does not show in the library's rows.",
-              );
-            hubId = mineHub.id;
-            await this.promote(base, token, library, hubId, String(p.flags));
-            // Into place: after the chosen row, or first.
-            order = hubs.map((h) => h.id).filter((id) => id !== hubId);
-            const after = String(p.after ?? "");
-            order.splice(after ? order.indexOf(after) + 1 : 0, 0, hubId);
-            await this.order(base, token, library, order);
-          }
-          // Read back.
-          const done = await this.hubs(base, token, library);
-          if (!only) {
-            const mine = done.find((h) => h.id === hubId);
-            const placed = done.map((h) => h.id).join("|") === order.join("|");
-            if (!mine || code(mine) !== String(p.flags) || !placed)
-              return await fail(
-                "Plex accepted, but the row does not read back where and as asked.",
-              );
-          }
-          const members = await this.json<{ MediaContainer?: { Metadata?: unknown[] } }>(
-            base,
-            token,
-            `/library/collections/${encodeURIComponent(collectionKey)}/children`,
-          );
-          const n = members.MediaContainer?.Metadata?.length ?? 0;
-          if (picks) {
-            const got = (members.MediaContainer?.Metadata ?? []).map((m) =>
-              String((m as { ratingKey?: string }).ratingKey),
-            );
-            if (got.length !== picks.length || picks.some((k) => !got.includes(k)))
-              return await fail(
-                "Plex accepted, but the collection's titles do not read back as asked.",
-              );
-          }
-          // A row Ember defined in its plan is saved now that it is on Plex.
-          const libraryName =
-            row.libraryName ??
-            (await this.libraries(base, token)).find((l) => l.id === library)?.title;
-          const rowId =
-            row.id ||
-            (
-              await this.save({
-                ...row,
-                serviceId: service.id,
-                ...(libraryName ? { libraryName } : {}),
-              })
-            ).id;
-          await this.handle.db
-            .update(t.homeRows)
-            .set({
-              ...(row.id && p.addTitle
-                ? {
-                    definition: {
-                      rules: row.rules,
-                      sort: row.sort,
-                      limit: row.limit,
-                      placement: row.placement,
-                      after: row.after,
-                    },
-                  }
-                : {}),
-              published: { collectionKey, hubId, at: new Date().toISOString() },
-              undo: cap as unknown as Record<string, unknown>,
-              updatedAt: new Date().toISOString(),
-            })
-            .where(eq(t.homeRows.id, rowId));
-          const afterId = String(p.after ?? "");
-          const pos = afterId
-            ? `after “${done.find((h) => h.id === afterId)?.title ?? afterId}”`
-            : "first";
-          return {
-            ok: true,
-            verified: true,
-            result: only
-              ? `“${title}” is a collection on Plex: ${n} ${n === 1 ? "title" : "titles"}, not on Home (read back). Add it as a row any time in Home rows.`
-              : `“${title}” is on Plex: ${n} ${n === 1 ? "title" : "titles"}, on ${where(flagsOf(String(p.flags)))}, ${pos} in its library (read back). Undo puts it all back.`,
-          };
-        } catch (e) {
-          return await fail(e instanceof Error ? e.message : String(e));
-        }
+        const out = await this.act(step, service, row, token, now);
+        const after = await this.hubs(base, token, lib).then(rowsSignature, () => undefined);
+        this.chain.after(step, service.id, lib, from, found, out.ok, after);
+        return out;
       },
     );
     await recordAudit(this.handle.db, {
@@ -1459,6 +1300,266 @@ export class HomeRows {
       detail: { op, row: row.id, ok: outcome.ok },
     });
     return outcome;
+  }
+
+  /** An apply or undo, once the library's rows are as this step expects. */
+  private async act(
+    step: StepRun,
+    service: { id: string; name: string; localUrl: string },
+    row: HomeRow,
+    token: string,
+    now: Hub[],
+  ): Promise<StepOutcome> {
+    const p = step.params ?? {};
+    const op = String(p.op);
+    const base = service.localUrl;
+    if (op === "home-row-undo") {
+      const cap = await this.capture(row.id);
+      if (!cap)
+        return {
+          ok: false,
+          stale: true,
+          result: "There is nothing to undo. Nothing was changed.",
+        };
+      const off = await this.restore(base, token, cap);
+      if (off.length)
+        return {
+          ok: false,
+          result: `Plex put most of it back, but not ${off.join(", ")}. Check the Rows tab in the Plex panel.`,
+        };
+      await this.handle.db
+        .update(t.homeRows)
+        .set({
+          undo: null,
+          ...(cap.created ? { published: null } : {}),
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(t.homeRows.id, row.id));
+      return {
+        ok: true,
+        verified: true,
+        result: cap.created
+          ? `“${row.name}” is off Plex and the rows are back as they were (read back).`
+          : `“${row.name}” and the rows are back as they were (read back).`,
+      };
+    }
+    // Apply.
+    const library = String(p.libraryId);
+    const key = p.collectionKey ? String(p.collectionKey) : undefined;
+    const before = key ? await this.collection(base, token, key) : undefined;
+    if (key && !before)
+      return {
+        ok: false,
+        stale: true,
+        result: `Hearth's collection for “${row.name}” is gone from Plex. Nothing was changed; plan it again to make a new one.`,
+      };
+    const cap: Capture = {
+      libraryId: library,
+      hubs: now.map((h) => ({ id: h.id, code: code(h) })),
+      ...(before ? { collection: before } : {}),
+      ...(key ? { collectionKey: key } : {}),
+      created: !key,
+      at: new Date().toISOString(),
+    };
+    const picks = p.titles ? (JSON.parse(String(p.titles)) as string[]) : undefined;
+    const machine = await this.machine(base, token);
+    const uri = picks
+      ? `server://${machine}/com.plexapp.plugins.library/library/metadata/${picks.join(",")}`
+      : `server://${machine}/com.plexapp.plugins.library/library/sections/${encodeURIComponent(library)}/all?${String(p.query)}`;
+    const title = String(p.title);
+    const fail = async (why: string): Promise<StepOutcome> => {
+      const off = await this.restore(base, token, cap).catch(() => [
+        "everything (Plex stopped answering)",
+      ]);
+      return {
+        ok: false,
+        result: off.length
+          ? `${why} Hearth tried to put things back, but not ${off.join(", ")} came back. Check the Rows tab in the Plex panel.`
+          : `${why} Hearth put everything back as it was (read back).`,
+      };
+    };
+    try {
+      let collectionKey = key;
+      if (!collectionKey) {
+        const q = new URLSearchParams({
+          type: String(p.type ?? String(p.query).match(/^type=(\d+)/)?.[1] ?? "1"),
+          title,
+          smart: picks ? "0" : "1",
+          sectionId: library,
+          uri,
+        });
+        const r = await this.req(base, token, `/library/collections?${q.toString()}`, "POST");
+        if (!r.ok) return await fail(`Plex refused creating the collection (${r.status}).`);
+        const made = (await r.json().catch(() => ({}))) as {
+          MediaContainer?: { Metadata?: { ratingKey?: string }[] };
+        };
+        collectionKey = made.MediaContainer?.Metadata?.[0]?.ratingKey
+          ? String(made.MediaContainer.Metadata[0].ratingKey)
+          : undefined;
+        if (!collectionKey) {
+          // Found by Plex's ids: the one row of this library that was not there before.
+          const fresh = (await this.hubs(base, token, library)).find(
+            (h) =>
+              !cap.hubs.some((x) => x.id === h.id) && /^custom\.collection\.\d+\.\d+$/.test(h.id),
+          );
+          collectionKey = fresh ? fresh.id.split(".").at(-1) : undefined;
+        }
+        if (!collectionKey)
+          return await fail("Plex accepted the collection but did not say which it is.");
+        cap.collectionKey = collectionKey;
+      } else if (picks) {
+        if (!(await this.setMembers(base, token, collectionKey, before?.members ?? [], picks)))
+          return await fail("Plex refused changing the collection's titles.");
+      } else {
+        const r = await this.req(
+          base,
+          token,
+          `/library/collections/${encodeURIComponent(collectionKey)}/items?${new URLSearchParams({ uri }).toString()}`,
+          "PUT",
+        );
+        if (!r.ok) return await fail(`Plex refused updating the collection's rules (${r.status}).`);
+        if (before && before.title !== title) {
+          const q = new URLSearchParams({
+            type: "18",
+            "title.value": title,
+            "title.locked": "1",
+          });
+          const n = await this.req(
+            base,
+            token,
+            `/library/metadata/${encodeURIComponent(collectionKey)}?${q.toString()}`,
+            "PUT",
+          );
+          if (!n.ok) return await fail(`Plex refused renaming the collection (${n.status}).`);
+        }
+      }
+      // Plex gives a new collection a row only when asked (the owner's server 11-06: the row was not
+      // there): ask it to, with the row's places, then find the row by the collection's id.
+      const own = (list: Hub[]) =>
+        list.find(
+          (h) =>
+            h.id === `custom.collection.${library}.${collectionKey}` ||
+            (h.id.includes("collection") && h.id.endsWith(`.${collectionKey}`)),
+        );
+      let hubs = await this.hubs(base, token, library);
+      // Shown nowhere: a collection only, no row (11-07). A row it already had is hidden.
+      const only = String(p.flags) === "---";
+      let hubId = "";
+      let order: string[] = [];
+      let anchor = "";
+      if (only) {
+        const had = own(hubs);
+        if (had && code(had) !== "---") await this.promote(base, token, library, had.id, "---");
+        hubId = had?.id ?? "";
+      } else {
+        if (!own(hubs)) {
+          const f = flagsOf(String(p.flags));
+          const q = new URLSearchParams({
+            metadataItemId: collectionKey,
+            promotedToRecommended: f.recommended ? "1" : "0",
+            promotedToOwnHome: f.home ? "1" : "0",
+            promotedToSharedHome: f.shared ? "1" : "0",
+          });
+          const r = await this.req(
+            base,
+            token,
+            `/hubs/sections/${encodeURIComponent(library)}/manage?${q.toString()}`,
+            "POST",
+          );
+          if (!r.ok) return await fail(`Plex refused giving the collection a row (${r.status}).`);
+          hubs = await this.hubs(base, token, library);
+        }
+        const mineHub = own(hubs);
+        if (!mineHub)
+          return await fail(
+            "Plex made the collection, but its row does not show in the library's rows.",
+          );
+        hubId = mineHub.id;
+        await this.promote(base, token, library, hubId, String(p.flags));
+        // Into place: after the chosen row, or first; after any row this plan already put
+        // there, so rows given the same place keep the plan's order.
+        order = hubs.map((h) => h.id).filter((id) => id !== hubId);
+        anchor = this.chain.anchor(step, service.id, library, String(p.after ?? ""), order);
+        order.splice(anchor ? order.indexOf(anchor) + 1 : 0, 0, hubId);
+        await this.order(base, token, library, order);
+      }
+      // Read back.
+      const done = await this.hubs(base, token, library);
+      if (!only) {
+        const mine = done.find((h) => h.id === hubId);
+        const placed = done.map((h) => h.id).join("|") === order.join("|");
+        if (!mine || code(mine) !== String(p.flags) || !placed)
+          return await fail("Plex accepted, but the row does not read back where and as asked.");
+      }
+      const members = await this.json<{ MediaContainer?: { Metadata?: unknown[] } }>(
+        base,
+        token,
+        `/library/collections/${encodeURIComponent(collectionKey)}/children`,
+      );
+      const n = members.MediaContainer?.Metadata?.length ?? 0;
+      if (picks) {
+        const got = (members.MediaContainer?.Metadata ?? []).map((m) =>
+          String((m as { ratingKey?: string }).ratingKey),
+        );
+        if (got.length !== picks.length || picks.some((k) => !got.includes(k)))
+          return await fail(
+            "Plex accepted, but the collection's titles do not read back as asked.",
+          );
+      }
+      // A row Ember defined in its plan is saved now that it is on Plex.
+      const libraryName =
+        row.libraryName ?? (await this.libraries(base, token)).find((l) => l.id === library)?.title;
+      const rowId =
+        row.id ||
+        (
+          await this.save({
+            ...row,
+            serviceId: service.id,
+            ...(libraryName ? { libraryName } : {}),
+          })
+        ).id;
+      await this.handle.db
+        .update(t.homeRows)
+        .set({
+          ...(row.id && p.addTitle
+            ? {
+                definition: {
+                  rules: row.rules,
+                  sort: row.sort,
+                  limit: row.limit,
+                  placement: row.placement,
+                  after: row.after,
+                },
+              }
+            : {}),
+          published: { collectionKey, hubId, at: new Date().toISOString() },
+          undo: cap as unknown as Record<string, unknown>,
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(t.homeRows.id, rowId));
+      if (!only)
+        this.chain.placed(step, service.id, library, String(p.from), String(p.after ?? ""), hubId);
+      const pos = anchor
+        ? `after “${done.find((h) => h.id === anchor)?.title ?? anchor}”`
+        : "first";
+      if (only)
+        return {
+          ok: true,
+          verified: true,
+          result: `“${title}” is a collection on Plex: ${n} ${n === 1 ? "title" : "titles"}, not on Home (read back). Add it as a row any time in Home rows.`,
+        };
+      // The library's settings say where it is; Plex's live Home is what the owner sees.
+      const home = flagsOf(String(p.flags)).home
+        ? await this.homeCheck(base, token, library, done, n ? hubId : undefined)
+        : { ok: true, note: "" };
+      return {
+        ok: true,
+        verified: home.ok,
+        result: `“${title}” is on Plex: ${n} ${n === 1 ? "title" : "titles"}, on ${where(flagsOf(String(p.flags)))}, ${pos} in its library (read back). Undo puts it all back.${home.note}`,
+      };
+    } catch (e) {
+      return await fail(e instanceof Error ? e.message : String(e));
+    }
   }
   /* ---------- A collection that is not a row yet, onto Home (11-07) ---------- */
 

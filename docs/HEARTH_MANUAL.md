@@ -1658,7 +1658,9 @@ For Plex the panel has one tab per job, so there is little to scroll past:
 3. **Automatic rows**: Ember Automated Rows (below), with **Build with Ember**.
 4. **Schedule**: how often automatic rows refresh (once they are on).
 
-**Saved screens** is an extra tab for saved home screens. Each tab starts with one plain sentence
+**Saved screens** is an extra tab for saved home screens. On a phone the tabs are one row of
+short names (**Merge**, **Home**, **Auto**, **Schedule**, **Saved**) and the media server is a
+one-line picker (only when you have more than one). Each tab starts with one plain sentence
 on what it is for. The first time you open Home rows with nothing set up (no merged libraries, no
 automatic rows), the tabs are numbered like an install guide, with **Next** and, on the optional
 steps, **Skip this step**; a finished step gets a check. **Finish** (or **I know my way around**)

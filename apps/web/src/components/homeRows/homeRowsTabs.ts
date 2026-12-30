@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type RefCallback } from "react";
 
 /**
  * Home rows' sections (12-30, the owner: "I'm tired of every time I open Home rows the first
@@ -165,4 +165,23 @@ export function useSectionSwap<T extends string>(want: T): { shown: T; phase: "i
     return () => clearTimeout(t);
   }, [want, shown]);
   return { shown, phase: want === shown ? "in" : "out" };
+}
+
+/** Below this width the panel is phone-sized: one row of short tabs, compact controls. */
+export const NARROW_PX = 560;
+
+/**
+ * Whether the element is phone-narrow, measured as it resizes (a callback ref, so it works for an
+ * element that appears after loading). Undefined until measured.
+ */
+export function useNarrow(): [RefCallback<HTMLElement>, boolean] {
+  const [w, setW] = useState<number>();
+  const ref = useCallback((el: HTMLElement | null) => {
+    if (!el || typeof ResizeObserver === "undefined") return;
+    setW(Math.round(el.getBoundingClientRect().width));
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e!.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, w !== undefined && w < NARROW_PX];
 }

@@ -78,6 +78,7 @@ import {
   nextStep,
   stepNumbers,
   useGuide,
+  useNarrow,
   parseRowsTab,
   rowsSections,
   rowsTab,
@@ -109,11 +110,30 @@ const SECTION_INTRO: Record<RowsSection, string> = {
     "Save how Home looks now under a name, and switch back to it any time. Handy for holidays or a kids' screen.",
 };
 
-/** Next and Skip under a step of the first-visit guide. */
+/** The same, short enough for two lines on a phone (12-30). */
+const SECTION_INTRO_SHORT: Record<RowsSection, string> = {
+  merged: "Optional. Join libraries like Movies and New Releases into one set of rows.",
+  home: "What everyone sees in Plex. Arrange the rows, then Save to Plex.",
+  auto: "Optional. Ember builds fresh rows from what you already own.",
+  schedule: "How often automatic rows get new titles, or new rows.",
+  layouts: "Save how Home looks, and switch back any time.",
+};
+
+/** One word per tab, for the single row of tabs on a phone. */
+const SECTION_SHORT: Record<RowsSection, string> = {
+  merged: "Merge",
+  home: "Home",
+  auto: "Auto",
+  schedule: "Schedule",
+  layouts: "Saved",
+};
+
+/** Next and Skip under a step of the first-visit guide: one slim row on a phone. */
 function GuideFooter({
   section,
   next,
   optional,
+  narrow,
   onNext,
   onSkip,
   onLeave,
@@ -121,6 +141,7 @@ function GuideFooter({
   section: RowsSection;
   next: RowsSection | undefined;
   optional: boolean;
+  narrow: boolean;
   onNext: (to: RowsSection | undefined) => void;
   onSkip: (to: RowsSection | undefined) => void;
   onLeave: () => void;
@@ -129,34 +150,44 @@ function GuideFooter({
   const skipTo = section === "auto" ? undefined : next;
   return (
     <div
-      className="flex flex-wrap items-center gap-2 border-t border-line pt-4"
+      className={cx(
+        "flex items-center border-t border-line",
+        narrow ? "flex-nowrap gap-1.5 pt-2.5" : "flex-wrap gap-2 pt-4",
+      )}
       data-testid="home-rows-guide"
     >
       <button
         type="button"
         onClick={() => onNext(next)}
-        className="hr-lift flex min-h-11 items-center gap-2 rounded-xl bg-gold px-4 text-[0.9rem] font-bold text-bg"
+        className={cx(
+          "hr-lift flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-gold font-bold text-bg",
+          narrow ? "px-3 text-[0.82rem]" : "px-4 text-[0.9rem]",
+        )}
         data-testid="home-rows-guide-next"
       >
-        {next ? `Next: ${SECTION_LABEL[next]}` : "Finish"}
+        {next ? `Next: ${(narrow ? SECTION_SHORT : SECTION_LABEL)[next]}` : "Finish"}
         <ArrowRight className="h-4 w-4" aria-hidden />
       </button>
       {optional && (
         <button
           type="button"
           onClick={() => onSkip(skipTo)}
-          className="hr-lift min-h-11 rounded-xl border border-line-strong px-4 text-[0.86rem] text-muted hover:text-ink"
+          className={cx(
+            "hr-lift min-h-11 shrink-0 rounded-xl border border-line-strong text-muted hover:text-ink",
+            narrow ? "px-3 text-[0.8rem]" : "px-4 text-[0.86rem]",
+          )}
           data-testid="home-rows-guide-skip"
         >
-          Skip this step
+          {narrow ? "Skip" : "Skip this step"}
         </button>
       )}
       <button
         type="button"
         onClick={onLeave}
-        className="ml-auto min-h-11 px-2 text-[0.8rem] text-faint underline-offset-2 hover:text-ink hover:underline"
+        className="ml-auto min-h-11 min-w-0 truncate px-1.5 text-[0.78rem] text-faint underline-offset-2 hover:text-ink hover:underline"
+        data-testid="home-rows-guide-leave"
       >
-        I know my way around
+        {narrow ? "Leave guide" : "I know my way around"}
       </button>
     </div>
   );
@@ -373,15 +404,33 @@ export function HomeRowsPanel({
       : firstOpenStep(sections, doneStep)
     : "home";
   const numbers = guide.on ? stepNumbers(sections) : {};
+  // Phone-narrow: one row of short tabs, a one-line server picker, short sentences.
+  const [narrowRef, narrow] = useNarrow();
   // A merge changed but not saved: a dot on its tab, so switching away never hides it.
   const [mergeDirty, setMergeDirty] = useState(false);
   const tabs: TabDef<RowsSection>[] = plexId
     ? sections.map((s) => {
         const dot = s === "merged" && mergeDirty;
         const check = guide.on && numbers[s] !== undefined && doneStep(s);
+        const n = numbers[s];
         return {
           id: s,
-          label: numbers[s] ? `${numbers[s]}. ${SECTION_LABEL[s]}` : SECTION_LABEL[s],
+          label: SECTION_LABEL[s],
+          short: SECTION_SHORT[s],
+          // The guide's step number: a small badge, and in the tab's name.
+          ...(n
+            ? {
+                ariaLabel: `Step ${n}: ${SECTION_LABEL[s]}`,
+                icon: (
+                  <span
+                    className="grid h-4 min-w-4 place-items-center rounded-full bg-gold/20 px-1 text-[0.62rem] leading-none font-bold text-gold"
+                    aria-hidden
+                  >
+                    {n}
+                  </span>
+                ),
+              }
+            : {}),
           ...(dot || check
             ? {
                 badge: (
@@ -419,6 +468,7 @@ export function HomeRowsPanel({
       tabs={tabs}
       tab={section}
       wrapTabs
+      segmented={narrow}
       onTab={(s) => onTab(rowsTab(serviceId, s))}
       onClose={onClose}
       capture={{ panel: "Home rows", tab: plexId ? SECTION_LABEL[section] : "Rows" }}
@@ -431,8 +481,37 @@ export function HomeRowsPanel({
           Add Plex, Jellyfin or Emby to Hearth first; its rows show here once it is linked.
         </p>
       ) : (
-        <div className="hr-panel space-y-5">
-          {(plexes.length > 1 || others.length > 0) && (
+        <div ref={narrowRef} className={cx("hr-panel", narrow ? "space-y-3" : "space-y-5")}>
+          {(plexes.length > 1 || others.length > 0) && narrow ? (
+            // On a phone, one line (12-30: "a ton of space for something that can be tiny"); a
+            // touch screen opens Hearth's own picker for it.
+            <label className="flex min-h-11 items-center gap-2 rounded-xl border border-line bg-panel px-3">
+              <span className="sr-only">Media server</span>
+              <span
+                className={cx(
+                  "h-2 w-2 shrink-0 rounded-full",
+                  isJellyfin
+                    ? isEmby(serviceId)
+                      ? "bg-[#52b54b]"
+                      : "bg-[#b48cff]"
+                    : "bg-[#e5a00d]",
+                )}
+                aria-hidden
+              />
+              <select
+                value={serviceId}
+                onChange={(e) => goServer(e.target.value)}
+                className="min-h-10 min-w-0 flex-1 truncate bg-transparent text-[0.85rem] font-semibold text-ink"
+                data-testid="home-rows-server"
+              >
+                {[...plexes, ...others].map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : plexes.length > 1 || others.length > 0 ? (
             <div
               role="group"
               aria-label="Media server"
@@ -476,7 +555,7 @@ export function HomeRowsPanel({
                 </button>
               ))}
             </div>
-          )}
+          ) : null}
           {isEmby(serviceId) ? (
             <EmbyHomeEditor key={serviceId} serviceId={serviceId} />
           ) : isJellyfin ? (
@@ -487,13 +566,16 @@ export function HomeRowsPanel({
             <>
               <p
                 key={`intro-${section}`}
-                className="hr-swap text-[0.86rem] text-muted"
+                className={cx(
+                  "hr-swap text-[0.8rem] leading-snug text-muted",
+                  narrow && "line-clamp-2",
+                )}
                 data-testid="home-rows-intro"
               >
                 {numbers[section] ? (
                   <span className="font-semibold text-gold">Step {numbers[section]}. </span>
                 ) : null}
-                {SECTION_INTRO[section]}
+                {(narrow ? SECTION_INTRO_SHORT : SECTION_INTRO)[section]}
               </p>
               <Editor
                 key={serviceId}
@@ -512,6 +594,7 @@ export function HomeRowsPanel({
                   section={section}
                   next={nextStep(sections, section)}
                   optional={OPTIONAL_STEPS.includes(section)}
+                  narrow={narrow}
                   onNext={(to) => {
                     guide.mark(section, "done");
                     if (to) onTab(rowsTab(serviceId, to));

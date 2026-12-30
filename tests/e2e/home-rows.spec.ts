@@ -242,7 +242,7 @@ test("Merge rows on Home: Recently Added and Recently Released are separate choi
       await panel.getByRole("button", { name: "Expand panel" }).click();
     }
     // Nothing set up yet: the guide opens on its first step, Merged rows (12-30).
-    await expect(panel.getByRole("tab", { name: "1. Merged rows" })).toHaveAttribute(
+    await expect(panel.getByRole("tab", { name: "Step 1: Merged rows" })).toHaveAttribute(
       "aria-selected",
       "true",
       { timeout: 20_000 },
@@ -530,11 +530,13 @@ test("Home rows guide: a first visit goes step by step, then the panel opens on 
     await page.goto(`/?panels=${encodeURIComponent(`tool:home-rows@${id}`)}`);
     const panel = page.getByTestId("home-rows-panel");
     // One library of each kind: no merging, so Your Home is step 1.
-    const first = panel.getByRole("tab", { name: "1. Your Home" });
+    const first = panel.getByRole("tab", { name: "Step 1: Your Home" });
     await expect(first).toHaveAttribute("aria-selected", "true", { timeout: 20_000 });
-    await expect(panel.getByTestId("home-rows-intro")).toContainText("Home is the screen");
+    await expect(panel.getByTestId("home-rows-intro")).toContainText(
+      /Home is the screen|What everyone sees/,
+    );
     await panel.getByTestId("home-rows-guide-next").click();
-    await expect(panel.getByRole("tab", { name: /^2\. Automatic rows/ })).toHaveAttribute(
+    await expect(panel.getByRole("tab", { name: "Step 2: Automatic rows" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -543,10 +545,20 @@ test("Home rows guide: a first visit goes step by step, then the panel opens on 
     // The tab row wraps instead of scrolling sideways.
     const row = panel.getByRole("tablist").first();
     expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    // On a phone: one row of short tabs, never wrapping (12-30).
+    if (testInfo.project.name === "mobile") {
+      const rows = await row
+        .getByRole("tab")
+        .evaluateAll(
+          (els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size,
+        );
+      expect(rows).toBe(1);
+      await expect(row.getByRole("tab", { name: "Step 2: Automatic rows" })).toHaveText(/Auto/);
+    }
     await page.screenshot({
       path: `test-results/screens/${testInfo.project.name}/home-rows-guide.png`,
     });
-    await panel.getByRole("button", { name: "I know my way around" }).click();
+    await panel.getByTestId("home-rows-guide-leave").click();
     await expect(panel.getByRole("tab", { name: "Your Home" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -559,7 +571,7 @@ test("Home rows guide: a first visit goes step by step, then the panel opens on 
       "true",
       { timeout: 20_000 },
     );
-    await expect(panel.getByRole("tab", { name: /^\d\./ })).toHaveCount(0);
+    await expect(panel.getByRole("tab", { name: /^Step / })).toHaveCount(0);
   } finally {
     await cleanUp(request, id);
   }

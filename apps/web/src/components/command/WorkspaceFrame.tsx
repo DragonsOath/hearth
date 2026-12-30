@@ -17,6 +17,10 @@ export interface TabDef<T extends string> {
   icon?: ReactNode;
   /** A small mark after the label (Home rows: unsaved changes on Merged rows). */
   badge?: ReactNode;
+  /** A one-word label for a segmented tab row on a phone; the full label stays its name. */
+  short?: string;
+  /** Its accessible name when it differs from the label (Home rows: "Step 1: Merged rows"). */
+  ariaLabel?: string;
   /** A few words on what it is for, shown under its name in the Hearth menu. */
   hint?: string;
   /**
@@ -48,6 +52,7 @@ export function WorkspaceFrame<T extends string>({
   brand,
   actions,
   wrapTabs,
+  segmented,
 }: {
   label: string;
   icon: ReactNode;
@@ -76,6 +81,11 @@ export function WorkspaceFrame<T extends string>({
    * owner would "rather click than scroll", and never a side scroller on a phone).
    */
   wrapTabs?: boolean;
+  /**
+   * One row of equal segments with the short labels (Home rows on a phone, 12-30: "a ton of
+   * space for something that can be tiny"): never wraps, never scrolls sideways.
+   */
+  segmented?: boolean;
 }) {
   const frame = useRef<HTMLElement>(null);
   const theme = brand ? brandFor(brand) : hearthPanelBrand(title);
@@ -121,11 +131,14 @@ export function WorkspaceFrame<T extends string>({
     onTab(list[next]!.id);
     e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
   };
+  const seg = Boolean(segmented && !vertical);
   const tabButton = (t: TabDef<T>) => (
     <button
       key={t.id}
       type="button"
       role="tab"
+      aria-label={t.ariaLabel ?? (seg && t.short ? t.label : undefined)}
+      title={seg && t.short ? t.label : undefined}
       id={`${pre}tab-${t.id}`}
       aria-selected={t.id === tab}
       aria-controls={`${pre}panel-${t.id}`}
@@ -135,7 +148,8 @@ export function WorkspaceFrame<T extends string>({
       data-hearth-target={tabTarget(t.id)}
       onClick={() => pick(t.id)}
       className={cx(
-        "relative min-h-11 shrink-0 px-3 text-[0.86rem] transition-colors",
+        "relative min-h-11 transition-colors",
+        seg ? "min-w-0 px-0.5 text-center text-[0.8rem]" : "shrink-0 px-3 text-[0.86rem]",
         vertical
           ? cx(
               "rounded-lg text-left",
@@ -146,7 +160,17 @@ export function WorkspaceFrame<T extends string>({
             : "text-muted hover:text-ink",
       )}
     >
-      {t.icon || t.badge ? (
+      {seg ? (
+        <>
+          <span className="block truncate">{t.short ?? t.label}</span>
+          {(t.icon || t.badge) && (
+            <span className="pointer-events-none absolute top-0.5 right-0.5 inline-flex items-center gap-0.5 text-[0.62rem]">
+              {t.icon}
+              {t.badge}
+            </span>
+          )}
+        </>
+      ) : t.icon || t.badge ? (
         <span className="inline-flex items-center gap-1.5">
           {t.icon}
           {t.label}
@@ -256,7 +280,7 @@ export function WorkspaceFrame<T extends string>({
               ? "w-48 flex-col overflow-y-auto border-r border-line px-2 py-3"
               : size === "compact"
                 ? "flex-col border-b border-line px-3 pb-2"
-                : "items-stretch border-b border-line px-3",
+                : cx("items-stretch border-b border-line", seg ? "px-1" : "px-3"),
             size === "compact" && tabs.length > 1 && !menuOpen && "hidden",
           )}
         >
@@ -267,12 +291,14 @@ export function WorkspaceFrame<T extends string>({
             onKeyDown={onKey(own)}
             data-size={size}
             className={cx(
-              "flex gap-1",
+              seg ? "gap-0.5" : "flex gap-1",
               vertical
                 ? "flex-col"
-                : wrapTabs
-                  ? "min-w-0 flex-1 flex-wrap"
-                  : "min-w-0 flex-1 overflow-x-auto",
+                : seg
+                  ? "grid min-w-0 flex-1 auto-cols-fr grid-flow-col"
+                  : wrapTabs
+                    ? "min-w-0 flex-1 flex-wrap"
+                    : "min-w-0 flex-1 overflow-x-auto",
             )}
           >
             {own.map(tabButton)}

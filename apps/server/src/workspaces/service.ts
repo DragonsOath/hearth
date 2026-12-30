@@ -7,8 +7,10 @@ import {
   type WorkspaceSubmission,
   type WorkspaceSummary,
   type WorkspaceView,
+  groupColumn,
+  groupOf,
+  inPlaceOrder,
   placeColumn,
-  placeOf,
 } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
@@ -363,7 +365,9 @@ export class Workspaces {
 
   /**
    * Moves a selected row one place up (-1) or down (1) on a pick sheet with a Place column: the
-   * selected rows are numbered 1, 2, 3... in their new order.
+   * selected rows are numbered 1, 2, 3... in their new order. A sheet with a Library column numbers
+   * each library's rows on their own and never moves a row into another library: Plex shows each
+   * library's rows together on Home, so an order across libraries is one Plex cannot show (12-29).
    */
   async move(id: string, itemId: string, by: -1 | 1): Promise<WorkspaceView> {
     const cur = await this.get(id);
@@ -371,25 +375,27 @@ export class Workspaces {
     const key = pick ? placeColumn(cur.spec) : undefined;
     if (!pick || !key) throw new InvalidRequestError("This sheet has no order to change.");
     const decisions = effective(cur.spec, cur.selections);
-    const chosen = cur.spec.items
-      .map((item, at) => ({ item, at }))
-      .filter(({ item }) => decisions[item.id] === pick.choice)
-      .sort(
-        (a, b) =>
-          (placeOf(a.item.values[key]) ?? Infinity) - (placeOf(b.item.values[key]) ?? Infinity) ||
-          a.at - b.at,
-      )
-      .map(({ item }) => item.id);
+    const item = cur.spec.items.find((i) => i.id === itemId);
+    if (!item || decisions[itemId] !== pick.choice)
+      throw new InvalidRequestError("Only a selected row can be moved.");
+    const grouped = Boolean(groupColumn(cur.spec));
+    const group = groupOf(cur.spec, item);
+    const chosen = inPlaceOrder(
+      cur.spec,
+      cur.spec.items.filter(
+        (i) => decisions[i.id] === pick.choice && (!grouped || groupOf(cur.spec, i) === group),
+      ),
+    ).map((i) => i.id);
     const from = chosen.indexOf(itemId);
-    if (from < 0) throw new InvalidRequestError("Only a selected row can be moved.");
     const to = from + by;
+    // At the top or bottom of its library (or the list): it stays.
     if (to < 0 || to >= chosen.length) return cur;
     [chosen[from], chosen[to]] = [chosen[to]!, chosen[from]!];
     const spec: WorkspaceSpec = structuredClone(cur.spec);
     const place = new Map(chosen.map((itemId2, i) => [itemId2, i + 1]));
-    for (const item of spec.items) {
-      const n = place.get(item.id);
-      if (n !== undefined) item.values[key] = n;
+    for (const it of spec.items) {
+      const n = place.get(it.id);
+      if (n !== undefined) it.values[key] = n;
     }
     check(spec);
     return this.write(id, { spec });

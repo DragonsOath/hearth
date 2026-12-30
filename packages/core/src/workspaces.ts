@@ -86,10 +86,52 @@ export function placeColumn(spec: Pick<WorkspaceSpec, "columns">): string | unde
   )?.key;
 }
 
+/**
+ * The column that says which library a row belongs to (Library, Section), on a sheet with a Place
+ * column. Plex shows each library's rows together on Home, in that library's own order, so rows
+ * are ordered within their library and never moved across into another (12-29).
+ */
+export function groupColumn(spec: Pick<WorkspaceSpec, "columns">): string | undefined {
+  if (!placeColumn(spec)) return undefined;
+  return spec.columns.find(
+    (c) => /^(library|section)$/i.test(`${c.label}`.trim()) || /^(library|section)$/i.test(c.key),
+  )?.key;
+}
+
 /** A row's place as a number (missing or unreadable: undefined). */
 export function placeOf(value: unknown): number | undefined {
   const n = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** The library (group) a row is in, as text ("" when the sheet has none or the row says none). */
+export function groupOf(spec: Pick<WorkspaceSpec, "columns">, item: WorkspaceItem): string {
+  const key = groupColumn(spec);
+  return key ? String(item.values[key] ?? "").trim() : "";
+}
+
+/**
+ * Selected rows in their order: grouped by library (libraries in the order the sheet first lists
+ * them), then by Place within each library, then as listed.
+ */
+export function inPlaceOrder<T extends WorkspaceItem>(
+  spec: Pick<WorkspaceSpec, "columns" | "items">,
+  items: T[],
+): T[] {
+  const key = placeColumn(spec);
+  if (!key) return items;
+  const groups: string[] = [];
+  for (const i of spec.items) {
+    const g = groupOf(spec, i);
+    if (!groups.includes(g)) groups.push(g);
+  }
+  const at = new Map(spec.items.map((i, n) => [i.id, n]));
+  return [...items].sort(
+    (a, b) =>
+      groups.indexOf(groupOf(spec, a)) - groups.indexOf(groupOf(spec, b)) ||
+      (placeOf(a.values[key]) ?? Infinity) - (placeOf(b.values[key]) ?? Infinity) ||
+      (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0),
+  );
 }
 
 export const WORKSPACE_LIMITS = { items: 2000, columns: 12, choices: 6, text: 500 } as const;

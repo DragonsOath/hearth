@@ -5,6 +5,7 @@ import type { PlannedStep, StepOutcome, StepRun } from "../jobs/operations";
 import { recordAudit } from "../store/audit";
 import { AppKeyError, AppUnreachableError, joinUrl, TIMEOUT_MS, type Fetch } from "./http";
 import { autoRowsSteps } from "./auto-rows";
+import { rowsSignature } from "./plex-plan-chain";
 import { HomeRows, plexMovePath } from "./home-rows";
 import { PlexDigitalDates } from "./plex-digital";
 import { PlexCarry, placesOf, rowsToCarry, type CarryPass, type CarryRow } from "./plex-carry";
@@ -730,7 +731,7 @@ export class PlexOperations {
               ),
             ),
             ...(plan.order ? { order: JSON.stringify(plan.order) } : {}),
-            from: JSON.stringify(now.map((h) => `${h.id}:${PlexOperations.code(h)}`)),
+            from: rowsSignature(now),
           },
           settings,
         );
@@ -1286,6 +1287,66 @@ export class PlexOperations {
     });
   }
 
+  /** A library's rows set as planned (set-rows), then read back from the library's settings. */
+  private async setRows(
+    p: StepParams,
+    base: string,
+    token: string,
+    send: (path: string, method: string) => Promise<number | undefined>,
+    now: ReturnType<typeof hubOf>[],
+    name: string,
+  ): Promise<StepOutcome & { home?: boolean }> {
+    const lib = encodeURIComponent(String(p.libraryId));
+    const rows = JSON.parse(String(p.rows ?? "{}")) as Record<string, Flags>;
+    const flag = (v: boolean) => (v ? "1" : "0");
+    for (const [id, to] of Object.entries(rows)) {
+      const q = new URLSearchParams({
+        promotedToRecommended: flag(to.recommended),
+        promotedToOwnHome: flag(to.home),
+        promotedToSharedHome: flag(to.shared),
+      });
+      const s = await send(
+        `/hubs/sections/${lib}/manage/${encodeURIComponent(id)}?${q.toString()}`,
+        "PUT",
+      );
+      if (s) return { ok: false, result: `Plex refused the change to ${id} (${s}).` };
+    }
+    const order = p.order ? (JSON.parse(String(p.order)) as string[]) : undefined;
+    if (order) {
+      // Each row goes after the one before it in the new order; only those out of place move.
+      const cur = now.map((h) => h.id);
+      for (let i = 0; i < order.length; i++) {
+        const id = order[i]!;
+        const after = i ? order[i - 1]! : "";
+        const at = cur.indexOf(id);
+        if ((i === 0 && at === 0) || (i > 0 && cur[at - 1] === after)) continue;
+        const s = await send(plexMovePath(lib, id, after), "PUT");
+        if (s) return { ok: false, result: `Plex refused moving ${id} (${s}).` };
+        cur.splice(at, 1);
+        cur.splice(i ? cur.indexOf(after) + 1 : 0, 0, id);
+      }
+    }
+    const now2 = await this.hubs(base, token, String(p.libraryId));
+    const off = Object.entries(rows).filter(
+      ([id, to]) =>
+        PlexOperations.code(now2.find((h) => h.id === id) ?? to) !== PlexOperations.code(to) ||
+        !now2.some((h) => h.id === id),
+    );
+    const orderOff = order && now2.map((h) => h.id).join("|") !== order.join("|");
+    if (off.length || orderOff)
+      return {
+        ok: false,
+        result: `Plex accepted, but ${off.length ? `${off.map(([id]) => now2.find((h) => h.id === id)?.title ?? id).join(", ")} ${off.length === 1 ? "does" : "do"} not read back as asked` : ""}${off.length && orderOff ? " and " : ""}${orderOff ? "the order does not read back as asked" : ""}.`,
+      };
+    const n = Object.keys(rows).length;
+    // Anything on Home now: checked against Plex's live Home after.
+    return {
+      ok: true,
+      home: now2.some((h) => h.home),
+      result: `${name}'s rows are set in Plex${n ? `: ${n} ${n === 1 ? "row" : "rows"} changed` : ""}${order ? `${n ? "," : ":"} new order` : ""} (read back).`,
+    };
+  }
+
   async run(
     step: StepRun,
     service: { id: string; name: string; localUrl: string },
@@ -1381,61 +1442,33 @@ export class PlexOperations {
               };
         }
         if (op === "set-rows") {
-          const lib = encodeURIComponent(String(p.libraryId));
-          const from = JSON.parse(String(p.from ?? "[]")) as string[];
-          let now = await this.hubs(base, token, String(p.libraryId));
-          if (now.map((h) => `${h.id}:${PlexOperations.code(h)}`).join("|") !== from.join("|"))
+          const library = String(p.libraryId);
+          const from = String(p.from ?? "[]");
+          const now = await this.hubs(base, token, library);
+          // As planned, or exactly as an earlier step of this plan left it (plex-plan-chain.ts).
+          const chain = this.rows.chain;
+          const found = chain.expect(step, service.id, library, from);
+          if (found === undefined)
             return {
               ok: false,
               stale: true,
-              result: `The ${name} library's rows changed since this was planned. Nothing was changed; plan it again.`,
+              result: `An earlier step of this plan on the ${name} library did not finish, so this one was not tried. Nothing was changed; plan the rest again.`,
             };
-          const rows = JSON.parse(String(p.rows ?? "{}")) as Record<string, Flags>;
-          const flag = (v: boolean) => (v ? "1" : "0");
-          for (const [id, to] of Object.entries(rows)) {
-            const q = new URLSearchParams({
-              promotedToRecommended: flag(to.recommended),
-              promotedToOwnHome: flag(to.home),
-              promotedToSharedHome: flag(to.shared),
-            });
-            const s = await send(
-              `/hubs/sections/${lib}/manage/${encodeURIComponent(id)}?${q.toString()}`,
-              "PUT",
-            );
-            if (s) return { ok: false, result: `Plex refused the change to ${id} (${s}).` };
-          }
-          const order = p.order ? (JSON.parse(String(p.order)) as string[]) : undefined;
-          if (order) {
-            // Each row goes after the one before it in the new order; only those out of place move.
-            const cur = now.map((h) => h.id);
-            for (let i = 0; i < order.length; i++) {
-              const id = order[i]!;
-              const after = i ? order[i - 1]! : "";
-              const at = cur.indexOf(id);
-              if ((i === 0 && at === 0) || (i > 0 && cur[at - 1] === after)) continue;
-              const s = await send(plexMovePath(lib, id, after), "PUT");
-              if (s) return { ok: false, result: `Plex refused moving ${id} (${s}).` };
-              cur.splice(at, 1);
-              cur.splice(i ? cur.indexOf(after) + 1 : 0, 0, id);
-            }
-          }
-          now = await this.hubs(base, token, String(p.libraryId));
-          const off = Object.entries(rows).filter(
-            ([id, to]) =>
-              PlexOperations.code(now.find((h) => h.id === id) ?? to) !== PlexOperations.code(to) ||
-              !now.some((h) => h.id === id),
-          );
-          const orderOff = order && now.map((h) => h.id).join("|") !== order.join("|");
-          if (off.length || orderOff)
+          if (rowsSignature(now) !== found)
             return {
               ok: false,
-              result: `Plex accepted, but ${off.length ? `${off.map(([id]) => now.find((h) => h.id === id)?.title ?? id).join(", ")} ${off.length === 1 ? "does" : "do"} not read back as asked` : ""}${off.length && orderOff ? " and " : ""}${orderOff ? "the order does not read back as asked" : ""}.`,
+              stale: true,
+              result: chain.chained(step, service.id, library)
+                ? `The ${name} library's rows were changed in Plex during this plan, by something other than this plan. Nothing more was changed; plan the rest again.`
+                : `The ${name} library's rows changed since this was planned. Nothing was changed; plan it again.`,
             };
-          const n = Object.keys(rows).length;
-          return {
-            ok: true,
-            result: `${name}'s rows are set in Plex${n ? `: ${n} ${n === 1 ? "row" : "rows"} changed` : ""}${order ? `${n ? "," : ":"} new order` : ""} (read back).`,
-          };
+          const { home: onHome, ...out } = await this.setRows(p, base, token, send, now, name);
+          const left = await this.hubs(base, token, library).catch(() => undefined);
+          chain.after(step, service.id, library, from, found, out.ok, left && rowsSignature(left));
+          if (!out.ok || !onHome || !left) return out;
+          // Plex's live Home, not only the library's settings (12-29).
+          const home = await this.rows.homeCheck(base, token, library, left);
+          return { ok: true, verified: home.ok, result: `${out.result}${home.note}` };
         }
         if (op === "merge-recent") {
           const was = await this.merged(base, token);

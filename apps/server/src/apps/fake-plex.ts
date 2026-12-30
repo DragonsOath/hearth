@@ -1134,6 +1134,35 @@ export function fakePlex(opts: { newReleases?: boolean } = {}): FakePlex {
     }
     if (p === "/activities")
       return reply(200, { MediaContainer: { size: activities.length, Activity: activities } });
+    // Plex's live Home (GET /hubs/promoted, as Plex Web asks for it): each library's rows that
+    // show on Home, library by library in the order asked (contentDirectoryID), each row in its
+    // library's own order. A sidebar-only library (Visibility 2) is left off Home.
+    if (p === "/hubs/promoted" && method === "GET") {
+      const asked = (u.searchParams.get("contentDirectoryID") ?? "").split(",").filter(Boolean);
+      const shown = (asked.length ? asked : libs.map((l) => l.key))
+        .map((k) => libs.find((l) => l.key === k))
+        .filter((l): l is (typeof libs)[number] => Boolean(l) && l!.hidden !== "2");
+      const hub = shown.flatMap((l) =>
+        (hubs[l.key] ?? [])
+          .filter((h) => h.on[1] === "h")
+          .map((h) => ({
+            hubKey: `/hubs/sections/${l.key}`,
+            key: `/hubs/sections/${l.key}/${h.identifier}`,
+            title: h.title,
+            type: l.type,
+            hubIdentifier: h.identifier,
+            context: `hub.${h.identifier.replace(/\.\d+$/, "")}`,
+            size: 0,
+            more: false,
+            style: "shelf",
+            promoted: true,
+            librarySectionID: Number(l.key),
+            librarySectionTitle: l.title,
+            Metadata: [],
+          })),
+      );
+      return reply(200, { MediaContainer: { size: hub.length, Hub: hub } });
+    }
     // A library's rows with their titles (what Home shows in each).
     const sectionHubs = /^\/hubs\/sections\/(\d+)$/.exec(p);
     if (sectionHubs && method === "GET") {

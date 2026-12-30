@@ -333,7 +333,8 @@ function ListSheet({
       aria-modal="true"
       aria-label={title}
       data-testid="workspace-sheet"
-      className="approval-rise fixed inset-0 z-[70] flex flex-col bg-bg"
+      // approval-card: solid under every theme (the Hearth theme's colours are see-through).
+      className="approval-rise approval-card fixed inset-0 z-[70] flex flex-col"
     >
       <header className="flex items-center gap-3 border-b border-line px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
         <div className="min-w-0 flex-1">

@@ -38,6 +38,14 @@ export function registerWorkspaceRoutes(
       .parse(request.body);
     return workspaces.select(request.params.id, changes);
   });
+  // Up and down on a pick sheet's selected rows (12-29).
+  app.post<Id>("/api/workspaces/:id/move", async (request) => {
+    const { itemId, by } = z
+      .object({ itemId: z.string().min(1).max(400), by: z.union([z.literal(-1), z.literal(1)]) })
+      .strict()
+      .parse(request.body);
+    return workspaces.move(request.params.id, itemId, by);
+  });
   // A title from the whole library, added to a pick sheet and selected (the Forge's search).
   app.post<Id>("/api/workspaces/:id/items", async (request) => {
     const item = z

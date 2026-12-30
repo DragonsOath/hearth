@@ -67,6 +67,9 @@ export async function checkGrammar(
       .slice(0, 3)
       .map((s) => s.get_replacement_text());
     if (!replacements.length) continue;
+    // Your words are yours (12-29: "stop trying to edit me when I cuss"): Harper's swear check
+    // offers starred or tamer words; those are never suggested.
+    if (isSwearCheck(lint.message(), lint.lint_kind_pretty(), replacements)) continue;
     out.push({
       start,
       end,
@@ -77,6 +80,14 @@ export async function checkGrammar(
     });
   }
   return out;
+}
+
+/** Harper's check that swaps a swear word for a starred or milder one. */
+export function isSwearCheck(message: string, kind: string, replacements: string[]): boolean {
+  return (
+    /offensive|profan|curse|cuss|swear|vulgar|obscen/i.test(`${message} ${kind}`) ||
+    replacements.some((r) => r.includes("*"))
+  );
 }
 
 /** Applies one replacement if the text it was made for is still in place. */

@@ -7,6 +7,8 @@ import {
   type WorkspaceSubmission,
   type WorkspaceSummary,
   type WorkspaceView,
+  placeColumn,
+  placeOf,
 } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
@@ -357,6 +359,40 @@ export class Workspaces {
     }
     const view = await this.select(id, { [item.id]: pick.choice });
     return { view, added: !exists };
+  }
+
+  /**
+   * Moves a selected row one place up (-1) or down (1) on a pick sheet with a Place column: the
+   * selected rows are numbered 1, 2, 3... in their new order.
+   */
+  async move(id: string, itemId: string, by: -1 | 1): Promise<WorkspaceView> {
+    const cur = await this.get(id);
+    const pick = cur.spec.layout?.kind === "pick" ? cur.spec.layout : undefined;
+    const key = pick ? placeColumn(cur.spec) : undefined;
+    if (!pick || !key) throw new InvalidRequestError("This sheet has no order to change.");
+    const decisions = effective(cur.spec, cur.selections);
+    const chosen = cur.spec.items
+      .map((item, at) => ({ item, at }))
+      .filter(({ item }) => decisions[item.id] === pick.choice)
+      .sort(
+        (a, b) =>
+          (placeOf(a.item.values[key]) ?? Infinity) - (placeOf(b.item.values[key]) ?? Infinity) ||
+          a.at - b.at,
+      )
+      .map(({ item }) => item.id);
+    const from = chosen.indexOf(itemId);
+    if (from < 0) throw new InvalidRequestError("Only a selected row can be moved.");
+    const to = from + by;
+    if (to < 0 || to >= chosen.length) return cur;
+    [chosen[from], chosen[to]] = [chosen[to]!, chosen[from]!];
+    const spec: WorkspaceSpec = structuredClone(cur.spec);
+    const place = new Map(chosen.map((itemId2, i) => [itemId2, i + 1]));
+    for (const item of spec.items) {
+      const n = place.get(item.id);
+      if (n !== undefined) item.values[key] = n;
+    }
+    check(spec);
+    return this.write(id, { spec });
   }
 
   /** The owner's choices, merged in as they make them (null clears one). */

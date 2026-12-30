@@ -112,6 +112,9 @@ export function useLiveAnswer(
   });
   useEffect(() => {
     if (!key || typeof EventSource === "undefined") return;
+    // Each connection starts with everything written so far, so its first words replace what was
+    // shown: a reconnect mid-answer never shows the same lines twice (12-29).
+    let fresh = true;
     const es = new EventSource(`/api/agent/conversations/${encodeURIComponent(key)}/live`);
     es.onmessage = (m: MessageEvent<string>) => {
       let ev: { type?: string; text?: string };
@@ -122,7 +125,9 @@ export function useLiveAnswer(
       }
       if (ev.type === "text" && ev.text) {
         const add = ev.text;
-        setLive((l) => ({ key, text: (l.key === key ? l.text : "") + add }));
+        const first = fresh;
+        fresh = false;
+        setLive((l) => ({ key, text: (l.key === key && !first ? l.text : "") + add }));
         piece.current?.(add);
       } else if (ev.type === "reset") {
         setLive({ key, text: "" });

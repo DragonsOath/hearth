@@ -10,7 +10,17 @@ import {
   pickTitles,
   replacementFor,
   surpriseScheme,
+  interleaves,
+  libraryOrder,
+  lineupByLibrary,
+  normalizeOrder,
+  orderLibrary,
+  orderMixed,
+  orderWords,
+  poolLibraries,
+  type AutoRow,
   type AutoRowTitle,
+  type AutoScheme,
 } from "./auto-rows";
 
 const NOW = new Date("2026-12-28T12:00:00Z");
@@ -276,5 +286,150 @@ describe("Ember Automated Rows: checking what the editor and Ember send", () => 
       "America/Los_Angeles",
     );
     expect(checkScheme({ rows: [row], timezone: "rm -rf /" }).timezone).toBe("UTC");
+  });
+});
+
+// 12-29: Plex keeps each library's rows together on Home, so a lineup is one ordered list per
+// library. A row with titles in two libraries has a place in each.
+describe("a lineup's order, library by library", () => {
+  const row = (id: string, libs: string[]): AutoRow => ({
+    id,
+    name: id.slice(3).toUpperCase(),
+    purpose: "",
+    source: { template: "hidden-gems" },
+    kinds: ["movie"],
+    size: 20,
+    pinned: false,
+    categoryEvery: "weekly",
+    contentEvery: "daily",
+    titles: Object.fromEntries(libs.map((l) => [l, [`${l}1`]])),
+  });
+  // Movies is library 1, TV Shows library 2; "ar-both" is in both.
+  const scheme = (order?: AutoScheme["order"]): AutoScheme => ({
+    rows: [
+      row("ar-mova", ["1"]),
+      row("ar-tvaa", ["2"]),
+      row("ar-movb", ["1"]),
+      row("ar-both", ["1", "2"]),
+      row("ar-tvbb", ["2"]),
+    ],
+    categoryCooldownDays: 28,
+    titleCooldownDays: 30,
+    timezone: "UTC",
+    ...(order ? { order } : {}),
+  });
+  const ids = (s: Pick<AutoScheme, "rows" | "order">) =>
+    lineupByLibrary(s).map((g) => [g.libraryId, g.rows.map((r) => r.id)]);
+
+  it("a lineup saved as one mixed list reads as each library's rows in that list's order", () => {
+    expect(ids(scheme())).toEqual([
+      ["1", ["ar-mova", "ar-movb", "ar-both"]],
+      ["2", ["ar-tvaa", "ar-both", "ar-tvbb"]],
+    ]);
+  });
+
+  it("is stored library by library: rows grouped, every library's order written down", () => {
+    const n = normalizeOrder(scheme());
+    expect(n.rows.map((r) => r.id)).toEqual([
+      "ar-mova",
+      "ar-movb",
+      "ar-both",
+      "ar-tvaa",
+      "ar-tvbb",
+    ]);
+    expect(n.order).toEqual({
+      "1": ["ar-mova", "ar-movb", "ar-both"],
+      "2": ["ar-tvaa", "ar-both", "ar-tvbb"],
+    });
+    expect(ids(n)).toEqual(ids(scheme()));
+    expect(normalizeOrder(n)).toEqual(n);
+  });
+
+  it("a row in two libraries keeps its own place in each", () => {
+    const s = scheme({
+      "1": ["ar-both", "ar-mova", "ar-movb"],
+      "2": ["ar-tvaa", "ar-tvbb", "ar-both"],
+    });
+    expect(ids(s)).toEqual([
+      ["1", ["ar-both", "ar-mova", "ar-movb"]],
+      ["2", ["ar-tvaa", "ar-tvbb", "ar-both"]],
+    ]);
+  });
+
+  it("a row new to a library goes where the list puts it; rows gone from it are dropped", () => {
+    const s = scheme({ "1": ["ar-movb", "ar-gone", "ar-mova"] });
+    expect(libraryOrder(s, "1")).toEqual(["ar-movb", "ar-mova", "ar-both"]);
+    const added = { ...s, rows: [row("ar-newm", ["1"]), ...s.rows] };
+    expect(libraryOrder(added, "1")).toEqual(["ar-newm", "ar-movb", "ar-mova", "ar-both"]);
+  });
+
+  it("moves stay inside one library, and say which rows were not in it", () => {
+    const { scheme: out, strays } = orderLibrary(scheme(), "1", ["ar-both", "ar-tvaa", "ar-mova"]);
+    expect(strays).toEqual(["ar-tvaa"]);
+    expect(libraryOrder(out, "1")).toEqual(["ar-both", "ar-mova", "ar-movb"]);
+    // TV Shows did not change.
+    expect(libraryOrder(out, "2")).toEqual(["ar-tvaa", "ar-both", "ar-tvbb"]);
+  });
+
+  it("a mixed order asked for ends grouped by library, each in that sequence", () => {
+    const asked = ["ar-tvbb", "ar-movb", "ar-tvaa", "ar-mova"];
+    expect(interleaves(scheme(), asked)).toBe(true);
+    const { scheme: out, mixed } = orderMixed(scheme(), asked);
+    expect(mixed).toBe(true);
+    expect(ids(out)).toEqual([
+      ["1", ["ar-movb", "ar-mova", "ar-both"]],
+      ["2", ["ar-tvbb", "ar-tvaa", "ar-both"]],
+    ]);
+    expect(out.rows.map((r) => r.id)).toEqual([
+      "ar-movb",
+      "ar-mova",
+      "ar-both",
+      "ar-tvbb",
+      "ar-tvaa",
+    ]);
+    expect(
+      orderWords(out, {
+        "1": { name: "Movies", kind: "movie" },
+        "2": { name: "TV Shows", kind: "show" },
+      }),
+    ).toBe("Movies: “MOVB”, “MOVA”, “BOTH”. TV Shows: “TVBB”, “TVAA”, “BOTH”.");
+  });
+
+  it("an order already library by library does not count as mixing them", () => {
+    expect(interleaves(scheme(), ["ar-mova", "ar-movb", "ar-both", "ar-tvaa", "ar-tvbb"])).toBe(
+      false,
+    );
+    expect(orderMixed(scheme(), ["ar-movb", "ar-mova"]).mixed).toBe(false);
+  });
+
+  it("the lineup check keeps a per-library order and drops what is not a row id", () => {
+    const checked = checkScheme({
+      rows: scheme().rows,
+      order: { "1": ["ar-movb", "nonsense", "ar-movb"], x: ["ar-mova"] },
+    });
+    expect(checked.order).toEqual({ "1": ["ar-movb"] });
+  });
+
+  it("libraries keep one fixed order, whatever row comes first", () => {
+    const s = scheme();
+    const tvFirst = { ...s, rows: [s.rows[1]!, ...s.rows.filter((_, i) => i !== 1)] };
+    expect(lineupByLibrary(tvFirst).map((g) => g.libraryId)).toEqual(["1", "2"]);
+    const moved = orderLibrary(normalizeOrder(s), "2", ["ar-both", "ar-tvaa"]).scheme;
+    expect(lineupByLibrary(moved).map((g) => g.libraryId)).toEqual(["1", "2"]);
+  });
+
+  it("names libraries as Plex does, else by what they hold", () => {
+    const t = (libraryId: string, kind: "movie" | "show", library?: string): AutoRowTitle => ({
+      id: libraryId,
+      title: "x",
+      libraryId,
+      kind,
+      genres: [],
+      ...(library ? { library } : {}),
+    });
+    expect(poolLibraries([t("1", "movie", "Films"), t("2", "show")])).toEqual({
+      "1": { name: "Films", kind: "movie" },
+      "2": { name: "TV Shows", kind: "show" },
+    });
   });
 });

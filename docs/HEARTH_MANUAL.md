@@ -1777,7 +1777,10 @@ lineup opens in the Forge beside Ember.
 - **Edit** renames a row and sets its schedules: a new category every week, two weeks or
   month (or never), and fresh titles every day or week (or never), and how many titles it shows.
 - **Pin** keeps a row's category; its titles still refresh.
-- Move rows up and down, remove them, **Add a row** from the ideas, and **Undo** any step.
+- The lineup is one list per library (Movies, TV Shows), as Plex keeps each library's rows
+  together on Home: a movie row can never sit between two TV rows. Move rows up and down
+  within their library, remove them, **Add a row** from the ideas, and **Undo** any step. A row
+  with both movies and shows is in each library's list, with its own place in each.
 - **Ask Ember** about any row, or tell Ember in the chat what you want ("more medieval
   fantasy, no animation"). Ember edits the same lineup you see. For a theme the library's
   genres can't find, Ember picks real titles of your library by hand; it can never add a title

@@ -19,6 +19,9 @@ import {
 import {
   CATEGORY_EVERY,
   CONTENT_EVERY,
+  libraryWord,
+  lineupByLibrary,
+  rowLibraries,
   type AutoRow,
   type AutoRowsView,
   type CategoryEvery,
@@ -72,10 +75,48 @@ const scheduleWords = (r: AutoRow) =>
     r.contentEvery === "never" ? "Titles stay" : CONTENT_EVERY[r.contentEvery],
   ].join(" · ");
 
+/** One library's rows in their order on Home, under the library's name. */
+export interface LineupGroup {
+  libraryId: string;
+  name: string;
+  rows: AutoRow[];
+}
+
+/**
+ * The lineup as Plex shows it (12-29): each library's rows together, in that library's order,
+ * headed by its name. A row with titles in two libraries is in both lists. `unplaced`: rows with
+ * no titles yet, so in no library.
+ */
+export function lineupGroups(v: Pick<AutoRowsView, "draft" | "libraries">): {
+  groups: LineupGroup[];
+  unplaced: AutoRow[];
+} {
+  const draft = v.draft ?? { rows: [] };
+  const groups = lineupByLibrary(draft).map((g) => ({
+    libraryId: g.libraryId,
+    name: libraryWord(v.libraries, g.libraryId),
+    rows: g.rows,
+  }));
+  return { groups, unplaced: draft.rows.filter((r) => !rowLibraries(r).length) };
+}
+
+/**
+ * A library's row ids after moving one row up (-1) or down (1) within that library; undefined
+ * at the library's first or last place. Never into another library: Plex keeps them apart.
+ */
+export function movedWithin(group: LineupGroup, rowId: string, dir: -1 | 1): string[] | undefined {
+  const ids = group.rows.map((r) => r.id);
+  const i = ids.indexOf(rowId);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return undefined;
+  [ids[i], ids[j]] = [ids[j]!, ids[i]!];
+  return ids;
+}
+
 /** The prompt that starts (or resumes) the setup conversation with Ember. */
 const setupPrompt = (name: string, fresh: boolean) =>
   fresh
-    ? `I turned on Ember Automated Rows for ${name}. Help me set up a home screen that stays fresh without adding a single movie: keep my essential rows, and rotate discovery rows around them. Read my lineup draft (GET /api/home-rows/auto?serviceId=...) and the idea pool (GET /api/home-rows/auto/ideas), ask me only what really helps, then edit the draft (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit routes). For a theme the library's genres can't find, pick real titles from GET /api/home-rows/catalog as a curated row. Don't approve anything; I approve in the lineup.`
+    ? `I turned on Ember Automated Rows for ${name}. Help me set up a home screen that stays fresh without adding a single movie: keep my essential rows, and rotate discovery rows around them. Read my lineup draft (GET /api/home-rows/auto?serviceId=...) and the idea pool (GET /api/home-rows/auto/ideas), ask me only what really helps, then edit the draft (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit routes). For a theme the library's genres can't find, pick real titles from GET /api/home-rows/catalog as a curated row. Plex keeps each library's rows together, so order rows within each library (POST /api/home-rows/auto/order with libraryId), never movies and shows mixed. Don't approve anything; I approve in the lineup.`
     : `Let's change my Ember Automated Rows lineup for ${name}. Read the current draft (GET /api/home-rows/auto?serviceId=...) and help me adjust it; edit the draft directly, and I'll approve the changes in the lineup.`;
 
 /* ---------------------------------------------------------------------- */
@@ -393,6 +434,58 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
       </p>
     );
   const rows = v.draft?.rows ?? [];
+  const { groups, unplaced } = lineupGroups(v);
+  // Where each row first shows: its full card. In a second library it is a short card there.
+  const firstIn = new Map<string, string>();
+  for (const g of groups)
+    for (const r of g.rows) if (!firstIn.has(r.id)) firstIn.set(r.id, g.libraryId);
+  const card = (row: AutoRow, i: number, group?: LineupGroup) => {
+    const also = group && firstIn.get(row.id) !== group.libraryId;
+    const others = groups
+      .filter((g) => g.libraryId !== group?.libraryId && g.rows.some((r) => r.id === row.id))
+      .map((g) => g.name);
+    return (
+      <RowCard
+        key={`${group?.libraryId ?? "none"}:${row.id}`}
+        row={row}
+        index={i}
+        group={group}
+        others={others}
+        compact={Boolean(also)}
+        view={v}
+        serviceId={serviceId}
+        busy={busy}
+        error={error?.row === row.id ? error.text : undefined}
+        onReplace={() => void run(`replace:${row.id}`, { path: `/rows/${row.id}/replace` }, row.id)}
+        onRefresh={() => void run(`refresh:${row.id}`, { path: `/rows/${row.id}/refresh` }, row.id)}
+        onEdit={(patch) =>
+          void run(
+            `edit:${row.id}`,
+            { method: "PUT", path: `/rows/${row.id}`, body: { row: patch } },
+            row.id,
+          )
+        }
+        onRemove={() =>
+          void run(`remove:${row.id}`, { method: "DELETE", path: `/rows/${row.id}` }, row.id)
+        }
+        onMove={(dir) => {
+          const ids = group && movedWithin(group, row.id, dir);
+          if (ids)
+            void run(
+              `move:${row.id}`,
+              { path: "/order", body: { libraryId: group.libraryId, ids } },
+              row.id,
+            );
+        }}
+        onAsk={() =>
+          cave.ask(
+            `About my automated row “${row.name}” (row id ${row.id}, lineup for serviceId=${serviceId}): `,
+            { typed: true },
+          )
+        }
+      />
+    );
+  };
 
   return (
     <div
@@ -465,48 +558,45 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
           </div>
         )}
 
-        <ol className="space-y-3" aria-label="Lineup">
-          {rows.map((row, i) => (
-            <RowCard
-              key={row.id}
-              row={row}
-              index={i}
-              last={i === rows.length - 1}
-              view={v}
-              serviceId={serviceId}
-              busy={busy}
-              error={error?.row === row.id ? error.text : undefined}
-              onReplace={() =>
-                void run(`replace:${row.id}`, { path: `/rows/${row.id}/replace` }, row.id)
-              }
-              onRefresh={() =>
-                void run(`refresh:${row.id}`, { path: `/rows/${row.id}/refresh` }, row.id)
-              }
-              onEdit={(patch) =>
-                void run(
-                  `edit:${row.id}`,
-                  { method: "PUT", path: `/rows/${row.id}`, body: { row: patch } },
-                  row.id,
-                )
-              }
-              onRemove={() =>
-                void run(`remove:${row.id}`, { method: "DELETE", path: `/rows/${row.id}` }, row.id)
-              }
-              onMove={(to) => {
-                const ids = rows.map((r) => r.id);
-                ids.splice(i, 1);
-                ids.splice(to, 0, row.id);
-                void run(`move:${row.id}`, { path: "/order", body: { ids } }, row.id);
-              }}
-              onAsk={() =>
-                cave.ask(
-                  `About my automated row “${row.name}” (row id ${row.id}, lineup for serviceId=${serviceId}): `,
-                  { typed: true },
-                )
-              }
-            />
-          ))}
-        </ol>
+        {groups.length > 1 && (
+          <p className="text-[0.78rem] text-faint" data-testid="auto-rows-library-note">
+            Plex keeps each library's rows together, so rows move within their library.
+          </p>
+        )}
+        {groups.map((g) => (
+          <section
+            key={g.libraryId}
+            aria-labelledby={`ar-lib-${g.libraryId}`}
+            className="space-y-2"
+            data-testid="auto-rows-library"
+          >
+            <h3
+              id={`ar-lib-${g.libraryId}`}
+              className="flex items-baseline gap-2 text-[0.8rem] font-semibold tracking-wide text-muted uppercase"
+            >
+              {g.name}
+              <span className="text-[0.72rem] font-normal text-faint normal-case tabular">
+                {g.rows.length} row{g.rows.length === 1 ? "" : "s"}
+              </span>
+            </h3>
+            <ol className="space-y-3" aria-label={`${g.name} rows, in order`}>
+              {g.rows.map((row, i) => card(row, i, g))}
+            </ol>
+          </section>
+        ))}
+        {unplaced.length > 0 && (
+          <section aria-labelledby="ar-lib-none" className="space-y-2">
+            <h3
+              id="ar-lib-none"
+              className="text-[0.8rem] font-semibold tracking-wide text-muted uppercase"
+            >
+              No titles yet
+            </h3>
+            <ol className="space-y-3" aria-label="Rows with no titles yet">
+              {unplaced.map((row, i) => card(row, i))}
+            </ol>
+          </section>
+        )}
 
         {rows.length > 0 && rows.length < 12 && (
           <div>
@@ -608,7 +698,9 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
 function RowCard({
   row,
   index,
-  last,
+  group,
+  others,
+  compact,
   view,
   serviceId,
   busy,
@@ -622,7 +714,12 @@ function RowCard({
 }: {
   row: AutoRow;
   index: number;
-  last: boolean;
+  /** The library list this card is in (none: the row has no titles yet). */
+  group?: LineupGroup;
+  /** The other libraries this row is also in, by name. */
+  others: string[];
+  /** Its second library: a short card (name, titles, moves); the full one is in its first. */
+  compact: boolean;
   view: AutoRowsView;
   serviceId: string;
   busy?: string;
@@ -631,14 +728,19 @@ function RowCard({
   onRefresh: () => void;
   onEdit: (patch: Partial<AutoRow>) => void;
   onRemove: () => void;
-  onMove: (to: number) => void;
+  onMove: (dir: -1 | 1) => void;
   onAsk: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(row.name);
   const [burst, setBurst] = useState(false);
-  const titles = Object.values(row.titles ?? {}).flat();
-  const count = view.counts?.[row.id];
+  // In a library's list, that library's titles; how many fit is for the whole row.
+  const titles = group
+    ? (row.titles?.[group.libraryId] ?? [])
+    : Object.values(row.titles ?? {}).flat();
+  const count = others.length ? undefined : view.counts?.[row.id];
+  const last = !group || index === group.rows.length - 1;
+  const where = group ? ` in ${group.name}` : "";
   const replacing = busy === `replace:${row.id}`;
   const refreshing = busy === `refresh:${row.id}`;
   const any = Boolean(busy);
@@ -661,8 +763,8 @@ function RowCard({
         "ar-row rounded-2xl border bg-raised/40 p-3",
         row.pinned ? "border-gold/40" : "border-line",
       )}
-      data-testid="auto-rows-row"
-      aria-label={row.name}
+      data-testid={compact ? "auto-rows-row-also" : "auto-rows-row"}
+      aria-label={`${row.name}${where}`}
     >
       <div className="flex items-start gap-2">
         <span className="mt-0.5 w-5 text-right text-[0.78rem] text-faint tabular" aria-hidden>
@@ -702,65 +804,77 @@ function RowCard({
               {replacing ? "Finding a different idea…" : row.name}
             </h4>
           )}
-          <p className="text-[0.8rem] text-muted">
-            {row.purpose || (curated ? "Picked by Ember from your library." : "")}
-          </p>
-          <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[0.74rem] text-faint">
-            <span>{kindsWord(row)}</span>
-            <span>
-              <span className="ar-pop tabular" key={titles.length}>
-                {titles.length}
-              </span>{" "}
-              showing
-              {count !== undefined && (
-                <>
-                  {" "}
-                  of <span className="tabular">{count}</span> that fit
-                </>
-              )}
-            </span>
-            <span>{scheduleWords(row)}</span>
-            {curated && <span className="text-gold">Ember's list</span>}
-          </p>
+          {compact ? (
+            <p className="text-[0.8rem] text-muted">
+              Also in {others.join(" and ")}: change it there. Its place in {group?.name} is its
+              own.
+            </p>
+          ) : (
+            <p className="text-[0.8rem] text-muted">
+              {row.purpose || (curated ? "Picked by Ember from your library." : "")}
+            </p>
+          )}
+          {!compact && (
+            <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[0.74rem] text-faint">
+              <span>{kindsWord(row)}</span>
+              {others.length > 0 && <span>Also in {others.join(" and ")}</span>}
+              <span>
+                <span className="ar-pop tabular" key={titles.length}>
+                  {titles.length}
+                </span>{" "}
+                showing
+                {count !== undefined && (
+                  <>
+                    {" "}
+                    of <span className="tabular">{count}</span> that fit
+                  </>
+                )}
+              </span>
+              <span>{scheduleWords(row)}</span>
+              {curated && <span className="text-gold">Ember's list</span>}
+            </p>
+          )}
           {count !== undefined && count < 5 && (
             <p className="mt-1 text-[0.76rem] text-gold">
               Few titles fit this row. Replace it, or ask Ember for a wider theme.
             </p>
           )}
         </div>
-        <button
-          type="button"
-          aria-pressed={row.pinned}
-          aria-label={
-            row.pinned ? `Unpin “${row.name}”` : `Pin “${row.name}” so its category stays`
-          }
-          title={
-            row.pinned
-              ? "Pinned: the category stays (titles still refresh)"
-              : "Pin: keep this category"
-          }
-          disabled={any}
-          onClick={() => {
-            if (!row.pinned) {
-              setBurst(true);
-              setTimeout(() => setBurst(false), 500);
+        {!compact && (
+          <button
+            type="button"
+            aria-pressed={row.pinned}
+            aria-label={
+              row.pinned ? `Unpin “${row.name}”` : `Pin “${row.name}” so its category stays`
             }
-            onEdit({ pinned: !row.pinned });
-          }}
-          className={cx(
-            "ar-pin relative grid min-h-11 min-w-11 place-items-center rounded-lg",
-            row.pinned ? "text-gold" : "text-faint hover:text-ink",
-            burst && "ar-burst",
-          )}
-        >
-          <span className="ar-icon-swap" key={String(row.pinned)}>
-            <Pin
-              strokeWidth={1.5}
-              className={cx("h-4 w-4", row.pinned && "fill-current")}
-              aria-hidden
-            />
-          </span>
-        </button>
+            title={
+              row.pinned
+                ? "Pinned: the category stays (titles still refresh)"
+                : "Pin: keep this category"
+            }
+            disabled={any}
+            onClick={() => {
+              if (!row.pinned) {
+                setBurst(true);
+                setTimeout(() => setBurst(false), 500);
+              }
+              onEdit({ pinned: !row.pinned });
+            }}
+            className={cx(
+              "ar-pin relative grid min-h-11 min-w-11 place-items-center rounded-lg",
+              row.pinned ? "text-gold" : "text-faint hover:text-ink",
+              burst && "ar-burst",
+            )}
+          >
+            <span className="ar-icon-swap" key={String(row.pinned)}>
+              <Pin
+                strokeWidth={1.5}
+                className={cx("h-4 w-4", row.pinned && "fill-current")}
+                aria-hidden
+              />
+            </span>
+          </button>
+        )}
       </div>
 
       {titles.length > 0 && (
@@ -840,50 +954,71 @@ function RowCard({
       )}
 
       <div className="mt-3 flex flex-wrap gap-1.5">
-        <Button onClick={onReplace} disabled={any} className="px-3" data-testid="auto-rows-replace">
-          <Shuffle strokeWidth={1.5} className="h-4 w-4" /> {replacing ? "Replacing…" : "Replace"}
-        </Button>
-        <Button onClick={onRefresh} disabled={any} className="px-3" data-testid="auto-rows-refresh">
-          <RefreshCw
-            strokeWidth={1.5}
-            className={cx("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")}
-          />
-          {refreshing ? "Refreshing…" : "Refresh titles"}
-        </Button>
-        <Button onClick={() => setEditing((e) => !e)} aria-expanded={editing} className="px-3">
-          <Pencil strokeWidth={1.5} className="h-4 w-4" /> {editing ? "Done" : "Edit"}
-        </Button>
-        <Button onClick={onAsk} className="px-3">
-          <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Ask Ember
-        </Button>
+        {!compact && (
+          <>
+            <Button
+              onClick={onReplace}
+              disabled={any}
+              className="px-3"
+              data-testid="auto-rows-replace"
+            >
+              <Shuffle strokeWidth={1.5} className="h-4 w-4" />{" "}
+              {replacing ? "Replacing…" : "Replace"}
+            </Button>
+            <Button
+              onClick={onRefresh}
+              disabled={any}
+              className="px-3"
+              data-testid="auto-rows-refresh"
+            >
+              <RefreshCw
+                strokeWidth={1.5}
+                className={cx("h-4 w-4", refreshing && "animate-spin motion-reduce:animate-none")}
+              />
+              {refreshing ? "Refreshing…" : "Refresh titles"}
+            </Button>
+            <Button onClick={() => setEditing((e) => !e)} aria-expanded={editing} className="px-3">
+              <Pencil strokeWidth={1.5} className="h-4 w-4" /> {editing ? "Done" : "Edit"}
+            </Button>
+            <Button onClick={onAsk} className="px-3">
+              <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Ask Ember
+            </Button>
+          </>
+        )}
         <span className="ml-auto flex gap-1">
-          <button
-            type="button"
-            className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30"
-            onClick={() => onMove(index - 1)}
-            disabled={any || index === 0}
-            aria-label={`Move “${row.name}” up`}
-          >
-            <ArrowUp strokeWidth={1.5} className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30"
-            onClick={() => onMove(index + 1)}
-            disabled={any || last}
-            aria-label={`Move “${row.name}” down`}
-          >
-            <ArrowDown strokeWidth={1.5} className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-bad"
-            onClick={onRemove}
-            disabled={any}
-            aria-label={`Remove “${row.name}”`}
-          >
-            <Trash2 strokeWidth={1.5} className="h-4 w-4" />
-          </button>
+          {group && (
+            <>
+              <button
+                type="button"
+                className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30"
+                onClick={() => onMove(-1)}
+                disabled={any || index === 0}
+                aria-label={`Move “${row.name}” up${where}`}
+              >
+                <ArrowUp strokeWidth={1.5} className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30"
+                onClick={() => onMove(1)}
+                disabled={any || last}
+                aria-label={`Move “${row.name}” down${where}`}
+              >
+                <ArrowDown strokeWidth={1.5} className="h-4 w-4" />
+              </button>
+            </>
+          )}
+          {!compact && (
+            <button
+              type="button"
+              className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-bad"
+              onClick={onRemove}
+              disabled={any}
+              aria-label={`Remove “${row.name}”`}
+            >
+              <Trash2 strokeWidth={1.5} className="h-4 w-4" />
+            </button>
+          )}
         </span>
       </div>
     </li>

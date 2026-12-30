@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { AutoRowTitle } from "@dragon-control/core";
+import { libraryOrder, lineupByLibrary, type AutoRowTitle } from "@dragon-control/core";
 import { SERVER_ROOT } from "../config";
 import type { CredentialBroker } from "../credentials/broker";
 import { openDatabase, runMigrations } from "../db/client";
@@ -141,9 +141,14 @@ describe("Ember Automated Rows: setup changes nothing on Plex", () => {
     expect(v.draft!.rows[3]!.name).toBe(replaced.name);
     expect(v.draft!.rows[3]!.titles).not.toEqual(replaced.titles);
 
+    // A move is within one library (Plex keeps each library's rows together).
     const ids = v.draft!.rows.map((r) => r.id);
-    v = await s.auto.reorder("plex", [ids[6]!, ids[0]!]);
-    expect(v.draft!.rows.map((r) => r.id).slice(0, 2)).toEqual([ids[6], ids[0]]);
+    const movies = libraryOrder(v.draft!, "1");
+    const tv = libraryOrder(v.draft!, "2");
+    v = await s.auto.reorder("plex", [movies.at(-1)!, movies[0]!], "1");
+    expect(libraryOrder(v.draft!, "1").slice(0, 2)).toEqual([movies.at(-1), movies[0]]);
+    expect(libraryOrder(v.draft!, "2")).toEqual(tv);
+    expect(v.note).toBeUndefined();
 
     v = await s.auto.undo("plex");
     expect(v.draft!.rows.map((r) => r.id)).toEqual(ids);
@@ -469,8 +474,198 @@ describe("Ember Automated Rows on the stand-in Plex", () => {
     expect((await rows.pool("plex", true)).some((x) => x.id === "101")).toBe(true);
   });
 
+  it("places a library's rows on Home in the lineup order it is given, and follows a new one", async () => {
+    const { plex, rows } = await plexSetup();
+    const row = (
+      key: string,
+      name: string,
+      titles: string[],
+      collectionKey?: string,
+    ): ManagedRow => ({
+      key,
+      libraryId: "1",
+      kind: "movie",
+      name,
+      titles,
+      ...(collectionKey ? { collectionKey } : {}),
+    });
+    const first = await rows.publishManaged(
+      "plex",
+      [row("ar-a|1", "Harbor Nights", ["101", "102"]), row("ar-b|1", "Quiet Hours", ["103"])],
+      [],
+    );
+    expect(first.problems).toEqual([]);
+    const a = first.placed["ar-a|1"]!;
+    const b = first.placed["ar-b|1"]!;
+    const ours = () =>
+      plex
+        .homeTruth("1")
+        .map((x) => x.split(":")[0])
+        .filter((id) => id === a.hubId || id === b.hubId);
+    expect(ours()).toEqual([a.hubId, b.hubId]);
+    const second = await rows.publishManaged(
+      "plex",
+      [
+        row("ar-b|1", "Quiet Hours", ["103"], b.collectionKey),
+        row("ar-a|1", "Harbor Nights", ["101", "102"], a.collectionKey),
+      ],
+      [],
+    );
+    expect(second.problems).toEqual([]);
+    expect(ours()).toEqual([b.hubId, a.hubId]);
+  });
+
   it("a version is the same for the same lineup", () => {
     const s = { rows: [], categoryCooldownDays: 28, titleCooldownDays: 30, timezone: "UTC" };
     expect(schemeVersion(s)).toBe(schemeVersion(structuredClone(s)));
+  });
+});
+
+// 12-29: Plex keeps each library's rows together on Home, so the lineup is one ordered list per
+// library, and an order that mixes Movies and TV rows is never claimed or tried.
+describe("Ember Automated Rows: each library in its own order", () => {
+  // Library 1 is movies (ids not divisible by 5 from 1000), library 2 shows (1000, 1005, ...).
+  const movieIds = (from: number) =>
+    Array.from({ length: 6 }, (_, i) => String(1001 + from + i * 5));
+  const showIds = (from: number) =>
+    Array.from({ length: 6 }, (_, i) => String(1000 + from * 5 + i * 5));
+  const curated = (name: string, kinds: ("movie" | "show")[], ids: string[]) => ({
+    name,
+    purpose: "",
+    kinds,
+    source: { curated: ids },
+    contentEvery: "never",
+    categoryEvery: "never",
+  });
+
+  async function mixed() {
+    const s = await setup();
+    s.setPool(library().map((x) => ({ ...x, library: x.libraryId === "1" ? "Films" : "Series" })));
+    await s.auto.enable("plex");
+    // Ember's whole draft, Movies, TV, Movies: a mix Plex can't show.
+    const v = await s.auto.setDraft("plex", {
+      rows: [
+        curated("Movie One", ["movie"], movieIds(0)),
+        curated("Show One", ["show"], showIds(0)),
+        curated("Movie Two", ["movie"], movieIds(40)),
+        curated("Both", ["movie", "show"], [...movieIds(80), ...showIds(20)]),
+      ],
+    });
+    return { s, v };
+  }
+  const names = (v: { draft?: { rows: { name: string }[] } }, lib: string) =>
+    lineupByLibrary(v.draft as never)
+      .find((g) => g.libraryId === lib)!
+      .rows.map((r) => r.name);
+
+  it("a draft that mixes libraries is kept library by library, and the answer says so", async () => {
+    const { v } = await mixed();
+    expect(names(v, "1")).toEqual(["Movie One", "Movie Two", "Both"]);
+    expect(names(v, "2")).toEqual(["Show One", "Both"]);
+    expect(v.draft!.rows.map((r) => r.name)).toEqual([
+      "Movie One",
+      "Movie Two",
+      "Both",
+      "Show One",
+    ]);
+    expect(v.libraries).toEqual({
+      "1": { name: "Films", kind: "movie" },
+      "2": { name: "Series", kind: "show" },
+    });
+    expect(v.note).toMatch(/Plex can't show one library's rows between another library's/);
+    expect(v.note).toContain(
+      "Films: “Movie One”, “Movie Two”, “Both”. Series: “Show One”, “Both”.",
+    );
+  });
+
+  it("a mixed order asked for ends grouped by library, with a note instead of a failure", async () => {
+    const { s, v } = await mixed();
+    const id = (n: string) => v.draft!.rows.find((r) => r.name === n)!.id;
+    const out = await s.auto.reorder("plex", [
+      id("Movie Two"),
+      id("Show One"),
+      id("Movie One"),
+      id("Both"),
+    ]);
+    expect(names(out, "1")).toEqual(["Movie Two", "Movie One", "Both"]);
+    expect(names(out, "2")).toEqual(["Show One", "Both"]);
+    expect(out.note).toMatch(/Plex can't show one library's rows between another library's/);
+    expect(out.note).toContain("rows are ordered within their library");
+    // Asking the same again changes nothing and still answers plainly (no loop to fall into).
+    const again = await s.auto.reorder("plex", [
+      id("Movie Two"),
+      id("Show One"),
+      id("Movie One"),
+      id("Both"),
+    ]);
+    expect(again.draft!.order).toEqual(out.draft!.order);
+  });
+
+  it("a row named for a library it is not in stays in its own, and the answer says why", async () => {
+    const { s, v } = await mixed();
+    const id = (n: string) => v.draft!.rows.find((r) => r.name === n)!.id;
+    const out = await s.auto.reorder("plex", [id("Show One"), id("Movie Two")], "1");
+    expect(names(out, "1")).toEqual(["Movie Two", "Movie One", "Both"]);
+    expect(names(out, "2")).toEqual(["Show One", "Both"]);
+    expect(out.note).toBe(
+      "“Show One” is not in Films, so it stays in its own library. Plex keeps each library's rows together on Home, so rows are ordered within their library.",
+    );
+    await expect(s.auto.reorder("plex", [id("Movie One")], "9")).rejects.toThrow(
+      "None of the lineup's rows are in that library.",
+    );
+  });
+
+  it("publish puts each library's rows in that library's lineup order", async () => {
+    const { s, v } = await mixed();
+    const id = (n: string) => v.draft!.rows.find((r) => r.name === n)!.id;
+    // A row in two libraries has its own place in each: first in Series, last in Films.
+    await s.auto.reorder("plex", [id("Movie Two"), id("Movie One"), id("Both")], "1");
+    const moved = await s.auto.reorder("plex", [id("Both"), id("Show One")], "2");
+    expect(moved.note).toBeUndefined();
+    await s.auto.approve("plex");
+    const out = await s.auto.runApproved("plex", s.proposed[0]!.params.version!);
+    expect(out.ok).toBe(true);
+    const want = s.published.at(-1)!.want;
+    const inLib = (lib: string) => want.filter((w) => w.libraryId === lib).map((w) => w.name);
+    expect(inLib("1")).toEqual(["Movie Two", "Movie One", "Both"]);
+    expect(inLib("2")).toEqual(["Both", "Show One"]);
+    // Each copy holds only its own library's titles.
+    for (const w of want)
+      for (const t of w.titles) expect(Number(t) % 5 === 0 ? "2" : "1").toBe(w.libraryId);
+  });
+
+  it("a reorder alone is a change to approve", async () => {
+    const { s, v } = await mixed();
+    await s.auto.approve("plex");
+    await s.auto.runApproved("plex", s.proposed[0]!.params.version!);
+    expect((await s.auto.view("plex")).changed).toBe(false);
+    const id = (n: string) => v.draft!.rows.find((r) => r.name === n)!.id;
+    const out = await s.auto.reorder("plex", [id("Both")], "2");
+    expect(out.changed).toBe(true);
+  });
+
+  it("a lineup saved before per-library order publishes in its list's order, library by library", async () => {
+    const s = await setup();
+    await s.auto.enable("plex");
+    const v = await s.auto.setDraft("plex", {
+      rows: [
+        curated("Show One", ["show"], showIds(0)),
+        curated("Movie One", ["movie"], movieIds(0)),
+        curated("Show Two", ["show"], showIds(20)),
+      ],
+    });
+    // As it was stored before 12-29: one list, no order.
+    const by = (n: string) => v.draft!.rows.find((r) => r.name === n)!;
+    const old = { ...v.draft!, rows: [by("Show Two"), by("Movie One"), by("Show One")] };
+    delete old.order;
+    await s.handle.db.update(t.autoRows).set({ draft: old });
+    expect((await s.auto.view("plex")).draft!.order).toBeUndefined();
+    await s.auto.approve("plex");
+    await s.auto.runApproved("plex", s.proposed[0]!.params.version!);
+    const want = s.published.at(-1)!.want;
+    expect(want.filter((w) => w.libraryId === "2").map((w) => w.name)).toEqual([
+      "Show Two",
+      "Show One",
+    ]);
   });
 });

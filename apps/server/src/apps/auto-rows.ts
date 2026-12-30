@@ -10,13 +10,22 @@ import {
   eligibleCount,
   fillTitles,
   inSeason,
+  interleaves,
+  libraryOrder,
+  lineupByLibrary,
+  lineupLibraries,
   newRowId,
   nextLocalHour,
+  normalizeOrder,
+  orderLibrary,
+  orderMixed,
+  orderWords,
+  poolLibraries,
+  libraryWord,
   replacementFor,
   surpriseScheme,
   templateById,
   tooSmall,
-  type AutoRow,
   type AutoRowTitle,
   type AutoRowsView,
   type AutoScheme,
@@ -80,11 +89,18 @@ const UNDO_DEPTH = 30;
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 /** What identifies a lineup's content: a plan stays valid only for the draft it was made from. */
-export const schemeVersion = (s: AutoScheme) =>
-  createHash("sha256")
-    .update(JSON.stringify(s.rows.map((r) => ({ ...r, titles: r.titles ?? {} }))))
+export const schemeVersion = (s: AutoScheme) => {
+  const rows = s.rows.map((r) => ({ ...r, titles: r.titles ?? {} }));
+  // Each library's order counts too (12-29); a lineup saved before it hashes as it always did.
+  return createHash("sha256")
+    .update(JSON.stringify(s.order ? { rows, order: s.order } : rows))
     .digest("hex")
     .slice(0, 16);
+};
+
+/** Said whenever an order is kept within each library instead of as asked (12-29). */
+const PLEX_KEEPS_LIBRARIES =
+  "Plex keeps each library's rows together on Home, so rows are ordered within their library.";
 
 export class AutoRows {
   private running = new Set<string>();
@@ -134,6 +150,7 @@ export class AutoRows {
     const r = await this.row(serviceId);
     if (!r) return { serviceId, state: "off" };
     let counts: Record<string, number> | undefined;
+    let libraries: AutoRowsView["libraries"];
     let samples: Record<string, { title: string; year?: number; thumb?: string }> | undefined;
     const scheme = r.draft ?? r.approved ?? undefined;
     if (withCounts && scheme?.rows.length) {
@@ -141,6 +158,7 @@ export class AutoRows {
       if (pool) {
         const now = this.now();
         counts = Object.fromEntries(scheme.rows.map((x) => [x.id, eligibleCount(x, pool, now)]));
+        libraries = poolLibraries(pool);
         const byId = new Map(pool.map((x) => [x.id, x]));
         samples = {};
         for (const row of scheme.rows)
@@ -170,6 +188,7 @@ export class AutoRows {
       ...(r.lastRunAt ? { lastRunAt: r.lastRunAt } : {}),
       ...(r.lastRunResult ? { lastRunResult: r.lastRunResult } : {}),
       ...(counts ? { counts } : {}),
+      ...(libraries ? { libraries } : {}),
       ...(samples ? { samples } : {}),
       changed: Boolean(
         r.draft && (!r.approved || schemeVersion(r.draft) !== schemeVersion(r.approved)),
@@ -220,13 +239,16 @@ export class AutoRows {
     if (await this.row(serviceId)) await this.write(serviceId, { conversationId });
   }
 
-  /** Edits the draft: the previous one is kept for Undo. Returns the new view. */
+  /**
+   * Edits the draft: the previous one is kept for Undo. Returns the new view. The draft is kept
+   * in Plex's shape: one ordered list per library (normalizeOrder).
+   */
   private async edit(serviceId: string, fn: (s: AutoScheme, pool: AutoRowTitle[]) => AutoScheme) {
     const r = await this.row(serviceId);
     if (!r || r.state === "off") throw new Error("Turn on automated rows first.");
     const before = r.draft ?? r.approved ?? this.empty();
     const pool = await this.deps.pool(serviceId);
-    const after = fn(structuredClone(before), pool);
+    const after = normalizeOrder(fn(structuredClone(before), pool));
     await this.write(serviceId, {
       draft: after,
       undo: [...(r.undo ?? []), before].slice(-UNDO_DEPTH),
@@ -360,19 +382,50 @@ export class AutoRows {
     return this.edit(serviceId, (s) => ({ ...s, rows: s.rows.filter((r) => r.id !== rowId) }));
   }
 
-  /** The lineup in this order (ids); rows not named keep their order after. */
-  async reorder(serviceId: string, ids: string[]) {
-    return this.edit(serviceId, (s) => {
-      const first = ids
-        .map((id) => s.rows.find((r) => r.id === id))
-        .filter((r): r is AutoRow => Boolean(r));
-      return { ...s, rows: [...first, ...s.rows.filter((r) => !ids.includes(r.id))] };
+  /**
+   * One library's rows in this order (ids); its rows not named keep their order after. Plex keeps
+   * each library's rows together on Home, so a row only moves within its library (12-29).
+   * Without `libraryId` (a single mixed order, as Ember may send), each library takes its own
+   * rows in that sequence, and the answer's `note` says so: never an order Plex can't show.
+   */
+  async reorder(serviceId: string, ids: string[], libraryId?: string) {
+    let strays: string[] = [];
+    let mixed = false;
+    let crossed = false;
+    const v = await this.edit(serviceId, (s) => {
+      if (libraryId !== undefined) {
+        if (!lineupLibraries(s).includes(libraryId))
+          throw new Error("None of the lineup's rows are in that library.");
+        const out = orderLibrary(s, libraryId, ids);
+        strays = out.strays.filter((id) => s.rows.some((r) => r.id === id));
+        return out.scheme;
+      }
+      crossed = interleaves(s, ids);
+      const out = orderMixed(s, ids);
+      mixed = out.mixed;
+      return out.scheme;
     });
+    const names = (id: string) => v.draft?.rows.find((r) => r.id === id)?.name ?? id;
+    if (libraryId !== undefined && strays.length)
+      v.note = `${strays.map((id) => `“${names(id)}”`).join(", ")} ${strays.length === 1 ? "is" : "are"} not in ${libraryWord(v.libraries, libraryId)}, so ${strays.length === 1 ? "it stays" : "they stay"} in ${strays.length === 1 ? "its" : "their"} own library. ${PLEX_KEEPS_LIBRARIES}`;
+    else if (mixed && v.draft)
+      v.note = `${
+        crossed
+          ? "Plex can't show one library's rows between another library's, so Hearth did not mix them."
+          : "Hearth ordered each library on its own."
+      } ${PLEX_KEEPS_LIBRARIES} The order now: ${orderWords(v.draft, v.libraries)}`;
+    return v;
   }
 
-  /** The whole draft at once (Ember, after a conversation): checked like any edit. */
+  /**
+   * The whole draft at once (Ember, after a conversation): checked like any edit. Each library's
+   * order is `order` when sent, else the rows' own order; a list that mixes libraries is ordered
+   * within each library, and the answer's `note` says so (12-29).
+   */
   async setDraft(serviceId: string, input: unknown) {
-    return this.edit(serviceId, (s, pool) => {
+    let crossed = false;
+    let disagree: string[] = [];
+    const v = await this.edit(serviceId, (s, pool) => {
       const next = checkScheme(
         { timezone: s.timezone, ...(input as object) },
         new Set(pool.map((x) => x.id)),
@@ -384,8 +437,34 @@ export class AutoRows {
           ? { ...r, titles: old.titles }
           : r;
       });
-      return this.fill({ ...next, rows }, pool);
+      const filled = this.fill({ ...next, rows }, pool);
+      crossed = interleaves(
+        filled,
+        rows.map((r) => r.id),
+      );
+      // A sent `order` decides; say so where the rows' own order says something else.
+      if (next.order)
+        disagree = lineupLibraries(filled).filter(
+          (lib) =>
+            libraryOrder(filled, lib).join("|") !==
+            libraryOrder({ rows: filled.rows }, lib).join("|"),
+        );
+      return filled;
     });
+    if (v.draft && (crossed || disagree.length))
+      v.note = [
+        crossed
+          ? "Plex can't show one library's rows between another library's, so Hearth kept each library's rows together."
+          : "",
+        disagree.length
+          ? `The rows' own order and \`order\` disagree for ${disagree.map((lib) => libraryWord(v.libraries, lib)).join(" and ")}; Hearth used \`order\`. To move a row, use POST /api/home-rows/auto/order with its libraryId.`
+          : "",
+        PLEX_KEEPS_LIBRARIES,
+        `The order now: ${orderWords(v.draft, v.libraries)}`,
+      ]
+        .filter(Boolean)
+        .join(" ");
+    return v;
   }
 
   /** Undo the last draft edit. */
@@ -615,8 +694,10 @@ export class AutoRows {
     const want: ManagedRow[] = [];
     const pool = await this.deps.pool(serviceId).catch(() => [] as AutoRowTitle[]);
     const kindOf = new Map(pool.map((x) => [x.id, x.kind]));
-    for (const row of scheme.rows)
-      for (const [lib, ids] of Object.entries(row.titles ?? {})) {
+    // Library by library, each in its own lineup order: Plex keeps a library's rows together.
+    for (const { libraryId: lib, rows } of lineupByLibrary(scheme))
+      for (const row of rows) {
+        const ids = row.titles?.[lib] ?? [];
         if (!ids.length) continue;
         const key = `${row.id}|${lib}`;
         want.push({

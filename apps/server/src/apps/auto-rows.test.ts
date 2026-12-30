@@ -130,7 +130,7 @@ describe("Ember Automated Rows: setup changes nothing on Plex", () => {
     const target = v.draft!.rows[3]!;
     const others = v.draft!.rows.filter((r) => r.id !== target.id).map((r) => [r.name, r.titles]);
     v = await s.auto.replace("plex", target.id);
-    const replaced = v.draft!.rows[3]!;
+    const replaced = v.draft!.rows.find((r) => r.id === target.id)!;
     expect(replaced.id).toBe(target.id);
     expect(replaced.name).not.toBe(target.name);
     expect(v.draft!.rows.filter((r) => r.id !== target.id).map((r) => [r.name, r.titles])).toEqual(
@@ -138,8 +138,9 @@ describe("Ember Automated Rows: setup changes nothing on Plex", () => {
     );
 
     v = await s.auto.refresh("plex", target.id);
-    expect(v.draft!.rows[3]!.name).toBe(replaced.name);
-    expect(v.draft!.rows[3]!.titles).not.toEqual(replaced.titles);
+    const byId = () => v.draft!.rows.find((r) => r.id === target.id)!;
+    expect(byId().name).toBe(replaced.name);
+    expect(byId().titles).not.toEqual(replaced.titles);
 
     // A move is within one library (Plex keeps each library's rows together).
     const ids = v.draft!.rows.map((r) => r.id);
@@ -153,9 +154,9 @@ describe("Ember Automated Rows: setup changes nothing on Plex", () => {
     v = await s.auto.undo("plex");
     expect(v.draft!.rows.map((r) => r.id)).toEqual(ids);
     v = await s.auto.undo("plex");
-    expect(v.draft!.rows[3]!.name).toBe(replaced.name);
+    expect(byId().name).toBe(replaced.name);
     v = await s.auto.undo("plex");
-    expect(v.draft!.rows[3]!.name).toBe(target.name);
+    expect(byId().name).toBe(target.name);
     expect(s.published).toHaveLength(0);
   });
 

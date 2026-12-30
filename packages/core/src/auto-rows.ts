@@ -663,8 +663,13 @@ export function replacementFor(
   const exclude = new Set([...inUse, ...(row.replaced ?? []), ...(opts.cooling ?? [])]);
   const options = viable(pool, opts.now, exclude);
   if (!options.length) return undefined;
+  // Exactly the same kinds first (12-30): rows are listed per library now, so a movies-and-TV
+  // row replaced by a movies-only one would jump to another library's list.
+  const same = (k: AutoRowKind[]) =>
+    k.length === row.kinds.length && k.every((x) => row.kinds.includes(x));
+  const exact = options.filter((o) => same(o.kinds));
   const sameKind = options.filter((o) => o.kinds.some((k) => row.kinds.includes(k)));
-  const from = sameKind.length ? sameKind : options;
+  const from = exact.length ? exact : sameKind.length ? sameKind : options;
   from.sort((a, b) => hash(`${opts.seed}|${a.t.id}`) - hash(`${opts.seed}|${b.t.id}`));
   const o = from[0]!;
   const was = "template" in row.source ? row.source.template : undefined;

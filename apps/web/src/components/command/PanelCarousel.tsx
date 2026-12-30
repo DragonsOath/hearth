@@ -189,14 +189,15 @@ export function PanelCarousel({
   const position = `${index + 1}/${count}`;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-3 flex items-center gap-1.5" role="group" aria-label="Open panels">
+      {/* 12-30 (owner: "a ton of space for something that can be tiny"): one slim row. */}
+      <div className="mb-2 flex items-center gap-1.5" role="group" aria-label="Open panels">
         <button
           type="button"
           onClick={() => active !== CHAT && goWith(CHAT, 0)}
           aria-pressed={active === CHAT}
           aria-label={`Show ${items[0]?.label ?? "Ember"}`}
           className={cx(
-            "flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[0.84rem]",
+            "flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[0.8rem]",
             active === CHAT
               ? "border-gold/60 bg-gold/10 text-gold"
               : "border-line text-muted hover:text-ink",
@@ -205,7 +206,10 @@ export function PanelCarousel({
           {...(active === CHAT ? { "data-phone-collapse": "" } : {})}
         >
           <MessageCircle strokeWidth={1.5} className="h-4 w-4" aria-hidden />
-          <span className="max-w-[5.5rem] truncate">{items[0]?.label ?? "Ember"}</span>
+          {/* Another panel in front: just the chat icon, so the panel gets the room. */}
+          <span className={cx("max-w-[5.5rem] truncate", active !== CHAT && "sr-only")}>
+            {items[0]?.label ?? "Ember"}
+          </span>
         </button>
         <button
           type="button"
@@ -223,24 +227,16 @@ export function PanelCarousel({
             onClick={() => setList((o) => !o)}
             aria-haspopup="dialog"
             aria-expanded={list}
-            aria-label={`${current?.label ?? ""}, ${index + 1} of ${count}. Choose a panel`}
-            className="flex h-11 w-full min-w-0 flex-col items-center justify-center rounded-lg border border-gold/40 px-2 text-[0.84rem] text-ink"
+            className="flex h-11 w-full min-w-0 items-center justify-center rounded-lg border border-gold/40 px-2 text-[0.82rem] text-ink"
             data-testid="carousel-current"
           >
             <span className="flex w-full min-w-0 items-center justify-center gap-1.5">
               <span className="truncate">{current?.label}</span>
               <span className="shrink-0 text-faint tabular-nums">{position}</span>
-            </span>
-            <span className="mt-0.5 flex gap-1" aria-hidden>
-              {items.map((item, i) => (
-                <span
-                  key={item.key}
-                  className={cx(
-                    "h-1.5 w-1.5 rounded-full",
-                    i === index ? "bg-gold" : "bg-line-strong",
-                  )}
-                />
-              ))}
+              {/* The name is what shows (speech users say what they see), then the rest. */}
+              <span className="sr-only">
+                , panel {index + 1} of {count}. Choose a panel
+              </span>
             </span>
           </button>
           {list && (

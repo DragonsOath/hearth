@@ -134,6 +134,17 @@ for (const scenario of ["calm", "attention"] as const) {
   }
 }
 
+/** On a phone the review list opens full screen behind "View list" (12-30); a desk shows it inline. */
+async function openList(page: Page, phone: boolean) {
+  const sheet = page.getByTestId("workspace-sheet");
+  if (phone && !(await sheet.isVisible())) await page.getByTestId("workspace-open-list").click();
+  return phone ? sheet : page.getByTestId("workspace-panel");
+}
+async function closeList(page: Page, phone: boolean) {
+  const sheet = page.getByTestId("workspace-sheet");
+  if (phone && (await sheet.isVisible())) await sheet.getByRole("button", { name: "Done" }).click();
+}
+
 test("calm home says nothing needs attention", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("headline")).toHaveText("Nothing requires your attention.");
@@ -2885,6 +2896,7 @@ test("workspaces: Ember opens a review panel; choices persist, minimize, submit,
     await expect(panel.getByRole("heading", { name: "Duplicate Media Review" })).toBeVisible();
     await expect(page.getByTestId("workspace-progress")).toHaveText("0 of 120 decided");
     await expectNoOverflow(page);
+    const list = await openList(page, phone);
     const rows = page.getByTestId("workspace-row");
     // Only the rows in view are drawn, however long the list.
     expect(await rows.count()).toBeLessThan(80);
@@ -2892,14 +2904,15 @@ test("workspaces: Ember opens a review panel; choices persist, minimize, submit,
     await rows.nth(0).getByRole("button", { name: "Keep" }).click();
     await rows.nth(1).getByRole("button", { name: "Discard" }).click();
     await expect(page.getByTestId("workspace-progress")).toHaveText("2 of 120 decided");
-    await panel.getByPlaceholder("Search").fill("Movie 7");
+    await list.getByPlaceholder("Search").fill("Movie 7");
     await expect(rows.first()).toContainText("Movie 7");
-    await panel.getByPlaceholder("Search").fill("");
-    await panel.getByRole("button", { name: "Discard 1" }).click();
+    await list.getByPlaceholder("Search").fill("");
+    await list.getByRole("button", { name: "Discard 1" }).click();
     await expect(rows).toHaveCount(1);
-    await panel.getByRole("button", { name: "All 120" }).click();
+    await list.getByRole("button", { name: "All 120" }).click();
     expect(await seriousViolations(page)).toEqual([]);
     await page.screenshot({ path: `test-results/screens/${testInfo.project.name}/workspace.png` });
+    await closeList(page, phone);
 
     // A refresh keeps every choice (they are saved on the server as you make them).
     await page.waitForTimeout(700);
@@ -2965,7 +2978,9 @@ test("the Forge: a sheet waits for you, save it, close it, find it in the Forge 
     await page.getByRole("button", { name: "Send" }).click();
     const panel = page.getByTestId("workspace-panel");
     await expect(panel).toBeVisible({ timeout: 25_000 });
+    await openList(page, phone);
     await page.getByTestId("workspace-row").nth(1).getByRole("button", { name: "Discard" }).click();
+    await closeList(page, phone);
     await expect(page.getByTestId("workspace-progress")).toHaveText("1 of 120 decided");
     // It is a Forge sheet, and the chat has a Forge button.
     await expect(page.getByTestId("workspace-kind")).toContainText("The Forge · in progress");
@@ -3037,7 +3052,9 @@ test("the Forge: a sheet waits for you, save it, close it, find it in the Forge 
     await expect(panel).toBeVisible();
     await expect(panel.getByRole("heading", { name: `${name} (checked)` })).toBeVisible();
     await expect(page.getByTestId("workspace-progress")).toHaveText("1 of 120 decided");
+    await openList(page, phone);
     await page.getByTestId("workspace-row").nth(0).getByRole("button", { name: "Keep" }).click();
+    await closeList(page, phone);
     await expect(page.getByTestId("workspace-progress")).toHaveText("2 of 120 decided");
     await page.waitForTimeout(700);
     await panel.getByRole("button", { name: "Close workspace", exact: true }).click();
@@ -3192,16 +3209,19 @@ test("workspace plans: submit makes a frozen plan; editing after it is flagged a
       page.locator(`[data-testid="workspace-row"][data-item="${S(n, q)}"]`);
 
     // First decisions: discard E01 and E02, keep E03 and E04; submit.
+    await openList(page, phone);
     await row(1, "1080p").getByRole("button", { name: "Discard" }).click();
     await row(2, "1080p").getByRole("button", { name: "Discard" }).click();
     await row(3, "720p").getByRole("button", { name: "Keep" }).click();
     await row(4, "720p").getByRole("button", { name: "Keep" }).click();
+    await closeList(page, phone);
     await page.getByRole("button", { name: "Submit decisions" }).click();
     const plan = page.getByTestId("workspace-plan");
     await expect(page.getByTestId("workspace-plan-status")).toContainText(
       "Waiting for your approval",
       { timeout: 25_000 },
     );
+    await openList(page, phone);
     await expect(row(1, "1080p").getByTestId("item-plan-status")).toHaveText("Planned");
     await expect(row(2, "1080p").getByTestId("item-plan-status")).toHaveText("Planned");
     await expect(row(3, "720p").getByTestId("item-plan-status")).toHaveCount(0);
@@ -3219,15 +3239,18 @@ test("workspace plans: submit makes a frozen plan; editing after it is flagged a
     });
     await expect(revised).toContainText("will not change");
     await expect(row(2, "1080p").getByTestId("item-plan-status")).toHaveText("Planned");
+    await closeList(page, phone);
     await expectNoOverflow(page);
     expect(await seriousViolations(page)).toEqual([]);
 
     // A replacement plan for the revised choices replaces the waiting one.
     await revised.getByRole("button", { name: "Ask for a replacement plan" }).click();
     await expect(revised).toHaveCount(0, { timeout: 25_000 });
+    await openList(page, phone);
     await expect(row(3, "720p").getByTestId("item-plan-status")).toHaveText("Planned");
     await expect(row(4, "720p").getByTestId("item-plan-status")).toHaveText("Planned");
     await expect(row(2, "1080p").getByTestId("item-plan-status")).toHaveCount(0);
+    await closeList(page, phone);
     const job = (await plan
       .getByRole("link", { name: "Review and approve" })
       .getAttribute("href"))!;
@@ -3254,9 +3277,11 @@ test("workspace plans: submit makes a frozen plan; editing after it is flagged a
     await expect(page.getByTestId("workspace-plan-status")).toContainText("Partly done", {
       timeout: 15_000,
     });
+    await openList(page, phone);
     await expect(row(1, "1080p").getByTestId("item-plan-status")).toHaveText("Done");
     await expect(row(3, "720p").getByTestId("item-plan-status")).toHaveText("Skipped");
     await expect(row(4, "720p").getByTestId("item-plan-status")).toHaveText("Failed");
+    await closeList(page, phone);
     const results = page.getByTestId("workspace-plan-items");
     await expect(results.locator(`[data-item="${S(1, "1080p")}"]`)).toContainText("verified");
     await expect(results.locator(`[data-item="${S(3, "720p")}"]`)).toContainText(
@@ -3474,11 +3499,12 @@ test("workspace groups: leaving the command center minimizes everything to one p
     await page.getByRole("button", { name: "Send" }).click();
     const panel = page.getByTestId("workspace-panel");
     await expect(panel).toBeVisible({ timeout: 25_000 });
+    const list = await openList(page, phone);
     const rows = page.getByTestId("workspace-row");
     await rows.nth(0).getByRole("button", { name: "Keep" }).click();
     await rows.nth(1).getByRole("button", { name: "Discard" }).click();
     await expect(page.getByTestId("workspace-progress")).toHaveText("2 of 120 decided");
-    await panel.getByPlaceholder("Search").fill("Movie 1");
+    await list.getByPlaceholder("Search").fill("Movie 1");
     await expect(rows.first()).toContainText("Movie 1");
 
     // On the desk a service panel joins the review (three things open: chat, review, service).
@@ -3498,10 +3524,12 @@ test("workspace groups: leaving the command center minimizes everything to one p
       await page.keyboard.press("ArrowRight");
       await page.keyboard.press("ArrowRight");
     }
-    // Where the list was scrolled.
-    await panel.getByPlaceholder("Search").fill("Movie");
-    await page.getByTestId("workspace-list").evaluate((el) => (el.scrollTop = 600));
+    // Where the list was scrolled (a desk panel; a phone's list is a sheet opened on demand, 12-30).
+    await list.getByPlaceholder("Search").fill("Movie");
+    const scroller = page.getByTestId("workspace-list");
+    if (!phone) await scroller.evaluate((el) => (el.scrollTop = 600));
     await page.waitForTimeout(900);
+    await closeList(page, phone);
     const sizes = phone
       ? null
       : await page.getByRole("separator", { name: "Resize panels" }).getAttribute("aria-valuenow");
@@ -3522,10 +3550,10 @@ test("workspace groups: leaving the command center minimizes everything to one p
     // The pill brings back every panel, the choices, the search, the scroll, and the sizes.
     await pill.getByRole("button", { name: /Bring back/ }).click();
     await expect(page.getByTestId("workspace-progress")).toHaveText("2 of 120 decided");
-    await expect(panel.getByPlaceholder("Search")).toHaveValue("Movie");
-    await expect
-      .poll(() => page.getByTestId("workspace-list").evaluate((el) => el.scrollTop))
-      .toBeGreaterThan(500);
+    await expect((await openList(page, phone)).getByPlaceholder("Search")).toHaveValue("Movie");
+    if (!phone)
+      await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(500);
+    await closeList(page, phone);
     if (sizes)
       await expect(page.getByRole("separator", { name: "Resize panels" })).toHaveAttribute(
         "aria-valuenow",
@@ -3544,7 +3572,8 @@ test("workspace groups: leaving the command center minimizes everything to one p
       .getByRole("button", { name: /Bring back/ })
       .click();
     await expect(page.getByTestId("workspace-progress")).toHaveText("2 of 120 decided");
-    await expect(panel.getByPlaceholder("Search")).toHaveValue("Movie");
+    await expect((await openList(page, phone)).getByPlaceholder("Search")).toHaveValue("Movie");
+    await closeList(page, phone);
 
     // A second group, opened while the first is minimized, gets its own pill; switching keeps both.
     await page.getByRole("button", { name: "Minimize all" }).click();

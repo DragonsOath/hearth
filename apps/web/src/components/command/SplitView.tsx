@@ -274,7 +274,7 @@ export function SplitView({ ws }: { ws: Workspace }) {
       onClick={() => minimizeGroup(navigate)}
       aria-label="Minimize all"
       title="Keep this Lair as it is (everything stays open) and go back to Home"
-      className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg border border-line px-3 text-[0.8rem] text-muted hover:border-gold/50 hover:text-gold"
+      className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line px-2 text-[0.8rem] text-muted hover:border-gold/50 hover:text-gold sm:h-auto sm:min-h-10 sm:px-3"
     >
       <Minimize2 strokeWidth={1.5} className="h-4 w-4" />
       <span className="hidden sm:inline">Minimize all</span>

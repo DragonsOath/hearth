@@ -1,5 +1,5 @@
 import { useScrollMemory } from "../desk/groups";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AppKind, CaptureContext } from "@dragon-control/core";
 import { CaptureButton } from "../capture/Capture";
 import { FeatureHelp } from "../help/FeatureHelp";
@@ -9,6 +9,9 @@ import { usePanelChrome } from "../desk/chrome";
 import { PanelSizeProvider, useMeasuredSize } from "../panels/size";
 import { tabTarget } from "../panels/targets";
 import { PanelDecoration, brandFor, brandStyle, hearthPanelBrand } from "../panels/brands";
+
+/** Below this width a panel is phone-narrow: a one-row header (Home rows also uses 560). */
+const NARROW_FRAME_PX = 560;
 
 export interface TabDef<T extends string> {
   id: T;
@@ -96,6 +99,19 @@ export function WorkspaceFrame<T extends string>({
   const pre = chrome?.idPrefix ?? "";
   // The panel's own size decides its navigation (native panels Phase 1).
   const size = useMeasuredSize(frame);
+  // A phone-narrow panel (12-30, the owner: "a ton of space for something that can be tiny"):
+  // the header is one compact row, the subtitle kept for screen readers only.
+  const [frameW, setFrameW] = useState<number>();
+  useEffect(() => {
+    const el = frame.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    setFrameW(Math.round(el.getBoundingClientRect().width));
+    const ro = new ResizeObserver(([e]) => setFrameW(Math.round(e!.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const slim = frameW !== undefined && frameW < NARROW_FRAME_PX;
+  const descId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   const hearthTabs = tabs.filter((t) => t.group === "hearth");
   // Hearth's tools get their own menu only beside the app's own tabs; alone, they are the tabs.
@@ -185,6 +201,7 @@ export function WorkspaceFrame<T extends string>({
     <section
       ref={frame}
       aria-label={label}
+      aria-describedby={slim && typeof subtitle === "string" ? descId : undefined}
       data-testid={testId}
       data-focused={chrome?.focused ? "true" : undefined}
       onMouseDownCapture={chrome?.onFocus}
@@ -202,40 +219,75 @@ export function WorkspaceFrame<T extends string>({
       <PanelDecoration brand={theme} size={size} />
       <header
         onPointerDown={chrome?.onDragStart}
+        data-slim={slim ? "true" : undefined}
         className={cx(
           // Wraps when narrow: the name keeps a readable width on the first line and the
-          // buttons move to a second line, instead of squeezing the name out of sight.
-          "flex flex-wrap items-start gap-x-3 gap-y-1",
-          chrome?.compact ? "px-4 pt-3 pb-2" : "px-5 pt-4 pb-3",
+          // buttons move to a second line, instead of squeezing the name out of sight. On a
+          // phone-narrow panel it is one row instead: a small icon, the name, the buttons.
+          slim
+            ? "flex items-center gap-2 py-1.5 pr-1.5 pl-3"
+            : cx(
+                "flex flex-wrap items-start gap-x-3 gap-y-1",
+                chrome?.compact ? "px-4 pt-3 pb-2" : "px-5 pt-4 pb-3",
+              ),
           chrome?.onDragStart && "cursor-grab touch-none select-none active:cursor-grabbing",
         )}
       >
         <span
           className={cx(
-            "panel-icon mt-0.5 shrink-0 rounded-full",
-            chrome?.compact && "[&>*]:h-9 [&>*]:w-9",
+            "panel-icon shrink-0 rounded-full",
+            slim ? "[&>*]:h-8 [&>*]:w-8" : "mt-0.5",
+            !slim && chrome?.compact && "[&>*]:h-9 [&>*]:w-9",
           )}
         >
           {icon}
         </span>
-        <div className="min-w-[9rem] flex-1 basis-[9rem]" data-hearth-target="panel:title">
+        <div
+          className={slim ? "min-w-0 flex-1" : "min-w-[9rem] flex-1 basis-[9rem]"}
+          data-hearth-target="panel:title"
+        >
           <h2
+            title={slim && typeof subtitle === "string" ? subtitle : undefined}
             className={cx(
               "truncate font-display leading-tight text-ink",
-              chrome?.compact ? "text-[1.3rem]" : "text-[1.6rem]",
+              slim ? "text-[1.15rem]" : chrome?.compact ? "text-[1.3rem]" : "text-[1.6rem]",
             )}
           >
             {title}
           </h2>
-          {subtitle && <div className="mt-0.5 text-[0.82rem] text-muted">{subtitle}</div>}
+          {/* Slim: a plain sentence is kept as the panel's description, not shown (a hidden
+              element still describes); one with links or controls stays, as one small line. */}
+          {subtitle &&
+            (slim && typeof subtitle === "string" ? (
+              <div id={descId} hidden>
+                {subtitle}
+              </div>
+            ) : (
+              <div
+                className={
+                  slim
+                    ? "line-clamp-1 text-[0.76rem] leading-snug text-muted"
+                    : "mt-0.5 text-[0.82rem] text-muted"
+                }
+              >
+                {subtitle}
+              </div>
+            ))}
         </div>
-        <div className="ml-auto flex shrink-0 items-start">
-          {status && !chrome?.compact && <div className="hidden shrink-0 sm:block">{status}</div>}
+        <div className={cx("ml-auto flex shrink-0", slim ? "items-center" : "items-start")}>
+          {status && !chrome?.compact && !slim && (
+            <div className="hidden shrink-0 sm:block">{status}</div>
+          )}
           {/* A plate behind the buttons so they read on a panel's art (the owner, 2026-11-02). No
               blur: it would trap the capture menu under the tabs. */}
           <div
             data-testid="panel-controls"
-            className="flex shrink-0 items-center rounded-xl bg-panel/90 shadow-sm ring-1 ring-line [&_button:not([aria-pressed=true]):not(:hover):not(:disabled)]:text-ink/90"
+            className={cx(
+              "flex shrink-0 items-center [&_button:not([aria-pressed=true]):not(:hover):not(:disabled)]:text-ink/90",
+              slim
+                ? "[&_button]:min-h-11 [&_button]:min-w-11"
+                : "rounded-xl bg-panel/90 shadow-sm ring-1 ring-line",
+            )}
           >
             {actions}
             {chrome?.controls}
@@ -249,7 +301,10 @@ export function WorkspaceFrame<T extends string>({
                 type="button"
                 onClick={onClose}
                 aria-label={`Close ${title}`}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:text-gold"
+                className={cx(
+                  "flex shrink-0 items-center justify-center rounded-lg text-muted hover:text-gold",
+                  slim ? "h-11 w-11" : "h-10 w-10",
+                )}
               >
                 <X strokeWidth={1.5} className="h-5 w-5" />
               </button>

@@ -119,6 +119,9 @@ const SECTION_INTRO_SHORT: Record<RowsSection, string> = {
   layouts: "Save how Home looks, and switch back any time.",
 };
 
+const LIBRARY_ORDER_HINT =
+  "Libraries go in your Plex sidebar's order: set it once with the arrows beside each library name.";
+
 /** One word per tab, for the single row of tabs on a phone. */
 const SECTION_SHORT: Record<RowsSection, string> = {
   merged: "Merge",
@@ -909,7 +912,7 @@ function Editor({
         <div
           role="tablist"
           aria-label="Home rows"
-          className="flex gap-1 rounded-xl border border-line bg-panel p-1"
+          className="flex gap-0.5 rounded-lg border border-line bg-panel p-0.5"
         >
           {(["home", "add"] as const).map((s) => (
             <button
@@ -919,8 +922,8 @@ function Editor({
               aria-selected={side === s}
               onClick={() => setSide(s)}
               className={cx(
-                "hr-lift min-h-11 flex-1 rounded-lg text-[0.9rem] font-semibold",
-                side === s ? "bg-gold text-bg" : "text-muted",
+                "min-h-10 flex-1 rounded-md text-[0.84rem] font-semibold transition-colors",
+                side === s ? "bg-gold/15 text-gold" : "text-muted hover:text-ink",
               )}
               data-testid={`home-rows-tab-${s}`}
             >
@@ -1287,16 +1290,33 @@ function Board({
       {...targetProps("your-home")}
     >
       <Building serviceId={serviceId} />
-      <div className="flex flex-wrap items-baseline gap-3">
-        <h3 className="font-display text-[1.25rem] font-bold text-ink">Your Home</h3>
-        <span className="text-[0.8rem] text-faint">
-          {visibleCount} {visibleCount === 1 ? "row" : "rows"} · in the order Plex shows them
-        </span>
-        <span className="basis-full text-[0.75rem] text-faint">
-          Libraries go in your Plex sidebar's order: set it once with the arrows beside each library
-          name.
-        </span>
-      </div>
+      {wide ? (
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h3 className="font-display text-[1.25rem] font-bold text-ink">Your Home</h3>
+          <span className="text-[0.8rem] text-faint">
+            {visibleCount} {visibleCount === 1 ? "row" : "rows"} · in the order Plex shows them
+          </span>
+          <span className="basis-full text-[0.75rem] text-faint">{LIBRARY_ORDER_HINT}</span>
+        </div>
+      ) : (
+        // Narrow (12-30): the tab already says Home, so one small line, the hint on the "?".
+        <p
+          className="flex items-center gap-1 text-[0.8rem] text-faint"
+          data-testid="home-rows-count"
+        >
+          <span className="min-w-0 truncate">
+            {visibleCount} {visibleCount === 1 ? "row" : "rows"} · in the order Plex shows them
+          </span>
+          <span
+            className="grid h-5 w-5 shrink-0 cursor-help place-items-center rounded-full border border-line-strong text-[0.7rem]"
+            title={LIBRARY_ORDER_HINT}
+            role="img"
+            aria-label={LIBRARY_ORDER_HINT}
+          >
+            ?
+          </span>
+        </p>
+      )}
       <ContinueRow
         serviceId={serviceId}
         rows={options.libraries.flatMap((l) =>

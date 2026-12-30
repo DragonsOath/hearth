@@ -17,6 +17,8 @@ export interface AutoRowTitle {
   id: string;
   title: string;
   libraryId: string;
+  /** The library's name in Plex ("Movies", "TV Shows"), for words. */
+  library?: string;
   kind: "movie" | "show";
   year?: number;
   genres: string[];
@@ -121,6 +123,12 @@ export interface AutoScheme {
   titleCooldownDays: number;
   /** The owner's time zone, for "daily" and "weekly" (IANA name). */
   timezone: string;
+  /**
+   * Each library's rows in their order on Home, by library id (12-29). Plex keeps each
+   * library's rows together, so a lineup is one ordered list per library, never one mixed list.
+   * Lineups saved before this have none: their order comes from `rows` (see libraryOrder).
+   */
+  order?: Record<string, string[]>;
 }
 
 export const AUTO_ROW_LIMITS = { rows: 12, size: 40, minSize: 5, name: 60, curated: 100 } as const;
@@ -669,6 +677,15 @@ function cleanTitles(v: unknown): Record<string, string[]> {
   return out;
 }
 
+/** Each library's row ids, as ids only. */
+function cleanOrder(v: unknown): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [lib, ids] of Object.entries(v as Record<string, unknown>))
+    if (/^\d+$/.test(lib) && Array.isArray(ids))
+      out[lib] = [...new Set(ids.map(String).filter((x) => /^ar-[a-z0-9]{4,20}$/.test(x)))];
+  return out;
+}
+
 /** Checks and cleans a filter: only known keys, sane numbers, genre names as words. */
 export function checkFilter(input: unknown): AutoRowFilter {
   const o = (input ?? {}) as Record<string, unknown>;
@@ -797,6 +814,7 @@ export function checkScheme(input: unknown, known?: Set<string>): AutoScheme {
     categoryCooldownDays: days(o.categoryCooldownDays, AUTO_ROW_DEFAULTS.categoryCooldownDays),
     titleCooldownDays: days(o.titleCooldownDays, AUTO_ROW_DEFAULTS.titleCooldownDays),
     timezone: /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(tz) ? tz : "UTC",
+    ...(o.order && typeof o.order === "object" ? { order: cleanOrder(o.order) } : {}),
   };
 }
 
@@ -826,6 +844,13 @@ export interface AutoRowsView {
   /** The draft differs from what is live. */
   changed?: boolean;
   updatedAt?: string;
+  /** The libraries the rows are in, by id: Plex's name for each and what it holds. */
+  libraries?: Record<string, { name: string; kind: AutoRowKind }>;
+  /**
+   * On an edit's answer only: what Hearth did instead of what was asked, in plain words (for
+   * example a mixed order of movie and TV rows, ordered within each library instead).
+   */
+  note?: string;
 }
 
 const PERIOD_DAYS: Record<Exclude<CategoryEvery | ContentEvery, "never">, number> = {
@@ -867,4 +892,179 @@ export function nextLocalHour(now: Date, timeZone: string, hour: number): Date {
   const at = new Date(now.getTime() + ahead * 3_600_000 - m * 60_000);
   at.setUTCSeconds(0, 0);
   return at;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Order: one list per library (12-29)                                     */
+/* ---------------------------------------------------------------------- */
+
+/*
+ * Plex keeps each library's rows together on Home: a library's rows can be ordered among
+ * themselves, but a Movies row never sits between two TV rows. So a lineup's order is one list
+ * per library. A row with titles in two libraries is a row in each, with a place in each.
+ */
+
+/** The libraries a row shows in: those it has titles in. */
+export function rowLibraries(row: AutoRow): string[] {
+  return Object.entries(row.titles ?? {})
+    .filter(([, ids]) => ids.length > 0)
+    .map(([lib]) => lib);
+}
+
+/**
+ * The libraries of a lineup, by Plex's library number: a fixed order, so moving a row never
+ * makes a whole library jump (Plex itself decides which library's rows come first on Home).
+ */
+export function lineupLibraries(s: Pick<AutoScheme, "rows">): string[] {
+  const out = new Set<string>();
+  for (const r of s.rows) for (const lib of rowLibraries(r)) out.add(lib);
+  return [...out].sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
+}
+
+/**
+ * One library's rows in their order on Home. The saved order comes first; a row it does not
+ * name (new, or a lineup saved before per-library order) goes where `rows` puts it, before the
+ * first named row that comes after it there.
+ */
+export function libraryOrder(s: Pick<AutoScheme, "rows" | "order">, libraryId: string): string[] {
+  const members = s.rows.filter((r) => rowLibraries(r).includes(libraryId)).map((r) => r.id);
+  const at = new Map(s.rows.map((r, i) => [r.id, i]));
+  const out = [...new Set(s.order?.[libraryId] ?? [])].filter((id) => members.includes(id));
+  for (const id of members) {
+    if (out.includes(id)) continue;
+    const p = out.findIndex((x) => (at.get(x) ?? 0) > (at.get(id) ?? 0));
+    out.splice(p < 0 ? out.length : p, 0, id);
+  }
+  return out;
+}
+
+/** The lineup as Plex shows it: each library's rows together, in that library's order. */
+export function lineupByLibrary(
+  s: Pick<AutoScheme, "rows" | "order">,
+): { libraryId: string; rows: AutoRow[] }[] {
+  const byId = new Map(s.rows.map((r) => [r.id, r]));
+  return lineupLibraries(s).map((libraryId) => ({
+    libraryId,
+    rows: libraryOrder(s, libraryId).map((id) => byId.get(id)!),
+  }));
+}
+
+/**
+ * The lineup kept in Plex's shape: `order` names every library's rows, and `rows` lists them
+ * library by library in that order (a row in two libraries where its first library lists it).
+ * Rows with no titles yet keep their place at the end.
+ */
+export function normalizeOrder<T extends Pick<AutoScheme, "rows" | "order">>(s: T): T {
+  const groups = lineupByLibrary(s);
+  const order: Record<string, string[]> = {};
+  const rows: AutoRow[] = [];
+  const seen = new Set<string>();
+  for (const g of groups) {
+    order[g.libraryId] = g.rows.map((r) => r.id);
+    for (const r of g.rows) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      rows.push(r);
+    }
+  }
+  for (const r of s.rows) if (!seen.has(r.id)) rows.push(r);
+  return { ...s, rows, order };
+}
+
+/**
+ * One library in this order (row ids). Ids of rows not in that library are left out (`strays`);
+ * the library's rows not named keep their order after the named ones.
+ */
+export function orderLibrary<T extends Pick<AutoScheme, "rows" | "order">>(
+  s: T,
+  libraryId: string,
+  ids: string[],
+): { scheme: T; strays: string[] } {
+  const cur = libraryOrder(s, libraryId);
+  const named = [...new Set(ids)].filter((id) => cur.includes(id));
+  const strays = [...new Set(ids)].filter((id) => !cur.includes(id));
+  const next = [...named, ...cur.filter((id) => !named.includes(id))];
+  const base = normalizeOrder(s);
+  return {
+    scheme: normalizeOrder({ ...base, order: { ...base.order, [libraryId]: next } }),
+    strays,
+  };
+}
+
+/**
+ * A single mixed order (the old shape, or Ember asking for one): Plex can't show it, so each
+ * library takes its own rows in that sequence. `mixed`: the order named rows of more than one
+ * library, so it was split by library.
+ */
+export function orderMixed<T extends Pick<AutoScheme, "rows" | "order">>(
+  s: T,
+  ids: string[],
+): { scheme: T; mixed: boolean } {
+  let out = normalizeOrder(s);
+  const touched = new Set<string>();
+  for (const lib of lineupLibraries(s)) {
+    const cur = libraryOrder(out, lib);
+    if (!ids.some((id) => cur.includes(id))) continue;
+    touched.add(lib);
+    out = orderLibrary(out, lib, ids).scheme;
+  }
+  return { scheme: out, mixed: touched.size > 1 };
+}
+
+/**
+ * Whether a list of rows puts one library's rows between another library's (rows in only one
+ * library are what count: a row in both belongs with either).
+ */
+export function interleaves(s: Pick<AutoScheme, "rows">, ids: string[]): boolean {
+  const byId = new Map(s.rows.map((r) => [r.id, r]));
+  const done = new Set<string>();
+  let current: string | undefined;
+  for (const id of ids) {
+    const libs = byId.get(id) ? rowLibraries(byId.get(id)!) : [];
+    if (libs.length !== 1) continue;
+    const lib = libs[0]!;
+    if (lib === current) continue;
+    if (done.has(lib)) return true;
+    if (current) done.add(current);
+    current = lib;
+  }
+  return false;
+}
+
+/** A library's name for words: Plex's own, else what it holds. */
+export function libraryWord(
+  libraries: Record<string, { name: string; kind: AutoRowKind }> | undefined,
+  libraryId: string,
+): string {
+  const l = libraries?.[libraryId];
+  if (l?.name) return l.name;
+  if (l?.kind) return l.kind === "show" ? "TV Shows" : "Movies";
+  return `Library ${libraryId}`;
+}
+
+/** The libraries of a pool, by id, with their names (Plex's, else by what they hold). */
+export function poolLibraries(
+  pool: AutoRowTitle[],
+): Record<string, { name: string; kind: AutoRowKind }> {
+  const out: Record<string, { name: string; kind: AutoRowKind }> = {};
+  for (const t of pool)
+    if (!out[t.libraryId])
+      out[t.libraryId] = {
+        name: t.library ?? (t.kind === "show" ? "TV Shows" : "Movies"),
+        kind: t.kind,
+      };
+  return out;
+}
+
+/** "Movies: A, B. TV Shows: C, D." The lineup in words, library by library. */
+export function orderWords(
+  s: Pick<AutoScheme, "rows" | "order">,
+  libraries?: Record<string, { name: string; kind: AutoRowKind }>,
+): string {
+  return lineupByLibrary(s)
+    .map(
+      (g) =>
+        `${libraryWord(libraries, g.libraryId)}: ${g.rows.map((r) => `“${r.name}”`).join(", ")}.`,
+    )
+    .join(" ");
 }

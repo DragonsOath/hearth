@@ -4569,9 +4569,14 @@ export async function buildApp({
   );
   app.post("/api/home-rows/auto/order", async (request) => {
     autoSignedIn(request);
-    const ids = autoBody(request.body).ids;
+    const b = autoBody(request.body);
+    const ids = b.ids;
     if (!Array.isArray(ids)) throw new InvalidRequestError("Send the rows' ids in order (ids).");
-    return plainly(() => autoRows.reorder(sid(request), ids.map(String)));
+    // One library's rows (libraryId), as Plex keeps each library's rows together on Home.
+    const lib = b.libraryId === undefined ? undefined : String(b.libraryId);
+    if (lib !== undefined && !/^\d+$/.test(lib))
+      throw new InvalidRequestError("libraryId is the Plex library's number.");
+    return plainly(() => autoRows.reorder(sid(request), ids.map(String), lib));
   });
   app.post("/api/home-rows/auto/undo", async (request) => {
     autoSignedIn(request);

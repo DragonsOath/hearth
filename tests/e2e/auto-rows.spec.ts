@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // Ember Automated Rows (owner spec 12-28): a whole lineup made, refined and approved without
 // typing a word, on the stand-in Plex's big made-up library. Nothing reaches Plex until the plan
@@ -57,15 +57,54 @@ test("a lineup is made, refined and approved without typing, and goes on Plex on
     await board.getByTestId("auto-rows-surprise").first().click();
     const rows = board.getByTestId("auto-rows-row");
     await expect(rows).toHaveCount(7, { timeout: 20_000 });
+    // The lineup is grouped by library, and a replaced row can land in another library (a TV
+    // idea for a movie one), so rows are followed by name, not by place on the page.
+    const lineupNow = () => rows.locator("h4").allInnerTexts();
     const second = rows.nth(1);
     const before = await second.locator("h4").innerText();
-    const others = await Promise.all([0, 2, 3].map((i) => rows.nth(i).locator("h4").innerText()));
-    await second.getByTestId("auto-rows-replace").click();
-    await expect(second.locator("h4")).not.toHaveText(before, { timeout: 20_000 });
-    await expect(second.locator("h4")).not.toHaveText(/Finding/);
-    expect(await Promise.all([0, 2, 3].map((i) => rows.nth(i).locator("h4").innerText()))).toEqual(
-      others,
+    const others = (await lineupNow()).filter((n) => n !== before).sort();
+    const replaced = page.waitForResponse(
+      (r) => r.url().includes("/replace") && r.request().method() === "POST",
     );
+    await second.getByTestId("auto-rows-replace").click();
+    expect((await replaced).ok()).toBe(true);
+    await expect.poll(async () => (await lineupNow()).includes(before)).toBe(false);
+    await expect(board.getByText("Finding a different idea…")).toHaveCount(0);
+    const after = await lineupNow();
+    expect(after.filter((n) => others.includes(n)).sort()).toEqual(others);
+    expect(after.filter((n) => !others.includes(n))).toHaveLength(1);
+
+    // Each library is its own ordered list (Plex keeps a library's rows together, 12-29): the
+    // arrows move a row within its library, never past either end of it.
+    const libs = board.getByTestId("auto-rows-library");
+    await expect(libs.first().getByRole("heading", { level: 3 })).toContainText(/Movies|TV Shows/);
+    const cardsIn = (lib: Locator) => lib.locator('[data-testid^="auto-rows-row"]');
+    const namesIn = (lib: Locator) => cardsIn(lib).locator("h4").allInnerTexts();
+    const libList = await libs.all();
+    for (const lib of libList) {
+      await expect(
+        cardsIn(lib)
+          .first()
+          .getByRole("button", { name: /up in / }),
+      ).toBeDisabled();
+      await expect(
+        cardsIn(lib)
+          .last()
+          .getByRole("button", { name: /down in / }),
+      ).toBeDisabled();
+    }
+    const counts = await Promise.all(libList.map((l) => cardsIn(l).count()));
+    const at = counts.findIndex((n) => n >= 2);
+    const big = libList[at]!;
+    const rest = () => Promise.all(libList.filter((_, i) => i !== at).map(namesIn));
+    const restBefore = await rest();
+    const was = await namesIn(big);
+    await cardsIn(big)
+      .first()
+      .getByRole("button", { name: /down in / })
+      .click();
+    await expect.poll(() => namesIn(big)).toEqual([was[1], was[0], ...was.slice(2)]);
+    expect(await rest()).toEqual(restBefore);
 
     const opts = async () =>
       (await (

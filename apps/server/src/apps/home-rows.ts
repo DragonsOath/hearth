@@ -677,6 +677,7 @@ export class HomeRows {
               id: String(m.ratingKey),
               title: m.title,
               libraryId: lib.id,
+              library: lib.title,
               kind: show ? "show" : "movie",
               ...(m.year ? { year: m.year } : {}),
               genres: (m.Genre ?? []).map((g) => g.tag ?? "").filter(Boolean),

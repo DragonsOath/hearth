@@ -155,6 +155,40 @@ describe("Remote Control in the Lair", () => {
     expect(said.filter((m) => m.role === "you" && m.text === "check the queue")).toHaveLength(1);
   }, 30000);
 
+  it("passes a screenshot into the session as a file it can open (12-29)", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const { lair, said, deps } = setup({
+      image: async (id) => {
+        if (id !== "11111111-aaaa-bbbb-cccc-222222222222") throw new Error("That image is gone.");
+        return { mime: "image/png", data: png };
+      },
+    });
+    await lair.handle("c9", "/rc");
+    await until(() => lair.status("c9")?.url === "https://claude.ai/code/session_LAIR1");
+    const cwd = (await deps.setup("c9")).cwd;
+    expect(
+      await lair.handle("c9", "what is wrong here?", ["11111111-aaaa-bbbb-cccc-222222222222"]),
+    ).toEqual({ reply: "" });
+    const file = path.join(
+      cwd,
+      "hearth-images",
+      `${new Date().toISOString().slice(0, 10)}-11111111.png`,
+    );
+    expect(readFileSync(file)).toEqual(png);
+    await until(() =>
+      said.some((m) => m.role === "note" && m.text === "The image went to the session as a file."),
+    );
+    await until(() =>
+      said.some((m) => m.role === "agent" && m.text.includes("echo: what is wrong here?")),
+    );
+    expect(said.some((m) => m.text.includes("Images can't go into"))).toBe(false);
+    // One that is gone is said plainly, and the words still go in.
+    await lair.handle("c9", "and this one", ["99999999-0000-0000-0000-000000000000"]);
+    await until(() =>
+      said.some((m) => m.role === "note" && m.text.startsWith("The image couldn't be passed")),
+    );
+  }, 30000);
+
   it("shows Claude Code's question and presses the number the owner types", async () => {
     const { lair, said } = setup();
     await lair.handle("c2", "/rc");

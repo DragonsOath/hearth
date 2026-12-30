@@ -1,15 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, Check, Minus, Plus, Search, TriangleAlert, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
+  Check,
+  Minus,
+  Plus,
+  Search,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import {
   fuzzyScore,
+  placeColumn,
+  placeOf,
   type WorkspaceItem,
   type WorkspacePickLayout,
   type WorkspacePlanView,
   type WorkspaceSpec,
 } from "@dragon-control/core";
 import { api } from "../../data/api";
-import { useAddToPick, type LibraryTitle } from "../../data/workspaces";
+import { useAddToPick, useMoveInPick, type LibraryTitle } from "../../data/workspaces";
 import { plexArt } from "../../data/dashboards";
 import { cx } from "../ui";
 import { ItemBadge } from "./plan";
@@ -66,6 +78,8 @@ export function PickBoard({
   const first = spec.columns[0]?.key ?? "";
   const label = (key: string) => spec.columns.find((c) => c.key === key)?.label ?? key;
   const details = layout.details ?? spec.columns.slice(1, 4).map((c) => c.key);
+  const placeKey = placeColumn(spec);
+  const move = useMoveInPick(workspaceId);
 
   const { selected, alternatives } = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -80,8 +94,14 @@ export function PickBoard({
     const sel: WorkspaceItem[] = [];
     const alt: WorkspaceItem[] = [];
     for (const i of list) (choiceOf(i).value === layout.choice ? sel : alt).push(i);
+    // A sheet with a Place column shows the selection in its order, 1 at the top.
+    if (placeKey && !sort)
+      sel.sort(
+        (a, b) =>
+          (placeOf(a.values[placeKey]) ?? Infinity) - (placeOf(b.values[placeKey]) ?? Infinity),
+      );
     return { selected: sel, alternatives: alt };
-  }, [spec, search, sort, choiceOf, layout.choice, first]);
+  }, [spec, search, sort, choiceOf, layout.choice, first, placeKey]);
   const shown = selected.length + alternatives.length;
 
   // The whole library (11-07): a sheet backed by a Plex searches all of it, not only the
@@ -203,6 +223,32 @@ export function PickBoard({
               >
                 <ArrowLeftRight strokeWidth={1.5} className="h-3.5 w-3.5" />
               </button>
+              {placeKey && (
+                <span className="flex flex-col" role="group" aria-label={`Move ${name}`}>
+                  {([-1, 1] as const).map((by) => {
+                    const at = selected.findIndex((x) => x.id === i.id);
+                    const end = by < 0 ? at <= 0 : at >= selected.length - 1;
+                    return (
+                      <button
+                        key={by}
+                        type="button"
+                        aria-label={`Move ${name} ${by < 0 ? "up" : "down"}`}
+                        title={by < 0 ? "Move up" : "Move down"}
+                        disabled={end || move.isPending || Boolean(search.trim()) || Boolean(sort)}
+                        onClick={() => move.mutate({ itemId: i.id, by })}
+                        data-testid={by < 0 ? "pick-up" : "pick-down"}
+                        className="pick-move flex h-4 w-8 items-center justify-center rounded border border-line text-muted hover:border-gold/60 hover:text-gold disabled:opacity-30"
+                      >
+                        {by < 0 ? (
+                          <ChevronUp strokeWidth={2} className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown strokeWidth={2} className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </span>
+              )}
               <button
                 type="button"
                 aria-label={`Remove ${name}`}

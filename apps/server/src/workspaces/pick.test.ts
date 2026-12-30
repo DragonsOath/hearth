@@ -65,3 +65,51 @@ describe("adding from the library to a pick sheet", () => {
     );
   });
 });
+
+describe("moving selected rows up and down (12-29)", () => {
+  const rows = {
+    title: "Build your own Plex rows",
+    columns: [
+      { key: "row", label: "Row" },
+      { key: "place", label: "Place", kind: "number" },
+    ],
+    choices: [
+      { value: "pick", label: "Pick", acts: true },
+      { value: "skip", label: "Skip" },
+    ],
+    items: [
+      { id: "a", values: { row: "Continue Watching", place: 1 } },
+      { id: "b", values: { row: "Recently Added", place: 2 } },
+      { id: "c", values: { row: "Actually Funny", place: 3 } },
+      { id: "x", values: { row: "Cult Classics", place: null } },
+    ],
+    suggested: { a: "pick", b: "pick", c: "pick" },
+    layout: { kind: "pick", choice: "pick", other: "skip" },
+  };
+  const order = async (w: Workspaces, id: string) =>
+    (await w.get(id)).spec.items
+      .filter((i) => i.values.place !== null)
+      .sort((p, q) => Number(p.values.place) - Number(q.values.place))
+      .map((i) => i.id);
+
+  it("swaps places with the neighbour, and stops at the ends", async () => {
+    const w = await workspaces();
+    const made = await w.create({ spec: rows });
+    await w.move(made.id, "c", -1);
+    expect(await order(w, made.id)).toEqual(["a", "c", "b"]);
+    await w.move(made.id, "c", -1);
+    expect(await order(w, made.id)).toEqual(["c", "a", "b"]);
+    await w.move(made.id, "c", -1);
+    expect(await order(w, made.id)).toEqual(["c", "a", "b"]);
+    await w.move(made.id, "b", 1);
+    expect(await order(w, made.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("refuses a row that isn't selected, and a sheet without places", async () => {
+    const w = await workspaces();
+    const made = await w.create({ spec: rows });
+    await expect(w.move(made.id, "x", -1)).rejects.toThrow(/selected/);
+    const plain = await w.create({ spec: sheet });
+    await expect(w.move(plain.id, "100", 1)).rejects.toThrow(/no order/);
+  });
+});

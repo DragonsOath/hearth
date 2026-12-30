@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeCommand, classifyCommand, decideCommand } from "./command-check";
+import { analyzeCommand, classifyCommand, decideCommand, resolveFrom } from "./command-check";
 
 // Security checklist F20, part A: Hearth, not the AI, decides each shell command.
 
@@ -324,5 +324,12 @@ describe("what happens to it, by the owner's ask level", () => {
     expect(decideCommand("risky", "moderate").action).toBe("ask");
     expect(decideCommand("small", "free").action).toBe("allow");
     expect(decideCommand("risky", "free").action).toBe("allow");
+  });
+});
+
+describe("a path with a line break (12-29)", () => {
+  it("is read instead of throwing, so the Lair run carries on", () => {
+    expect(resolveFrom("/home/me", "notes\nmore.txt")).toBe("/home/me/notes\nmore.txt");
+    expect(() => analyzeCommand("cat > 'a\nb.txt' <<'X'\nhi\nX", ctx)).not.toThrow();
   });
 });

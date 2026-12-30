@@ -304,7 +304,9 @@ export function CaveChat({
   const deliver = (text: string): boolean => {
     const words = text.trim();
     if (!words || sending.current) return false;
-    if (working) {
+    // Remote Control (12-29: "I hit send and it doesn't send"): the live session takes each
+    // message as it comes, so nothing waits for the answer under way to stop (it never would).
+    if (working && !convo.data?.remote) {
       // A clear stop ("stop", "cancel") stops it (11-13: only a clear stop stops; a question is
       // more to the same request).
       if (isClearStop(words)) {

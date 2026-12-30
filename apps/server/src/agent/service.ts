@@ -2237,7 +2237,7 @@ export class Agents {
     }
     // Remote Control (/rc): switched here, and while it is on, messages go into that session.
     if (this.remote && !input.carryOn && input.retryOf === undefined && !input.meet) {
-      const live = await this.remote.handle(conversationId, words, attached.length);
+      const live = await this.remote.handle(conversationId, words, attached);
       if (live) {
         this.runner.onChange?.();
         return { conversationId, status: "answered", reply: live.reply };

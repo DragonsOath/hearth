@@ -47,6 +47,8 @@ export interface LairRemoteDeps {
     text: string,
     from?: string,
   ) => Promise<void>;
+  /** An image attached in the Lair (the chat's own store), so it can go into the session as a file. */
+  image?: (id: string) => Promise<{ mime: string; data: Buffer }>;
   setting: <T>(key: string, fallback: T) => Promise<T>;
   setSetting: (key: string, value: unknown) => Promise<void>;
   /** Tests: arguments before Claude Code's own, and where its transcripts are. */
@@ -62,6 +64,8 @@ const RENEW_MS = 10 * 60_000;
 
 interface Live {
   cleanup: () => Promise<void>;
+  /** Where Claude Code works: attached images are saved here for it to open. */
+  cwd?: string;
   ask?: { id: number; prompt: Prompt };
 }
 
@@ -166,7 +170,7 @@ export class LairRemotes {
   async handle(
     conversationId: string,
     text: string,
-    attachments = 0,
+    images: string[] = [],
   ): Promise<{ reply: string } | undefined> {
     const rc = RC_COMMAND.exec(text.trim());
     const r = this.manager()?.get(slugOf(conversationId));
@@ -199,15 +203,58 @@ export class LairRemotes {
       r!.answer(option.key, option.label);
       return { reply: "" };
     }
-    r!.send(text);
-    if (attachments)
+    // Pictures (12-29: "screenshots aren't getting attached"): the session runs on this computer,
+    // so each image is saved in its working folder and the message says where, for Claude Code
+    // to open with its Read tool.
+    const saved = images.length ? await this.saveImages(conversationId, images) : [];
+    r!.send(
+      saved.length
+        ? `${text}\n\n${saved.length === 1 ? "An image is" : `${saved.length} images are`} attached, saved on this computer. Open ${saved.length === 1 ? "it" : "each"} with the Read tool before answering:\n${saved.map((f) => `- ${f}`).join("\n")}`
+        : text,
+    );
+    if (images.length && saved.length < images.length)
       await this.deps.say(
         conversationId,
         "note",
-        "Images can't go into a Remote Control session: send them in the Claude app, or turn /rc off.",
+        saved.length
+          ? `Only ${saved.length} of ${images.length} images could be passed to the session.`
+          : "The image couldn't be passed to the Remote Control session: send it in the Claude app, or turn /rc off.",
+        "Remote Control",
+      );
+    else if (saved.length)
+      await this.deps.say(
+        conversationId,
+        "note",
+        saved.length === 1
+          ? "The image went to the session as a file."
+          : `${saved.length} images went to the session as files.`,
         "Remote Control",
       );
     return { reply: "" };
+  }
+
+  /** Saves Lair images into the session's working folder; the paths that were written. */
+  private async saveImages(conversationId: string, ids: string[]): Promise<string[]> {
+    const cwd = this.live.get(conversationId)?.cwd;
+    if (!cwd || !this.deps.image) return [];
+    const dir = path.join(cwd, "hearth-images");
+    const out: string[] = [];
+    for (const id of ids) {
+      try {
+        const { mime, data } = await this.deps.image(id);
+        const ext = mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "png";
+        mkdirSync(dir, { recursive: true });
+        const file = path.join(
+          dir,
+          `${new Date().toISOString().slice(0, 10)}-${id.slice(0, 8)}.${ext}`,
+        );
+        writeFileSync(file, data, { mode: 0o600 });
+        out.push(file);
+      } catch {
+        // Gone or unreadable: reported by the caller.
+      }
+    }
+    return out;
   }
 
   /** Starts the live session (on /rc, and again after a restart for those that were on). */
@@ -250,7 +297,7 @@ export class LairRemotes {
         { mode: 0o600 },
       );
       mkdirSync(s.cwd, { recursive: true });
-      this.live.set(conversationId, { cleanup });
+      this.live.set(conversationId, { cleanup, cwd: s.cwd });
       await remotes.start({
         slug: slugOf(conversationId),
         name: s.name,

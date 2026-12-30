@@ -16,8 +16,21 @@ import { Button } from "../ui";
  * ("notify me when this is done"), the promise shows here at once instead of the question.
  */
 
-/** How long Ember works before the question is asked: quick answers never get it. */
-export const NOTIFY_ASK_AFTER_MS = 10_000;
+/**
+ * How long Ember works before the question is asked: only long jobs get it (12-29: "why is it
+ * asking me after every prompt").
+ */
+export const NOTIFY_ASK_AFTER_MS = 120_000;
+
+/** No once means no from then on, on this device; "notify me when it's done" still works. */
+const DECLINED = "hearth.notify-declined";
+const declined = () => {
+  try {
+    return localStorage.getItem(DECLINED) === "1";
+  } catch {
+    return false;
+  }
+};
 
 type Phase = "hidden" | "asking" | "yes" | "no" | "how";
 
@@ -60,6 +73,7 @@ function Question({ url, askAfterMs }: { url: string; askAfterMs: number }) {
       void read().then((s) => {
         if (over || !s) return;
         if (s.on) setPhase("yes");
+        else if (declined()) return;
         else if (s.ready || hearthAppNotices()) setPhase((p) => (p === "hidden" ? "asking" : p));
       });
     }, askAfterMs);
@@ -74,7 +88,13 @@ function Question({ url, askAfterMs }: { url: string; askAfterMs: number }) {
 
   const answer = async (yes: boolean) => {
     if (!yes) {
-      // No is the same as no answer: nothing was kept, so there is nothing to undo.
+      // No is the same as no answer: nothing was kept, so there is nothing to undo. It isn't
+      // asked again on this device.
+      try {
+        localStorage.setItem(DECLINED, "1");
+      } catch {
+        // Private window: asked again next time, nothing worse.
+      }
       setPhase("no");
       return;
     }

@@ -63,6 +63,13 @@ export function useSelectInWorkspace(id: string) {
   );
 }
 
+/** Moves a selected row one place up (-1) or down (1). */
+export function useMoveInPick(id: string) {
+  return useWorkspaceMutation((m: { itemId: string; by: -1 | 1 }) =>
+    api<WorkspaceView>("POST", `/api/workspaces/${encodeURIComponent(id)}/move`, m),
+  );
+}
+
 /** A title from the whole library added to a pick sheet, selected (the Forge's search). */
 export function useAddToPick(id: string) {
   const queryClient = useQueryClient();

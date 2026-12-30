@@ -371,6 +371,11 @@ async function main() {
     pcName: () => thisPcName(config.dataDir),
     setup: (id) => agents.remoteSetup(id),
     say: (id, role, text, from) => agents.remoteSay(id, role, text, from),
+    image: async (id) => {
+      const store = agents.cave?.attachments;
+      if (!store) throw new Error("No image store");
+      return store.bytes(id);
+    },
     setting: async (key, fallback) => engine.store.setting(key, fallback),
     setSetting: async (key, value) => engine.store.setSetting(key, value),
   });

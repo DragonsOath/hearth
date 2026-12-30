@@ -64,7 +64,8 @@ export function resolveFrom(base: string | null | undefined, target: string): st
   const t = slash(target);
   const full = isAbsolute(t) ? t : base ? `${slash(base)}/${t}` : undefined;
   if (full === undefined) return undefined;
-  const m = /^([A-Za-z]:)?(.*)$/.exec(full)!;
+  // [\s\S], not ".": a path can hold a line break (12-29: a null here ended a Lair run).
+  const m = /^([A-Za-z]:)?([\s\S]*)$/.exec(full)!;
   const out: string[] = [];
   for (const seg of m[2]!.split("/")) {
     if (!seg || seg === ".") continue;

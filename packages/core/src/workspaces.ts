@@ -74,6 +74,24 @@ export interface WorkspaceSpec {
   imageService?: string;
 }
 
+/**
+ * The column that numbers a pick sheet's order (Place, Position, Order, Rank), if it has one.
+ * The owner moves rows up and down with it (12-29: "there isn't an up down option in the Forge").
+ */
+export function placeColumn(spec: Pick<WorkspaceSpec, "columns">): string | undefined {
+  return spec.columns.find(
+    (c) =>
+      /^(place|position|order|rank|slot)$/i.test(`${c.label}`.trim()) ||
+      /^(place|position|order|rank|slot)$/i.test(c.key),
+  )?.key;
+}
+
+/** A row's place as a number (missing or unreadable: undefined). */
+export function placeOf(value: unknown): number | undefined {
+  const n = typeof value === "number" ? value : Number.parseFloat(String(value ?? ""));
+  return Number.isFinite(n) ? n : undefined;
+}
+
 export const WORKSPACE_LIMITS = { items: 2000, columns: 12, choices: 6, text: 500 } as const;
 
 export interface WorkspaceSubmission {

@@ -12,6 +12,9 @@ import {
   inSeason,
   interleaves,
   libraryOrder,
+  lineupSchedule,
+  nextDueAt,
+  withSchedule,
   lineupByLibrary,
   lineupLibraries,
   newRowId,
@@ -29,6 +32,7 @@ import {
   type AutoRowTitle,
   type AutoRowsView,
   type AutoScheme,
+  type LineupSchedule,
 } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
@@ -175,9 +179,20 @@ export class AutoRows {
           }
       }
     }
+    const live = r.approved ?? r.draft ?? undefined;
+    const running = r.state === "active" && r.approved;
+    const nextTitlesAt = running
+      ? nextDueAt(r.approved!, "content", this.now(), REFRESH_HOUR)
+      : undefined;
+    const nextRowsAt = running
+      ? nextDueAt(r.approved!, "category", this.now(), REFRESH_HOUR)
+      : undefined;
     return {
       serviceId,
       state: r.state,
+      ...(live ? { schedule: lineupSchedule(live) } : {}),
+      ...(nextTitlesAt ? { nextTitlesAt } : {}),
+      ...(nextRowsAt ? { nextRowsAt } : {}),
       ...(r.reason ? { reason: r.reason } : {}),
       ...(r.draft ? { draft: r.draft } : {}),
       ...(r.approved ? { approved: r.approved } : {}),
@@ -232,6 +247,32 @@ export class AutoRows {
       ...(state === "setup" ? { reason: null } : {}),
     });
     return { view: await this.view(serviceId), workspaceId };
+  }
+
+  /**
+   * The Automatic rows tab's switches (12-30): fresh titles on a schedule, and new rows (new
+   * categories for the rows that rotate) on a schedule. The owner's own switch: turning one on is
+   * the standing permission for those changes to go on Plex by themselves on that schedule, as the
+   * approved lineup already allows; off ("never") stops them. Saved on the live lineup at once
+   * (and on the draft, so the Forge shows the same), with no new plan: only how often changes.
+   */
+  async setSchedule(serviceId: string, change: Partial<LineupSchedule>) {
+    const r = await this.row(serviceId);
+    if (!r || r.state === "off" || (!r.approved && !r.draft))
+      throw new Error("Turn on Ember Automated Rows first.");
+    const approved = r.approved ? withSchedule(r.approved, change) : undefined;
+    const draft = r.draft ? withSchedule(r.draft, change) : undefined;
+    await this.write(serviceId, {
+      ...(approved ? { approved } : {}),
+      ...(draft ? { draft } : {}),
+    });
+    const s = lineupSchedule(approved ?? draft!);
+    await recordAudit(this.handle.db, {
+      actor: "you",
+      action: `Automated rows schedule: titles ${s.content}, rows ${s.category}`,
+      target: `service:${serviceId}`,
+    }).catch(() => undefined);
+    return this.view(serviceId, false);
   }
 
   /** Remembers the conversation the setup happens in (so the Forge reopens beside it). */
@@ -688,6 +729,8 @@ export class AutoRows {
     serviceId: string,
     scheme: AutoScheme,
     kind: "publish" | "content" | "category" | "rollback",
+    /** What changed, said first in the run's result (new rows by name). */
+    what?: string,
   ) {
     const r = await this.row(serviceId);
     const placed = { ...(r?.placed ?? {}) };
@@ -737,6 +780,7 @@ export class AutoRows {
       result = res.problems.length
         ? `${done} of ${want.length} rows are up to date. ${res.problems.slice(0, 3).join(" ")}`
         : `${done} row${done === 1 ? "" : "s"} up to date on Plex (read back).`;
+      if (what) result = `${what} ${result}`;
       await this.write(serviceId, {
         placed: nextPlaced,
         shown: prune(shown, 120),
@@ -814,6 +858,7 @@ export class AutoRows {
     const at = now.toISOString();
     const cooling = await this.retiredIds(serviceId);
     let kind: "content" | "category" = "content";
+    const swapped: string[] = [];
     for (const row of scheme.rows) {
       if (manual || !due(row, "category", now)) continue;
       if (!("template" in row.source)) continue; // Ember's own lists keep their theme.
@@ -824,6 +869,7 @@ export class AutoRows {
       });
       if (!next) continue;
       retired[row.source.template] = at;
+      swapped.push(`“${row.name}” is now “${next.name}”`);
       scheme = {
         ...scheme,
         rows: scheme.rows.map((x) =>
@@ -851,7 +897,12 @@ export class AutoRows {
       await this.write(serviceId, { nextContentAt: next });
       return { ok: true, result: "Nothing was due today." };
     }
-    const out = await this.publish(serviceId, scheme, kind);
+    const out = await this.publish(
+      serviceId,
+      scheme,
+      kind,
+      swapped.length ? `New rows: ${swapped.join(", ")}.` : undefined,
+    );
     // The approved lineup moves on only when the refresh worked; a draft being edited is kept.
     const draftIsLive = r.draft && schemeVersion(r.draft) === schemeVersion(r.approved);
     await this.write(serviceId, {

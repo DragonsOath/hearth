@@ -75,11 +75,20 @@ export interface AutoRowTemplate {
   season?: { from: string; to: string };
 }
 
-export type CategoryEvery = "never" | "weekly" | "biweekly" | "monthly";
-export type ContentEvery = "never" | "daily" | "weekly";
+export type CategoryEvery = "never" | "daily" | "weekly" | "biweekly" | "monthly";
+export type ContentEvery = "never" | "daily" | "weekly" | "monthly";
+export const CATEGORY_EVERY_VALUES: CategoryEvery[] = [
+  "never",
+  "daily",
+  "weekly",
+  "biweekly",
+  "monthly",
+];
+export const CONTENT_EVERY_VALUES: ContentEvery[] = ["never", "daily", "weekly", "monthly"];
 
 export const CATEGORY_EVERY: Record<CategoryEvery, string> = {
   never: "Keep this category",
+  daily: "New category every day",
   weekly: "New category every week",
   biweekly: "New category every two weeks",
   monthly: "New category every month",
@@ -88,6 +97,15 @@ export const CONTENT_EVERY: Record<ContentEvery, string> = {
   never: "Keep these titles",
   daily: "Fresh titles every day",
   weekly: "Fresh titles every week",
+  monthly: "Fresh titles every month",
+};
+
+/** How often, in a word, for the Automatic rows switches (12-30). */
+export const EVERY_WORDS: Record<Exclude<CategoryEvery | ContentEvery, "never">, string> = {
+  daily: "Daily",
+  weekly: "Weekly",
+  biweekly: "Every two weeks",
+  monthly: "Monthly",
 };
 
 /** One row of the lineup. Its source is a template from the pool or Ember's own list. */
@@ -772,8 +790,8 @@ export function checkAutoRow(input: unknown, known?: Set<string>): AutoRow {
     kinds: kinds.length ? [...new Set(kinds)] : ["movie"],
     size: Math.min(AUTO_ROW_LIMITS.size, Math.max(AUTO_ROW_LIMITS.minSize, size)),
     pinned: o.pinned === true,
-    categoryEvery: oneOf(o.categoryEvery, ["never", "weekly", "biweekly", "monthly"], "weekly"),
-    contentEvery: oneOf(o.contentEvery, ["never", "daily", "weekly"], "daily"),
+    categoryEvery: oneOf(o.categoryEvery, CATEGORY_EVERY_VALUES, "weekly"),
+    contentEvery: oneOf(o.contentEvery, CONTENT_EVERY_VALUES, "daily"),
     ...(typeof o.categoryAt === "string" && !Number.isNaN(Date.parse(o.categoryAt))
       ? { categoryAt: o.categoryAt }
       : {}),
@@ -835,6 +853,11 @@ export interface AutoRowsView {
   conversationId?: string;
   nextCategoryAt?: string;
   nextContentAt?: string;
+  /** The two switches of the Automatic rows tab, read from the live lineup (else the draft). */
+  schedule?: LineupSchedule;
+  /** When the next fresh titles and the next new rows go on Plex (active lineups only). */
+  nextTitlesAt?: string;
+  nextRowsAt?: string;
   lastRunAt?: string;
   lastRunResult?: string;
   /** Per row: how many titles fit, for the preview. */
@@ -892,6 +915,75 @@ export function nextLocalHour(now: Date, timeZone: string, hour: number): Date {
   const at = new Date(now.getTime() + ahead * 3_600_000 - m * 60_000);
   at.setUTCSeconds(0, 0);
   return at;
+}
+
+/* ---------------------------------------------------------------------- */
+/* The lineup's two schedules (Automatic rows tab, 12-30)                  */
+/* ---------------------------------------------------------------------- */
+
+/**
+ * The owner's two switches (12-30: "an option to auto refresh titles ... Then a toggle to auto
+ * update the rows completely"): how often every row gets fresh titles, and how often the rows that
+ * rotate get a new category. They are kept on the rows themselves (each row's contentEvery and
+ * categoryEvery), so the Forge's row cards and the tab always agree. Pinned rows keep their
+ * category whatever the switch says.
+ */
+export interface LineupSchedule {
+  content: ContentEvery;
+  category: CategoryEvery;
+}
+
+/** The lineup's schedules as the switches show them: the first row's that is not "never". */
+export function lineupSchedule(s: Pick<AutoScheme, "rows">): LineupSchedule {
+  return {
+    content: s.rows.find((r) => r.contentEvery !== "never")?.contentEvery ?? "never",
+    category:
+      s.rows.find((r) => !r.pinned && r.categoryEvery !== "never")?.categoryEvery ?? "never",
+  };
+}
+
+/** The lineup with a switch changed: every row takes it (a pinned row keeps its category). */
+export function withSchedule<T extends Pick<AutoScheme, "rows">>(
+  s: T,
+  change: Partial<LineupSchedule>,
+): T {
+  const content =
+    change.content === undefined ? undefined : oneOf(change.content, CONTENT_EVERY_VALUES, "daily");
+  const category =
+    change.category === undefined
+      ? undefined
+      : oneOf(change.category, CATEGORY_EVERY_VALUES, "weekly");
+  return {
+    ...s,
+    rows: s.rows.map((r) => ({
+      ...r,
+      ...(content ? { contentEvery: content } : {}),
+      ...(category && !r.pinned ? { categoryEvery: category } : {}),
+    })),
+  };
+}
+
+/**
+ * When the next refresh of this kind happens: the first morning refresh (`hour` in the lineup's
+ * time zone) at or after the soonest row is due. Undefined when no row has that schedule.
+ */
+export function nextDueAt(
+  s: Pick<AutoScheme, "rows" | "timezone">,
+  what: "category" | "content",
+  now: Date,
+  hour: number,
+): string | undefined {
+  let soonest: number | undefined;
+  for (const r of s.rows) {
+    const every = what === "category" ? r.categoryEvery : r.contentEvery;
+    if (every === "never" || (what === "category" && r.pinned)) continue;
+    const last = Date.parse((what === "category" ? r.categoryAt : r.contentAt) ?? "");
+    const at = Number.isNaN(last) ? now.getTime() : last + PERIOD_DAYS[every] * DAY - DAY / 2;
+    soonest = soonest === undefined ? at : Math.min(soonest, at);
+  }
+  if (soonest === undefined) return undefined;
+  const from = new Date(Math.max(soonest, now.getTime()) - 1);
+  return nextLocalHour(from, s.timezone, hour).toISOString();
 }
 
 /* ---------------------------------------------------------------------- */

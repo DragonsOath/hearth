@@ -669,3 +669,68 @@ describe("Ember Automated Rows: each library in its own order", () => {
     ]);
   });
 });
+
+describe("Ember Automated Rows: the Schedule tab's switches (12-30)", () => {
+  it("saves both switches on the live lineup at once, with no plan, and the Forge's draft says the same", async () => {
+    const s = await setup();
+    await live(s);
+    const v = await s.auto.setSchedule("plex", { content: "weekly", category: "daily" });
+    expect(v.schedule).toEqual({ content: "weekly", category: "daily" });
+    expect(s.proposed).toHaveLength(1); // only the first approval
+    const full = await s.auto.view("plex");
+    expect(full.changed).toBe(false);
+    for (const r of full.draft!.rows) expect(r.contentEvery).toBe("weekly");
+    for (const r of full.approved!.rows.filter((x) => !x.pinned))
+      expect(r.categoryEvery).toBe("daily");
+    expect(full.nextTitlesAt).toBeTruthy();
+    expect(full.nextRowsAt).toBeTruthy();
+  });
+
+  it("on: new rows go on Plex by themselves on the schedule, said by name; off: nothing changes them", async () => {
+    const s = await setup();
+    const before = await live(s);
+    await s.auto.setSchedule("plex", { category: "daily" });
+    s.advance(DAY);
+    await s.auto.tick();
+    const v = await s.auto.view("plex");
+    expect(s.proposed).toHaveLength(1); // no approval card for it
+    expect(v.lastRunResult).toMatch(/^New rows: “.+” is now “.+”/);
+    const names = (x: typeof before) => x.rows.map((r) => r.name).join("|");
+    expect(names(v.approved!)).not.toBe(names(before));
+    expect(s.published.at(-1)!.want.length).toBeGreaterThan(0);
+
+    // Off: the rows keep their categories, whatever the days.
+    await s.auto.setSchedule("plex", { category: "never", content: "never" });
+    const kept = names((await s.auto.view("plex")).approved!);
+    const runs = s.published.length;
+    for (let d = 0; d < 10; d++) {
+      s.advance(DAY);
+      await s.auto.tick();
+    }
+    expect(names((await s.auto.view("plex")).approved!)).toBe(kept);
+    expect(s.published).toHaveLength(runs);
+    expect((await s.auto.view("plex")).nextRowsAt).toBeUndefined();
+  });
+
+  it("monthly titles wait a month", async () => {
+    const s = await setup();
+    await live(s);
+    await s.auto.setSchedule("plex", { content: "monthly", category: "never" });
+    const runs = s.published.length;
+    for (let d = 0; d < 20; d++) {
+      s.advance(DAY);
+      await s.auto.tick();
+    }
+    expect(s.published).toHaveLength(runs);
+    for (let d = 0; d < 12; d++) {
+      s.advance(DAY);
+      await s.auto.tick();
+    }
+    expect(s.published.length).toBe(runs + 1);
+  });
+
+  it("needs automated rows turned on first", async () => {
+    const s = await setup();
+    await expect(s.auto.setSchedule("plex", { content: "daily" })).rejects.toThrow(/first/);
+  });
+});

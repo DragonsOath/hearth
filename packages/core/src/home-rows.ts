@@ -230,3 +230,58 @@ export function describeHomeRow(row: Pick<HomeRow, "rules" | "sort" | "limit">):
   if (r.addedWithinDays !== undefined) bits.push(`added in the last ${r.addedWithinDays} days`);
   return `${bits.length ? bits.join(", ") : "Everything in the library"}; ${HOME_ROW_SORT_NAMES[row.sort].toLowerCase()}, up to ${row.limit}`;
 }
+
+/** Two Plex libraries merged on Home: `from`'s folders are added to `into`, `from` is sidebar only. */
+export interface LibraryJoin {
+  into: string;
+  from: string;
+}
+
+/** A library as the merge check reads it: its kind, its folders and Plex's Visibility. */
+export interface JoinableLibrary {
+  id: string;
+  type: string;
+  folders?: string[];
+  /** Plex's Visibility ("hidden"): "0" Home and search, "1" out of Home, "2" sidebar only. */
+  visibility?: string;
+}
+
+/**
+ * Libraries merged on Home (Home rows' Merge rows, 11-10). Plex has no such setting: merging adds
+ * every folder of one library (`from`) to another of the same kind (`into`), so `into` lists all of
+ * `from`'s titles under its own ratingKeys, and `from` goes to the sidebar only. `whole` false
+ * finds the half-done ones (folders added, the other library still on Home).
+ */
+export function libraryJoins(libraries: JoinableLibrary[], whole = true): LibraryJoin[] {
+  return (["movie", "show"] as const).flatMap((type) => {
+    const list = libraries.filter((l) => l.type === type && l.folders?.length);
+    return list.flatMap((into) =>
+      list
+        .filter(
+          (from) =>
+            from.id !== into.id &&
+            from.folders!.every((f) => into.folders!.includes(f)) &&
+            (from.visibility === "2") === whole,
+        )
+        .map((from) => ({ into: into.id, from: from.id })),
+    );
+  });
+}
+
+/**
+ * The library whose Home rows show a library's titles: itself, or the one it is merged into (12-30,
+ * the owner: Ember made "Family Movie Night" in Movies and again in New Releases, merged into it).
+ * A row for a merged library belongs in this one, once.
+ */
+export function homeLibraryOf(joins: LibraryJoin[], id: string): string {
+  let at = id;
+  const seen = new Set([at]);
+  for (;;) {
+    const hops = joins.filter((j) => j.from === at).map((j) => j.into);
+    // The one that is itself on Home, when several read its folders.
+    const next = hops.find((h) => !joins.some((j) => j.from === h)) ?? hops[0];
+    if (!next || seen.has(next)) return at;
+    seen.add(next);
+    at = next;
+  }
+}

@@ -641,3 +641,119 @@ describe("Saved home screens", () => {
     expect((await hubs()).map((h) => `${h.id}:${h.home}`)).toEqual(before);
   });
 });
+
+describe("Ember's rows on merged libraries (12-30)", () => {
+  // Movies (1) merged into New Releases (3): New Releases reads Movies' folder and lists its films
+  // under its own ratingKeys, and Movies goes to the sidebar only, so its rows never show on Home.
+  async function merged() {
+    const s = await setup();
+    s.plex.reset({ newReleases: true });
+    s.ops.settleMs = 0;
+    const plan = await s.ops.plan(
+      service,
+      { op: "merge-released", intoId: "3", fromId: "1", on: true },
+      base,
+    );
+    expect(await s.ops.run(step(plan.params), service)).toMatchObject({ ok: true });
+    const cat = await s.rows.catalog("plex");
+    const keyIn3 = (title: string) =>
+      cat.titles.find((x) => x.libraryId === "3" && x.title === title)!.ratingKey;
+    return { ...s, cat, keyIn3 };
+  }
+
+  it("lists a merged library's titles once, under the library whose rows show, and keeps it out of automatic rows", async () => {
+    const { cat, rows } = await merged();
+    expect(cat.libraries.find((l) => l.id === "1")).toMatchObject({ mergedInto: "3" });
+    expect(cat.titles.some((x) => x.libraryId === "1")).toBe(false);
+    expect(cat.titles.some((x) => x.libraryId === "3" && x.title === "Harbor Lights")).toBe(true);
+    const pool = await rows.pool("plex", true);
+    expect(pool.some((x) => x.libraryId === "1")).toBe(false);
+    expect(pool.some((x) => x.libraryId === "3")).toBe(true);
+  });
+
+  it("moves a row asked for in the merged library to the one it is merged into, with its titles found again there", async () => {
+    const { ops, keyIn3 } = await merged();
+    const plan = await ops.plan(
+      service,
+      {
+        op: "home-row-apply",
+        row: JSON.stringify({
+          name: "Family Movie Night",
+          libraryId: "1",
+          rules: { titles: ["103", "101"] },
+          placement: { home: true },
+          after: "movie.recentlyadded.1",
+        }),
+      },
+      base,
+    );
+    expect(plan.params).toMatchObject({ libraryId: "3", mergedFrom: "1", after: "" });
+    expect(JSON.parse(String(plan.params!.titles))).toEqual([
+      keyIn3("Ember Lake"),
+      keyIn3("Harbor Lights"),
+    ]);
+    const shown = Object.fromEntries(plan.change!.settings.map((x) => [x.name, x.after]));
+    expect(shown["Merged libraries"]).toBe(
+      "Movies is merged into New Releases on Home, so the row goes in New Releases once",
+    );
+    expect(await ops.run(step(plan.params), service)).toMatchObject({ ok: true, verified: true });
+  });
+
+  it("makes one row of the same row asked for in both merged libraries, in one plan", async () => {
+    const { handle, ops, keyIn3, rows } = await merged();
+    const { Jobs } = await import("../jobs/engine");
+    const jobs = new Jobs(handle, {
+      plan: (s) => ops.plan(service, s.params, base),
+      run: (s) => ops.run(s, service),
+    });
+    const row = (libraryId: string, titles: string[]) => ({
+      kind: "app-plex-control" as const,
+      serviceId: "plex",
+      params: {
+        op: "home-row-apply",
+        row: JSON.stringify({
+          name: "Family Movie Night",
+          libraryId,
+          rules: { titles },
+          placement: { home: true },
+        }),
+      },
+    });
+    const job = await jobs.create({
+      title: "Family Movie Night",
+      requestedBy: "agent",
+      steps: [row("3", [keyIn3("Harbor Lights")]), row("1", ["101", "103"])],
+    });
+    expect(job.steps).toHaveLength(1);
+    expect(job.steps[0]!.params).toMatchObject({ libraryId: "3", mergedFrom: "1" });
+    expect(JSON.parse(String(job.steps[0]!.params!.titles))).toEqual([
+      keyIn3("Harbor Lights"),
+      keyIn3("Ember Lake"),
+    ]);
+    await jobs.decide(job.id, "approve", job.approval!.fingerprint);
+    await jobs.idle();
+    expect((await jobs.get(job.id)).status).toBe("succeeded");
+    const saved = await rows.list("plex");
+    expect(saved.map((r) => [r.name, r.libraryId])).toEqual([["Family Movie Night", "3"]]);
+  });
+
+  it("still refuses two different rows of one name asked for in one library that is not merged", async () => {
+    const { handle, ops } = await setup();
+    const { Jobs } = await import("../jobs/engine");
+    const jobs = new Jobs(handle, {
+      plan: (s) => ops.plan(service, s.params, base),
+      run: (s) => ops.run(s, service),
+    });
+    const row = (titles: string[]) => ({
+      kind: "app-plex-control" as const,
+      serviceId: "plex",
+      params: {
+        op: "home-row-apply",
+        row: JSON.stringify({ name: "Twice", libraryId: "1", rules: { titles } }),
+      },
+    });
+    await expect(
+      jobs.create({ title: "Twice", requestedBy: "agent", steps: [row(["101"]), row(["102"])] }),
+    ).rejects.toThrow(/both change the Home row/);
+  });
+});

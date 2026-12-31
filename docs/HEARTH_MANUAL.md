@@ -1800,7 +1800,17 @@ the request beside it without the chat covering the sheet.
 - **Refresh titles** keeps the idea and shows different titles.
 - **Edit** renames a row and sets its schedules: a new category every day, week, two weeks or
   month (or never), and fresh titles every day, week or month (or never), and how many titles it shows.
-- **Pin** keeps a row's category; its titles still refresh.
+- **Pin** makes a row never change: its category and its titles both stay, through every
+  refresh, **Refresh now** and **Surprise me**. The card says **Pinned: never changes**, and
+  **Replace**, **Refresh titles** and **Edit** come back when you unpin it. (A pin made before
+  12-31 kept only the category; it now keeps the titles too.) To keep a category but still get
+  fresh titles, use **Edit** and set **Category** to **Keep this category** instead.
+- **Locked rows**: Plex's own rows on Home (Recently Added, Recently Released and the like) and
+  your own rows are in each library's list with a lock and the words **Plex's own row, never
+  changed** (or **Your own row, never changed**). Hearth never changes, hides or removes them. Move
+  them up and down to set where Ember's rows sit among them. **Continue Watching** is the first
+  line, fixed: Plex always shows it first, across every library. A row you have hidden on Home in
+  Plex is not listed.
 - The lineup is one list per library (Movies, TV Shows), as Plex keeps each library's rows
   together on Home: a movie row can never sit between two TV rows. Move rows up and down
   within their library, remove them, **Add a row** from the ideas, and **Undo** any step. A row
@@ -1810,9 +1820,10 @@ the request beside it without the chat covering the sheet.
   genres can't find, Ember picks real titles of your library by hand; it can never add a title
   you don't have.
 
-**Approve & enable** makes one plan that lists every row it adds. Once you approve it, the rows
-go on Plex's Home after its own rows, and Hearth refreshes them each morning at 5:00 your
-time: fresh titles in each row, new categories for rotating rows when they are due, and the
+**Approve & enable** makes one plan that lists every row it adds and each library's Home from top
+to bottom. Once you approve it, the rows go on Plex's Home in that order (after Plex's own rows
+until you move them), and Hearth refreshes them each morning at 5:00 your
+time: fresh titles in each row that is not pinned, new categories for rotating rows when they are due, and the
 titles featured least recently first, so you keep seeing ones you forgot you had. Later changes
 to the lineup are **Apply changes**, another plan to approve.
 
@@ -1822,8 +1833,8 @@ to the lineup are **Apply changes**, another plan to approve.
   titles.
 - **Change rows automatically**: **Daily**, **Weekly**, **Every two weeks** or **Monthly**. On, Ember
   picks new rows for the rows that rotate and puts them on Plex herself on that schedule, with no
-  approval card each time (turning it on is your permission). Pinned rows stay. Off, nothing
-  changes the rows without you.
+  approval card each time (turning it on is your permission). Pinned rows never change. Off,
+  nothing changes the rows without you.
 
 The tab shows **Next title refresh** and **Next new rows**. The switches set every row's own
 schedule, so the Forge's row cards say the same. Only you can change them, not Ember.

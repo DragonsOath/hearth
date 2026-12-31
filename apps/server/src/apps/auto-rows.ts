@@ -11,6 +11,8 @@ import {
   fillTitles,
   inSeason,
   interleaves,
+  isLockedRowId,
+  libraryLineup,
   libraryOrder,
   lineupSchedule,
   nextDueAt,
@@ -23,16 +25,19 @@ import {
   orderLibrary,
   orderMixed,
   orderWords,
+  plexRowKey,
   poolLibraries,
   libraryWord,
   replacementFor,
   surpriseScheme,
   templateById,
   tooSmall,
+  type AutoRow,
   type AutoRowTitle,
   type AutoRowsView,
   type AutoScheme,
   type LineupSchedule,
+  type LockedRow,
 } from "@dragon-control/core";
 import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
@@ -52,6 +57,12 @@ import type { ManagedRow } from "./home-rows";
  * replaced, so it can be rolled back. A changed lineup is a new plan to approve.
  *
  * Routine work never calls an AI (spec section 8): the pool and the picker are deterministic.
+ *
+ * Owner 12-31: "I want certain rows pinned and never changed", and Plex's own rows (Continue
+ * Watching, Recently Added, Recently Released) belong in the lineup. So a pinned row never
+ * changes (no refresh, no Surprise me, no Replace, by anyone, until it is unpinned), and each
+ * library's other rows on Home show in the lineup as locked rows: Hearth never changes them, and
+ * the lineup's order says where its own rows sit among them.
  */
 
 type Row = typeof t.autoRows.$inferSelect;
@@ -69,10 +80,20 @@ export interface AutoRowsDeps {
     serviceId: string,
     want: ManagedRow[],
     drop: { libraryId: string; collectionKey: string }[],
+    /** Each library's Home list: the lineup's row ids and Plex's ids for locked rows, in order. */
+    layout?: Record<string, string[]>,
   ) => Promise<{
     placed: Record<string, { libraryId: string; collectionKey: string; hubId: string }>;
     problems: string[];
   }>;
+  /**
+   * Each of these libraries' rows on Home now, in Plex's order (the lineup's own among them): what
+   * the lineup shows as locked rows. Without it the lineup shows only its own rows.
+   */
+  home?: (
+    serviceId: string,
+    libraryIds: string[],
+  ) => Promise<Record<string, { id: string; title: string }[]>>;
   /** The Plex service's name, for words. */
   name: (serviceId: string) => Promise<string>;
   /** Makes the Forge sheet for the lineup. */
@@ -101,6 +122,17 @@ export const schemeVersion = (s: AutoScheme) => {
     .digest("hex")
     .slice(0, 16);
 };
+
+/** Said whenever a pinned row is asked to change (12-31): the pin is the owner's "never". */
+const pinnedSays = (name: string) =>
+  `“${name}” is pinned, so it never changes. Unpin it first, then change it.`;
+/** What makes a row the row it is: a pinned row keeps every one of these. */
+const sameRow = (a: AutoRow, b: AutoRow) =>
+  a.name === b.name &&
+  a.purpose === b.purpose &&
+  a.size === b.size &&
+  JSON.stringify(a.source) === JSON.stringify(b.source) &&
+  JSON.stringify(a.kinds) === JSON.stringify(b.kinds);
 
 /** Said whenever an order is kept within each library instead of as asked (12-29). */
 const PLEX_KEEPS_LIBRARIES =
@@ -157,6 +189,10 @@ export class AutoRows {
     let libraries: AutoRowsView["libraries"];
     let samples: Record<string, { title: string; year?: number; thumb?: string }> | undefined;
     const scheme = r.draft ?? r.approved ?? undefined;
+    const locked =
+      withCounts && scheme && r.state !== "off"
+        ? await this.locked(serviceId, scheme, r)
+        : undefined;
     if (withCounts && scheme?.rows.length) {
       const pool = await this.deps.pool(serviceId).catch(() => undefined);
       if (pool) {
@@ -204,12 +240,43 @@ export class AutoRows {
       ...(r.lastRunResult ? { lastRunResult: r.lastRunResult } : {}),
       ...(counts ? { counts } : {}),
       ...(libraries ? { libraries } : {}),
+      ...(locked ? { home: locked.home } : {}),
+      ...(locked?.continueWatching ? { continueWatching: true } : {}),
       ...(samples ? { samples } : {}),
       changed: Boolean(
         r.draft && (!r.approved || schemeVersion(r.draft) !== schemeVersion(r.approved)),
       ),
       updatedAt: r.updatedAt,
     };
+  }
+
+  /**
+   * The locked rows (12-31): each lineup library's other rows on Home now, in Plex's order, and
+   * whether Continue Watching is on Home. Never the lineup's own rows (known by Plex's id, never
+   * by name). Undefined when Plex's rows can't be read: the lineup then shows only its own rows.
+   */
+  private async locked(
+    serviceId: string,
+    scheme: AutoScheme,
+    r?: Row,
+  ): Promise<{ home: Record<string, LockedRow[]>; continueWatching: boolean } | undefined> {
+    const libs = lineupLibraries(scheme);
+    if (!this.deps.home || !libs.length) return undefined;
+    const got = await this.deps.home(serviceId, libs).catch(() => undefined);
+    if (!got) return undefined;
+    const mine = new Set(Object.values(r?.placed ?? {}).map((x) => x.hubId));
+    const home: Record<string, LockedRow[]> = {};
+    let continueWatching = false;
+    for (const lib of libs) {
+      home[lib] = [];
+      for (const h of got[lib] ?? []) {
+        if (mine.has(h.id)) continue;
+        // Continue Watching is one fixed row at the top of Home, across every library.
+        if (plexRowKey(h.id) === "inprogress") continueWatching = true;
+        else home[lib].push({ id: h.id, title: h.title, plex: plexRowKey(h.id) !== undefined });
+      }
+    }
+    return { home, continueWatching };
   }
 
   /** The past refreshes, newest first (for View history and Restore). */
@@ -308,7 +375,7 @@ export class AutoRows {
     return out;
   }
 
-  /** "Surprise me": a starting lineup; pinned rows stay where they are. */
+  /** "Surprise me": a starting lineup; pinned rows stay exactly as they are, titles too. */
   async surprise(serviceId: string, count?: number) {
     const pool = await this.deps.pool(serviceId);
     const sample = surpriseScheme(pool, { now: this.now(), seed: "check" });
@@ -342,8 +409,9 @@ export class AutoRows {
     let none = false;
     const cooling = await this.retiredIds(serviceId);
     const view = await this.edit(serviceId, (s, pool) => {
-      if (!s.rows.some((r) => r.id === rowId))
-        throw new Error("That row is not in the lineup any more.");
+      const cur = s.rows.find((r) => r.id === rowId);
+      if (!cur) throw new Error("That row is not in the lineup any more.");
+      if (cur.pinned) throw new Error(pinnedSays(cur.name));
       const next = replacementFor(s, rowId, pool, {
         now: this.now(),
         seed: `${rowId}|${Date.now()}`,
@@ -366,19 +434,24 @@ export class AutoRows {
   /** Refresh titles: same category and rules, a different lineup of titles. */
   async refresh(serviceId: string, rowId: string) {
     return this.edit(serviceId, (s, pool) => {
-      if (!s.rows.some((r) => r.id === rowId))
-        throw new Error("That row is not in the lineup any more.");
+      const cur = s.rows.find((r) => r.id === rowId);
+      if (!cur) throw new Error("That row is not in the lineup any more.");
+      if (cur.pinned) throw new Error(pinnedSays(cur.name));
       return this.fill(s, pool, rowId, `${day(this.now())}|${Date.now()}`);
     });
   }
 
-  /** Edits one row (name, rules, size, schedules, pin, source); its titles are chosen again if its rules changed. */
+  /**
+   * Edits one row (name, rules, size, schedules, pin, source); its titles are chosen again if its
+   * rules changed. A row that is pinned and stays pinned keeps its name, rules and titles.
+   */
   async editRow(serviceId: string, rowId: string, patch: unknown) {
     return this.edit(serviceId, (s, pool) => {
       const cur = s.rows.find((r) => r.id === rowId);
       if (!cur) throw new Error("That row is not in the lineup any more.");
       const known = new Set(pool.map((x) => x.id));
       const next = checkAutoRow({ ...cur, ...(patch as object), id: rowId }, known);
+      if (cur.pinned && next.pinned && !sameRow(cur, next)) throw new Error(pinnedSays(cur.name));
       const rulesChanged =
         JSON.stringify(next.source) !== JSON.stringify(cur.source) ||
         JSON.stringify(next.kinds) !== JSON.stringify(cur.kinds) ||
@@ -425,7 +498,10 @@ export class AutoRows {
 
   /**
    * One library's rows in this order (ids); its rows not named keep their order after. Plex keeps
-   * each library's rows together on Home, so a row only moves within its library (12-29).
+   * each library's rows together on Home, so a row only moves within its library (12-29). The
+   * ids may name the library's locked rows too (Plex's own ids): that sets where the lineup's
+   * rows sit among them. Named without them, the lineup's rows trade places among themselves and
+   * every locked row stays where it is.
    * Without `libraryId` (a single mixed order, as Ember may send), each library takes its own
    * rows in that sequence, and the answer's `note` says so: never an order Plex can't show.
    */
@@ -433,11 +509,24 @@ export class AutoRows {
     let strays: string[] = [];
     let mixed = false;
     let crossed = false;
+    // The library's locked rows on Home now (12-31): the order may name them, to say where the
+    // lineup's rows sit among them. Only rows really on Home count.
+    const r = await this.row(serviceId);
+    const scheme = r?.draft ?? r?.approved ?? undefined;
+    const locked =
+      libraryId !== undefined && scheme && ids.some(isLockedRowId)
+        ? await this.locked(serviceId, scheme, r)
+        : undefined;
     const v = await this.edit(serviceId, (s) => {
       if (libraryId !== undefined) {
         if (!lineupLibraries(s).includes(libraryId))
           throw new Error("None of the lineup's rows are in that library.");
-        const out = orderLibrary(s, libraryId, ids);
+        const out = orderLibrary(
+          s,
+          libraryId,
+          ids,
+          locked?.home[libraryId]?.map((x) => x.id),
+        );
         strays = out.strays.filter((id) => s.rows.some((r) => r.id === id));
         return out.scheme;
       }
@@ -466,14 +555,40 @@ export class AutoRows {
   async setDraft(serviceId: string, input: unknown) {
     let crossed = false;
     let disagree: string[] = [];
+    const kept = new Set<string>();
     const v = await this.edit(serviceId, (s, pool) => {
+      // A pinned row never changes (12-31). It stays pinned unless the draft says pinned: false
+      // in so many words, and a draft that leaves it out keeps it, as Surprise me does.
+      const sent = (input ?? {}) as { rows?: unknown };
+      const asked = (Array.isArray(sent.rows) ? sent.rows : []) as Record<string, unknown>[];
+      const pinned = s.rows.filter((r) => r.pinned);
+      const stays = (x: Record<string, unknown> | null) =>
+        Boolean(x) && x!.pinned !== false && pinned.some((p) => p.id === x!.id);
+      const left = pinned.filter((p) => !asked.some((x) => x?.id === p.id));
+      for (const p of left) kept.add(p.name);
       const next = checkScheme(
-        { timezone: s.timezone, ...(input as object) },
+        {
+          timezone: s.timezone,
+          ...(input as object),
+          rows: [...asked.map((x) => (stays(x) ? { ...x, pinned: true } : x)), ...left],
+        },
         new Set(pool.map((x) => x.id)),
       );
-      // Rows whose rules did not change keep their titles.
+      // Rows whose rules did not change keep their titles; a pinned row keeps everything.
       const rows = next.rows.map((r) => {
         const old = s.rows.find((x) => x.id === r.id);
+        if (old?.pinned && r.pinned) {
+          if (!sameRow(old, r)) kept.add(old.name);
+          return {
+            ...r,
+            name: old.name,
+            purpose: old.purpose,
+            source: old.source,
+            kinds: old.kinds,
+            size: old.size,
+            titles: old.titles,
+          };
+        }
         return old && JSON.stringify(old.source) === JSON.stringify(r.source) && !r.titles
           ? { ...r, titles: old.titles }
           : r;
@@ -490,10 +605,26 @@ export class AutoRows {
             libraryOrder(filled, lib).join("|") !==
             libraryOrder({ rows: filled.rows }, lib).join("|"),
         );
-      return filled;
+      // A draft that does not place the locked rows keeps them where the owner put them: the
+      // lineup's rows take their new order in the places between.
+      let out = normalizeOrder(filled);
+      for (const lib of lineupLibraries(out)) {
+        const was = s.order?.[lib] ?? [];
+        if (!was.some(isLockedRowId)) continue;
+        if (libraryLineup(out, lib).some(isLockedRowId)) continue;
+        out = orderLibrary(
+          { ...out, order: { ...out.order, [lib]: was } },
+          lib,
+          libraryOrder(out, lib),
+        ).scheme;
+      }
+      return out;
     });
+    if (v.draft && kept.size)
+      v.note = `${[...kept].map((n) => `“${n}”`).join(", ")} ${kept.size === 1 ? "is" : "are"} pinned, so Hearth kept ${kept.size === 1 ? "it" : "them"} exactly as ${kept.size === 1 ? "it is" : "they are"}. A pinned row changes only after the owner asks to unpin it (pinned: false).`;
     if (v.draft && (crossed || disagree.length))
       v.note = [
+        v.note ?? "",
         crossed
           ? "Plex can't show one library's rows between another library's, so Hearth kept each library's rows together."
           : "",
@@ -591,13 +722,31 @@ export class AutoRows {
     const pool = await this.deps.pool(serviceId, true);
     const known = new Set(pool.map((x) => x.id));
     const checked = checkScheme(r.draft, known);
-    // Every row needs titles; a row whose titles left the library gets new ones.
-    const stale = checked.rows.filter((x) =>
+    // Every row needs titles; a row whose titles left the library gets new ones. A pinned row
+    // never gets new ones: it only loses the titles that are gone.
+    const gone = (x: AutoRow) =>
       Object.values(x.titles ?? {})
         .flat()
-        .some((id) => !known.has(id)),
+        .some((id) => !known.has(id));
+    const stale = checked.rows.filter((x) => !x.pinned && gone(x));
+    let draft = this.fill(
+      {
+        ...checked,
+        rows: checked.rows.map((x) =>
+          x.pinned && gone(x)
+            ? {
+                ...x,
+                titles: Object.fromEntries(
+                  Object.entries(x.titles ?? {})
+                    .map(([lib, ids]) => [lib, ids.filter((id) => known.has(id))] as const)
+                    .filter(([, ids]) => ids.length),
+                ),
+              }
+            : x,
+        ),
+      },
+      pool,
     );
-    let draft = this.fill(checked, pool);
     for (const x of stale) draft = this.fill(draft, pool, x.id);
     const empty = draft.rows.filter((x) => !Object.values(x.titles ?? {}).flat().length);
     if (empty.length)
@@ -622,10 +771,12 @@ export class AutoRows {
     for (const r of after.rows) {
       const n = Object.values(r.titles ?? {}).flat().length;
       const old = was.get(r.id);
-      const sched = [
-        r.pinned || r.categoryEvery === "never" ? "category stays" : `category ${r.categoryEvery}`,
-        r.contentEvery === "never" ? "titles stay" : `titles ${r.contentEvery}`,
-      ].join(", ");
+      const sched = r.pinned
+        ? "pinned: never changes"
+        : [
+            r.categoryEvery === "never" ? "category stays" : `category ${r.categoryEvery}`,
+            r.contentEvery === "never" ? "titles stay" : `titles ${r.contentEvery}`,
+          ].join(", ");
       if (!old) out.push(`Add “${r.name}” (${n} titles; ${sched})`);
       else if (old.name !== r.name || JSON.stringify(old.source) !== JSON.stringify(r.source))
         out.push(`Change “${old.name}” to “${r.name}” (${n} titles; ${sched})`);
@@ -635,6 +786,34 @@ export class AutoRows {
       if (!after.rows.some((x) => x.id === r.id))
         out.push(`Take off “${r.name}” (its titles stay in the library)`);
     return out;
+  }
+
+  /**
+   * Each library's Home, top to bottom, as the lineup will leave it (12-31): for the approval,
+   * only for a library that has locked rows on Home. Locked rows are named as such.
+   */
+  async homeLines(serviceId: string, scheme: AutoScheme): Promise<string[]> {
+    const locked = await this.locked(serviceId, scheme, await this.row(serviceId));
+    if (!locked) return [];
+    const pool = await this.deps.pool(serviceId).catch(() => undefined);
+    const libraries = pool ? poolLibraries(pool) : undefined;
+    const byId = new Map(scheme.rows.map((r) => [r.id, r.name]));
+    return lineupLibraries(scheme)
+      .filter((lib) => locked.home[lib]?.length)
+      .map((lib) => {
+        const rows = locked.home[lib]!;
+        const names = libraryLineup(
+          scheme,
+          lib,
+          rows.map((x) => x.id),
+        ).map((id) => {
+          const l = rows.find((x) => x.id === id);
+          return l
+            ? `${l.title} (${l.plex ? "Plex's own row" : "your own row"}, not changed)`
+            : `“${byId.get(id) ?? id}”`;
+        });
+        return `${libraryWord(libraries, lib)}: ${names.join(", ")}`;
+      });
   }
 
   /** The plan step's check: the draft it was made from is still the draft. */
@@ -737,10 +916,15 @@ export class AutoRows {
     const want: ManagedRow[] = [];
     const pool = await this.deps.pool(serviceId).catch(() => [] as AutoRowTitle[]);
     const kindOf = new Map(pool.map((x) => [x.id, x.kind]));
+    const layout: Record<string, string[]> = {};
     // Library by library, each in its own lineup order: Plex keeps a library's rows together.
-    for (const { libraryId: lib, rows } of lineupByLibrary(scheme))
+    for (const { libraryId: lib, rows } of lineupByLibrary(scheme)) {
+      // Where the lineup's rows sit among the library's locked rows (12-31).
+      layout[lib] = libraryLineup(scheme, lib);
       for (const row of rows) {
-        const ids = row.titles?.[lib] ?? [];
+        // A title that left the library is left out. A pinned row is never given new titles, so
+        // without this one deleted movie would fail its row every morning.
+        const ids = (row.titles?.[lib] ?? []).filter((id) => !pool.length || kindOf.has(id));
         if (!ids.length) continue;
         const key = `${row.id}|${lib}`;
         want.push({
@@ -752,6 +936,7 @@ export class AutoRows {
           ...(placed[key] ? { collectionKey: placed[key].collectionKey } : {}),
         });
       }
+    }
     const wanted = new Set(want.map((w) => w.key));
     const drop = Object.entries(placed)
       .filter(([k]) => !wanted.has(k))
@@ -760,7 +945,7 @@ export class AutoRows {
     let result: string;
     let ok: boolean;
     try {
-      const res = await this.deps.publish(serviceId, want, drop);
+      const res = await this.deps.publish(serviceId, want, drop, layout);
       const nextPlaced: Record<
         string,
         { libraryId: string; collectionKey: string; hubId: string }
@@ -833,8 +1018,9 @@ export class AutoRows {
   }
 
   /**
-   * One refresh of the approved lineup (the morning one, or Refresh now). Pinned rows keep their
-   * category; Continue Watching and the server's other rows are never touched.
+   * One refresh of the approved lineup (the morning one, or Refresh now). A pinned row keeps its
+   * category and its titles, on Refresh now too; Continue Watching and the server's other rows
+   * are never changed.
    */
   async refreshNow(serviceId: string, manual = true): Promise<{ ok: boolean; result: string }> {
     const r = await this.row(serviceId);
@@ -879,7 +1065,7 @@ export class AutoRows {
       kind = "category";
     }
     const refill = scheme.rows.filter(
-      (row) => manual || due(row, "content", now) || row.categoryAt === at,
+      (row) => !row.pinned && (manual || due(row, "content", now) || row.categoryAt === at),
     );
     for (const row of refill) {
       scheme = fillTitles(scheme, pool, {
@@ -895,7 +1081,13 @@ export class AutoRows {
     }
     if (!refill.length) {
       await this.write(serviceId, { nextContentAt: next });
-      return { ok: true, result: "Nothing was due today." };
+      return {
+        ok: true,
+        result:
+          manual && scheme.rows.length
+            ? "Every row is pinned, so nothing was changed."
+            : "Nothing was due today.",
+      };
     }
     const out = await this.publish(
       serviceId,

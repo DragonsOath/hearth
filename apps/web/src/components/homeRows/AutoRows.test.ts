@@ -18,7 +18,9 @@ const row = (id: string, libs: string[]): AutoRow => ({
   titles: Object.fromEntries(libs.map((l) => [l, [`${l}0`]])),
 });
 
-const view = (order?: Record<string, string[]>): Pick<AutoRowsView, "draft" | "libraries"> => ({
+const view = (
+  order?: Record<string, string[]>,
+): Pick<AutoRowsView, "draft" | "libraries" | "home"> => ({
   draft: {
     rows: [
       row("ar-m1", ["1"]),
@@ -74,6 +76,68 @@ describe("the automated rows lineup, library by library", () => {
     // The same row in TV Shows moves there on its own.
     expect(movedWithin(tv!, "ar-both", -1)).toEqual(["ar-both", "ar-t1"]);
     expect(movedWithin(tv!, "ar-m1", -1)).toBeUndefined();
+  });
+});
+
+// 12-31: a library's other rows on Home (Plex's own, the owner's) are locked rows in its list.
+describe("locked rows in the lineup", () => {
+  const home = {
+    "1": [
+      { id: "movie.recentlyadded.1", title: "Recently Added Movies", plex: true },
+      { id: "custom.collection.1.9001", title: "Time Loop Movies", plex: false },
+    ],
+  };
+  const entries = (v: Parameters<typeof lineupGroups>[0]) =>
+    lineupGroups(v).groups.map((g) => g.entries.map((e) => e.id));
+
+  it("lists Plex's rows above the lineup's until they are moved, each marked as locked", () => {
+    const { groups } = lineupGroups({ ...view(), home });
+    expect(groups[0]!.entries.map((e) => [e.id, Boolean(e.locked)])).toEqual([
+      ["movie.recentlyadded.1", true],
+      ["custom.collection.1.9001", true],
+      ["ar-m1", false],
+      ["ar-both", false],
+      ["ar-m2", false],
+    ]);
+    expect(groups[0]!.entries[0]!.locked).toEqual(home["1"][0]);
+    // The lineup's own rows are counted apart, and a library with no locked rows is as before.
+    expect(groups[0]!.rows.map((r) => r.id)).toEqual(["ar-m1", "ar-both", "ar-m2"]);
+    expect(groups[1]!.entries.map((e) => e.id)).toEqual(["ar-t1", "ar-both"]);
+  });
+
+  it("follows the saved order, and leaves out a locked row that is not on Home any more", () => {
+    const order = {
+      "1": ["ar-m1", "movie.recentlyadded.1", "ar-both", "movie.recentlyreleased.1", "ar-m2"],
+    };
+    expect(entries({ ...view(order), home })[0]).toEqual([
+      "ar-m1",
+      "movie.recentlyadded.1",
+      "custom.collection.1.9001",
+      "ar-both",
+      "ar-m2",
+    ]);
+    // Plex's rows could not be read: only the lineup's rows show.
+    expect(entries(view(order))[0]).toEqual(["ar-m1", "ar-both", "ar-m2"]);
+  });
+
+  it("moves a locked row, or a row past one, within the library and never past either end", () => {
+    const films = lineupGroups({ ...view(), home }).groups[0]!;
+    expect(movedWithin(films, "movie.recentlyadded.1", -1)).toBeUndefined();
+    expect(movedWithin(films, "ar-m1", -1)).toEqual([
+      "movie.recentlyadded.1",
+      "ar-m1",
+      "custom.collection.1.9001",
+      "ar-both",
+      "ar-m2",
+    ]);
+    expect(movedWithin(films, "custom.collection.1.9001", 1)).toEqual([
+      "movie.recentlyadded.1",
+      "ar-m1",
+      "custom.collection.1.9001",
+      "ar-both",
+      "ar-m2",
+    ]);
+    expect(movedWithin(films, "ar-m2", 1)).toBeUndefined();
   });
 });
 

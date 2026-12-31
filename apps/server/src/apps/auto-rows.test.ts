@@ -1,6 +1,11 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { libraryOrder, lineupByLibrary, type AutoRowTitle } from "@dragon-control/core";
+import {
+  libraryLineup,
+  libraryOrder,
+  lineupByLibrary,
+  type AutoRowTitle,
+} from "@dragon-control/core";
 import { SERVER_ROOT } from "../config";
 import type { CredentialBroker } from "../credentials/broker";
 import { openDatabase, runMigrations } from "../db/client";
@@ -47,8 +52,13 @@ async function setup(opts: { failPublish?: boolean } = {}) {
   const handle = openDatabase(":memory:");
   await runMigrations(handle, path.join(SERVER_ROOT, "drizzle"));
   let clock = new Date("2026-12-28T18:00:00Z");
-  const published: { want: ManagedRow[]; drop: { libraryId: string; collectionKey: string }[] }[] =
-    [];
+  const published: {
+    want: ManagedRow[];
+    drop: { libraryId: string; collectionKey: string }[];
+    layout?: Record<string, string[]>;
+  }[] = [];
+  // Each library's rows on Home, as Plex lists them (none unless a test sets some).
+  let home: Record<string, { id: string; title: string }[]> | undefined = {};
   const proposed: { title: string; params: Record<string, string> }[] = [];
   let sheets = 0;
   let pool = library();
@@ -56,8 +66,12 @@ async function setup(opts: { failPublish?: boolean } = {}) {
   let next = 5000;
   const auto = new AutoRows(handle, {
     pool: async () => pool,
-    publish: async (_id, want, drop) => {
-      published.push({ want, drop });
+    home: async (_id, libs) => {
+      if (!home) throw new Error("Plex did not answer");
+      return Object.fromEntries(libs.map((l) => [l, home![l] ?? []]));
+    },
+    publish: async (_id, want, drop, layout) => {
+      published.push({ want, drop, ...(layout ? { layout } : {}) });
       if (failPublish) throw new Error("Plex did not answer");
       const placed: Record<string, { libraryId: string; collectionKey: string; hubId: string }> =
         {};
@@ -87,6 +101,7 @@ async function setup(opts: { failPublish?: boolean } = {}) {
     published,
     proposed,
     setPool: (p: AutoRowTitle[]) => (pool = p),
+    setHome: (h: typeof home) => (home = h),
     setFail: (v: boolean) => (failPublish = v),
     advance: (ms: number) => (clock = new Date(clock.getTime() + ms)),
     now: () => clock,
@@ -516,6 +531,135 @@ describe("Ember Automated Rows on the stand-in Plex", () => {
     expect(ours()).toEqual([b.hubId, a.hubId]);
   });
 
+  it("lists a library's rows on Home, and only those, for the lineup's locked rows", async () => {
+    const { rows } = await plexSetup();
+    const home = await rows.homeNow("plex", ["1", "2"]);
+    // Recently Released, Time Loop Movies and Seasonal Movies are not on Home in the stand-in.
+    expect(home["1"]).toEqual([
+      { id: "movie.inprogress.1", title: "Continue Watching" },
+      { id: "movie.recentlyadded.1", title: "Recently Added Movies" },
+    ]);
+    expect(home["2"]!.map((h) => h.id)).toEqual([
+      "tv.inprogress.2",
+      "tv.recentlyadded.2",
+      "tv.ondeck.2",
+    ]);
+  });
+
+  it("puts the lineup's rows where the order says among Plex's own rows, and changes nothing else about those", async () => {
+    const { plex, rows } = await plexSetup();
+    const row = (key: string, name: string, titles: string[], collectionKey?: string) =>
+      ({
+        key,
+        libraryId: "2",
+        kind: "show",
+        name,
+        titles,
+        ...(collectionKey ? { collectionKey } : {}),
+      }) as ManagedRow;
+    // The stand-in's big library: enough shows for two rows.
+    plex.reset({ big: true });
+    const shows = (await rows.pool("plex")).filter((x) => x.libraryId === "2").map((x) => x.id);
+    expect(shows.length).toBeGreaterThanOrEqual(2);
+    const before = (await rows.options("plex")).rows["2"]!;
+    const want = [
+      row("ar-binge001|2", "Your Next Binge", [shows[0]!]),
+      row("ar-laugh001|2", "Need a Good Laugh?", [shows[1]!]),
+    ];
+    // No order asked: after the library's other rows on Home, as it always was.
+    const first = await rows.publishManaged("plex", want, []);
+    expect(first.problems).toEqual([]);
+    const a = first.placed["ar-binge001|2"]!;
+    const b = first.placed["ar-laugh001|2"]!;
+    const onHome = () =>
+      plex
+        .homeTruth("2")
+        .filter((x) => x.endsWith(":h"))
+        .map((x) => x.split(":")[0]);
+    expect(onHome()).toEqual([
+      "tv.inprogress.2",
+      "tv.recentlyadded.2",
+      "tv.ondeck.2",
+      a.hubId,
+      b.hubId,
+    ]);
+    // The owner's order: one row above Recently Added, On Deck next, the other row last.
+    const again = want.map((w) => ({ ...w, collectionKey: first.placed[w.key]!.collectionKey }));
+    const second = await rows.publishManaged("plex", again, [], {
+      "2": ["ar-binge001", "tv.recentlyadded.2", "tv.ondeck.2", "ar-laugh001"],
+    });
+    expect(second.problems).toEqual([]);
+    // Continue Watching is not the lineup's to move: it keeps its place.
+    expect(onHome()).toEqual([
+      "tv.inprogress.2",
+      a.hubId,
+      "tv.recentlyadded.2",
+      "tv.ondeck.2",
+      b.hubId,
+    ]);
+    // Plex's own rows are only ever moved: same names, same places they show.
+    const after = (await rows.options("plex")).rows["2"]!;
+    for (const h of before) expect(after.find((x) => x.id === h.id)).toEqual(h);
+    expect((await rows.homeNow("plex", ["2"]))["2"]!.map((h) => h.id)).toEqual(onHome());
+    // Moved again: Plex's rows above, a locked row between the lineup's two.
+    const third = await rows.publishManaged("plex", again, [], {
+      "2": ["tv.ondeck.2", "ar-laugh001", "tv.recentlyadded.2", "ar-binge001"],
+    });
+    expect(third.problems).toEqual([]);
+    expect(onHome()).toEqual([
+      "tv.inprogress.2",
+      "tv.ondeck.2",
+      b.hubId,
+      "tv.recentlyadded.2",
+      a.hubId,
+    ]);
+  });
+
+  it("rows that are not on Home keep their order, and a locked row that left Home is left out of the order", async () => {
+    const { plex, rows } = await plexSetup();
+    const row = (key: string, name: string, titles: string[]): ManagedRow => ({
+      key,
+      libraryId: "1",
+      kind: "movie",
+      name,
+      titles,
+    });
+    const place = () => plex.homeTruth("1").map((x) => x.split(":")[0]);
+    const was = place();
+    // Recently Released is in Library Recommended only (not on Home) in the stand-in.
+    const out = await rows.publishManaged(
+      "plex",
+      [
+        row("ar-harbor01|1", "Harbor Nights", ["101", "102"]),
+        row("ar-quiet001|1", "Quiet", ["103"]),
+      ],
+      [],
+      {
+        "1": ["ar-harbor01", "movie.recentlyreleased.1", "movie.recentlyadded.1", "ar-quiet001"],
+      },
+    );
+    expect(out.problems).toEqual([]);
+    const a = out.placed["ar-harbor01|1"]!.hubId;
+    const b = out.placed["ar-quiet001|1"]!.hubId;
+    // The whole list: the lineup's rows around Recently Added, then the rows off Home in the
+    // order they had (Continue Watching still first).
+    expect(place()).toEqual([
+      "movie.inprogress.1",
+      a,
+      "movie.recentlyadded.1",
+      b,
+      ...was.filter((id) => id !== "movie.inprogress.1" && id !== "movie.recentlyadded.1"),
+    ]);
+    // On Home: the first row, Recently Added, the second row.
+    const home = plex
+      .homeTruth("1")
+      .filter((x) => x.endsWith(":h"))
+      .map((x) => x.split(":")[0]);
+    expect(home).toEqual(["movie.inprogress.1", a, "movie.recentlyadded.1", b]);
+    // Recently Released was not put on Home by the publish.
+    expect(plex.homeTruth("1")).toContain("movie.recentlyreleased.1:-");
+  });
+
   it("a version is the same for the same lineup", () => {
     const s = { rows: [], categoryCooldownDays: 28, titleCooldownDays: 30, timezone: "UTC" };
     expect(schemeVersion(s)).toBe(schemeVersion(structuredClone(s)));
@@ -733,5 +877,331 @@ describe("Ember Automated Rows: the Schedule tab's switches (12-30)", () => {
   it("needs automated rows turned on first", async () => {
     const s = await setup();
     await expect(s.auto.setSchedule("plex", { content: "daily" })).rejects.toThrow(/first/);
+  });
+});
+
+// 12-31, the owner: "I want certain rows pinned and never changed. You should have that option."
+describe("Ember Automated Rows: a pinned row never changes (12-31)", () => {
+  const titlesOf = (r: { titles?: Record<string, string[]> }) => JSON.stringify(r.titles);
+
+  /** A live lineup with one rotating row pinned (through the draft, then approved). */
+  async function pinnedLive() {
+    const s = await setup();
+    const before = await live(s);
+    const pick = before.rows.find((r) => r.categoryEvery !== "never")!;
+    await s.auto.editRow("plex", pick.id, { pinned: true });
+    await s.auto.approve("plex");
+    await s.auto.runApproved("plex", s.proposed.at(-1)!.params.version!);
+    const pin = (await s.auto.view("plex")).approved!.rows.find((r) => r.id === pick.id)!;
+    expect(pin.pinned).toBe(true);
+    return { s, pin };
+  }
+
+  it("keeps its category and its titles through every morning refresh, while the others change", async () => {
+    const { s, pin } = await pinnedLive();
+    const start = (await s.auto.view("plex")).approved!;
+    for (let d = 0; d < 9; d++) {
+      s.advance(DAY);
+      await s.auto.tick();
+    }
+    const after = (await s.auto.view("plex")).approved!;
+    const now = after.rows.find((r) => r.id === pin.id)!;
+    expect(now.name).toBe(pin.name);
+    expect(now.source).toEqual(pin.source);
+    expect(titlesOf(now)).toBe(titlesOf(pin));
+    // What went to Plex for it each morning was the same titles too.
+    for (const run of s.published)
+      for (const w of run.want.filter((x) => x.key.startsWith(`${pin.id}|`)))
+        expect(w.titles).toEqual(pin.titles![w.libraryId]);
+    // The other rows did get fresh titles.
+    const others = after.rows.filter((r) => r.id !== pin.id);
+    expect(
+      others.some((r) => titlesOf(r) !== titlesOf(start.rows.find((x) => x.id === r.id)!)),
+    ).toBe(true);
+  });
+
+  it("Refresh now leaves it alone too, and says so when every row is pinned", async () => {
+    const { s, pin } = await pinnedLive();
+    await s.auto.refreshNow("plex");
+    let now = (await s.auto.view("plex")).approved!;
+    expect(titlesOf(now.rows.find((r) => r.id === pin.id)!)).toBe(titlesOf(pin));
+    for (const r of now.rows) await s.auto.editRow("plex", r.id, { pinned: true });
+    await s.auto.approve("plex");
+    await s.auto.runApproved("plex", s.proposed.at(-1)!.params.version!);
+    now = (await s.auto.view("plex")).approved!;
+    const runs = s.published.length;
+    const out = await s.auto.refreshNow("plex");
+    expect(out).toEqual({ ok: true, result: "Every row is pinned, so nothing was changed." });
+    expect(s.published).toHaveLength(runs);
+    expect((await s.auto.view("plex")).approved).toEqual(now);
+    // And no morning does anything.
+    for (let d = 0; d < 40; d++) {
+      s.advance(DAY);
+      await s.auto.tick();
+    }
+    expect(s.published).toHaveLength(runs);
+    const v = await s.auto.view("plex");
+    expect(v.nextTitlesAt).toBeUndefined();
+    expect(v.nextRowsAt).toBeUndefined();
+  });
+
+  it("Replace, Refresh titles and an edit of its rules are refused in plain words until it is unpinned", async () => {
+    const s = await setup();
+    await s.auto.enable("plex");
+    const v = await s.auto.surprise("plex");
+    const row = v.draft!.rows[1]!;
+    await s.auto.editRow("plex", row.id, { pinned: true });
+    const says = `“${row.name}” is pinned, so it never changes. Unpin it first, then change it.`;
+    await expect(s.auto.replace("plex", row.id)).rejects.toThrow(says);
+    await expect(s.auto.refresh("plex", row.id)).rejects.toThrow(says);
+    await expect(s.auto.editRow("plex", row.id, { name: "Something Else" })).rejects.toThrow(says);
+    await expect(s.auto.editRow("plex", row.id, { size: 10 })).rejects.toThrow(says);
+    const kept = (await s.auto.view("plex")).draft!.rows.find((r) => r.id === row.id)!;
+    expect(kept).toMatchObject({ name: row.name, source: row.source, size: row.size });
+    expect(titlesOf(kept)).toBe(titlesOf(row));
+    // Unpinned, it changes again.
+    await s.auto.editRow("plex", row.id, { pinned: false });
+    const fresh = await s.auto.refresh("plex", row.id);
+    expect(titlesOf(fresh.draft!.rows.find((r) => r.id === row.id)!)).not.toBe(titlesOf(row));
+    await expect(s.auto.replace("plex", row.id)).resolves.toBeDefined();
+  });
+
+  it("Surprise me keeps its titles as well as its category", async () => {
+    const s = await setup();
+    await s.auto.enable("plex");
+    const v = await s.auto.surprise("plex");
+    const row = v.draft!.rows[2]!;
+    await s.auto.editRow("plex", row.id, { pinned: true });
+    const again = await s.auto.surprise("plex");
+    const kept = again.draft!.rows.find((r) => r.id === row.id)!;
+    expect(kept.name).toBe(row.name);
+    expect(titlesOf(kept)).toBe(titlesOf(row));
+  });
+
+  it("Ember's whole draft can't change it, drop it or unpin it by leaving the pin out", async () => {
+    const s = await setup();
+    await s.auto.enable("plex");
+    const v = await s.auto.surprise("plex");
+    const row = v.draft!.rows[0]!;
+    const other = v.draft!.rows[1]!;
+    await s.auto.editRow("plex", row.id, { pinned: true });
+    // A draft that renames it, gives it another idea and says nothing about the pin.
+    let out = await s.auto.setDraft("plex", {
+      rows: [
+        { ...other, name: "Renamed Fine" },
+        { id: row.id, name: "Changed", source: { template: "space-and-beyond" }, kinds: ["movie"] },
+      ],
+    });
+    let kept = out.draft!.rows.find((r) => r.id === row.id)!;
+    expect(kept).toMatchObject({ pinned: true, name: row.name, source: row.source });
+    expect(titlesOf(kept)).toBe(titlesOf(row));
+    expect(out.draft!.rows.find((r) => r.id === other.id)!.name).toBe("Renamed Fine");
+    expect(out.note).toContain(`“${row.name}” is pinned, so Hearth kept it exactly as it is.`);
+    // A draft without it: it stays.
+    out = await s.auto.setDraft("plex", { rows: [{ ...other, name: "Renamed Fine" }] });
+    kept = out.draft!.rows.find((r) => r.id === row.id)!;
+    expect(kept).toMatchObject({ pinned: true, name: row.name });
+    expect(titlesOf(kept)).toBe(titlesOf(row));
+    expect(out.note).toContain("pinned");
+    // The same draft sent back untouched says nothing.
+    out = await s.auto.setDraft("plex", { rows: out.draft!.rows });
+    expect(out.note).toBeUndefined();
+    // Unpinned in so many words (the owner asked): then it can change.
+    out = await s.auto.setDraft("plex", {
+      rows: [{ ...kept, pinned: false, name: "Now Changed" }],
+    });
+    expect(out.draft!.rows.find((r) => r.id === row.id)).toMatchObject({
+      pinned: false,
+      name: "Now Changed",
+    });
+  });
+
+  it("the approval says it never changes, and pinning alone is a change to approve", async () => {
+    const s = await setup();
+    const before = await live(s);
+    const row = before.rows[0]!;
+    const v = await s.auto.editRow("plex", row.id, { pinned: true });
+    expect(v.changed).toBe(true);
+    const { summary } = await s.auto.approve("plex");
+    expect(summary).toContain(
+      `Keep “${row.name}” (${Object.values(row.titles!).flat().length} titles; pinned: never changes)`,
+    );
+    // The plan is for this draft only: unpinning after makes it stale.
+    const version = s.proposed.at(-1)!.params.version!;
+    await s.auto.editRow("plex", row.id, { pinned: false });
+    expect((await s.auto.runApproved("plex", version)).ok).toBe(false);
+  });
+
+  it("a title that left the library comes off a pinned row; the rest of it stays as it was", async () => {
+    const { s, pin } = await pinnedLive();
+    const [lib, ids] = Object.entries(pin.titles!)[0]!;
+    const gone = ids[0]!;
+    s.setPool(library().filter((x) => x.id !== gone));
+    s.advance(DAY);
+    await s.auto.tick();
+    const sent = s.published.at(-1)!.want.find((w) => w.key === `${pin.id}|${lib}`)!;
+    expect(sent.titles).toEqual(ids.slice(1));
+    // Approving a draft drops only the title that is gone, never a new pick.
+    await s.auto.editRow("plex", pin.id, { contentEvery: "monthly" });
+    await s.auto.approve("plex");
+    const draft = (await s.auto.view("plex")).draft!.rows.find((r) => r.id === pin.id)!;
+    expect(draft.titles![lib]).toEqual(ids.slice(1));
+  });
+});
+
+// 12-31, the owner, in the lineup: "Why don't I see Continue Watching and Recently Released or
+// Recently Added as category options?" They are Plex's own rows: shown as locked rows, never
+// changed, and movable within their library so the lineup's rows sit where the owner wants.
+describe("Ember Automated Rows: Plex's own rows are locked rows in the lineup (12-31)", () => {
+  const HOME = {
+    "1": [
+      { id: "movie.inprogress.1", title: "Continue Watching" },
+      { id: "movie.recentlyadded.1", title: "Recently Added Movies" },
+      { id: "movie.recentlyreleased.1", title: "Recently Released Movies" },
+      { id: "custom.collection.1.9001", title: "Time Loop Movies" },
+    ],
+    "2": [{ id: "tv.recentlyadded.2", title: "Recently Added TV" }],
+  };
+  const ADDED = "movie.recentlyadded.1";
+  const RELEASED = "movie.recentlyreleased.1";
+  const OWN = "custom.collection.1.9001";
+
+  async function lineup() {
+    const s = await setup();
+    s.setHome(HOME);
+    await s.auto.enable("plex");
+    const v = await s.auto.surprise("plex");
+    const movies = libraryOrder(v.draft!, "1");
+    expect(movies.length).toBeGreaterThanOrEqual(2);
+    return { s, v, movies };
+  }
+
+  it("shows each library's rows on Home as locked rows, Continue Watching as the fixed first line", async () => {
+    const { v } = await lineup();
+    expect(v.continueWatching).toBe(true);
+    expect(v.home).toEqual({
+      "1": [
+        { id: ADDED, title: "Recently Added Movies", plex: true },
+        { id: RELEASED, title: "Recently Released Movies", plex: true },
+        { id: OWN, title: "Time Loop Movies", plex: false },
+      ],
+      "2": [{ id: "tv.recentlyadded.2", title: "Recently Added TV", plex: true }],
+    });
+    // Until the owner moves them, they are above the lineup's rows, as Plex has them.
+    expect(
+      libraryLineup(
+        v.draft!,
+        "1",
+        v.home!["1"]!.map((x) => x.id),
+      ).slice(0, 3),
+    ).toEqual([ADDED, RELEASED, OWN]);
+  });
+
+  it("when Plex's rows can't be read, the lineup still opens with its own rows", async () => {
+    const { s } = await lineup();
+    s.setHome(undefined);
+    const v = await s.auto.view("plex");
+    expect(v.home).toBeUndefined();
+    expect(v.continueWatching).toBeUndefined();
+    expect(v.draft!.rows.length).toBeGreaterThan(0);
+  });
+
+  it("a locked row moves within its library, the order is kept, and it is a change to approve", async () => {
+    const { s, movies } = await lineup();
+    await s.auto.approve("plex");
+    await s.auto.runApproved("plex", s.proposed.at(-1)!.params.version!);
+    // Before any move, publishing names no locked row: Plex's rows stay above, as they were.
+    expect(s.published.at(-1)!.layout!["1"]).toEqual(movies);
+    expect((await s.auto.view("plex")).changed).toBe(false);
+
+    const asked = [movies[0]!, ADDED, ...movies.slice(1), RELEASED, OWN];
+    const out = await s.auto.reorder("plex", asked, "1");
+    expect(out.note).toBeUndefined();
+    expect(out.draft!.order!["1"]).toEqual(asked);
+    expect(libraryOrder(out.draft!, "1")).toEqual(movies);
+    expect(out.changed).toBe(true);
+
+    await s.auto.approve("plex");
+    const ok = await s.auto.runApproved("plex", s.proposed.at(-1)!.params.version!);
+    expect(ok.ok).toBe(true);
+    const sent = s.published.at(-1)!;
+    expect(sent.layout!["1"]).toEqual(asked);
+    // Only the lineup's own rows are ever written or dropped.
+    expect(sent.want.every((w) => w.key.startsWith("ar-"))).toBe(true);
+    expect(sent.drop).toEqual([]);
+    // The morning refresh keeps the same places.
+    s.advance(DAY);
+    await s.auto.tick();
+    expect(s.published.at(-1)!.layout!["1"]).toEqual(asked);
+  });
+
+  it("a row that is not on that library's Home, or Continue Watching, is never put in the order", async () => {
+    const { s, movies } = await lineup();
+    const out = await s.auto.reorder(
+      "plex",
+      ["tv.recentlyadded.2", "movie.inprogress.1", "movie.madeup.1", movies[1]!, movies[0]!],
+      "1",
+    );
+    expect(out.draft!.order!["1"]!.filter((id) => id.includes("."))).toEqual([
+      ADDED,
+      RELEASED,
+      OWN,
+    ]);
+    expect(libraryOrder(out.draft!, "1").slice(0, 2)).toEqual([movies[1], movies[0]]);
+  });
+
+  it("Ember ordering only the lineup's rows leaves the locked rows where the owner put them", async () => {
+    const { s, v, movies } = await lineup();
+    const placed = [movies[0]!, ADDED, ...movies.slice(1), RELEASED, OWN];
+    await s.auto.reorder("plex", placed, "1");
+    const flipped = [movies[1]!, movies[0]!, ...movies.slice(2)];
+    const expected = [flipped[0]!, ADDED, ...flipped.slice(1), RELEASED, OWN];
+    // The order call with the lineup's rows only.
+    let out = await s.auto.reorder("plex", flipped, "1");
+    expect(out.draft!.order!["1"]).toEqual(expected);
+    // A whole draft with no order, the rows back as they were.
+    const byId = new Map(out.draft!.rows.map((r) => [r.id, r]));
+    const rest = v.draft!.rows.filter((r) => !movies.includes(r.id)).map((r) => byId.get(r.id)!);
+    out = await s.auto.setDraft("plex", { rows: [...movies.map((id) => byId.get(id)!), ...rest] });
+    expect(out.draft!.order!["1"]).toEqual(placed);
+    // Undo steps back through it.
+    out = await s.auto.undo("plex");
+    expect(out.draft!.order!["1"]).toEqual(expected);
+  });
+
+  it("the approval lists each library's Home top to bottom, naming the rows it never changes", async () => {
+    const { s, v, movies } = await lineup();
+    await s.auto.reorder("plex", [movies[0]!, ADDED, ...movies.slice(1), RELEASED, OWN], "1");
+    const draft = (await s.auto.view("plex")).draft!;
+    const lines = await s.auto.homeLines("plex", draft);
+    const name = (id: string) => `“${v.draft!.rows.find((r) => r.id === id)!.name}”`;
+    expect(lines[0]).toBe(
+      `Movies: ${[
+        name(movies[0]!),
+        "Recently Added Movies (Plex's own row, not changed)",
+        ...movies.slice(1).map(name),
+        "Recently Released Movies (Plex's own row, not changed)",
+        "Time Loop Movies (your own row, not changed)",
+      ].join(", ")}`,
+    );
+    expect(lines[1]).toMatch(/^TV Shows: Recently Added TV \(Plex's own row, not changed\), “/);
+  });
+
+  it("its own rows on Plex are never listed as locked rows", async () => {
+    const { s } = await lineup();
+    await s.auto.approve("plex");
+    await s.auto.runApproved("plex", s.proposed.at(-1)!.params.version!);
+    // Plex now lists the lineup's rows on Home too (the stand-in publish numbers them from 5000).
+    const mine = s.published
+      .at(-1)!
+      .want.map((w, i) => ({ ...w, hub: `custom.collection.${w.libraryId}.${5000 + i}` }))
+      .filter((w) => w.libraryId === "1");
+    expect(mine.length).toBeGreaterThan(0);
+    s.setHome({
+      ...HOME,
+      "1": [...HOME["1"], ...mine.map((w) => ({ id: w.hub, title: w.name }))],
+    });
+    const v = await s.auto.view("plex");
+    expect(v.home!["1"]!.map((x) => x.id)).toEqual([ADDED, RELEASED, OWN]);
   });
 });

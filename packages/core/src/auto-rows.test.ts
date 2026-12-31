@@ -10,14 +10,21 @@ import {
   pickTitles,
   replacementFor,
   surpriseScheme,
+  due,
   interleaves,
+  libraryLineup,
   libraryOrder,
   lineupByLibrary,
+  lineupSchedule,
+  nextDueAt,
   normalizeOrder,
   orderLibrary,
   orderMixed,
   orderWords,
+  plexRowKey,
   poolLibraries,
+  withHomeRows,
+  withSchedule,
   type AutoRow,
   type AutoRowTitle,
   type AutoScheme,
@@ -431,5 +438,188 @@ describe("a lineup's order, library by library", () => {
       "1": { name: "Films", kind: "movie" },
       "2": { name: "TV Shows", kind: "show" },
     });
+  });
+});
+
+// 12-31, the owner: "I want certain rows pinned and never changed." A pin used to keep only the
+// category; now the row's titles stay too, whatever the schedules say.
+describe("a pinned row never changes", () => {
+  const row = (over: Partial<AutoRow> = {}): AutoRow => ({
+    id: "ar-pinned1",
+    name: "Hidden Gems",
+    purpose: "",
+    source: { template: "hidden-gems" },
+    kinds: ["movie"],
+    size: 20,
+    pinned: true,
+    categoryEvery: "daily",
+    contentEvery: "daily",
+    categoryAt: ago(400),
+    contentAt: ago(400),
+    titles: { "1": ["10001"] },
+    ...over,
+  });
+
+  it("is never due for a new category or for fresh titles, however long ago its last change", () => {
+    expect(due(row(), "category", NOW)).toBe(false);
+    expect(due(row(), "content", NOW)).toBe(false);
+    // A pin saved before 12-31 (titles refreshed then) reads the same: nothing is due.
+    expect(due(row({ categoryAt: undefined, contentAt: undefined }), "content", NOW)).toBe(false);
+    // Unpinned, the same row is due for both.
+    expect(due(row({ pinned: false }), "category", NOW)).toBe(true);
+    expect(due(row({ pinned: false }), "content", NOW)).toBe(true);
+  });
+
+  it("keeping a category with fresh titles is 'Keep this category', not a pin", () => {
+    const steady = row({ pinned: false, categoryEvery: "never" });
+    expect(due(steady, "category", NOW)).toBe(false);
+    expect(due(steady, "content", NOW)).toBe(true);
+  });
+
+  it("has no next refresh, and does not decide what the schedule switches show", () => {
+    const free = row({ id: "ar-free0001", pinned: false, contentEvery: "weekly" });
+    const s = { rows: [row(), free], timezone: "UTC" };
+    expect(lineupSchedule(s)).toEqual({ content: "weekly", category: "daily" });
+    expect(nextDueAt({ rows: [row()], timezone: "UTC" }, "content", NOW, 5)).toBeUndefined();
+    expect(nextDueAt({ rows: [row()], timezone: "UTC" }, "category", NOW, 5)).toBeUndefined();
+    expect(nextDueAt(s, "content", NOW, 5)).toBeDefined();
+    // Every row pinned: the switches still show what was set, so one turned on never reads off.
+    expect(lineupSchedule({ rows: [row()] })).toEqual({ content: "daily", category: "daily" });
+  });
+
+  it("takes the switches like every row, and still is not due while pinned", () => {
+    const out = withSchedule({ rows: [row()] }, { content: "monthly", category: "weekly" });
+    expect(out.rows[0]).toMatchObject({ contentEvery: "monthly", categoryEvery: "weekly" });
+    expect(due(out.rows[0]!, "content", NOW)).toBe(false);
+    expect(due({ ...out.rows[0]!, pinned: false }, "content", NOW)).toBe(true);
+  });
+});
+
+// 12-31, the owner: "Why don't I see Continue Watching and Recently Released or Recently Added?"
+// A library's other rows on Home are in its list as locked rows, by Plex's own id for each.
+describe("locked rows in a library's order", () => {
+  const row = (id: string, at = 0): AutoRow => ({
+    id,
+    name: id,
+    purpose: "",
+    source: { template: "hidden-gems" },
+    kinds: ["movie"],
+    size: 20,
+    pinned: false,
+    categoryEvery: "weekly",
+    contentEvery: "daily",
+    titles: { "1": [String(100 + at)] },
+  });
+  const ADDED = "movie.recentlyadded.1";
+  const RELEASED = "movie.recentlyreleased.1";
+  const OWN = "custom.collection.1.9001";
+  const scheme = (order?: string[]): Pick<AutoScheme, "rows" | "order"> => ({
+    rows: [row("ar-rowa0001"), row("ar-rowb0001", 1)],
+    ...(order ? { order: { "1": order } } : {}),
+  });
+
+  it("a lineup that names none has Plex's rows first, in Plex's order, then its own", () => {
+    expect(libraryLineup(scheme(), "1", [ADDED, RELEASED])).toEqual([
+      ADDED,
+      RELEASED,
+      "ar-rowa0001",
+      "ar-rowb0001",
+    ]);
+    // Without knowing Home, only the lineup's rows.
+    expect(libraryLineup(scheme(), "1")).toEqual(["ar-rowa0001", "ar-rowb0001"]);
+  });
+
+  it("keeps a locked row where the order puts it, and the lineup's rows around it", () => {
+    const s = scheme(["ar-rowa0001", ADDED, "ar-rowb0001", RELEASED]);
+    expect(libraryLineup(s, "1", [ADDED, RELEASED])).toEqual([
+      "ar-rowa0001",
+      ADDED,
+      "ar-rowb0001",
+      RELEASED,
+    ]);
+    // The lineup's own rows read as before: locked rows are not rows of the lineup.
+    expect(libraryOrder(s, "1")).toEqual(["ar-rowa0001", "ar-rowb0001"]);
+    expect(lineupByLibrary(s)[0]!.rows.map((r) => r.id)).toEqual(["ar-rowa0001", "ar-rowb0001"]);
+    expect(normalizeOrder(s).order).toEqual({
+      "1": ["ar-rowa0001", ADDED, "ar-rowb0001", RELEASED],
+    });
+  });
+
+  it("drops a locked row that left Home, and places one that is new there after the row above it", () => {
+    const list = ["ar-rowa0001", ADDED, "ar-rowb0001", RELEASED];
+    // Recently Released was hidden on Home: it is not shown (and comes back to its place later).
+    expect(withHomeRows(list, [ADDED])).toEqual(["ar-rowa0001", ADDED, "ar-rowb0001"]);
+    // A row new on Home, after Recently Added on Plex: right after it in the lineup.
+    expect(withHomeRows(list, [ADDED, OWN, RELEASED])).toEqual([
+      "ar-rowa0001",
+      ADDED,
+      OWN,
+      "ar-rowb0001",
+      RELEASED,
+    ]);
+    // New on Home above everything: first.
+    expect(withHomeRows(list, [OWN, ADDED, RELEASED])[0]).toBe(OWN);
+  });
+
+  it("moves a locked row within its library when the order names it", () => {
+    const { scheme: out, strays } = orderLibrary(
+      scheme(),
+      "1",
+      ["ar-rowa0001", ADDED, "ar-rowb0001"],
+      [ADDED],
+    );
+    expect(strays).toEqual([]);
+    expect(out.order).toEqual({ "1": ["ar-rowa0001", ADDED, "ar-rowb0001"] });
+    // A row that is not on this library's Home is never put in its order.
+    const stray = orderLibrary(scheme(), "1", ["tv.ondeck.2", "ar-rowb0001"], [ADDED]);
+    expect(stray.strays).toEqual(["tv.ondeck.2"]);
+    expect(stray.scheme.order!["1"]).not.toContain("tv.ondeck.2");
+  });
+
+  it("an order of the lineup's rows alone leaves every locked row in its place", () => {
+    const s = scheme(["ar-rowa0001", ADDED, "ar-rowb0001", RELEASED]);
+    const { scheme: out } = orderLibrary(s, "1", ["ar-rowb0001", "ar-rowa0001"]);
+    expect(out.order).toEqual({ "1": ["ar-rowb0001", ADDED, "ar-rowa0001", RELEASED] });
+    // The same through a single mixed order, as Ember may send.
+    expect(orderMixed(s, ["ar-rowb0001", "ar-rowa0001"]).scheme.order).toEqual(out.order);
+  });
+
+  it("a row added later goes among the lineup's rows; a removed one leaves the locked rows be", () => {
+    const s = scheme([ADDED, "ar-rowa0001", RELEASED, "ar-rowb0001"]);
+    const added = { ...s, rows: [...s.rows, row("ar-rowc0001", 2)] };
+    expect(libraryLineup(added, "1")).toEqual([
+      ADDED,
+      "ar-rowa0001",
+      RELEASED,
+      "ar-rowb0001",
+      "ar-rowc0001",
+    ]);
+    const removed = { ...s, rows: [s.rows[1]!] };
+    expect(libraryLineup(removed, "1")).toEqual([ADDED, RELEASED, "ar-rowb0001"]);
+  });
+
+  it("the lineup check keeps Plex's row ids in an order and nothing else", () => {
+    const checked = checkScheme({
+      rows: scheme().rows,
+      order: {
+        "1": [
+          ADDED,
+          "ar-rowa0001",
+          "tv.ondeck",
+          OWN,
+          "../etc/passwd",
+          "<b>",
+          "x".repeat(130) + ".y",
+        ],
+      },
+    });
+    expect(checked.order).toEqual({ "1": [ADDED, "ar-rowa0001", "tv.ondeck", OWN] });
+  });
+
+  it("knows Plex's own rows from a collection's row by their id", () => {
+    expect(plexRowKey("movie.recentlyadded.1")).toBe("recentlyadded");
+    expect(plexRowKey("movie.recentlyreleased")).toBe("recentlyreleased");
+    expect(plexRowKey("tv.inprogress.2")).toBe("inprogress");
+    expect(plexRowKey("custom.collection.1.9001")).toBeUndefined();
   });
 });

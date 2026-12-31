@@ -159,3 +159,32 @@ test("every app's panel fits the phone's width, on each of its tabs", async ({
   }
   expect(problems, problems.join("\n")).toEqual([]);
 });
+
+test("large text on a phone: the header's Lair button stays fully on screen", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile");
+  // The owner's phone uses a large text size (12-31: "the lair button is cut off").
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/settings");
+  await page.addStyleTag({ content: "html { font-size: 20px !important; }" });
+  const lair = page.getByTestId("phone-header").getByTestId("phone-lair-button");
+  await expect(lair).toBeVisible();
+  const box = await lair.boundingBox();
+  expect(box && box.x + box.width).toBeLessThanOrEqual(360);
+  // On a roomy phone with normal text, the words come back.
+  await page.setViewportSize({ width: 430, height: 900 });
+  await page.addStyleTag({ content: "html { font-size: 16px !important; }" });
+  await expect(lair).toContainText("Lair");
+});
+
+test("More: tapping the page you are already on closes the sheet", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile");
+  await page.goto("/forge");
+  await page.getByTestId("tab-bar").getByRole("button", { name: "More" }).click();
+  const sheet = page.getByRole("dialog", { name: "More" });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("link", { name: "The Forge" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page).toHaveURL(/\/forge$/);
+});

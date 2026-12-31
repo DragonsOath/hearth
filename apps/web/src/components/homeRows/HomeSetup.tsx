@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AlertTriangle, Check, ChevronDown, Loader2 } from "lucide-react";
-import type { StepParams } from "@dragon-control/core";
+import { libraryJoins, type StepParams } from "@dragon-control/core";
 import type { HomeRowsOptions } from "../../data/homeRows";
 import { cx } from "../ui";
 
@@ -49,21 +49,8 @@ export const plexKeyOf = (id: string) => {
 export const rowOf = (rows: Rows, lib: string, key: string) =>
   (rows[lib] ?? []).find((e) => plexKeyOf(e.id) === key);
 
-function pairs(libraries: Lib[], whole: boolean): Join[] {
-  return KINDS.flatMap((type) => {
-    const list = libraries.filter((l) => l.type === type && l.folders?.length);
-    return list.flatMap((into) =>
-      list
-        .filter(
-          (from) =>
-            from.id !== into.id &&
-            from.folders!.every((f) => into.folders!.includes(f)) &&
-            (from.visibility === "2") === whole,
-        )
-        .map((from) => ({ into: into.id, from: from.id })),
-    );
-  });
-}
+// The same check the server uses to keep Ember's rows to one library per merge (core home-rows).
+const pairs = (libraries: Lib[], whole: boolean): Join[] => libraryJoins(libraries, whole);
 
 /** What Plex has now. */
 export const setupOf = (o: HomeRowsOptions): Setup => ({
@@ -285,6 +272,7 @@ export function HomeSetup({
   onMerge,
   onDates,
   onDigital,
+  standalone,
 }: {
   options: HomeRowsOptions;
   base: Setup;
@@ -298,16 +286,22 @@ export function HomeSetup({
   onDates?: (into: string, from: string[]) => void;
   /** Recently Released by home release, not theaters (11-13): a plan to approve. */
   onDigital?: (on: boolean) => void;
+  /**
+   * On its own tab (12-30, the owner: "a tab that opens Merged rows as its own window"): always
+   * open, no fold, and the rows it changes are on the Your Home tab.
+   */
+  standalone?: boolean;
 }) {
   const [open, setOpen] = useState<Kind[]>([]);
   // Folds away like the old Library settings (11-11, the owner: the arrow to hide it). Remembered.
-  const [folded, setFolded] = useState(() => {
+  const [foldedSaved, setFolded] = useState(() => {
     try {
       return localStorage.getItem(FOLD_KEY) === "1";
     } catch {
       return false;
     }
   });
+  const folded = !standalone && foldedSaved;
   const fold = (v: boolean) => {
     setFolded(v);
     try {
@@ -409,41 +403,47 @@ export function HomeSetup({
       data-testid="home-rows-setup"
     >
       <div>
-        <button
-          type="button"
-          onClick={() => fold(!folded)}
-          aria-expanded={!folded}
-          className="flex w-full items-center gap-2 text-left"
-          data-testid="home-rows-setup-toggle"
-        >
-          <ChevronDown
-            strokeWidth={1.75}
-            className={cx(
-              "h-4 w-4 shrink-0 text-muted transition-transform",
-              folded && "-rotate-90",
-            )}
-            aria-hidden
-          />
-          <span className="min-w-0 flex-1">
-            <span className="block font-display text-[1.05rem] font-bold text-ink">
-              Merge rows on Home
-            </span>
-            {folded && (
-              <span
-                className="block truncate text-[0.76rem] text-faint"
-                data-testid="home-rows-setup-summary"
-              >
-                {summary}
+        {standalone ? (
+          <h3 className="font-display text-[1.05rem] font-bold text-ink">Merge rows on Home</h3>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fold(!folded)}
+            aria-expanded={!folded}
+            className="flex w-full items-center gap-2 text-left"
+            data-testid="home-rows-setup-toggle"
+          >
+            <ChevronDown
+              strokeWidth={1.75}
+              className={cx(
+                "h-4 w-4 shrink-0 text-muted transition-transform",
+                folded && "-rotate-90",
+              )}
+              aria-hidden
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block font-display text-[1.05rem] font-bold text-ink">
+                Merge rows on Home
               </span>
-            )}
-          </span>
-          {folded && <Tag status={changed ? "changed" : "saved"} busy={busy} />}
-        </button>
+              {folded && (
+                <span
+                  className="block truncate text-[0.76rem] text-faint"
+                  data-testid="home-rows-setup-summary"
+                >
+                  {summary}
+                </span>
+              )}
+            </span>
+            {folded && <Tag status={changed ? "changed" : "saved"} busy={busy} />}
+          </button>
+        )}
         {!folded && (
           <p className="mt-1 text-[0.78rem] text-faint">
             A merged row shows the titles from several libraries in one row, each title once.
-            Recently Added and Recently Released are separate choices. Your rows below change as you
-            tap; Plex changes only when you press Save to Plex.
+            Recently Added and Recently Released are separate choices.{" "}
+            {standalone
+              ? "Your Home shows the change as you tap; Plex changes only when you press Save to Plex."
+              : "Your rows below change as you tap; Plex changes only when you press Save to Plex."}
           </p>
         )}
         {busy && (

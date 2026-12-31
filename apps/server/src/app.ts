@@ -131,6 +131,10 @@ import {
   type AppKind,
   type InstallFacts,
   jellyfinLike,
+  CATEGORY_EVERY_VALUES,
+  CONTENT_EVERY_VALUES,
+  type CategoryEvery,
+  type ContentEvery,
 } from "@dragon-control/core";
 import { BrowserError, EmberBrowser, hostOf, isPrivateAddress } from "./browser/manager";
 import { lanAddressFor, MusicAssistantLink, MusicLinkError } from "./apps/music-assistant-link";
@@ -4606,6 +4610,30 @@ export async function buildApp({
         "Resuming automated rows is up to you: press Resume in Home rows.",
       );
     return plainly(() => autoRows.resume(sid(request)));
+  });
+  // The Automatic rows tab's two switches (12-30): how often titles refresh and rows change by
+  // themselves. Turning them on is the owner's standing permission, so only the owner sets them.
+  app.post("/api/home-rows/auto/schedule", async (request) => {
+    autoSignedIn(request);
+    if ((request.session as { id?: string }).id === "ember")
+      throw new ForbiddenAuthError(
+        "How often automated rows change by themselves is up to you: use the switches in Home rows, Automatic rows.",
+      );
+    const b = autoBody(request.body);
+    const content = b.content === undefined ? undefined : String(b.content);
+    const category = b.category === undefined ? undefined : String(b.category);
+    if (content !== undefined && !(CONTENT_EVERY_VALUES as string[]).includes(content))
+      throw new InvalidRequestError(`content is one of ${CONTENT_EVERY_VALUES.join(", ")}.`);
+    if (category !== undefined && !(CATEGORY_EVERY_VALUES as string[]).includes(category))
+      throw new InvalidRequestError(`category is one of ${CATEGORY_EVERY_VALUES.join(", ")}.`);
+    if (content === undefined && category === undefined)
+      throw new InvalidRequestError("Say what to change (content, category).");
+    return plainly(() =>
+      autoRows.setSchedule(sid(request), {
+        ...(content ? { content: content as ContentEvery } : {}),
+        ...(category ? { category: category as CategoryEvery } : {}),
+      }),
+    );
   });
   app.post("/api/home-rows/auto/disable", async (request) => {
     autoSignedIn(request);

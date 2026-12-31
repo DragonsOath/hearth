@@ -180,3 +180,66 @@ export function plexPlanConflict(steps: PlannedPlexStep[]): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * New rows of one plan with the same name in the same library, after planning moved each to the
+ * library whose rows show (home-rows.ts toHomeLibrary, 12-30): Ember asked for "Family Movie
+ * Night" in Movies and in New Releases, merged into Movies, so both are now Movies' row. They
+ * become one step with the titles of both, in order, each once (up to a row's 100). Returns, per
+ * row, the step that stays (its index and its params to plan again) and the steps it takes in.
+ * Only rows a merge brought together; rows that differ in kind (hand-picked and filters) are left
+ * for plexPlanConflict to name.
+ */
+export function sameRowSteps(
+  steps: PlannedPlexStep[],
+): { keep: number; drop: number[]; params: StepParams }[] {
+  const groups = new Map<string, number[]>();
+  steps.forEach((s, i) => {
+    const p = s.params;
+    if (s.kind !== "app-plex-control" || p?.op !== "home-row-apply") return;
+    if (!p.row || p.rowId || p.addTitle || !p.libraryId) return;
+    const key = `${s.serviceId}|${String(p.libraryId)}|${String(p.title ?? "")
+      .trim()
+      .toLowerCase()}`;
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  });
+  const out: { keep: number; drop: number[]; params: StepParams }[] = [];
+  for (const [keep, ...drop] of groups.values()) {
+    if (keep === undefined || !drop.length) continue;
+    // Only where a merge brought them together: two rows of one name asked for in one library
+    // are still the owner's to sort out (plexPlanConflict says so).
+    if (![keep, ...drop].some((i) => steps[i]!.params!.mergedFrom)) continue;
+    const rows = [keep, ...drop].map((i) => {
+      try {
+        return JSON.parse(String(steps[i]!.params!.row)) as { rules?: { titles?: string[] } };
+      } catch {
+        return undefined;
+      }
+    });
+    if (rows.some((r) => !r)) continue;
+    const picked = rows.map((r) => Boolean(r!.rules?.titles?.length));
+    if (picked.some((x) => x !== picked[0])) continue;
+    const titles = picked[0]
+      ? [...new Set(rows.flatMap((r) => r!.rules!.titles!))].slice(0, 100)
+      : undefined;
+    const mergedFrom = [
+      ...new Set(
+        [keep, ...drop].flatMap((i) =>
+          String(steps[i]!.params!.mergedFrom ?? "")
+            .split(",")
+            .filter(Boolean),
+        ),
+      ),
+    ].filter((id) => id !== String(steps[keep]!.params!.libraryId));
+    out.push({
+      keep,
+      drop,
+      params: {
+        op: "home-row-apply",
+        row: JSON.stringify(titles ? { ...rows[0], rules: { titles } } : rows[0]),
+        ...(mergedFrom.length ? { mergedFrom: mergedFrom.join(",") } : {}),
+      },
+    });
+  }
+  return out;
+}

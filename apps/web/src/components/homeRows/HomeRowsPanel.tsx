@@ -3,7 +3,9 @@ import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
   ArrowDown,
+  ArrowRight,
   ArrowUp,
+  Check,
   Copy,
   Flame,
   LayoutGrid,
@@ -46,7 +48,8 @@ import { targetProps } from "../panels/targets";
 import { useCave } from "../shell/cave-context";
 import { Sheet, Skeleton, cx } from "../ui";
 import { agoWords } from "../../lib/format";
-import { AutoRowsCard } from "./AutoRows";
+import { AutoRowsCard, AutoSchedule } from "./AutoRows";
+import { useAutoRows } from "../../data/autoRows";
 import { EmbyHomeEditor } from "./EmbyHome";
 import { ScreenRow, type ScreenItem } from "./HomeScreen";
 import { OpenTitle, useSeerrId, type OpenHint } from "./OpenTitle";
@@ -56,6 +59,7 @@ import { AddTitleToCollection } from "./AddTitle";
 import {
   HomeSetup,
   extraAdded,
+  kindsOf,
   pickedOf,
   plexKeyOf,
   rowOf,
@@ -68,6 +72,19 @@ import {
   type Setup,
 } from "./HomeSetup";
 import "./homeRows.css";
+import {
+  OPTIONAL_STEPS,
+  firstOpenStep,
+  nextStep,
+  stepNumbers,
+  useGuide,
+  useNarrow,
+  parseRowsTab,
+  rowsSections,
+  rowsTab,
+  useSectionSwap,
+  type RowsSection,
+} from "./homeRowsTabs";
 import { EmberMark } from "../ember/EmberMark";
 
 /**
@@ -79,7 +96,114 @@ import { EmberMark } from "../ember/EmberMark";
  * theme is one row per library.
  */
 
-type Tab = "rows";
+/**
+ * What each tab is for, in one plain sentence (12-30, the owner: "We may have beginners here").
+ */
+const SECTION_INTRO: Record<RowsSection, string> = {
+  merged:
+    "Optional. If your movies (or shows) are split over two libraries, such as Movies and New Releases, merging makes Home show them as one set of rows, with each title once.",
+  home: "Home is the screen everyone sees when they open Plex. Put the rows in the order you like, take some off, or add new ones. Plex changes only when you press Save to Plex.",
+  auto: "Optional. Ember can build extra rows from movies and shows you already have, and keep them fresh for you. You check the lineup before anything goes on Plex.",
+  schedule:
+    "Choose how often the automatic rows get new titles, and whether Ember may swap in new rows by herself.",
+  layouts:
+    "Save how Home looks now under a name, and switch back to it any time. Handy for holidays or a kids' screen.",
+};
+
+/** The same, short enough for two lines on a phone (12-30). */
+const SECTION_INTRO_SHORT: Record<RowsSection, string> = {
+  merged: "Optional. Join libraries like Movies and New Releases into one set of rows.",
+  home: "What everyone sees in Plex. Arrange the rows, then Save to Plex.",
+  auto: "Optional. Ember builds fresh rows from what you already own.",
+  schedule: "How often automatic rows get new titles, or new rows.",
+  layouts: "Save how Home looks, and switch back any time.",
+};
+
+const LIBRARY_ORDER_HINT =
+  "Libraries go in your Plex sidebar's order: set it once with the arrows beside each library name.";
+
+/** One word per tab, for the single row of tabs on a phone. */
+const SECTION_SHORT: Record<RowsSection, string> = {
+  merged: "Merge",
+  home: "Home",
+  auto: "Auto",
+  schedule: "Schedule",
+  layouts: "Saved",
+};
+
+/** Next and Skip under a step of the first-visit guide: one slim row on a phone. */
+function GuideFooter({
+  section,
+  next,
+  optional,
+  narrow,
+  onNext,
+  onSkip,
+  onLeave,
+}: {
+  section: RowsSection;
+  next: RowsSection | undefined;
+  optional: boolean;
+  narrow: boolean;
+  onNext: (to: RowsSection | undefined) => void;
+  onSkip: (to: RowsSection | undefined) => void;
+  onLeave: () => void;
+}) {
+  // Skipping automatic rows skips their schedule too.
+  const skipTo = section === "auto" ? undefined : next;
+  return (
+    <div
+      className={cx(
+        "flex items-center border-t border-line",
+        narrow ? "flex-nowrap gap-1.5 pt-2.5" : "flex-wrap gap-2 pt-4",
+      )}
+      data-testid="home-rows-guide"
+    >
+      <button
+        type="button"
+        onClick={() => onNext(next)}
+        className={cx(
+          "hr-lift flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-gold font-bold text-bg",
+          narrow ? "px-3 text-[0.82rem]" : "px-4 text-[0.9rem]",
+        )}
+        data-testid="home-rows-guide-next"
+      >
+        {next ? `Next: ${(narrow ? SECTION_SHORT : SECTION_LABEL)[next]}` : "Finish"}
+        <ArrowRight className="h-4 w-4" aria-hidden />
+      </button>
+      {optional && (
+        <button
+          type="button"
+          onClick={() => onSkip(skipTo)}
+          className={cx(
+            "hr-lift min-h-11 shrink-0 rounded-xl border border-line-strong text-muted hover:text-ink",
+            narrow ? "px-3 text-[0.8rem]" : "px-4 text-[0.86rem]",
+          )}
+          data-testid="home-rows-guide-skip"
+        >
+          {narrow ? "Skip" : "Skip this step"}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onLeave}
+        className="ml-auto min-h-11 min-w-0 truncate px-1.5 text-[0.78rem] text-faint underline-offset-2 hover:text-ink hover:underline"
+        data-testid="home-rows-guide-leave"
+      >
+        {narrow ? "Leave guide" : "I know my way around"}
+      </button>
+    </div>
+  );
+}
+
+/** The section tabs' names (12-30: Your Home first, the others on their own tab). */
+const SECTION_LABEL: Record<RowsSection, string> = {
+  home: "Your Home",
+  merged: "Merged rows",
+  auto: "Automatic rows",
+  schedule: "Schedule",
+  layouts: "Saved screens",
+};
 type Flags = { home: boolean; shared: boolean; recommended: boolean };
 interface Entry {
   /** Plex's row id; for a collection that is not a row yet, the id its row will have. */
@@ -246,11 +370,97 @@ export function HomeRowsPanel({
     return k === "jellyfin" || k === "emby";
   });
   const isEmby = (id?: string) => others.some((p) => p.id === id && appKindOf(p) === "emby");
-  const jellyfin = others.find((p) => p.id === tab);
+  // One tab value holds the server (as links make it) and the section (homeRowsTabs.ts).
+  const { server, section: asked, explicit } = parseRowsTab(tab);
+  const jellyfin = others.find((p) => p.id === server);
   const serviceId =
-    jellyfin?.id ?? plexes.find((p) => p.id === tab)?.id ?? plexes[0]?.id ?? others[0]?.id;
+    jellyfin?.id ?? plexes.find((p) => p.id === server)?.id ?? plexes[0]?.id ?? others[0]?.id;
   const isJellyfin = Boolean(serviceId && others.some((p) => p.id === serviceId));
-  const tabs: TabDef<Tab>[] = [{ id: "rows", label: "Rows" }];
+  const plexId = serviceId && !isJellyfin ? serviceId : undefined;
+  // Merged rows only where two libraries of a kind could merge; assumed until Plex is read.
+  const opts = useHomeRowOptions(plexId);
+  const auto = useAutoRows(plexId);
+  const autoOn = Boolean(
+    auto.data &&
+    auto.data.state !== "off" &&
+    (auto.data.draft?.rows.length || auto.data.approved?.rows.length),
+  );
+  // The first-visit guide (12-30): only when nothing is set up yet (no merged libraries, no
+  // automatic rows), decided once both are read.
+  const merged = opts.data ? setupOf(opts.data).joins.length > 0 : undefined;
+  const guide = useGuide(
+    plexId,
+    merged === undefined || !auto.data ? undefined : !merged && auto.data.state === "off",
+  );
+  const sections = plexId
+    ? rowsSections(
+        opts.data ? kindsOf(opts.data).length > 0 : true,
+        auto.data ? autoOn : true,
+        guide.on,
+      )
+    : [];
+  const doneStep = (s: RowsSection) =>
+    Boolean(guide.steps[s]) || (s === "merged" && Boolean(merged)) || (s === "auto" && autoOn);
+  const section: RowsSection = sections.includes(asked)
+    ? explicit || !guide.on
+      ? asked
+      : firstOpenStep(sections, doneStep)
+    : "home";
+  const numbers = guide.on ? stepNumbers(sections) : {};
+  // Phone-narrow: one row of short tabs, a one-line server picker, short sentences.
+  const [narrowRef, narrow] = useNarrow();
+  // A merge changed but not saved: a dot on its tab, so switching away never hides it.
+  const [mergeDirty, setMergeDirty] = useState(false);
+  const tabs: TabDef<RowsSection>[] = plexId
+    ? sections.map((s) => {
+        const dot = s === "merged" && mergeDirty;
+        const check = guide.on && numbers[s] !== undefined && doneStep(s);
+        const n = numbers[s];
+        return {
+          id: s,
+          label: SECTION_LABEL[s],
+          short: SECTION_SHORT[s],
+          // The guide's step number: a small badge, and in the tab's name.
+          ...(n
+            ? {
+                ariaLabel: `Step ${n}: ${SECTION_LABEL[s]}`,
+                icon: (
+                  <span
+                    className="grid h-4 min-w-4 place-items-center rounded-full bg-gold/20 px-1 text-[0.62rem] leading-none font-bold text-gold"
+                    aria-hidden
+                  >
+                    {n}
+                  </span>
+                ),
+              }
+            : {}),
+          ...(dot || check
+            ? {
+                badge: (
+                  <>
+                    {check && (
+                      <span className="hr-dot text-good" data-testid={`home-rows-step-done-${s}`}>
+                        <Check strokeWidth={2.5} className="h-3.5 w-3.5" aria-hidden />
+                        <span className="sr-only">(done)</span>
+                      </span>
+                    )}
+                    {dot && (
+                      <span
+                        className="hr-dot inline-block h-2 w-2 rounded-full bg-[#ff7a3d]"
+                        data-testid="home-rows-merged-unsaved"
+                      >
+                        <span className="sr-only">(not saved yet)</span>
+                      </span>
+                    )}
+                  </>
+                ),
+              }
+            : {}),
+        };
+      })
+    : [{ id: "home", label: "Rows" }];
+  const goServer = (id: string) =>
+    onTab(rowsTab(id, others.some((p) => p.id === id) ? "home" : section));
   return (
     <WorkspaceFrame
       label="Home rows"
@@ -259,10 +469,12 @@ export function HomeRowsPanel({
       title="Home rows"
       subtitle="Build your home screen: add rows, arrange them, send it."
       tabs={tabs}
-      tab="rows"
-      onTab={() => undefined}
+      tab={section}
+      wrapTabs
+      segmented={narrow}
+      onTab={(s) => onTab(rowsTab(serviceId, s))}
       onClose={onClose}
-      capture={{ panel: "Home rows", tab: "rows" }}
+      capture={{ panel: "Home rows", tab: plexId ? SECTION_LABEL[section] : "Rows" }}
       help={["home-rows"]}
     >
       {ws.isLoading ? (
@@ -272,8 +484,37 @@ export function HomeRowsPanel({
           Add Plex, Jellyfin or Emby to Hearth first; its rows show here once it is linked.
         </p>
       ) : (
-        <div className="hr-panel space-y-5">
-          {(plexes.length > 1 || others.length > 0) && (
+        <div ref={narrowRef} className={cx("hr-panel", narrow ? "space-y-3" : "space-y-5")}>
+          {(plexes.length > 1 || others.length > 0) && narrow ? (
+            // On a phone, one line (12-30: "a ton of space for something that can be tiny"); a
+            // touch screen opens Hearth's own picker for it.
+            <label className="flex min-h-11 items-center gap-2 rounded-xl border border-line bg-panel px-3">
+              <span className="sr-only">Media server</span>
+              <span
+                className={cx(
+                  "h-2 w-2 shrink-0 rounded-full",
+                  isJellyfin
+                    ? isEmby(serviceId)
+                      ? "bg-[#52b54b]"
+                      : "bg-[#b48cff]"
+                    : "bg-[#e5a00d]",
+                )}
+                aria-hidden
+              />
+              <select
+                value={serviceId}
+                onChange={(e) => goServer(e.target.value)}
+                className="min-h-10 min-w-0 flex-1 truncate bg-transparent text-[0.85rem] font-semibold text-ink"
+                data-testid="home-rows-server"
+              >
+                {[...plexes, ...others].map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : plexes.length > 1 || others.length > 0 ? (
             <div
               role="group"
               aria-label="Media server"
@@ -283,7 +524,7 @@ export function HomeRowsPanel({
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => onTab(p.id)}
+                  onClick={() => goServer(p.id)}
                   aria-pressed={p.id === serviceId}
                   className={cx(
                     "hr-lift flex min-h-10 items-center gap-2 rounded-lg px-3 text-[0.85rem] font-semibold",
@@ -298,7 +539,7 @@ export function HomeRowsPanel({
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => onTab(p.id)}
+                  onClick={() => goServer(p.id)}
                   aria-pressed={p.id === serviceId}
                   className={cx(
                     "hr-lift flex min-h-10 items-center gap-2 rounded-lg px-3 text-[0.85rem] font-semibold",
@@ -317,19 +558,68 @@ export function HomeRowsPanel({
                 </button>
               ))}
             </div>
-          )}
+          ) : null}
           {isEmby(serviceId) ? (
             <EmbyHomeEditor key={serviceId} serviceId={serviceId} />
           ) : isJellyfin ? (
             <JellyfinHomeEditor key={serviceId} serviceId={serviceId} />
           ) : (
+            // Kept mounted on every tab, so a merge changed on Merged rows is still there on
+            // Your Home (and in the Save to Plex bar) until it is saved or undone.
             <>
-              <AutoRowsCard
-                key={`auto-${serviceId}`}
+              <p
+                key={`intro-${section}`}
+                className={cx(
+                  "hr-swap text-[0.8rem] leading-snug text-muted",
+                  narrow && "line-clamp-2",
+                )}
+                data-testid="home-rows-intro"
+              >
+                {numbers[section] ? (
+                  <span className="font-semibold text-gold">Step {numbers[section]}. </span>
+                ) : null}
+                {(narrow ? SECTION_INTRO_SHORT : SECTION_INTRO)[section]}
+              </p>
+              <Editor
+                key={serviceId}
                 serviceId={serviceId}
-                serverName={plexes.find((p) => p.id === serviceId)?.name ?? "Plex"}
+                section={section}
+                onMergeDirty={setMergeDirty}
+                auto={
+                  <AutoRowsCard
+                    serviceId={serviceId}
+                    serverName={plexes.find((p) => p.id === serviceId)?.name ?? "Plex"}
+                  />
+                }
               />
-              <Editor key={serviceId} serviceId={serviceId} />
+              {guide.on && numbers[section] !== undefined && (
+                <GuideFooter
+                  section={section}
+                  next={nextStep(sections, section)}
+                  optional={OPTIONAL_STEPS.includes(section)}
+                  narrow={narrow}
+                  onNext={(to) => {
+                    guide.mark(section, "done");
+                    if (to) onTab(rowsTab(serviceId, to));
+                    else {
+                      guide.finish();
+                      onTab(rowsTab(serviceId, "home"));
+                    }
+                  }}
+                  onSkip={(to) => {
+                    guide.mark(section, "skipped");
+                    if (to) onTab(rowsTab(serviceId, to));
+                    else {
+                      guide.finish();
+                      onTab(rowsTab(serviceId, "home"));
+                    }
+                  }}
+                  onLeave={() => {
+                    guide.finish();
+                    onTab(rowsTab(serviceId, "home"));
+                  }}
+                />
+              )}
             </>
           )}
         </div>
@@ -582,19 +872,47 @@ function useWidth() {
   return { ref, w };
 }
 
-function Editor({ serviceId }: { serviceId: string }) {
+function Editor({
+  serviceId,
+  section,
+  auto,
+  onMergeDirty,
+}: {
+  serviceId: string;
+  section: RowsSection;
+  /** The Automatic rows tab's content. */
+  auto: ReactNode;
+  onMergeDirty: (dirty: boolean) => void;
+}) {
   const opts = useHomeRowOptions(serviceId);
   const rows = useHomeRows(serviceId);
   const { ref, w } = useWidth();
   const wide = w === undefined || w >= 740;
   const [side, setSide] = useState<"home" | "add">("home");
+  const { shown, phase } = useSectionSwap(section);
   return (
     <div ref={ref} className="space-y-4">
-      {!wide && (
+      {shown === "auto" && (
+        <div key="auto" className="hr-swap" data-phase={phase} data-testid="home-rows-auto">
+          {auto}
+        </div>
+      )}
+      {shown === "schedule" && (
+        <div key="schedule" className="hr-swap" data-phase={phase} data-testid="home-rows-schedule">
+          <AutoSchedule serviceId={serviceId} />
+        </div>
+      )}
+      {shown === "layouts" && (
+        <div key="layouts" className="hr-swap space-y-2" data-phase={phase}>
+          <h3 className="font-display text-[1.05rem] font-bold text-ink">Saved home screens</h3>
+          <Layouts serviceId={serviceId} />
+        </div>
+      )}
+      {!wide && shown === "home" && (
         <div
           role="tablist"
           aria-label="Home rows"
-          className="flex gap-1 rounded-xl border border-line bg-panel p-1"
+          className="flex gap-0.5 rounded-lg border border-line bg-panel p-0.5"
         >
           {(["home", "add"] as const).map((s) => (
             <button
@@ -604,22 +922,24 @@ function Editor({ serviceId }: { serviceId: string }) {
               aria-selected={side === s}
               onClick={() => setSide(s)}
               className={cx(
-                "hr-lift min-h-11 flex-1 rounded-lg text-[0.9rem] font-semibold",
-                side === s ? "bg-gold text-bg" : "text-muted",
+                "min-h-10 flex-1 rounded-md text-[0.84rem] font-semibold transition-colors",
+                side === s ? "bg-gold/15 text-gold" : "text-muted hover:text-ink",
               )}
               data-testid={`home-rows-tab-${s}`}
             >
-              {s === "home" ? "Your Home" : "Add a row"}
+              {s === "home" ? "Your rows" : "Add a row"}
             </button>
           ))}
         </div>
       )}
       {opts.error ? (
-        <p className="text-[0.88rem] text-amber" role="alert">
-          Plex couldn&apos;t be read: {opts.error.message}
-        </p>
+        (shown === "home" || shown === "merged") && (
+          <p className="text-[0.88rem] text-amber" role="alert">
+            Plex couldn&apos;t be read: {opts.error.message}
+          </p>
+        )
       ) : !opts.data || !rows.data ? (
-        <Skeleton className="h-64" />
+        (shown === "home" || shown === "merged") && <Skeleton className="h-64" />
       ) : (
         <Board
           serviceId={serviceId}
@@ -628,6 +948,9 @@ function Editor({ serviceId }: { serviceId: string }) {
           wide={wide}
           side={side}
           onSide={setSide}
+          section={shown}
+          phase={phase}
+          onMergeDirty={onMergeDirty}
         />
       )}
     </div>
@@ -661,6 +984,9 @@ function Board({
   wide,
   side,
   onSide,
+  section,
+  phase,
+  onMergeDirty,
 }: {
   serviceId: string;
   options: HomeRowsOptions;
@@ -668,6 +994,10 @@ function Board({
   wide: boolean;
   side: "home" | "add";
   onSide: (s: "home" | "add") => void;
+  /** The tab showing: Your Home, or Merged rows (the other tabs show only the bar below). */
+  section: RowsSection;
+  phase: "in" | "out";
+  onMergeDirty: (dirty: boolean) => void;
 }) {
   const base = useMemo(() => draftOf(options), [options]);
   // Home screen setup (Merge Recently Added, shared Recently Released): a draft too, sent with
@@ -927,6 +1257,15 @@ function Board({
     const now = of(setup);
     return now.length && now.join(",") !== of(baseSetup).join(",") ? now : undefined;
   };
+  // A merge changed and not saved yet: the Merged rows tab shows a dot (12-30).
+  const mergeDirty =
+    setup.merge !== baseSetup.merge ||
+    JSON.stringify([...setup.joins].sort((a, b) => a.from.localeCompare(b.from))) !==
+      JSON.stringify([...baseSetup.joins].sort((a, b) => a.from.localeCompare(b.from)));
+  useEffect(() => {
+    onMergeDirty(mergeDirty);
+  }, [mergeDirty, onMergeDirty]);
+  useEffect(() => () => onMergeDirty(false), [onMergeDirty]);
   const order = useLibraryOrder();
   // A library joining a shared row leaves Home: it goes from the preview at once.
   const shown = options.libraries.filter(
@@ -951,35 +1290,33 @@ function Board({
       {...targetProps("your-home")}
     >
       <Building serviceId={serviceId} />
-      <div className="flex flex-wrap items-baseline gap-3">
-        <h3 className="font-display text-[1.25rem] font-bold text-ink">Your Home</h3>
-        <span className="text-[0.8rem] text-faint">
-          {visibleCount} {visibleCount === 1 ? "row" : "rows"} · in the order Plex shows them
-        </span>
-        <span className="basis-full text-[0.75rem] text-faint">
-          Libraries go in your Plex sidebar's order: set it once with the arrows beside each library
-          name.
-        </span>
-      </div>
-      <details
-        className="rounded-xl border border-gold/30 bg-bg/30 px-3 py-2"
-        data-testid="home-rows-saved"
-      >
-        <summary className="cursor-pointer py-1 text-[0.9rem] text-gold select-none hover:text-gold-bright">
-          Save this home screen, or switch to a saved one
-        </summary>
-        <div className="pt-2">
-          <Layouts serviceId={serviceId} />
+      {wide ? (
+        <div className="flex flex-wrap items-baseline gap-3">
+          <h3 className="font-display text-[1.25rem] font-bold text-ink">Your Home</h3>
+          <span className="text-[0.8rem] text-faint">
+            {visibleCount} {visibleCount === 1 ? "row" : "rows"} · in the order Plex shows them
+          </span>
+          <span className="basis-full text-[0.75rem] text-faint">{LIBRARY_ORDER_HINT}</span>
         </div>
-      </details>
-      <HomeSetup
-        options={options}
-        base={baseSetup}
-        setup={setup}
-        picked={picked}
-        busy={reviewing}
-        {...setupOps}
-      />
+      ) : (
+        // Narrow (12-30): the tab already says Home, so one small line, the hint on the "?".
+        <p
+          className="flex items-center gap-1 text-[0.8rem] text-faint"
+          data-testid="home-rows-count"
+        >
+          <span className="min-w-0 truncate">
+            {visibleCount} {visibleCount === 1 ? "row" : "rows"} · in the order Plex shows them
+          </span>
+          <span
+            className="grid h-5 w-5 shrink-0 cursor-help place-items-center rounded-full border border-line-strong text-[0.7rem]"
+            title={LIBRARY_ORDER_HINT}
+            role="img"
+            aria-label={LIBRARY_ORDER_HINT}
+          >
+            ?
+          </span>
+        </p>
+      )}
       <ContinueRow
         serviceId={serviceId}
         rows={options.libraries.flatMap((l) =>
@@ -1102,6 +1439,18 @@ function Board({
     </section>
   );
 
+  const merging = (
+    <HomeSetup
+      options={options}
+      base={baseSetup}
+      setup={setup}
+      picked={picked}
+      busy={reviewing}
+      standalone
+      {...setupOps}
+    />
+  );
+
   const add = (
     <AddPanel
       serviceId={serviceId}
@@ -1114,16 +1463,24 @@ function Board({
 
   return (
     <div className="relative">
-      {wide ? (
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(290px,400px)] items-start gap-5">
-          {home}
-          <SideScroll>{add}</SideScroll>
+      {section === "home" ? (
+        <div key="home" className="hr-swap" data-phase={phase}>
+          {wide ? (
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(290px,400px)] items-start gap-5">
+              {home}
+              <SideScroll>{add}</SideScroll>
+            </div>
+          ) : side === "home" ? (
+            home
+          ) : (
+            add
+          )}
         </div>
-      ) : side === "home" ? (
-        home
-      ) : (
-        add
-      )}
+      ) : section === "merged" ? (
+        <div key="merged" className="hr-swap" data-phase={phase} data-testid="home-rows-merged">
+          {merging}
+        </div>
+      ) : null}
 
       {(pending || c.job || toast || c.error) && (
         <div className="sticky bottom-2 z-10 mt-5 space-y-2">

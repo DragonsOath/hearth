@@ -1,5 +1,5 @@
 import { useScrollMemory } from "../desk/groups";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AppKind, CaptureContext } from "@dragon-control/core";
 import { CaptureButton } from "../capture/Capture";
 import { FeatureHelp } from "../help/FeatureHelp";
@@ -10,11 +10,20 @@ import { PanelSizeProvider, useMeasuredSize } from "../panels/size";
 import { tabTarget } from "../panels/targets";
 import { PanelDecoration, brandFor, brandStyle, hearthPanelBrand } from "../panels/brands";
 
+/** Below this width a panel is phone-narrow: a one-row header (Home rows also uses 560). */
+const NARROW_FRAME_PX = 560;
+
 export interface TabDef<T extends string> {
   id: T;
   label: string;
   /** Optional icon beside the label (Storage & Files, Hearth's tools). */
   icon?: ReactNode;
+  /** A small mark after the label (Home rows: unsaved changes on Merged rows). */
+  badge?: ReactNode;
+  /** A one-word label for a segmented tab row on a phone; the full label stays its name. */
+  short?: string;
+  /** Its accessible name when it differs from the label (Home rows: "Step 1: Merged rows"). */
+  ariaLabel?: string;
   /** A few words on what it is for, shown under its name in the Hearth menu. */
   hint?: string;
   /**
@@ -45,6 +54,8 @@ export function WorkspaceFrame<T extends string>({
   help,
   brand,
   actions,
+  wrapTabs,
+  segmented,
 }: {
   label: string;
   icon: ReactNode;
@@ -68,6 +79,16 @@ export function WorkspaceFrame<T extends string>({
   brand?: { kind?: AppKind; name: string; image?: string | null };
   /** The panel's own header controls (Improve this panel on a basic panel), before Hearth's. */
   actions?: ReactNode;
+  /**
+   * The tab row wraps onto a second line instead of scrolling sideways (Home rows, 12-30: the
+   * owner would "rather click than scroll", and never a side scroller on a phone).
+   */
+  wrapTabs?: boolean;
+  /**
+   * One row of equal segments with the short labels (Home rows on a phone, 12-30: "a ton of
+   * space for something that can be tiny"): never wraps, never scrolls sideways.
+   */
+  segmented?: boolean;
 }) {
   const frame = useRef<HTMLElement>(null);
   const theme = brand ? brandFor(brand) : hearthPanelBrand(title);
@@ -78,6 +99,19 @@ export function WorkspaceFrame<T extends string>({
   const pre = chrome?.idPrefix ?? "";
   // The panel's own size decides its navigation (native panels Phase 1).
   const size = useMeasuredSize(frame);
+  // A phone-narrow panel (12-30, the owner: "a ton of space for something that can be tiny"):
+  // the header is one compact row, the subtitle kept for screen readers only.
+  const [frameW, setFrameW] = useState<number>();
+  useEffect(() => {
+    const el = frame.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    setFrameW(Math.round(el.getBoundingClientRect().width));
+    const ro = new ResizeObserver(([e]) => setFrameW(Math.round(e!.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const slim = frameW !== undefined && frameW < NARROW_FRAME_PX;
+  const descId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
   const hearthTabs = tabs.filter((t) => t.group === "hearth");
   // Hearth's tools get their own menu only beside the app's own tabs; alone, they are the tabs.
@@ -113,11 +147,14 @@ export function WorkspaceFrame<T extends string>({
     onTab(list[next]!.id);
     e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
   };
+  const seg = Boolean(segmented && !vertical);
   const tabButton = (t: TabDef<T>) => (
     <button
       key={t.id}
       type="button"
       role="tab"
+      aria-label={t.ariaLabel ?? (seg && t.short ? t.label : undefined)}
+      title={seg && t.short ? t.label : undefined}
       id={`${pre}tab-${t.id}`}
       aria-selected={t.id === tab}
       aria-controls={`${pre}panel-${t.id}`}
@@ -127,7 +164,8 @@ export function WorkspaceFrame<T extends string>({
       data-hearth-target={tabTarget(t.id)}
       onClick={() => pick(t.id)}
       className={cx(
-        "relative min-h-11 shrink-0 px-3 text-[0.86rem] transition-colors",
+        "relative min-h-11 transition-colors",
+        seg ? "min-w-0 px-0.5 text-center text-[0.8rem]" : "shrink-0 px-3 text-[0.86rem]",
         vertical
           ? cx(
               "rounded-lg text-left",
@@ -138,10 +176,21 @@ export function WorkspaceFrame<T extends string>({
             : "text-muted hover:text-ink",
       )}
     >
-      {t.icon ? (
+      {seg ? (
+        <>
+          <span className="block truncate">{t.short ?? t.label}</span>
+          {(t.icon || t.badge) && (
+            <span className="pointer-events-none absolute top-0.5 right-0.5 inline-flex items-center gap-0.5 text-[0.62rem]">
+              {t.icon}
+              {t.badge}
+            </span>
+          )}
+        </>
+      ) : t.icon || t.badge ? (
         <span className="inline-flex items-center gap-1.5">
           {t.icon}
           {t.label}
+          {t.badge}
         </span>
       ) : (
         t.label
@@ -152,6 +201,7 @@ export function WorkspaceFrame<T extends string>({
     <section
       ref={frame}
       aria-label={label}
+      aria-describedby={slim && typeof subtitle === "string" ? descId : undefined}
       data-testid={testId}
       data-focused={chrome?.focused ? "true" : undefined}
       onMouseDownCapture={chrome?.onFocus}
@@ -169,40 +219,75 @@ export function WorkspaceFrame<T extends string>({
       <PanelDecoration brand={theme} size={size} />
       <header
         onPointerDown={chrome?.onDragStart}
+        data-slim={slim ? "true" : undefined}
         className={cx(
           // Wraps when narrow: the name keeps a readable width on the first line and the
-          // buttons move to a second line, instead of squeezing the name out of sight.
-          "flex flex-wrap items-start gap-x-3 gap-y-1",
-          chrome?.compact ? "px-4 pt-3 pb-2" : "px-5 pt-4 pb-3",
+          // buttons move to a second line, instead of squeezing the name out of sight. On a
+          // phone-narrow panel it is one row instead: a small icon, the name, the buttons.
+          slim
+            ? "flex items-center gap-2 py-1.5 pr-1.5 pl-3"
+            : cx(
+                "flex flex-wrap items-start gap-x-3 gap-y-1",
+                chrome?.compact ? "px-4 pt-3 pb-2" : "px-5 pt-4 pb-3",
+              ),
           chrome?.onDragStart && "cursor-grab touch-none select-none active:cursor-grabbing",
         )}
       >
         <span
           className={cx(
-            "panel-icon mt-0.5 shrink-0 rounded-full",
-            chrome?.compact && "[&>*]:h-9 [&>*]:w-9",
+            "panel-icon shrink-0 rounded-full",
+            slim ? "[&>*]:h-8 [&>*]:w-8" : "mt-0.5",
+            !slim && chrome?.compact && "[&>*]:h-9 [&>*]:w-9",
           )}
         >
           {icon}
         </span>
-        <div className="min-w-[9rem] flex-1 basis-[9rem]" data-hearth-target="panel:title">
+        <div
+          className={slim ? "min-w-0 flex-1" : "min-w-[9rem] flex-1 basis-[9rem]"}
+          data-hearth-target="panel:title"
+        >
           <h2
+            title={slim && typeof subtitle === "string" ? subtitle : undefined}
             className={cx(
               "truncate font-display leading-tight text-ink",
-              chrome?.compact ? "text-[1.3rem]" : "text-[1.6rem]",
+              slim ? "text-[1.15rem]" : chrome?.compact ? "text-[1.3rem]" : "text-[1.6rem]",
             )}
           >
             {title}
           </h2>
-          {subtitle && <div className="mt-0.5 text-[0.82rem] text-muted">{subtitle}</div>}
+          {/* Slim: a plain sentence is kept as the panel's description, not shown (a hidden
+              element still describes); one with links or controls stays, as one small line. */}
+          {subtitle &&
+            (slim && typeof subtitle === "string" ? (
+              <div id={descId} hidden>
+                {subtitle}
+              </div>
+            ) : (
+              <div
+                className={
+                  slim
+                    ? "line-clamp-1 text-[0.76rem] leading-snug text-muted"
+                    : "mt-0.5 text-[0.82rem] text-muted"
+                }
+              >
+                {subtitle}
+              </div>
+            ))}
         </div>
-        <div className="ml-auto flex shrink-0 items-start">
-          {status && !chrome?.compact && <div className="hidden shrink-0 sm:block">{status}</div>}
+        <div className={cx("ml-auto flex shrink-0", slim ? "items-center" : "items-start")}>
+          {status && !chrome?.compact && !slim && (
+            <div className="hidden shrink-0 sm:block">{status}</div>
+          )}
           {/* A plate behind the buttons so they read on a panel's art (the owner, 2026-11-02). No
               blur: it would trap the capture menu under the tabs. */}
           <div
             data-testid="panel-controls"
-            className="flex shrink-0 items-center rounded-xl bg-panel/90 shadow-sm ring-1 ring-line [&_button:not([aria-pressed=true]):not(:hover):not(:disabled)]:text-ink/90"
+            className={cx(
+              "flex shrink-0 items-center [&_button:not([aria-pressed=true]):not(:hover):not(:disabled)]:text-ink/90",
+              slim
+                ? "[&_button]:min-h-11 [&_button]:min-w-11"
+                : "rounded-xl bg-panel/90 shadow-sm ring-1 ring-line",
+            )}
           >
             {actions}
             {chrome?.controls}
@@ -216,7 +301,10 @@ export function WorkspaceFrame<T extends string>({
                 type="button"
                 onClick={onClose}
                 aria-label={`Close ${title}`}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted hover:text-gold"
+                className={cx(
+                  "flex shrink-0 items-center justify-center rounded-lg text-muted hover:text-gold",
+                  slim ? "h-11 w-11" : "h-10 w-10",
+                )}
               >
                 <X strokeWidth={1.5} className="h-5 w-5" />
               </button>
@@ -247,7 +335,7 @@ export function WorkspaceFrame<T extends string>({
               ? "w-48 flex-col overflow-y-auto border-r border-line px-2 py-3"
               : size === "compact"
                 ? "flex-col border-b border-line px-3 pb-2"
-                : "items-stretch border-b border-line px-3",
+                : cx("items-stretch border-b border-line", seg ? "px-1" : "px-3"),
             size === "compact" && tabs.length > 1 && !menuOpen && "hidden",
           )}
         >
@@ -257,7 +345,16 @@ export function WorkspaceFrame<T extends string>({
             aria-orientation={vertical ? "vertical" : "horizontal"}
             onKeyDown={onKey(own)}
             data-size={size}
-            className={cx("flex gap-1", vertical ? "flex-col" : "min-w-0 flex-1 overflow-x-auto")}
+            className={cx(
+              seg ? "gap-0.5" : "flex gap-1",
+              vertical
+                ? "flex-col"
+                : seg
+                  ? "grid min-w-0 flex-1 auto-cols-fr grid-flow-col"
+                  : wrapTabs
+                    ? "min-w-0 flex-1 flex-wrap"
+                    : "min-w-0 flex-1 overflow-x-auto",
+            )}
           >
             {own.map(tabButton)}
           </div>

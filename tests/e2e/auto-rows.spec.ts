@@ -35,15 +35,19 @@ test("a lineup is made, refined and approved without typing, and goes on Plex on
   await page.request.post("/api/test/fake-apps", { data: { plexBig: true } });
   const id = await addPlex(page, `Plex: auto ${testInfo.project.name}`);
   try {
-    await page.goto(`/?panels=${encodeURIComponent(`tool:home-rows@${id}`)}`);
+    // Ember's first-press note was seen before: Build with Ember goes straight to the Forge.
+    await page.addInitScript(() => localStorage.setItem("dc-ember-mark-seen", "1"));
+    await page.goto(`/?panels=${encodeURIComponent(`tool:home-rows@${id}~auto`)}`);
     const card = page.getByTestId("auto-rows-card").first();
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(card.getByTestId("auto-rows-state")).toHaveText("Off");
 
-    // On: the Forge opens with the lineup editor; nothing changed on Plex.
-    await card.getByRole("switch", { name: "Ember Automated Rows" }).click();
+    // Build with Ember: the Forge opens with the lineup editor, and the chat does not cover it;
+    // nothing changed on Plex.
+    await card.getByTestId("auto-rows-build").click();
     const board = page.getByTestId("auto-rows-board").first();
     await expect(board).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("cave-overlay")).toHaveCount(0);
     // On a phone the Forge sheet is the one panel showing: the state is read from Hearth there.
     const state = async () =>
       (
@@ -136,9 +140,38 @@ test("a lineup is made, refined and approved without typing, and goes on Plex on
     expect(axeBoard.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 
     // Back in Home rows, the card says it is on and when the next refresh is.
-    await page.goto(`/?panels=${encodeURIComponent(`tool:home-rows@${id}`)}`);
+    await page.goto(`/?panels=${encodeURIComponent(`tool:home-rows@${id}~auto`)}`);
     await expect(card.getByTestId("auto-rows-state")).toHaveText("On", { timeout: 30_000 });
     await expect(card).toContainText("Next refresh");
+
+    // The Schedule tab: both switches, saved at once; turning rows off says nothing changes them.
+    const panel = page.getByTestId("home-rows-panel");
+    await panel.getByRole("tab", { name: /Schedule/ }).click();
+    const rowsSwitch = panel.getByTestId("auto-rows-switch-category");
+    await expect(rowsSwitch.getByRole("switch")).toHaveAttribute("aria-checked", "true");
+    await rowsSwitch.getByTestId("auto-rows-category-monthly").click();
+    await expect(rowsSwitch).toContainText("Saved");
+    await expect(rowsSwitch.getByTestId("auto-rows-category-monthly")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(rowsSwitch).toContainText("Next new rows");
+    await rowsSwitch.getByRole("switch").click();
+    await expect(rowsSwitch).toContainText("Nothing changes them without you.");
+    const sched = (await (
+      await page.request.get(`/api/home-rows/auto?serviceId=${encodeURIComponent(id)}`)
+    ).json()) as { schedule: { category: string } };
+    expect(sched.schedule.category).toBe("never");
+    await expect(panel.getByTestId("home-rows-schedule")).toHaveCSS("opacity", "1");
+    const axeSchedule = await new AxeBuilder({ page })
+      .include('[data-testid="auto-rows-switches"]')
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    expect(axeSchedule.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+    await panel.getByRole("tab", { name: /Automatic rows/ }).click();
+    await expect(card).toBeVisible();
+    // The tab's fade-in done, so colours are read as they are.
+    await expect(panel.getByTestId("home-rows-auto")).toHaveCSS("opacity", "1");
     const results = await new AxeBuilder({ page })
       .include('[data-testid="auto-rows-card"]')
       .withTags(["wcag2a", "wcag2aa"])

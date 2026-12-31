@@ -15,7 +15,7 @@ import type { DbHandle } from "../db/client";
 import * as t from "../db/schema";
 import { withTransaction } from "../db/tx";
 import { approvalExpiry } from "../actions/approval";
-import { plexPlanConflict } from "../apps/plex-plan-chain";
+import { plexPlanConflict, sameRowSteps } from "../apps/plex-plan-chain";
 import { addTimeline } from "../monitor/engine";
 import { recordAudit } from "../store/audit";
 import { ConflictError, InvalidRequestError, NotFoundError } from "../store/errors";
@@ -237,11 +237,34 @@ export class Jobs {
         throw new InvalidRequestError(`"${step.kind}" is not something Hearth can do.`);
       }
     }
-    const planned: PlannedStep[] = [];
-    for (const step of input.steps) planned.push(await this.ops.plan(step, input.requestedBy));
+    let steps = input.steps;
+    let planned: PlannedStep[] = [];
+    for (const step of steps) planned.push(await this.ops.plan(step, input.requestedBy));
+    // One Plex row for libraries merged on Home (12-30): planning moved each step to the library
+    // whose rows show, and same-name rows there become one step with all their titles. Not in a
+    // workspace plan, whose steps are its items one for one.
+    const same = input.workspace
+      ? []
+      : sameRowSteps(
+          steps.map((s, i) => ({
+            kind: s.kind,
+            serviceId: s.serviceId,
+            params: planned[i]!.params ?? s.params,
+          })),
+        );
+    if (same.length) {
+      steps = [...steps];
+      for (const m of same) {
+        steps[m.keep] = { ...steps[m.keep]!, params: m.params };
+        planned[m.keep] = await this.ops.plan(steps[m.keep]!, input.requestedBy);
+      }
+      const gone = new Set(same.flatMap((m) => m.drop));
+      steps = steps.filter((_, i) => !gone.has(i));
+      planned = planned.filter((_, i) => !gone.has(i));
+    }
     // Steps that cannot both be right, found before approval (Plex rows: plex-plan-chain.ts).
     const conflict = plexPlanConflict(
-      input.steps.map((s, i) => ({
+      steps.map((s, i) => ({
         kind: s.kind,
         serviceId: s.serviceId,
         params: planned[i]!.params ?? s.params,
@@ -281,7 +304,7 @@ export class Jobs {
           .get();
         if (!incident) throw new NotFoundError(`No incident "${input.incidentId}"`);
       }
-      const keysOnly = input.steps.every((st) => st.kind === "credential-import");
+      const keysOnly = steps.every((st) => st.kind === "credential-import");
       await db.insert(t.jobs).values({
         id,
         title,
@@ -304,7 +327,7 @@ export class Jobs {
         mode: input.workspace || keysOnly ? "per-item" : null,
       });
       await db.insert(t.jobSteps).values(
-        input.steps.map((s, i) => ({
+        steps.map((s, i) => ({
           jobId: id,
           seq: i + 1,
           kind: s.kind,

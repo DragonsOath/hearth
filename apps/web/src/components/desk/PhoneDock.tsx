@@ -40,7 +40,7 @@ export function PhoneDock() {
           aria-expanded={open}
           aria-controls="phone-panels"
           className={cx(
-            "flex min-h-9 items-center gap-2 rounded-full border px-3 text-[0.8rem]",
+            "flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-[0.78rem]",
             open ? "border-gold bg-gold/15 text-gold" : "border-gold/40 text-gold",
           )}
           data-testid="phone-panels-toggle"

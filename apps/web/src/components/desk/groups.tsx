@@ -400,7 +400,7 @@ export function WorkspaceDock({
   return (
     <div
       className={cx(
-        "max-w-full min-w-0 px-4 pt-2 sm:px-6 lg:px-7",
+        "max-w-full min-w-0 px-4 pt-1.5 sm:px-6 sm:pt-2 lg:px-7",
         strip ? "flex items-center gap-2 overflow-x-auto" : "block",
       )}
       data-testid="workspace-dock"
@@ -413,7 +413,7 @@ export function WorkspaceDock({
               type="button"
               onClick={() => setListOpen((o) => !o)}
               aria-expanded={listOpen}
-              className="flex min-h-9 items-center gap-2 rounded-full border border-gold/40 px-3 text-[0.8rem] text-gold"
+              className="flex min-h-9 items-center gap-1.5 rounded-full border border-gold/40 px-3 text-[0.78rem] text-gold"
               data-testid="workspace-dock-toggle"
             >
               <LayoutGrid strokeWidth={1.35} className="h-4 w-4" aria-hidden />

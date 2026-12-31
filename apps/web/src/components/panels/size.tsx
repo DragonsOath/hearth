@@ -28,7 +28,11 @@ export function sizeFor(panelWidth: number, windowWidth: number): PanelSize {
 
 /** Measures an element and keeps its size class current as it is resized. */
 export function useMeasuredSize(ref: RefObject<HTMLElement | null>): PanelSize {
-  const [size, setSize] = useState<PanelSize>("normal");
+  // A phone is a phone before the element is measured (12-30: a panel that first drew a loading
+  // placeholder without the ref never measured again and showed its desktop table on a phone).
+  const [size, setSize] = useState<PanelSize>(() =>
+    typeof window !== "undefined" && window.innerWidth < PHONE_WIDTH ? "mobile" : "normal",
+  );
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;

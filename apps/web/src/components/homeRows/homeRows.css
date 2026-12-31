@@ -129,7 +129,52 @@
   box-shadow: 0 10px 34px -8px rgb(255 122 61 / 0.9);
 }
 
+/* Switching tabs (12-30): the old section fades out fast, the new one comes in over 200ms. */
+.hr-swap {
+  animation: hr-swap-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.hr-swap[data-phase="out"] {
+  animation: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition:
+    opacity 90ms ease-in,
+    transform 90ms ease-in;
+}
+@keyframes hr-swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* A word that changes (Saving..., Saved): the new one slides up into place. */
+.hr-say {
+  display: inline-block;
+  animation: hr-say 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes hr-say {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* The unsaved dot on the Merged rows tab. */
+.hr-dot {
+  animation: hr-pop 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.6);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .hr-swap,
+  .hr-say,
+  .hr-dot,
   .hr-new,
   .hr-pop,
   .hr-rise,
@@ -137,6 +182,7 @@
     animation: none;
   }
   .hr-lift,
+  .hr-swap[data-phase="out"],
   .hr-row .hr-strip > * {
     transition: none;
   }

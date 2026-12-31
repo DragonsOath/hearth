@@ -2,6 +2,7 @@ import { useAiName } from "../../data/api";
 import { ToolImage } from "../panels/ToolImage";
 import { usePanelView, useScrollMemory } from "../desk/groups";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDown,
   ArrowUp,
@@ -10,13 +11,19 @@ import {
   Minus,
   Pencil,
   Save,
+  List,
   Search,
   TriangleAlert,
   X,
 } from "lucide-react";
 import { useForgeWaiting } from "./forge";
 import { useSwapWorkspace } from "./dock";
-import type { WorkspaceChoice, WorkspaceColumn, WorkspaceItem } from "@dragon-control/core";
+import type {
+  WorkspaceChoice,
+  WorkspaceColumn,
+  WorkspaceItem,
+  WorkspacePlanView,
+} from "@dragon-control/core";
 import { Button, cx } from "../ui";
 import { usePanelChrome } from "../desk/chrome";
 import { bytes } from "../../lib/format";
@@ -85,6 +92,266 @@ function Cell({ column, value }: { column: WorkspaceColumn; value: unknown }) {
     <span className={cx(column.kind === "path" && "font-mono text-[0.76rem] text-muted")}>
       {String(value)}
     </span>
+  );
+}
+
+const CARD_PAGE = 40;
+
+/**
+ * The list on a phone (12-30): one card per item, in the page's own scroll. The first column is
+ * the card's title (it wraps, never cut to "ONE PIECE (2..."), the other columns are short
+ * "label: value" lines, and the choices are full-width buttons a thumb can hit. Long lists come in
+ * pages of 40 with a Show more button, so a thousand items don't draw at once.
+ */
+function CardList({
+  items,
+  columns,
+  choices,
+  choiceOf,
+  choose,
+  aiName,
+  nameOf,
+  title,
+  sort,
+  setSort,
+  plan,
+}: {
+  items: WorkspaceItem[];
+  columns: WorkspaceColumn[];
+  choices: WorkspaceChoice[];
+  choiceOf: (item: WorkspaceItem) => { value?: string; suggested: boolean };
+  choose: (changes: Record<string, string | null>) => void;
+  aiName: string;
+  nameOf: (id: string) => string;
+  title: string;
+  sort: Sort;
+  setSort: (s: Sort) => void;
+  plan?: WorkspacePlanView;
+}) {
+  const [limit, setLimit] = useState(CARD_PAGE);
+  const [main, ...rest] = columns;
+  const sortValue = sort ? `${sort.key}:${sort.dir}` : "";
+  return (
+    <div className="space-y-2 px-3 py-3" data-testid="workspace-list" aria-label={title}>
+      {columns.length > 1 && (
+        <label className="flex items-center gap-2 text-[0.78rem] text-faint">
+          Sort
+          <select
+            value={sortValue}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (!v) return setSort(undefined);
+              const i = v.lastIndexOf(":");
+              setSort({ key: v.slice(0, i), dir: v.slice(i + 1) === "-1" ? -1 : 1 });
+            }}
+            className="min-h-9 min-w-0 flex-1 rounded-lg border border-line-strong bg-bg px-2 text-[0.82rem] text-ink"
+          >
+            <option value="">As Ember listed them</option>
+            {columns.flatMap((c) => [
+              <option key={`${c.key}:1`} value={`${c.key}:1`}>
+                {c.label}, A to Z / low to high
+              </option>,
+              <option key={`${c.key}:-1`} value={`${c.key}:-1`}>
+                {c.label}, Z to A / high to low
+              </option>,
+            ])}
+          </select>
+        </label>
+      )}
+      {items.length === 0 ? (
+        <p className="px-1 py-8 text-center text-[0.86rem] text-faint">Nothing matches.</p>
+      ) : (
+        <ul className="space-y-2">
+          {items.slice(0, limit).map((item) => {
+            const c = choiceOf(item);
+            const done = plan?.items[item.id];
+            return (
+              <li
+                key={item.id}
+                data-testid="workspace-row"
+                data-capture-item
+                data-capture-label={nameOf(item.id)}
+                data-item={item.id}
+                className={cx(
+                  "rounded-xl border bg-bg/40 p-3 transition-colors duration-150",
+                  c.value ? "border-line-strong" : "border-line",
+                )}
+              >
+                <div className="flex items-start gap-2">
+                  {item.warning && (
+                    <TriangleAlert
+                      strokeWidth={1.5}
+                      className="mt-0.5 h-4 w-4 shrink-0 text-amber"
+                      aria-label={item.warning}
+                    />
+                  )}
+                  <p className="min-w-0 flex-1 text-[0.92rem] leading-snug font-semibold break-words text-ink">
+                    {main ? <Cell column={main} value={item.values[main.key]} /> : item.id}
+                  </p>
+                  {done && <ItemBadge status={done.status} result={done.result} />}
+                </div>
+                {rest.length > 0 && (
+                  <dl className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[0.78rem]">
+                    {rest.map((col) => {
+                      const v = item.values[col.key];
+                      if (v === undefined || v === null || v === "") return null;
+                      return (
+                        <div key={col.key} className="flex min-w-0 gap-1">
+                          <dt className="text-faint">{col.label}</dt>
+                          <dd className="min-w-0 break-words text-muted">
+                            <Cell column={col} value={v} />
+                          </dd>
+                        </div>
+                      );
+                    })}
+                  </dl>
+                )}
+                {item.warning && <p className="mt-1 text-[0.76rem] text-amber">{item.warning}</p>}
+                {choices.length > 0 && (
+                  <div className="mt-2.5 flex gap-2" role="group" aria-label="Your choice">
+                    {choices.map((ch) => {
+                      const on = c.value === ch.value;
+                      return (
+                        <button
+                          key={ch.value}
+                          type="button"
+                          aria-pressed={on}
+                          title={on && c.suggested ? `Suggested by ${aiName}` : undefined}
+                          onClick={() =>
+                            choose({ [item.id]: on && !c.suggested ? null : ch.value })
+                          }
+                          className={cx(
+                            "min-h-11 flex-1 rounded-lg border px-2 text-[0.84rem] font-semibold transition-[color,background-color,border-color,transform] duration-150 active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100",
+                            toneClass(ch.tone, on, c.suggested),
+                          )}
+                        >
+                          {ch.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {items.length > limit && (
+        <Button className="w-full" onClick={() => setLimit((n) => n + CARD_PAGE)}>
+          Show more ({items.length - limit} left)
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The panel on a phone: what is decided so far, and one button that opens the whole list. */
+function PhoneSummary({
+  total,
+  decided,
+  choices,
+  counts,
+  hasChoices,
+  onOpen,
+}: {
+  total: number;
+  decided: number;
+  choices: WorkspaceChoice[];
+  counts: Record<string, number>;
+  hasChoices: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <div className="space-y-3 px-4 pb-4" data-testid="workspace-phone-summary">
+      {hasChoices && (
+        <ul className="flex flex-wrap gap-2 text-[0.82rem]">
+          <li className="rounded-full border border-line px-3 py-1 text-muted tabular-nums">
+            Undecided {total - decided}
+          </li>
+          {choices.map((c) => (
+            <li
+              key={c.value}
+              className={cx(
+                "rounded-full border px-3 py-1 tabular-nums",
+                toneClass(c.tone, (counts[c.value] ?? 0) > 0, false),
+              )}
+            >
+              {c.label} {counts[c.value] ?? 0}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button
+        tone="primary"
+        className="min-h-12 w-full text-[0.95rem]"
+        onClick={onOpen}
+        data-testid="workspace-open-list"
+      >
+        <List strokeWidth={1.5} className="h-4 w-4" />
+        {hasChoices ? `View and decide the list (${total})` : `View the list (${total})`}
+      </Button>
+      {hasChoices && (
+        <p className="text-[0.76rem] text-faint">
+          Your choices save as you go. Sending them to Ember changes nothing yet: she makes a plan
+          you approve first.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The list on a phone (12-30): full screen over everything, so the whole screen is the list. Done
+ * (or Escape, or the back of the sheet) closes it; every choice is already saved as it is made, and
+ * Submit waits on the panel underneath.
+ */
+function ListSheet({
+  title,
+  progress,
+  onClose,
+  children,
+}: {
+  title: string;
+  progress: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", key);
+    const html = document.documentElement;
+    const was = html.style.overflow;
+    html.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", key);
+      html.style.overflow = was;
+    };
+  }, [onClose]);
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      data-testid="workspace-sheet"
+      // approval-card: solid under every theme (the Hearth theme's colours are see-through).
+      className="approval-rise approval-card fixed inset-0 z-[70] flex flex-col"
+    >
+      <header className="flex items-center gap-3 border-b border-line px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[1.05rem] font-semibold text-ink">{title}</h3>
+          <p className="text-[0.78rem] text-muted tabular-nums" aria-live="polite">
+            {progress}
+          </p>
+        </div>
+        <Button autoFocus tone="primary" className="min-h-11 px-5" onClick={onClose}>
+          Done
+        </Button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 pb-[env(safe-area-inset-bottom)]">
+        {children}
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -216,6 +483,9 @@ export function WorkspacePanel({
   const [filter, setFilter] = usePanelView<Filter>("filter", "all");
   const [sort, setSort] = usePanelView<Sort | undefined>("sort", undefined);
   const [confirming, setConfirming] = useState(false);
+  // On a phone the list opens full screen over the panel (owner 12-30: "a view list button and
+  // I get a pop up that I can view and edit in. Then I close it and on the main page is send").
+  const [sheet, setSheet] = useState(false);
   const [saving, setSaving] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(480);
@@ -226,6 +496,8 @@ export function WorkspacePanel({
   // Where the list and the area around it were scrolled, kept with the workspace group.
   useScrollMemory(listRef, "list", query.isSuccess);
   useScrollMemory(areaRef, "area", query.isSuccess);
+  // A phone scrolls the whole panel as one page (12-30): that scroll is kept too.
+  useScrollMemory(sectionRef, "page", query.isSuccess);
   const flushTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingRef = useRef(pending);
   useEffect(() => {
@@ -329,7 +601,11 @@ export function WorkspacePanel({
   }
   if (!view || !spec) {
     return (
-      <section className="h-full animate-pulse rounded-2xl border border-gold/20 bg-panel/95" />
+      // The same ref as the loaded panel: its size is measured from the first frame.
+      <section
+        ref={sectionRef}
+        className="h-full animate-pulse rounded-2xl border border-gold/20 bg-panel/95"
+      />
     );
   }
 
@@ -368,9 +644,10 @@ export function WorkspacePanel({
   // On a phone the lineup and pick boards scroll as one page with the header, so the work gets
   // the screen instead of a sliver under a pinned header (owner 12-28: "On the phone I can't see
   // the work"). The list layout keeps its own scroller (it only draws the rows in view).
-  const flow =
-    (size === "mobile" || size === "compact") &&
-    (spec.layout?.kind === "auto-rows" || spec.layout?.kind === "pick");
+  // 12-30 the list layout too (owner, on a phone: "I can't see shit"): a narrow panel shows each
+  // item as a card in the page's own scroll, never a sideways table in a small box.
+  const narrow = size === "mobile" || size === "compact";
+  const flow = narrow;
   const submittedAt = view.submission?.at;
   const filters: { id: Filter; label: string }[] = [
     { id: "all", label: `All ${total}` },
@@ -398,6 +675,64 @@ export function WorkspacePanel({
         ]
       : []),
   ];
+
+  // Search, filters and "all" buttons: above the list on a desk, inside the list sheet on a phone.
+  const controls = (
+    <div className="space-y-2 border-b border-line px-4 pb-3">
+      <label className="flex min-h-10 items-center gap-2 rounded-lg border border-line-strong bg-bg px-3 focus-within:border-gold">
+        <Search strokeWidth={1.5} className="h-4 w-4 shrink-0 text-faint" />
+        <span className="sr-only">Search this workspace</span>
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search"
+          className="min-w-0 flex-1 bg-transparent text-[0.86rem] text-ink placeholder:text-faint focus:outline-none"
+        />
+      </label>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
+        {filters.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            aria-pressed={filter === f.id}
+            onClick={() => setFilter(f.id)}
+            className={cx(
+              "min-h-8 shrink-0 rounded-full border px-3 text-[0.76rem] tabular-nums",
+              filter === f.id
+                ? "border-gold/60 text-gold"
+                : "border-line text-muted hover:text-ink",
+            )}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+      {choices.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.76rem] text-faint">
+          <span>{shown.length === total ? "All" : `${shown.length} shown`}:</span>
+          {choices.map((c) => (
+            <button
+              key={c.value}
+              type="button"
+              disabled={!shown.length}
+              onClick={() => choose(Object.fromEntries(shown.map((i) => [i.id, c.value])))}
+              className="min-h-8 hover:text-gold disabled:opacity-40"
+            >
+              {c.label} all
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={!shown.length}
+            onClick={() => choose(Object.fromEntries(shown.map((i) => [i.id, null])))}
+            className="min-h-8 hover:text-gold disabled:opacity-40"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   const minimize = () => {
     void flush().catch(() => undefined);
@@ -433,15 +768,15 @@ export function WorkspacePanel({
         className={cx(
           // A narrow panel: the buttons wrap under the title instead of squeezing it (11-19).
           "flex flex-wrap items-start gap-x-3 gap-y-1",
-          chrome?.compact ? "px-4 pt-3 pb-2" : "px-5 pt-4 pb-3",
+          narrow || chrome?.compact ? "px-4 pt-3 pb-2" : "px-5 pt-4 pb-3",
         )}
       >
-        <ToolImage id="forge" className="mt-0.5 h-11 w-11" />
-        <div className="min-w-0 flex-1 basis-44">
+        <ToolImage id="forge" className={cx("mt-0.5", narrow ? "h-8 w-8" : "h-11 w-11")} />
+        <div className={cx("min-w-0 flex-1", narrow ? "basis-0" : "basis-44")}>
           <h2
             className={cx(
               "truncate font-display leading-tight text-ink",
-              chrome?.compact ? "text-[1.3rem]" : "text-[1.5rem]",
+              narrow ? "text-[1.1rem]" : chrome?.compact ? "text-[1.3rem]" : "text-[1.5rem]",
             )}
           >
             {spec.title}
@@ -449,7 +784,9 @@ export function WorkspacePanel({
           <p className="mt-0.5 text-[0.78rem] text-muted" data-testid="workspace-kind">
             <span className="text-gold">The Forge</span>
             {temporary
-              ? ` · in progress, from ${aiName} · not saved yet`
+              ? narrow
+                ? " · in progress"
+                : ` · in progress, from ${aiName} · not saved yet`
               : ` · saved in the Forge Library${view.folder ? ` · ${view.folder}` : ""}`}
           </p>
           {prev && nextWs && (
@@ -561,247 +898,231 @@ export function WorkspacePanel({
               />
             ) : (
               <>
-                <div className="space-y-2 border-b border-line px-4 pb-3">
-                  <label className="flex min-h-10 items-center gap-2 rounded-lg border border-line-strong bg-bg px-3 focus-within:border-gold">
-                    <Search strokeWidth={1.5} className="h-4 w-4 shrink-0 text-faint" />
-                    <span className="sr-only">Search this workspace</span>
-                    <input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Search"
-                      className="min-w-0 flex-1 bg-transparent text-[0.86rem] text-ink placeholder:text-faint focus:outline-none"
-                    />
-                  </label>
-                  <div className="flex gap-1.5 overflow-x-auto" role="group" aria-label="Show">
-                    {filters.map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        aria-pressed={filter === f.id}
-                        onClick={() => setFilter(f.id)}
-                        className={cx(
-                          "min-h-8 shrink-0 rounded-full border px-3 text-[0.76rem] tabular-nums",
-                          filter === f.id
-                            ? "border-gold/60 text-gold"
-                            : "border-line text-muted hover:text-ink",
-                        )}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-                  {choices.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.76rem] text-faint">
-                      <span>{shown.length === total ? "All" : `${shown.length} shown`}:</span>
-                      {choices.map((c) => (
-                        <button
-                          key={c.value}
-                          type="button"
-                          disabled={!shown.length}
-                          onClick={() =>
-                            choose(Object.fromEntries(shown.map((i) => [i.id, c.value])))
-                          }
-                          className="min-h-8 hover:text-gold disabled:opacity-40"
-                        >
-                          {c.label} all
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        disabled={!shown.length}
-                        onClick={() => choose(Object.fromEntries(shown.map((i) => [i.id, null])))}
-                        className="min-h-8 hover:text-gold disabled:opacity-40"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </div>
+                {!narrow && controls}
 
-                {/* The list scrolls by itself; only the rows in view are drawn. */}
-                <div
-                  ref={listRef}
-                  onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-                  // Solid behind the rows: the window may sit on a theme's moving art.
-                  className="relative min-h-[13rem] flex-1 overflow-auto bg-panel/95"
-                  data-testid="workspace-list"
-                >
+                {narrow ? (
+                  <>
+                    <PhoneSummary
+                      total={total}
+                      decided={decided}
+                      choices={choices}
+                      counts={counts}
+                      hasChoices={choices.length > 0}
+                      onOpen={() => setSheet(true)}
+                    />
+                    {sheet && (
+                      <ListSheet
+                        title={spec.title}
+                        progress={
+                          choices.length ? `${decided} of ${total} decided` : `${total} items`
+                        }
+                        onClose={() => setSheet(false)}
+                      >
+                        {controls}
+                        <CardList
+                          items={shown}
+                          columns={spec.columns}
+                          choices={choices}
+                          choiceOf={choiceOf}
+                          choose={choose}
+                          aiName={aiName}
+                          nameOf={nameOf}
+                          title={spec.title}
+                          sort={sort}
+                          setSort={setSort}
+                          {...(plan && planned ? { plan } : {})}
+                        />
+                      </ListSheet>
+                    )}
+                  </>
+                ) : (
+                  /* The list scrolls by itself; only the rows in view are drawn. */
                   <div
-                    style={{ minWidth }}
-                    role="table"
-                    aria-label={spec.title}
-                    aria-rowcount={shown.length + 1}
+                    ref={listRef}
+                    onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+                    // Solid behind the rows: the window may sit on a theme's moving art.
+                    className="relative min-h-[13rem] flex-1 overflow-auto bg-panel/95"
+                    data-testid="workspace-list"
                   >
                     <div
-                      role="row"
-                      aria-rowindex={1}
-                      className="sticky top-0 z-10 grid items-center gap-2 border-b border-line bg-panel px-4 text-[0.72rem] tracking-wide text-faint uppercase"
-                      style={{ gridTemplateColumns: template, height: 34 }}
+                      style={{ minWidth }}
+                      role="table"
+                      aria-label={spec.title}
+                      aria-rowcount={shown.length + 1}
                     >
-                      {spec.columns.map((c) => {
-                        const on = sort?.key === c.key;
-                        return (
-                          <span
-                            key={c.key}
-                            role="columnheader"
-                            aria-sort={on ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}
-                            className="min-w-0"
-                          >
-                            <button
-                              type="button"
-                              aria-label={`Sort by ${c.label}`}
-                              onClick={() =>
-                                setSort(
-                                  !on
-                                    ? { key: c.key, dir: 1 }
-                                    : sort!.dir === 1
-                                      ? { key: c.key, dir: -1 }
-                                      : undefined,
-                                )
-                              }
-                              className={cx(
-                                "flex w-full min-w-0 items-center gap-1 text-left hover:text-gold",
-                                on && "text-gold",
-                              )}
-                            >
-                              <span className="truncate">{c.label}</span>
-                              {on &&
-                                (sort!.dir === 1 ? (
-                                  <ArrowUp strokeWidth={1.5} className="h-3 w-3 shrink-0" />
-                                ) : (
-                                  <ArrowDown strokeWidth={1.5} className="h-3 w-3 shrink-0" />
-                                ))}
-                            </button>
-                          </span>
-                        );
-                      })}
-                      {planned && (
-                        <span
-                          role="columnheader"
-                          className={cx("flex items-center", STICKY)}
-                          style={{ right: planRight }}
-                        >
-                          Plan
-                        </span>
-                      )}
-                      {choices.length > 0 && (
-                        <span
-                          role="columnheader"
-                          className={cx("flex items-center", STICKY)}
-                          style={{ right: 0 }}
-                        >
-                          Your choice
-                        </span>
-                      )}
-                    </div>
-                    {shown.length === 0 ? (
-                      <p className="px-4 py-8 text-center text-[0.86rem] text-faint">
-                        Nothing matches.
-                      </p>
-                    ) : (
                       <div
-                        role="rowgroup"
-                        style={{ height: shown.length * ROW, position: "relative" }}
+                        role="row"
+                        aria-rowindex={1}
+                        className="sticky top-0 z-10 grid items-center gap-2 border-b border-line bg-panel px-4 text-[0.72rem] tracking-wide text-faint uppercase"
+                        style={{ gridTemplateColumns: template, height: 34 }}
                       >
-                        {shown.slice(start, end).map((item, n) => {
-                          const c = choiceOf(item);
-                          const band =
-                            item.group !== undefined ? (groupBand.get(item.group) ?? 0) % 2 : 0;
+                        {spec.columns.map((c) => {
+                          const on = sort?.key === c.key;
                           return (
-                            <div
-                              key={item.id}
-                              role="row"
-                              aria-rowindex={start + n + 2}
-                              data-testid="workspace-row"
-                              data-capture-item
-                              data-capture-label={nameOf(item.id)}
-                              data-item={item.id}
-                              className={cx(
-                                "absolute inset-x-0 grid items-center gap-2 border-b border-line/60 px-4 text-[0.84rem] text-ink",
-                                band ? "bg-raised/50" : "",
-                                "hover:bg-raised",
-                              )}
-                              style={{
-                                top: (start + n) * ROW,
-                                height: ROW,
-                                gridTemplateColumns: template,
-                              }}
-                              title={item.warning ? `${item.id}\n${item.warning}` : item.id}
+                            <span
+                              key={c.key}
+                              role="columnheader"
+                              aria-sort={
+                                on ? (sort!.dir === 1 ? "ascending" : "descending") : "none"
+                              }
+                              className="min-w-0"
                             >
-                              {spec.columns.map((col, k) => (
-                                <span
-                                  key={col.key}
-                                  role="cell"
-                                  className="flex min-w-0 items-center gap-1.5 truncate"
-                                >
-                                  {k === 0 && item.warning && (
-                                    <TriangleAlert
-                                      strokeWidth={1.5}
-                                      className="h-3.5 w-3.5 shrink-0 text-amber"
-                                      aria-label={item.warning}
-                                    />
-                                  )}
-                                  <span className="truncate">
-                                    <Cell column={col} value={item.values[col.key]} />
-                                  </span>
-                                </span>
-                              ))}
-                              {planned && (
-                                <span
-                                  role="cell"
-                                  className={cx("flex min-w-0 items-center", STICKY)}
-                                  style={{ right: planRight }}
-                                >
-                                  {plan!.items[item.id] ? (
-                                    <ItemBadge
-                                      status={plan!.items[item.id]!.status}
-                                      result={plan!.items[item.id]!.result}
-                                    />
+                              <button
+                                type="button"
+                                aria-label={`Sort by ${c.label}`}
+                                onClick={() =>
+                                  setSort(
+                                    !on
+                                      ? { key: c.key, dir: 1 }
+                                      : sort!.dir === 1
+                                        ? { key: c.key, dir: -1 }
+                                        : undefined,
+                                  )
+                                }
+                                className={cx(
+                                  "flex w-full min-w-0 items-center gap-1 text-left hover:text-gold",
+                                  on && "text-gold",
+                                )}
+                              >
+                                <span className="truncate">{c.label}</span>
+                                {on &&
+                                  (sort!.dir === 1 ? (
+                                    <ArrowUp strokeWidth={1.5} className="h-3 w-3 shrink-0" />
                                   ) : (
-                                    <span className="text-[0.7rem] text-faint">-</span>
-                                  )}
-                                </span>
-                              )}
-                              {choices.length > 0 && (
-                                <span
-                                  role="cell"
-                                  className={cx("flex gap-1", STICKY)}
-                                  style={{ right: 0 }}
-                                  aria-label="Your choice"
-                                >
-                                  {choices.map((ch) => {
-                                    const on = c.value === ch.value;
-                                    return (
-                                      <button
-                                        key={ch.value}
-                                        type="button"
-                                        aria-pressed={on}
-                                        title={
-                                          on && c.suggested ? `Suggested by ${aiName}` : undefined
-                                        }
-                                        onClick={() =>
-                                          choose({
-                                            [item.id]: on && !c.suggested ? null : ch.value,
-                                          })
-                                        }
-                                        className={cx(
-                                          "min-h-8 flex-1 rounded-md border px-1.5 text-[0.74rem] transition-colors",
-                                          toneClass(ch.tone, on, c.suggested),
-                                        )}
-                                      >
-                                        {ch.label}
-                                      </button>
-                                    );
-                                  })}
-                                </span>
-                              )}
-                            </div>
+                                    <ArrowDown strokeWidth={1.5} className="h-3 w-3 shrink-0" />
+                                  ))}
+                              </button>
+                            </span>
                           );
                         })}
+                        {planned && (
+                          <span
+                            role="columnheader"
+                            className={cx("flex items-center", STICKY)}
+                            style={{ right: planRight }}
+                          >
+                            Plan
+                          </span>
+                        )}
+                        {choices.length > 0 && (
+                          <span
+                            role="columnheader"
+                            className={cx("flex items-center", STICKY)}
+                            style={{ right: 0 }}
+                          >
+                            Your choice
+                          </span>
+                        )}
                       </div>
-                    )}
+                      {shown.length === 0 ? (
+                        <p className="px-4 py-8 text-center text-[0.86rem] text-faint">
+                          Nothing matches.
+                        </p>
+                      ) : (
+                        <div
+                          role="rowgroup"
+                          style={{ height: shown.length * ROW, position: "relative" }}
+                        >
+                          {shown.slice(start, end).map((item, n) => {
+                            const c = choiceOf(item);
+                            const band =
+                              item.group !== undefined ? (groupBand.get(item.group) ?? 0) % 2 : 0;
+                            return (
+                              <div
+                                key={item.id}
+                                role="row"
+                                aria-rowindex={start + n + 2}
+                                data-testid="workspace-row"
+                                data-capture-item
+                                data-capture-label={nameOf(item.id)}
+                                data-item={item.id}
+                                className={cx(
+                                  "absolute inset-x-0 grid items-center gap-2 border-b border-line/60 px-4 text-[0.84rem] text-ink",
+                                  band ? "bg-raised/50" : "",
+                                  "hover:bg-raised",
+                                )}
+                                style={{
+                                  top: (start + n) * ROW,
+                                  height: ROW,
+                                  gridTemplateColumns: template,
+                                }}
+                                title={item.warning ? `${item.id}\n${item.warning}` : item.id}
+                              >
+                                {spec.columns.map((col, k) => (
+                                  <span
+                                    key={col.key}
+                                    role="cell"
+                                    className="flex min-w-0 items-center gap-1.5 truncate"
+                                  >
+                                    {k === 0 && item.warning && (
+                                      <TriangleAlert
+                                        strokeWidth={1.5}
+                                        className="h-3.5 w-3.5 shrink-0 text-amber"
+                                        aria-label={item.warning}
+                                      />
+                                    )}
+                                    <span className="truncate">
+                                      <Cell column={col} value={item.values[col.key]} />
+                                    </span>
+                                  </span>
+                                ))}
+                                {planned && (
+                                  <span
+                                    role="cell"
+                                    className={cx("flex min-w-0 items-center", STICKY)}
+                                    style={{ right: planRight }}
+                                  >
+                                    {plan!.items[item.id] ? (
+                                      <ItemBadge
+                                        status={plan!.items[item.id]!.status}
+                                        result={plan!.items[item.id]!.result}
+                                      />
+                                    ) : (
+                                      <span className="text-[0.7rem] text-faint">-</span>
+                                    )}
+                                  </span>
+                                )}
+                                {choices.length > 0 && (
+                                  <span
+                                    role="cell"
+                                    className={cx("flex gap-1", STICKY)}
+                                    style={{ right: 0 }}
+                                    aria-label="Your choice"
+                                  >
+                                    {choices.map((ch) => {
+                                      const on = c.value === ch.value;
+                                      return (
+                                        <button
+                                          key={ch.value}
+                                          type="button"
+                                          aria-pressed={on}
+                                          title={
+                                            on && c.suggested ? `Suggested by ${aiName}` : undefined
+                                          }
+                                          onClick={() =>
+                                            choose({
+                                              [item.id]: on && !c.suggested ? null : ch.value,
+                                            })
+                                          }
+                                          className={cx(
+                                            "min-h-8 flex-1 rounded-md border px-1.5 text-[0.74rem] transition-colors",
+                                            toneClass(ch.tone, on, c.suggested),
+                                          )}
+                                        >
+                                          {ch.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </>
             )}
           </div>
@@ -809,10 +1130,27 @@ export function WorkspacePanel({
       )}
 
       {choices.length > 0 && (
-        <footer className="border-t border-line bg-panel/95 px-4 py-3 backdrop-blur-sm">
-          <div className="mb-2 flex items-center gap-3">
+        <footer
+          className={cx(
+            "border-t border-line bg-panel/95 backdrop-blur-sm",
+            // A phone gets one slim row (owner 12-30: "making the send button huge so it's
+            // blocking off viewing"): count and bar on the left, a normal-sized Send on the right.
+            narrow ? "flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2" : "px-4 py-3",
+            // In a page that scrolls as one, Send stays on screen.
+            flow && "sticky bottom-0 z-20",
+          )}
+        >
+          <div
+            className={cx(
+              "flex items-center gap-3",
+              narrow ? "min-w-0 flex-1 flex-col-reverse items-stretch gap-1" : "mb-2",
+            )}
+          >
             <div
-              className="h-1.5 flex-1 overflow-hidden rounded-full bg-line"
+              className={cx(
+                "flex-1 overflow-hidden rounded-full bg-line",
+                narrow ? "h-1" : "h-1.5",
+              )}
               role="progressbar"
               aria-label="Decided"
               aria-valuemin={0}
@@ -835,10 +1173,10 @@ export function WorkspacePanel({
                 : `${decided} of ${total} decided`}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className={cx("flex flex-wrap items-center gap-3", narrow && "shrink-0")}>
             <Button
               tone="primary"
-              className="ml-auto"
+              className={narrow ? "min-h-10 px-4 text-[0.82rem]" : "ml-auto"}
               disabled={submit.isPending || decided === 0}
               onClick={() => void doSubmit().catch(() => undefined)}
             >
@@ -848,7 +1186,14 @@ export function WorkspacePanel({
                   (pick ? `Send my selection to ${aiName}` : "Submit decisions"))}
             </Button>
           </div>
-          <p className="mt-2 text-[0.74rem] text-faint" role="status">
+          <p
+            className={cx(
+              "text-[0.74rem] text-faint",
+              narrow ? "sr-only" : "mt-2",
+              narrow && (submit.isError || select.isError) && "not-sr-only basis-full text-bad",
+            )}
+            role="status"
+          >
             {submit.isError
               ? (submit.error as Error).message
               : select.isError

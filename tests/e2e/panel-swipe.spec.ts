@@ -170,8 +170,10 @@ test.describe("the phone's panel ring", () => {
         ),
       )
       .toBeGreaterThan(200);
-    await page.evaluate(() => window.scrollTo({ top: 150, behavior: "instant" }));
-    await expect.poll(scrollOf).toBeGreaterThan(100);
+    // Not so far that the panel's header (one slim row on a phone, 12-30) leaves the screen: a
+    // swipe goes across the header.
+    await page.evaluate(() => window.scrollTo({ top: 80, behavior: "instant" }));
+    await expect.poll(scrollOf).toBeGreaterThan(60);
 
     // Leave by swiping (where the page is), back past Plex to Ember.
     await swipe(page, 1);
@@ -197,7 +199,7 @@ test.describe("the phone's panel ring", () => {
       "aria-selected",
       "true",
     );
-    await expect.poll(scrollOf).toBeGreaterThan(100);
+    await expect.poll(scrollOf).toBeGreaterThan(60);
   });
 
   test("scrolling up and down, and a sideways tab bar, never switch", async ({ page }) => {

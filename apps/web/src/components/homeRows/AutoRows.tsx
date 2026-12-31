@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -18,15 +18,22 @@ import {
 } from "lucide-react";
 import {
   CATEGORY_EVERY,
+  CATEGORY_EVERY_VALUES,
   CONTENT_EVERY,
+  CONTENT_EVERY_VALUES,
+  EVERY_WORDS,
   libraryWord,
   lineupByLibrary,
+  lineupSchedule,
   rowLibraries,
   type AutoRow,
   type AutoRowsView,
   type CategoryEvery,
   type ContentEvery,
+  type LineupSchedule,
 } from "@dragon-control/core";
+import { useAsk } from "../../data/cave";
+import { emberMarkSeen } from "../ember/EmberMark";
 import { plexArt } from "../../data/dashboards";
 import {
   useAutoAction,
@@ -60,6 +67,8 @@ const when = (iso?: string) =>
   iso
     ? new Date(iso).toLocaleString(undefined, {
         weekday: "short",
+        month: "short",
+        day: "numeric",
         hour: "numeric",
         minute: "2-digit",
       })
@@ -133,6 +142,10 @@ export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; ser
   const [jobId, setJobId] = useState<string>();
   const v = view.data;
 
+  const ask = useAsk();
+  // Build with Ember goes straight to the Forge (12-30, the owner): the lineup sheet opens, and
+  // Ember gets the setup request in the background, beside the sheet, instead of the chat opening
+  // over it. Only the very first press anywhere shows the note that Ember uses the AI plan.
   const edit = async () => {
     const fresh = !v || v.state === "off";
     const out = (await act.mutateAsync({ path: "/enable" })) as {
@@ -143,8 +156,18 @@ export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; ser
       id: out.workspaceId,
       ...(out.view.conversationId ? { conversationId: out.view.conversationId } : {}),
     });
-    if (fresh || !out.view.conversationId)
-      cave.ask(setupPrompt(serverName, fresh).replace("serviceId=...", `serviceId=${serviceId}`));
+    if (!fresh && out.view.conversationId) return;
+    const text = setupPrompt(serverName, fresh).replace("serviceId=...", `serviceId=${serviceId}`);
+    if (!emberMarkSeen()) return cave.ask(text);
+    ask.mutate(
+      { text, ...(out.view.conversationId ? { conversationId: out.view.conversationId } : {}) },
+      {
+        onSuccess: (r) => {
+          cave.select(r.conversationId);
+          act.mutate({ path: "/conversation", body: { conversationId: r.conversationId } });
+        },
+      },
+    );
   };
 
   if (view.isLoading) return <Skeleton className="h-24" />;
@@ -192,12 +215,19 @@ export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; ser
         </div>
         {/* Its own line, full width: beside the switch a phone squeezed it to a word a line. */}
         <p className="w-full text-[0.82rem] text-muted">
-          Fresh discovery rows from the library you already own: new titles every morning, new
-          categories every week. Your own rows and Continue Watching stay as they are.
+          Fresh discovery rows from the library you already own, with new titles and new categories
+          on the schedule you choose. Your own rows and Continue Watching stay as they are.
         </p>
       </div>
 
       {v?.reason && <p className="mt-3 text-[0.82rem] text-bad">{v.reason}</p>}
+      {!on && (
+        <div className="mt-3">
+          <Button tone="primary" onClick={() => void edit()} data-testid="auto-rows-build">
+            <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Build with Ember
+          </Button>
+        </div>
+      )}
 
       {on && (
         <div className="mt-3 space-y-3">
@@ -210,7 +240,9 @@ export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; ser
               <div>
                 <dt className="text-faint">Next refresh</dt>
                 <dd className="text-ink">
-                  {state === "active" ? (when(v.nextContentAt) ?? "Soon") : "Paused"}
+                  {state === "active"
+                    ? (when(v.nextTitlesAt ?? v.nextContentAt) ?? "Soon")
+                    : "Paused"}
                 </dd>
               </div>
               <div>
@@ -228,9 +260,15 @@ export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; ser
               there.
             </p>
           )}
+          {v?.schedule && (v.draft?.rows.length || v.approved?.rows.length) ? (
+            <p className="text-[0.8rem] text-muted" data-testid="auto-rows-schedule-summary">
+              {scheduleSummary(v.schedule)} Set this on the Schedule tab.
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button tone="primary" onClick={() => void edit()} data-testid="auto-rows-edit">
-              <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Edit with Ember
+              <MessageCircle strokeWidth={1.5} className="h-4 w-4" />{" "}
+              {v?.approved ? "Edit with Ember" : "Build with Ember"}
             </Button>
             {(state === "active" || state === "error") && (
               <>
@@ -325,6 +363,196 @@ export function AutoRowsCard({ serviceId, serverName }: { serviceId: string; ser
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * The lineup's two schedules as the Automatic rows tab's switches set them (12-30): one source,
+ * the rows themselves, so the Forge and the tab always say the same.
+ */
+export function scheduleSummary(s: LineupSchedule): string {
+  const titles =
+    s.content === "never"
+      ? "Titles stay"
+      : `Titles refresh ${EVERY_WORDS[s.content].toLowerCase()}`;
+  const rows =
+    s.category === "never" ? "rows stay" : `rows change ${EVERY_WORDS[s.category].toLowerCase()}`;
+  return `${titles}, ${rows}.`;
+}
+
+function ScheduleLine({ scheme }: { scheme: AutoRowsView["draft"] }) {
+  if (!scheme) return null;
+  return (
+    <p className="text-[0.78rem] text-faint" data-testid="auto-rows-schedule-line">
+      {scheduleSummary(lineupSchedule(scheme))} Change this with the switches in Home rows,
+      Automatic rows.
+    </p>
+  );
+}
+
+/** The frequencies each switch offers, in order (12-30). */
+const CONTENT_CHOICES = CONTENT_EVERY_VALUES.filter((x) => x !== "never") as Exclude<
+  ContentEvery,
+  "never"
+>[];
+const CATEGORY_CHOICES = CATEGORY_EVERY_VALUES.filter((x) => x !== "never") as Exclude<
+  CategoryEvery,
+  "never"
+>[];
+
+/**
+ * The two switches, up front in the Automatic rows tab (12-30, the owner: "Toggling it on is the
+ * permission: it just auto redoes based on the time you set"). Each saves at once on the lineup
+ * (POST /api/home-rows/auto/schedule), which the Forge's row cards read too.
+ */
+export function AutoSwitches({ serviceId, view }: { serviceId: string; view: AutoRowsView }) {
+  const act = useAutoAction(serviceId);
+  const [saving, setSaving] = useState<keyof LineupSchedule>();
+  const [saved, setSaved] = useState<keyof LineupSchedule>();
+  const s = view.schedule ?? { content: "never", category: "never" };
+  const live = view.state === "active";
+  const save = (what: keyof LineupSchedule, value: string) => {
+    setSaving(what);
+    setSaved(undefined);
+    act.mutate(
+      { path: "/schedule", body: { [what]: value } },
+      {
+        onSuccess: () => setSaved(what),
+        onSettled: () => setSaving(undefined),
+      },
+    );
+  };
+  const note = (what: keyof LineupSchedule) =>
+    saving === what ? (
+      <span key="saving" className="hr-say text-faint" role="status">
+        Saving…
+      </span>
+    ) : saved === what ? (
+      <span key="saved" className="hr-say text-good" role="status">
+        Saved
+      </span>
+    ) : null;
+  const picker = <T extends string>(
+    what: keyof LineupSchedule,
+    choices: T[],
+    value: string,
+    label: string,
+  ) => (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      // One row even on a phone (12-30): a long choice wraps inside its own button instead.
+      className="flex gap-1 rounded-xl border border-line bg-bg/60 p-1"
+    >
+      {choices.map((c) => (
+        <button
+          key={c}
+          type="button"
+          role="radio"
+          aria-checked={value === c}
+          disabled={saving !== undefined}
+          onClick={() => value !== c && save(what, c)}
+          className={cx(
+            "hr-lift min-h-11 min-w-0 flex-1 basis-0 rounded-lg px-1.5 text-[0.8rem] leading-tight font-medium",
+            value === c ? "bg-gold text-bg" : "text-muted hover:text-ink",
+          )}
+          data-testid={`auto-rows-${what}-${c}`}
+        >
+          {EVERY_WORDS[c as keyof typeof EVERY_WORDS]}
+        </button>
+      ))}
+    </div>
+  );
+  const block = (what: keyof LineupSchedule, title: string, on: boolean, body: ReactNode) => (
+    <div
+      className="space-y-2 rounded-xl border border-line bg-raised/40 p-3"
+      data-testid={`auto-rows-switch-${what}`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <h4 className="min-w-0 flex-1 basis-40 text-[0.9rem] font-semibold text-ink">{title}</h4>
+        <span className="text-[0.76rem]" aria-live="polite">
+          {note(what)}
+        </span>
+        <Switch
+          checked={on}
+          label={title}
+          onChange={(next) =>
+            save(what, next ? (what === "content" ? "daily" : "weekly") : "never")
+          }
+        />
+      </div>
+      {body}
+    </div>
+  );
+  return (
+    <div className="space-y-2.5" data-testid="auto-rows-switches">
+      {block(
+        "content",
+        "Refresh titles automatically",
+        s.content !== "never",
+        s.content !== "never" ? (
+          <>
+            {picker("content", CONTENT_CHOICES, s.content, "How often titles refresh")}
+            <p className="text-[0.78rem] text-muted">
+              New titles in every row, from the library you own.
+              {live && view.nextTitlesAt ? ` Next title refresh: ${when(view.nextTitlesAt)}.` : ""}
+            </p>
+          </>
+        ) : (
+          <p className="text-[0.78rem] text-faint">Each row keeps its titles.</p>
+        ),
+      )}
+      {block(
+        "category",
+        "Change rows automatically",
+        s.category !== "never",
+        s.category !== "never" ? (
+          <>
+            {picker("category", CATEGORY_CHOICES, s.category, "How often rows change")}
+            <p className="text-[0.78rem] text-muted">
+              Ember picks new rows on this schedule and puts them on Plex herself. Turn off to
+              approve each change. Pinned rows stay.
+              {live && view.nextRowsAt ? ` Next new rows: ${when(view.nextRowsAt)}.` : ""}
+            </p>
+          </>
+        ) : (
+          <p className="text-[0.78rem] text-faint">
+            Rows keep their category. Nothing changes them without you.
+          </p>
+        ),
+      )}
+      {act.error && (
+        <p role="alert" className="text-[0.8rem] text-bad">
+          {act.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The Schedule tab (12-30): the two switches on their own, with when each runs next. */
+export function AutoSchedule({ serviceId }: { serviceId: string }) {
+  const view = useAutoRows(serviceId);
+  if (view.isLoading) return <Skeleton className="h-40" />;
+  const v = view.data;
+  if (!v?.schedule)
+    return (
+      <p className="text-[0.85rem] text-muted">
+        Build a lineup on the Automatic rows tab first; then choose here how often it changes.
+      </p>
+    );
+  return (
+    <div className="space-y-3">
+      {v.state === "setup" && !v.approved && (
+        <p className="text-[0.8rem] text-muted">
+          Saved with your lineup. It starts once you approve the lineup in the Forge.
+        </p>
+      )}
+      {v.state === "paused" && (
+        <p className="text-[0.8rem] text-muted">Paused: nothing runs until you resume.</p>
+      )}
+      <AutoSwitches serviceId={serviceId} view={v} />
+    </div>
   );
 }
 
@@ -533,6 +761,7 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
       </div>
 
       <div className={cx("space-y-3 p-4", !flow && "min-h-0 flex-1 overflow-y-auto")}>
+        {rows.length > 0 && <ScheduleLine scheme={v.draft ?? v.approved!} />}
         {!rows.length && (
           <div className="ar-empty rounded-2xl border border-dashed border-gold/30 p-6 text-center">
             <Sparkles strokeWidth={1.5} className="mx-auto h-7 w-7 text-gold" aria-hidden />

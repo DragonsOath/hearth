@@ -1649,8 +1649,26 @@ networking settings and anything with a password stay in Plex (shown locked, wit
 
 Build your Plex home screen. Open **Home rows** in the Lair (or **Design it in Home rows** on
 the Plex panel's Manage tab). The **Home** tab of the Plex, Jellyfin and Emby panels shows the
-result as the server lays it out, with **Edit home rows** to come back here. On a wide Home rows panel you see both halves; on a narrow one they are two
-tabs, **Your Home** and **Add a row**.
+result as the server lays it out, with **Edit home rows** to come back here.
+
+For Plex the panel has one tab per job, so there is little to scroll past:
+
+1. **Merged rows**: combine libraries of the same kind (only when you have two or more).
+2. **Your Home**: the rows themselves, where the panel opens.
+3. **Automatic rows**: Ember Automated Rows (below), with **Build with Ember**.
+4. **Schedule**: how often automatic rows refresh (once they are on).
+
+**Saved screens** is an extra tab for saved home screens. On a phone the tabs are one row of
+short names (**Merge**, **Home**, **Auto**, **Schedule**, **Saved**) and the media server is a
+one-line picker (only when you have more than one). Each tab starts with one plain sentence
+on what it is for. The first time you open Home rows with nothing set up (no merged libraries, no
+automatic rows), the tabs are numbered like an install guide, with **Next** and, on the optional
+steps, **Skip this step**; a finished step gets a check. **Finish** (or **I know my way around**)
+ends the guide, and from then on the panel opens on Your Home. A merge you changed and have not
+saved keeps a dot on the Merged rows tab, and the **Save to Plex** bar stays on every tab.
+
+On a wide panel Your Home shows both halves; on a narrow one they are two tabs, **Your rows** and
+**Add a row**.
 
 **Your Home** shows every row in the order Plex shows it, library by library, with posters.
 
@@ -1680,7 +1698,7 @@ Nothing changes on Plex while you arrange. Changes collect in the bar at the bot
 or **Save to Plex**, which shows exactly what will change and is one approval. Hearth reads it
 back from Plex afterwards.
 
-**Merge rows on Home** (under Your Home, when you have two or more libraries of a kind): a
+**Merge rows on Home** (the **Merged rows** tab, when you have two or more libraries of a kind): a
 merged row shows the titles from several libraries in one row, each title once. Recently Added and
 Recently Released are separate choices, and both start as a row per library.
 
@@ -1691,7 +1709,7 @@ Recently Released are separate choices, and both start as a row per library.
   and tap the libraries whose Recently Released you want in one row; they light up, and a second
   tap takes one out. The rest keep their own.
 
-Each has a tag, **Saved in Plex** or **Changed, not saved yet**, and your rows below change as you
+Each has a tag, **Saved in Plex** or **Changed, not saved yet**, and Your Home changes as you
 tap. Plex changes only with **Save to Plex**, together with your other changes.
 
 Plex has no setting for one Recently Released row (every row reads one library), so Hearth adds
@@ -1710,7 +1728,12 @@ then rescans, which can take a few minutes. A merge made before 11-09 (folders o
 listed twice) shows a warning. Merging a 4K library warns that friends streaming from outside the
 home may be offered the 4K copy.
 
-**Saved home screens** (at the top of Your Home): name the home screen as it is now, build
+Merged libraries are one library on Home for Ember too: a row she makes goes once, in the
+library whose rows show, never once per merged library. Her catalog lists a merged library's
+titles only there, and a plan step aimed at the merged library is moved there, with its titles
+found again by Plex's id for the film.
+
+**Saved home screens** (the **Saved screens** tab): name the home screen as it is now, build
 another, and switch between them; rows are only shown or hidden, never deleted. **Undo last
 switch** puts the one before back.
 
@@ -1764,8 +1787,9 @@ A home screen that feels fresh without adding a single movie. Discovery rows rot
 own, picked from the library you already own; Continue Watching, Recently Added and your own
 rows stay exactly as they are. Plex for now.
 
-**Turn it on** with the switch at the top of **Home rows**. Nothing on Plex changes yet: the
-lineup opens in the Forge beside Ember.
+**Turn it on** on the **Automatic rows** tab of **Home rows**, with the switch or **Build with
+Ember**. Nothing on Plex changes yet: the lineup opens straight in the Forge, and Ember gets
+the request beside it without the chat covering the sheet.
 
 - **Surprise me** puts together a starting lineup from row ideas that really fit your library
   (Hidden Gems, Need a Good Laugh?, Totally 80s, Movies Under 90 Minutes, Your Next Binge and
@@ -1774,8 +1798,8 @@ lineup opens in the Forge beside Ember.
 - **Replace** swaps one row for a different idea, in the same place, without touching the
   others. Press it again for another; an idea you passed over is not offered again.
 - **Refresh titles** keeps the idea and shows different titles.
-- **Edit** renames a row and sets its schedules: a new category every week, two weeks or
-  month (or never), and fresh titles every day or week (or never), and how many titles it shows.
+- **Edit** renames a row and sets its schedules: a new category every day, week, two weeks or
+  month (or never), and fresh titles every day, week or month (or never), and how many titles it shows.
 - **Pin** keeps a row's category; its titles still refresh.
 - The lineup is one list per library (Movies, TV Shows), as Plex keeps each library's rows
   together on Home: a movie row can never sit between two TV rows. Move rows up and down
@@ -1792,8 +1816,20 @@ time: fresh titles in each row, new categories for rotating rows when they are d
 titles featured least recently first, so you keep seeing ones you forgot you had. Later changes
 to the lineup are **Apply changes**, another plan to approve.
 
-The **Ember Automated Rows** card in Home rows shows the next and last refresh, with **Edit with
-Ember**, **Refresh now**, **Pause** (and **Resume**), and **History**: every refresh with its
+**Schedule** (its own tab once automatic rows are on) has two switches, saved at once:
+
+- **Refresh titles automatically**: **Daily**, **Weekly** or **Monthly**. Off, each row keeps its
+  titles.
+- **Change rows automatically**: **Daily**, **Weekly**, **Every two weeks** or **Monthly**. On, Ember
+  picks new rows for the rows that rotate and puts them on Plex herself on that schedule, with no
+  approval card each time (turning it on is your permission). Pinned rows stay. Off, nothing
+  changes the rows without you.
+
+The tab shows **Next title refresh** and **Next new rows**. The switches set every row's own
+schedule, so the Forge's row cards say the same. Only you can change them, not Ember.
+
+The **Automatic rows** tab shows the next and last refresh (a run that changed rows names them),
+with **Edit with Ember**, **Refresh now**, **Pause** (and **Resume**), and **History**: every refresh with its
 rows, and **Restore this lineup** to put an earlier one back (a plan to approve). If a refresh
 can't reach Plex, the rows stay as they were and Hearth tries again the next morning.
 

@@ -5,6 +5,8 @@ import {
   checkHomeRow,
   describeHomeRow,
   fuzzyRank,
+  homeLibraryOf,
+  libraryJoins,
   plexRowQuery,
   type HomeRow,
   type HomeRowPlacement,
@@ -583,9 +585,17 @@ export class HomeRows {
     const service = await this.plexService(serviceId);
     return this.use(service, "list titles for a Home row", "read", async (token) => {
       const base = service.localUrl;
-      const libraries = await this.libraries(base, token);
+      const all = await this.libraries(base, token);
+      // A library merged into another (Merge rows) is one library on Home: its titles are listed
+      // once, under the library whose rows show them (12-30: two "Family Movie Night" rows).
+      const joins = libraryJoins(all);
+      const libraries = all.map((l) => {
+        const into = homeLibraryOf(joins, l.id);
+        return into === l.id ? l : { ...l, mergedInto: into };
+      });
       const titles: CatalogTitle[] = [];
       for (const lib of libraries) {
+        if ("mergedInto" in lib) continue;
         const r = await this.json<{
           MediaContainer?: {
             Metadata?: {
@@ -640,7 +650,11 @@ export class HomeRows {
       async (token) => {
         const base = service.localUrl;
         const out: AutoRowTitle[] = [];
-        for (const lib of await this.libraries(base, token)) {
+        const libs = await this.libraries(base, token);
+        const joins = libraryJoins(libs);
+        for (const lib of libs) {
+          // A merged library's titles are in the one it is merged into: never a lineup of its own.
+          if (homeLibraryOf(joins, lib.id) !== lib.id) continue;
           const r = await this.json<{
             MediaContainer?: {
               Metadata?: {
@@ -902,18 +916,80 @@ export class HomeRows {
 
   /* ---------- Apply and undo (planned steps of app-plex-control) ---------- */
 
+  /**
+   * A new row asked for in a library merged into another (Merge rows: its folders are added to
+   * the other, and it is in the sidebar only, so its own rows never show on Home) goes to the
+   * library whose rows show instead (12-30, the owner: "Family Movie Night" twice, once in Movies
+   * and once in New Releases, merged into it). That library lists the merged one's titles under
+   * its own ratingKeys, so hand-picked titles are found again there: by Plex's guid, else by title
+   * and year. A title it does not list yet (a scan still running) is left out and said so. A saved
+   * row (rowId) stays where it is.
+   */
+  private async toHomeLibrary(
+    base: string,
+    token: string,
+    row: HomeRow,
+    libs: { id: string; title: string; type: string; folders?: string[]; visibility?: string }[],
+  ): Promise<{ row: HomeRow; from?: string; dropped: number }> {
+    if (row.id) return { row, dropped: 0 };
+    const into = homeLibraryOf(libraryJoins(libs), row.libraryId);
+    const target = libs.find((l) => l.id === into);
+    if (into === row.libraryId || !target) return { row, dropped: 0 };
+    const moved: HomeRow = { ...row, libraryId: into, libraryName: target.title, after: "" };
+    const keys = row.rules.titles;
+    if (!keys?.length) return { row: moved, from: row.libraryId, dropped: 0 };
+    type Listed = { ratingKey?: string; title?: string; year?: number; guid?: string };
+    const list = async (id: string, type: string) =>
+      (
+        await this.json<{ MediaContainer?: { Metadata?: Listed[] } }>(
+          base,
+          token,
+          `/library/sections/${encodeURIComponent(id)}/all?type=${TYPE[type] ?? 1}`,
+        )
+      ).MediaContainer?.Metadata ?? [];
+    const there = await list(into, target.type);
+    const here = await list(row.libraryId, target.type);
+    const name = (m: Listed) => `${(m.title ?? "").trim().toLowerCase()}|${m.year ?? ""}`;
+    const byKey = new Set(there.map((m) => String(m.ratingKey)));
+    const byGuid = new Map(there.filter((m) => m.guid).map((m) => [m.guid!, String(m.ratingKey)]));
+    const byName = new Map(there.map((m) => [name(m), String(m.ratingKey)]));
+    const titles: string[] = [];
+    let dropped = 0;
+    for (const k of keys) {
+      const m = here.find((x) => String(x.ratingKey) === k);
+      const found = byKey.has(k)
+        ? k
+        : m
+          ? ((m.guid ? byGuid.get(m.guid) : undefined) ?? byName.get(name(m)))
+          : undefined;
+      if (found && !titles.includes(found)) titles.push(found);
+      else if (!found) dropped++;
+    }
+    if (!titles.length)
+      throw new Error(
+        `${libs.find((l) => l.id === row.libraryId)?.title ?? "That library"} is merged into ${target.title} on Home, and ${target.title} does not list these titles yet. Scan ${target.title}, then plan the row again.`,
+      );
+    return { row: { ...moved, rules: { titles } }, from: row.libraryId, dropped };
+  }
+
   async plan(
     op: "home-row-apply" | "home-row-undo",
     service: { id: string; name: string; localUrl: string },
     params: StepParams | undefined,
     base: PlannedStep,
   ): Promise<PlannedStep> {
-    const row = await this.rowOf(params, service.id);
-    if (!row) throw new Error("That Home Rows row is gone.");
-    if (row.serviceId !== service.id) throw new Error("That row is for another Plex.");
-    if (op === "home-row-undo" && !row.id) throw new Error("Say which saved row to undo (rowId).");
+    const asked = await this.rowOf(params, service.id);
+    if (!asked) throw new Error("That Home Rows row is gone.");
+    if (asked.serviceId !== service.id) throw new Error("That row is for another Plex.");
+    if (op === "home-row-undo" && !asked.id)
+      throw new Error("Say which saved row to undo (rowId).");
     return this.use(service, `read Plex to plan ${op}`, "read", async (token) => {
       const url = service.localUrl;
+      const libs = op === "home-row-apply" ? await this.libraries(url, token) : [];
+      // A new row for a library merged into another goes to that one (12-30).
+      const home =
+        op === "home-row-apply" ? await this.toHomeLibrary(url, token, asked, libs) : undefined;
+      const row = home?.row ?? asked;
       const now = await this.hubs(url, token, row.libraryId);
       const snapshot = rowsSignature(now);
       if (op === "home-row-undo") {
@@ -948,7 +1024,6 @@ export class HomeRows {
         };
       }
       const handPicked = row.rules.titles;
-      const libs = await this.libraries(url, token);
       const lib0 = libs.find((l) => l.id === row.libraryId);
       if (!lib0) throw new Error("Plex does not have that library any more.");
       const { lib, query } = handPicked
@@ -981,6 +1056,17 @@ export class HomeRows {
       const after = row.after ? now.find((h) => h.id === row.after) : undefined;
       if (row.after && !after)
         throw new Error("The row this one goes after is gone from Plex. Pick its place again.");
+      // The merged libraries this row stands for: the one it was asked for, and any a combined
+      // step of the same plan brought in (plex-plan-chain.ts sameRowSteps).
+      const mergedIds = [
+        ...new Set([
+          ...(home?.from ? [home.from] : []),
+          ...String(params?.mergedFrom ?? "")
+            .split(",")
+            .filter((x) => /^\d+$/.test(x) && x !== row.libraryId),
+        ]),
+      ];
+      const merged = mergedIds.map((id) => libs.find((l) => l.id === id)?.title ?? `Library ${id}`);
       const audience = row.placement.shared
         ? "You on Home, and everyone you share the library with on Friends' Home"
         : row.placement.home
@@ -1020,6 +1106,15 @@ export class HomeRows {
                 ? "the same collection, its rules updated"
                 : "a new smart collection Plex keeps current",
             },
+        ...(merged.length
+          ? [
+              {
+                name: "Merged libraries",
+                before: "",
+                after: `${merged.join(" and ")} ${merged.length === 1 ? "is" : "are"} merged into ${lib.title} on Home, so the row goes in ${lib.title} once${home?.dropped ? ` (${home.dropped} ${home.dropped === 1 ? "title is" : "titles are"} not in ${lib.title} yet, so left out)` : ""}`,
+              },
+            ]
+          : []),
         {
           name: "Note",
           before: "",
@@ -1044,6 +1139,7 @@ export class HomeRows {
           after: row.after,
           from: snapshot,
           ...(existing ? { collectionKey: existing.key } : {}),
+          ...(mergedIds.length ? { mergedFrom: mergedIds.join(",") } : {}),
         } as StepParams,
         change: { summary: `Apply “${row.name}” to Plex`, settings },
       };

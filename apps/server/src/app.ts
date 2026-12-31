@@ -4456,7 +4456,8 @@ export async function buildApp({
   // owner's own content); resuming automatic changes is the owner's alone.
   const autoRows = new AutoRows(handle, {
     pool: (id, fresh) => homeRows.pool(id, fresh),
-    publish: (id, want, drop) => homeRows.publishManaged(id, want, drop),
+    publish: (id, want, drop, layout) => homeRows.publishManaged(id, want, drop, layout),
+    home: (id, libraryIds) => homeRows.homeNow(id, libraryIds),
     name: async (id) =>
       (
         await handle.db

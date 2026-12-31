@@ -572,6 +572,7 @@ export class PlexOperations {
         run,
       );
       const lines = auto.summarize(before, draft);
+      const home = await auto.homeLines(service.id, draft);
       return {
         ...base,
         label:
@@ -590,6 +591,8 @@ export class PlexOperations {
           summary: `${draft.rows.length} automated row${draft.rows.length === 1 ? "" : "s"} on ${name}`,
           settings: [
             ...lines.map((l) => ({ name: "Row", before: "", after: l })),
+            // Each library's Home, top to bottom, with the rows Hearth never changes (12-31).
+            ...home.map((l) => ({ name: "Order on Home", before: "", after: l })),
             {
               name: "Afterwards",
               before: "",
@@ -599,7 +602,8 @@ export class PlexOperations {
             {
               name: "Your other rows",
               before: "as they are",
-              after: "not touched (Continue Watching, Recently Added and your own rows stay)",
+              after:
+                "never changed (Continue Watching, Recently Added and your own rows keep their titles and settings; they only sit where the lineup puts them)",
             },
           ],
         },

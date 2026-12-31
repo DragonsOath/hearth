@@ -119,7 +119,13 @@ export interface AutoRow {
   kinds: AutoRowKind[];
   /** How many titles it shows. */
   size: number;
-  /** Pinned: its category stays; its titles may still refresh. */
+  /**
+   * Pinned: the row never changes. Its category and its titles both stay: no scheduled change, no
+   * Surprise me, no refresh (owner 12-31: "I want certain rows pinned and never changed"). Before
+   * 12-31 a pin kept only the category and the titles still refreshed; pins saved then take this
+   * meaning. "Keep this category" (categoryEvery never) is the way to keep a category with fresh
+   * titles.
+   */
   pinned: boolean;
   categoryEvery: CategoryEvery;
   contentEvery: ContentEvery;
@@ -145,6 +151,12 @@ export interface AutoScheme {
    * Each library's rows in their order on Home, by library id (12-29). Plex keeps each
    * library's rows together, so a lineup is one ordered list per library, never one mixed list.
    * Lineups saved before this have none: their order comes from `rows` (see libraryOrder).
+   *
+   * A list may also name the library's other rows on Home (12-31), by Plex's own id for each
+   * ("movie.recentlyadded.1", "custom.collection.1.9001"): Recently Added, Recently Released and
+   * the owner's own rows. Those are locked rows: Hearth never changes them, and the list only says
+   * where the lineup's rows sit among them (see libraryLineup). A locked row not named keeps
+   * Plex's place for it, above the lineup's rows.
    */
   order?: Record<string, string[]>;
 }
@@ -700,12 +712,24 @@ function cleanTitles(v: unknown): Record<string, string[]> {
   return out;
 }
 
-/** Each library's row ids, as ids only. */
+/** A lineup row's id, as Hearth makes them (newRowId). */
+export const isAutoRowId = (id: string) => /^ar-[a-z0-9]{4,20}$/.test(id);
+/** A row's id as Plex gives them ("movie.recentlyadded.1", "tv.ondeck", "custom.collection.1.9001"). */
+const isPlexRowId = (id: string) => id.length <= 120 && /^[A-Za-z][\w:-]*(\.[\w:-]+)+$/.test(id);
+/**
+ * Whether an id in a library's order is a locked row (Plex's id for it, which always has a dot)
+ * and not one of the lineup's own rows (never a dot).
+ */
+export const isLockedRowId = (id: string) => id.includes(".");
+
+/** Each library's rows in order, as ids only: the lineup's rows and Plex's ids for locked rows. */
 function cleanOrder(v: unknown): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const [lib, ids] of Object.entries(v as Record<string, unknown>))
     if (/^\d+$/.test(lib) && Array.isArray(ids))
-      out[lib] = [...new Set(ids.map(String).filter((x) => /^ar-[a-z0-9]{4,20}$/.test(x)))];
+      out[lib] = [
+        ...new Set(ids.map(String).filter((x) => isAutoRowId(x) || isPlexRowId(x))),
+      ].slice(0, 80);
   return out;
 }
 
@@ -788,7 +812,7 @@ export function checkAutoRow(input: unknown, known?: Set<string>): AutoRow {
   );
   const size = Math.round(num(o.size) ?? AUTO_ROW_DEFAULTS.size);
   return {
-    id: /^ar-[a-z0-9]{4,20}$/.test(String(o.id)) ? String(o.id) : newRowId(),
+    id: isAutoRowId(String(o.id)) ? String(o.id) : newRowId(),
     name,
     purpose: clean(o.purpose, 200),
     source,
@@ -875,11 +899,37 @@ export interface AutoRowsView {
   /** The libraries the rows are in, by id: Plex's name for each and what it holds. */
   libraries?: Record<string, { name: string; kind: AutoRowKind }>;
   /**
+   * Each of those libraries' other rows on Home now, in Plex's order (12-31): the locked rows the
+   * lineup shows and never changes. Left out when Plex's rows could not be read.
+   */
+  home?: Record<string, LockedRow[]>;
+  /** Continue Watching is on Home: Plex's fixed first row, across every library. */
+  continueWatching?: boolean;
+  /**
    * On an edit's answer only: what Hearth did instead of what was asked, in plain words (for
    * example a mixed order of movie and TV rows, ordered within each library instead).
    */
   note?: string;
 }
+
+/**
+ * A row on Home that the lineup did not make (12-31): Plex's own (Recently Added, Recently
+ * Released) or one of the owner's. Shown in the lineup as a locked row. Hearth never changes it;
+ * it can only be moved within its library, to set where the lineup's rows sit around it.
+ */
+export interface LockedRow {
+  /** Plex's id for the row ("movie.recentlyadded.1"). */
+  id: string;
+  title: string;
+  /** Plex's own row, not a collection the owner (or Hearth's Home rows) put on Home. */
+  plex: boolean;
+}
+
+/** Plex's own rows by the middle of their id ("movie.recentlyadded", or ".2" on older ones). */
+export const plexRowKey = (id: string): string | undefined => {
+  const p = id.split(".");
+  return p[0] !== "custom" && p.length >= 2 ? p[1]! : undefined;
+};
 
 const PERIOD_DAYS: Record<Exclude<CategoryEvery | ContentEvery, "never">, number> = {
   daily: 1,
@@ -888,10 +938,10 @@ const PERIOD_DAYS: Record<Exclude<CategoryEvery | ContentEvery, "never">, number
   monthly: 30,
 };
 
-/** Whether a row's category, or its titles, are due for a change at `now`. */
+/** Whether a row's category, or its titles, are due for a change at `now`. A pinned row: never. */
 export function due(row: AutoRow, what: "category" | "content", now: Date): boolean {
   const every = what === "category" ? row.categoryEvery : row.contentEvery;
-  if (every === "never" || (what === "category" && row.pinned)) return false;
+  if (every === "never" || row.pinned) return false;
   const last = Date.parse((what === "category" ? row.categoryAt : row.contentAt) ?? "");
   if (Number.isNaN(last)) return true;
   // Half a day of slack: the morning refresh after an evening approval (or one that ran a little
@@ -930,24 +980,29 @@ export function nextLocalHour(now: Date, timeZone: string, hour: number): Date {
  * The owner's two switches (12-30: "an option to auto refresh titles ... Then a toggle to auto
  * update the rows completely"): how often every row gets fresh titles, and how often the rows that
  * rotate get a new category. They are kept on the rows themselves (each row's contentEvery and
- * categoryEvery), so the Forge's row cards and the tab always agree. Pinned rows keep their
- * category whatever the switch says.
+ * categoryEvery), so the Forge's row cards and the tab always agree. A pinned row never changes
+ * whatever the switches say: it takes the schedule like the others, and follows it once unpinned.
  */
 export interface LineupSchedule {
   content: ContentEvery;
   category: CategoryEvery;
 }
 
-/** The lineup's schedules as the switches show them: the first row's that is not "never". */
+/**
+ * The lineup's schedules as the switches show them: the first row's that is not "never", among
+ * the rows that are not pinned (all of them when every row is pinned, so a switch turned on never
+ * reads as off).
+ */
 export function lineupSchedule(s: Pick<AutoScheme, "rows">): LineupSchedule {
+  const free = s.rows.filter((r) => !r.pinned);
+  const rows = free.length ? free : s.rows;
   return {
-    content: s.rows.find((r) => r.contentEvery !== "never")?.contentEvery ?? "never",
-    category:
-      s.rows.find((r) => !r.pinned && r.categoryEvery !== "never")?.categoryEvery ?? "never",
+    content: rows.find((r) => r.contentEvery !== "never")?.contentEvery ?? "never",
+    category: rows.find((r) => r.categoryEvery !== "never")?.categoryEvery ?? "never",
   };
 }
 
-/** The lineup with a switch changed: every row takes it (a pinned row keeps its category). */
+/** The lineup with a switch changed: every row takes it (a pinned row waits until it is unpinned). */
 export function withSchedule<T extends Pick<AutoScheme, "rows">>(
   s: T,
   change: Partial<LineupSchedule>,
@@ -963,14 +1018,15 @@ export function withSchedule<T extends Pick<AutoScheme, "rows">>(
     rows: s.rows.map((r) => ({
       ...r,
       ...(content ? { contentEvery: content } : {}),
-      ...(category && !r.pinned ? { categoryEvery: category } : {}),
+      ...(category ? { categoryEvery: category } : {}),
     })),
   };
 }
 
 /**
  * When the next refresh of this kind happens: the first morning refresh (`hour` in the lineup's
- * time zone) at or after the soonest row is due. Undefined when no row has that schedule.
+ * time zone) at or after the soonest row is due. Undefined when no row has that schedule (pinned
+ * rows never count: nothing is due for them).
  */
 export function nextDueAt(
   s: Pick<AutoScheme, "rows" | "timezone">,
@@ -981,7 +1037,7 @@ export function nextDueAt(
   let soonest: number | undefined;
   for (const r of s.rows) {
     const every = what === "category" ? r.categoryEvery : r.contentEvery;
-    if (every === "never" || (what === "category" && r.pinned)) continue;
+    if (every === "never" || r.pinned) continue;
     const last = Date.parse((what === "category" ? r.categoryAt : r.contentAt) ?? "");
     const at = Number.isNaN(last) ? now.getTime() : last + PERIOD_DAYS[every] * DAY - DAY / 2;
     soonest = soonest === undefined ? at : Math.min(soonest, at);
@@ -1019,20 +1075,61 @@ export function lineupLibraries(s: Pick<AutoScheme, "rows">): string[] {
 }
 
 /**
- * One library's rows in their order on Home. The saved order comes first; a row it does not
- * name (new, or a lineup saved before per-library order) goes where `rows` puts it, before the
- * first named row that comes after it there.
+ * A library's list with its locked rows as they are on Home now (`home`: Plex's ids for the
+ * library's other rows on Home, in Plex's order). A locked row that left Home is dropped; one the
+ * list does not name goes after the nearest row above it on Plex's Home that the list has, else
+ * first. So a list that names none has Plex's rows first, then the lineup's. `isRow`: which ids
+ * are the lineup's own rows (the publish step names them by Plex's ids too).
  */
-export function libraryOrder(s: Pick<AutoScheme, "rows" | "order">, libraryId: string): string[] {
+export function withHomeRows(
+  list: string[],
+  home: string[],
+  isRow: (id: string) => boolean = (id) => !isLockedRowId(id),
+): string[] {
+  const out = list.filter((id) => isRow(id) || home.includes(id));
+  home.forEach((id, i) => {
+    if (out.includes(id)) return;
+    let p = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = out.indexOf(home[j]!);
+      if (k >= 0) {
+        p = k + 1;
+        break;
+      }
+    }
+    out.splice(p, 0, id);
+  });
+  return out;
+}
+
+/**
+ * One library's Home list (12-31): the lineup's rows and the locked rows, in order, as ids. The
+ * saved order comes first; a lineup row it does not name (new, or a lineup saved before
+ * per-library order) goes where `rows` puts it, before the first named row that comes after it
+ * there. With `home` (the library's locked rows on Home now), the list is brought up to date with
+ * Plex (withHomeRows); without it, the locked rows are the ones the saved order names.
+ */
+export function libraryLineup(
+  s: Pick<AutoScheme, "rows" | "order">,
+  libraryId: string,
+  home?: string[],
+): string[] {
   const members = s.rows.filter((r) => rowLibraries(r).includes(libraryId)).map((r) => r.id);
   const at = new Map(s.rows.map((r, i) => [r.id, i]));
-  const out = [...new Set(s.order?.[libraryId] ?? [])].filter((id) => members.includes(id));
+  const out = [...new Set(s.order?.[libraryId] ?? [])].filter(
+    (id) => isLockedRowId(id) || members.includes(id),
+  );
   for (const id of members) {
     if (out.includes(id)) continue;
-    const p = out.findIndex((x) => (at.get(x) ?? 0) > (at.get(id) ?? 0));
+    const p = out.findIndex((x) => !isLockedRowId(x) && (at.get(x) ?? 0) > (at.get(id) ?? 0));
     out.splice(p < 0 ? out.length : p, 0, id);
   }
-  return out;
+  return home ? withHomeRows(out, home) : out;
+}
+
+/** One library's lineup rows in their order on Home (libraryLineup without the locked rows). */
+export function libraryOrder(s: Pick<AutoScheme, "rows" | "order">, libraryId: string): string[] {
+  return libraryLineup(s, libraryId).filter((id) => !isLockedRowId(id));
 }
 
 /** The lineup as Plex shows it: each library's rows together, in that library's order. */
@@ -1047,9 +1144,9 @@ export function lineupByLibrary(
 }
 
 /**
- * The lineup kept in Plex's shape: `order` names every library's rows, and `rows` lists them
- * library by library in that order (a row in two libraries where its first library lists it).
- * Rows with no titles yet keep their place at the end.
+ * The lineup kept in Plex's shape: `order` names every library's rows (its locked rows kept in
+ * their places), and `rows` lists them library by library in that order (a row in two libraries
+ * where its first library lists it). Rows with no titles yet keep their place at the end.
  */
 export function normalizeOrder<T extends Pick<AutoScheme, "rows" | "order">>(s: T): T {
   const groups = lineupByLibrary(s);
@@ -1057,7 +1154,7 @@ export function normalizeOrder<T extends Pick<AutoScheme, "rows" | "order">>(s: 
   const rows: AutoRow[] = [];
   const seen = new Set<string>();
   for (const g of groups) {
-    order[g.libraryId] = g.rows.map((r) => r.id);
+    order[g.libraryId] = libraryLineup(s, g.libraryId);
     for (const r of g.rows) {
       if (seen.has(r.id)) continue;
       seen.add(r.id);
@@ -1069,18 +1166,27 @@ export function normalizeOrder<T extends Pick<AutoScheme, "rows" | "order">>(s: 
 }
 
 /**
- * One library in this order (row ids). Ids of rows not in that library are left out (`strays`);
- * the library's rows not named keep their order after the named ones.
+ * One library in this order (ids). Ids of rows not in that library are left out (`strays`); the
+ * library's rows not named keep their order after the named ones. `home`: the library's locked
+ * rows on Home now, so the order may name them (12-31). An order that names only lineup rows (as
+ * Ember sends) moves those among themselves: every locked row stays in the place it has.
  */
 export function orderLibrary<T extends Pick<AutoScheme, "rows" | "order">>(
   s: T,
   libraryId: string,
   ids: string[],
+  home?: string[],
 ): { scheme: T; strays: string[] } {
-  const cur = libraryOrder(s, libraryId);
+  const cur = libraryLineup(s, libraryId, home);
   const named = [...new Set(ids)].filter((id) => cur.includes(id));
   const strays = [...new Set(ids)].filter((id) => !cur.includes(id));
-  const next = [...named, ...cur.filter((id) => !named.includes(id))];
+  let next: string[];
+  if (named.some(isLockedRowId)) next = [...named, ...cur.filter((id) => !named.includes(id))];
+  else {
+    const rows = [...named, ...cur.filter((id) => !isLockedRowId(id) && !named.includes(id))];
+    let i = 0;
+    next = cur.map((id) => (isLockedRowId(id) ? id : rows[i++]!));
+  }
   const base = normalizeOrder(s);
   return {
     scheme: normalizeOrder({ ...base, order: { ...base.order, [libraryId]: next } }),

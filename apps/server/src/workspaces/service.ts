@@ -309,7 +309,7 @@ export class Workspaces {
     const cur = await this.get(id);
     if (cur.spec.layout?.kind === "auto-rows")
       throw new InvalidRequestError(
-        "This sheet is the automated rows lineup: change it with /api/home-rows/auto (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit).",
+        "This sheet is the automated rows lineup: change it with /api/home-rows/auto (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit). A pinned row never changes, and the locked rows (Plex's own and the owner's) can only be moved within their library.",
       );
     const spec: WorkspaceSpec = structuredClone(cur.spec);
     if (p.title !== undefined) spec.title = p.title;

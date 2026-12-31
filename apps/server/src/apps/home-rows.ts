@@ -7,7 +7,9 @@ import {
   fuzzyRank,
   homeLibraryOf,
   libraryJoins,
+  plexRowKey,
   plexRowQuery,
+  withHomeRows,
   type HomeRow,
   type HomeRowPlacement,
   type StepParams,
@@ -714,18 +716,63 @@ export class HomeRows {
     return titles;
   }
 
+  /** Each library's rows as Plex lists them, kept a few seconds: the lineup editor asks often. */
+  private homes = new Map<string, { at: number; rows: Hub[] }>();
+
+  /**
+   * These libraries' rows on Home now, in Plex's order (12-31): what the automated lineup shows as
+   * locked rows, beside its own. Read from Plex's own list of each library's rows, the one Your
+   * Home orders, so a library merged into another (in the sidebar only) has none.
+   */
+  async homeNow(
+    serviceId: string,
+    libraryIds: string[],
+  ): Promise<Record<string, { id: string; title: string }[]>> {
+    const key = (id: string) => `${serviceId}|${id}`;
+    const old = libraryIds.filter((id) => {
+      const kept = this.homes.get(key(id));
+      return !kept || Date.now() - kept.at > 20_000;
+    });
+    if (old.length) {
+      const service = await this.plexService(serviceId);
+      await this.use(service, "read Plex's Home rows", "read", async (token) => {
+        for (const id of old)
+          this.homes.set(key(id), {
+            at: Date.now(),
+            rows: await this.hubs(service.localUrl, token, id),
+          });
+      });
+    }
+    return Object.fromEntries(
+      libraryIds.map((id) => [
+        id,
+        (this.homes.get(key(id))?.rows ?? [])
+          .filter((h) => h.home)
+          .map((h) => ({ id: h.id, title: h.title })),
+      ]),
+    );
+  }
+
   /**
    * Puts the automated rows on Plex as they should be now, and only those: each is a hand-picked
    * collection Hearth made, found by Plex's own id (never by title), holding exactly its titles
-   * under its name, shown on Home and in Library Recommended, placed in lineup order after the
-   * library's other Home rows. A managed collection no longer wanted is deleted (its titles stay).
-   * New and changed rows are put in place before old ones are taken away. Everything is read back.
+   * under its name, shown on Home and in Library Recommended. A managed collection no longer
+   * wanted is deleted (its titles stay). New and changed rows are put in place before old ones are
+   * taken away. Everything is read back.
+   *
+   * Order (12-31): `layout` is each library's Home list, the lineup's row ids and Plex's ids for
+   * the library's other rows on Home (Recently Added, the owner's own rows) in the order asked.
+   * Those other rows are only ever moved, with Plex's own move, never hidden, renamed or deleted.
+   * Without a layout, or for a row it does not name, the lineup's rows go after the library's
+   * other Home rows, as before. Rows that are not on Home, and Continue Watching, keep their
+   * order.
    * Returns where each row is now, and what did not work (the rest is still done).
    */
   async publishManaged(
     serviceId: string,
     want: ManagedRow[],
     drop: { libraryId: string; collectionKey: string }[],
+    layout?: Record<string, string[]>,
   ): Promise<{
     placed: Record<string, { libraryId: string; collectionKey: string; hubId: string }>;
     problems: string[];
@@ -737,6 +784,8 @@ export class HomeRows {
         {};
       const problems: string[] = [];
       const machine = await this.machine(base, token);
+      // What Home shows is about to change: the lineup editor reads it again.
+      for (const k of this.homes.keys()) if (k.startsWith(`${serviceId}|`)) this.homes.delete(k);
       const libs = [...new Set([...want.map((w) => w.libraryId), ...drop.map((d) => d.libraryId)])];
       for (const library of libs) {
         const mine = want.filter((w) => w.libraryId === library);
@@ -831,15 +880,41 @@ export class HomeRows {
             );
           }
         }
-        // In lineup order, after the library's other rows shown on Home.
+        // In lineup order among the library's other rows on Home. The locked rows trade places
+        // only with each other, and each of the lineup's rows goes right after the row before it
+        // in the order asked. Rows that are not on Home, and Continue Watching, are never moved
+        // among themselves. An order that names no locked row leaves the lineup's rows after the
+        // library's other Home rows, where they always went.
         try {
-          const ours = mine.map((w) => placed[w.key]?.hubId).filter((x): x is string => Boolean(x));
+          const rowOf = new Map(
+            mine.filter((w) => placed[w.key]).map((w) => [w.key, placed[w.key]!.hubId]),
+          );
+          const ours = [...rowOf.values()];
           if (ours.length) {
             const hubs = await this.hubs(base, token, library);
-            const others = hubs.map((h) => h.id).filter((id) => !ours.includes(id));
-            const lastHome = [...hubs].reverse().find((h) => h.home && !ours.includes(h.id));
-            const at = lastHome ? others.indexOf(lastHome.id) + 1 : 0;
-            const order = [...others.slice(0, at), ...ours, ...others.slice(at)];
+            const others = hubs.filter((h) => !ours.includes(h.id));
+            const locked = others
+              .filter((h) => h.home && plexRowKey(h.id) !== "inprogress")
+              .map((h) => h.id);
+            // The order asked, in Plex's ids; a lineup row it does not name comes after.
+            const asked = (layout?.[library] ?? []).map(
+              (id) => rowOf.get(`${id}|${library}`) ?? id,
+            );
+            const list = [...asked, ...ours.filter((id) => !asked.includes(id))];
+            const seq = withHomeRows(list, locked, (id) => ours.includes(id)).filter((id) =>
+              hubs.some((h) => h.id === id),
+            );
+            const lockedSeq = seq.filter((id) => locked.includes(id));
+            let n = 0;
+            const order = others.map((h) => (locked.includes(h.id) ? lockedSeq[n++]! : h.id));
+            // Rows asked for above every locked row go just above the first of those; with no
+            // locked row at all, after the last row on Home (Continue Watching).
+            const first = order.findIndex((id) => locked.includes(id));
+            let at = first >= 0 ? first : others.findLastIndex((h) => h.home) + 1;
+            for (const id of seq) {
+              if (locked.includes(id)) at = order.indexOf(id) + 1;
+              else order.splice(at++, 0, id);
+            }
             await this.order(base, token, library, order);
             const done = (await this.hubs(base, token, library)).map((h) => h.id).join("|");
             if (done !== order.join("|"))

@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Clock,
   History,
+  Lock,
   MessageCircle,
   Pause,
   Pencil,
@@ -22,6 +23,7 @@ import {
   CONTENT_EVERY,
   CONTENT_EVERY_VALUES,
   EVERY_WORDS,
+  libraryLineup,
   libraryWord,
   lineupByLibrary,
   lineupSchedule,
@@ -31,6 +33,7 @@ import {
   type CategoryEvery,
   type ContentEvery,
   type LineupSchedule,
+  type LockedRow,
 } from "@dragon-control/core";
 import { useAsk } from "../../data/cave";
 import { emberMarkSeen } from "../ember/EmberMark";
@@ -53,6 +56,10 @@ import { useOpenWorkspace } from "../workspace/dock";
  * switch, what is live, when it refreshes next, pause, history, off) and the lineup editor in the
  * Forge beside Ember (row cards to replace, refresh, edit, pin, move and remove, then approve).
  * Nothing on Plex changes until the owner approves the plan Approve makes.
+ *
+ * Owner 12-31: a pinned row never changes (category and titles), and Plex's own rows (Continue
+ * Watching, Recently Added, Recently Released) and the owner's own rows on Home show in the lineup
+ * as locked cards. Hearth never changes those; moving them sets where Ember's rows sit among them.
  */
 
 const STATE_WORDS: Record<AutoRowsView["state"], string> = {
@@ -77,44 +84,71 @@ const when = (iso?: string) =>
 const kindsWord = (r: AutoRow) =>
   r.kinds.length === 2 ? "Movies and shows" : r.kinds[0] === "show" ? "Shows" : "Movies";
 
-/** A short line for a row's two schedules. */
+/** A short line for a row's two schedules. A pinned row has none: it never changes. */
 const scheduleWords = (r: AutoRow) =>
-  [
-    r.pinned || r.categoryEvery === "never" ? "Category stays" : CATEGORY_EVERY[r.categoryEvery],
-    r.contentEvery === "never" ? "Titles stay" : CONTENT_EVERY[r.contentEvery],
-  ].join(" · ");
+  r.pinned
+    ? "Pinned: never changes"
+    : [
+        r.categoryEvery === "never" ? "Category stays" : CATEGORY_EVERY[r.categoryEvery],
+        r.contentEvery === "never" ? "Titles stay" : CONTENT_EVERY[r.contentEvery],
+      ].join(" · ");
+
+/** One line of a library's Home list: one of the lineup's rows, or a locked row (12-31). */
+export interface LineupEntry {
+  id: string;
+  row?: AutoRow;
+  locked?: LockedRow;
+}
 
 /** One library's rows in their order on Home, under the library's name. */
 export interface LineupGroup {
   libraryId: string;
   name: string;
+  /** The lineup's own rows. */
   rows: AutoRow[];
+  /** Everything on the library's Home, in order: the lineup's rows and the locked rows. */
+  entries: LineupEntry[];
 }
 
 /**
  * The lineup as Plex shows it (12-29): each library's rows together, in that library's order,
  * headed by its name. A row with titles in two libraries is in both lists. `unplaced`: rows with
- * no titles yet, so in no library.
+ * no titles yet, so in no library. Each library's locked rows on Home now (`home`) are in its
+ * list too, where the lineup's order puts them (Plex's place for them until they are moved).
  */
-export function lineupGroups(v: Pick<AutoRowsView, "draft" | "libraries">): {
+export function lineupGroups(v: Pick<AutoRowsView, "draft" | "libraries" | "home">): {
   groups: LineupGroup[];
   unplaced: AutoRow[];
 } {
   const draft = v.draft ?? { rows: [] };
-  const groups = lineupByLibrary(draft).map((g) => ({
-    libraryId: g.libraryId,
-    name: libraryWord(v.libraries, g.libraryId),
-    rows: g.rows,
-  }));
+  const groups = lineupByLibrary(draft).map((g) => {
+    const locked = v.home?.[g.libraryId] ?? [];
+    const entries = libraryLineup(
+      draft,
+      g.libraryId,
+      locked.map((l) => l.id),
+    ).flatMap((id): LineupEntry[] => {
+      const row = g.rows.find((r) => r.id === id);
+      const lock = locked.find((l) => l.id === id);
+      return row ? [{ id, row }] : lock ? [{ id, locked: lock }] : [];
+    });
+    return {
+      libraryId: g.libraryId,
+      name: libraryWord(v.libraries, g.libraryId),
+      rows: g.rows,
+      entries,
+    };
+  });
   return { groups, unplaced: draft.rows.filter((r) => !rowLibraries(r).length) };
 }
 
 /**
- * A library's row ids after moving one row up (-1) or down (1) within that library; undefined
- * at the library's first or last place. Never into another library: Plex keeps them apart.
+ * A library's list (ids) after moving one line up (-1) or down (1) within that library, a locked
+ * row or one of the lineup's; undefined at the library's first or last place. Never into another
+ * library: Plex keeps them apart.
  */
 export function movedWithin(group: LineupGroup, rowId: string, dir: -1 | 1): string[] | undefined {
-  const ids = group.rows.map((r) => r.id);
+  const ids = group.entries.map((e) => e.id);
   const i = ids.indexOf(rowId);
   const j = i + dir;
   if (i < 0 || j < 0 || j >= ids.length) return undefined;
@@ -122,11 +156,18 @@ export function movedWithin(group: LineupGroup, rowId: string, dir: -1 | 1): str
   return ids;
 }
 
+/**
+ * What Ember is told every time about the rows that never change (12-31). Hearth refuses these
+ * changes too; the words are so Ember does not try, and can say why.
+ */
+const HOUSE_RULES =
+  'A pinned row ("pinned": true) never changes: don\'t replace it, refresh its titles, rename it, edit its rules or leave it out of a draft. Only unpin a row (pinned: false) when I ask for that row by name. To keep a category but still get fresh titles, set categoryEvery to "never" instead of pinning. The lineup you read also has "home": each library\'s locked rows (Plex\'s own, like Recently Added and Recently Released, and my own rows): never change, hide or remove them. You may only move them within their library, by naming their ids together with the row ids in the order call. Continue Watching is always first on Home and can\'t move.';
+
 /** The prompt that starts (or resumes) the setup conversation with Ember. */
 const setupPrompt = (name: string, fresh: boolean) =>
   fresh
-    ? `I turned on Ember Automated Rows for ${name}. Help me set up a home screen that stays fresh without adding a single movie: keep my essential rows, and rotate discovery rows around them. Read my lineup draft (GET /api/home-rows/auto?serviceId=...) and the idea pool (GET /api/home-rows/auto/ideas), ask me only what really helps, then edit the draft (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit routes). For a theme the library's genres can't find, pick real titles from GET /api/home-rows/catalog as a curated row. Plex keeps each library's rows together, so order rows within each library (POST /api/home-rows/auto/order with libraryId), never movies and shows mixed. Don't approve anything; I approve in the lineup.`
-    : `Let's change my Ember Automated Rows lineup for ${name}. Read the current draft (GET /api/home-rows/auto?serviceId=...) and help me adjust it; edit the draft directly, and I'll approve the changes in the lineup.`;
+    ? `I turned on Ember Automated Rows for ${name}. Help me set up a home screen that stays fresh without adding a single movie: keep my essential rows, and rotate discovery rows around them. Read my lineup draft (GET /api/home-rows/auto?serviceId=...) and the idea pool (GET /api/home-rows/auto/ideas), ask me only what really helps, then edit the draft (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit routes). For a theme the library's genres can't find, pick real titles from GET /api/home-rows/catalog as a curated row. Plex keeps each library's rows together, so order rows within each library (POST /api/home-rows/auto/order with libraryId), never movies and shows mixed. ${HOUSE_RULES} Don't approve anything; I approve in the lineup.`
+    : `Let's change my Ember Automated Rows lineup for ${name}. Read the current draft (GET /api/home-rows/auto?serviceId=...) and help me adjust it; edit the draft directly, and I'll approve the changes in the lineup. ${HOUSE_RULES}`;
 
 /* ---------------------------------------------------------------------- */
 /* The card in Home rows                                                   */
@@ -494,7 +535,7 @@ export function AutoSwitches({ serviceId, view }: { serviceId: string; view: Aut
           <>
             {picker("content", CONTENT_CHOICES, s.content, "How often titles refresh")}
             <p className="text-[0.78rem] text-muted">
-              New titles in every row, from the library you own.
+              New titles in every row that is not pinned, from the library you own.
               {live && view.nextTitlesAt ? ` Next title refresh: ${when(view.nextTitlesAt)}.` : ""}
             </p>
           </>
@@ -511,7 +552,7 @@ export function AutoSwitches({ serviceId, view }: { serviceId: string; view: Aut
             {picker("category", CATEGORY_CHOICES, s.category, "How often rows change")}
             <p className="text-[0.78rem] text-muted">
               Ember picks new rows on this schedule and puts them on Plex herself. Turn off to
-              approve each change. Pinned rows stay.
+              approve each change. Pinned rows never change.
               {live && view.nextRowsAt ? ` Next new rows: ${when(view.nextRowsAt)}.` : ""}
             </p>
           </>
@@ -667,6 +708,13 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
   const firstIn = new Map<string, string>();
   for (const g of groups)
     for (const r of g.rows) if (!firstIn.has(r.id)) firstIn.set(r.id, g.libraryId);
+  const move = (group: LineupGroup, id: string, dir: -1 | 1) => {
+    const ids = movedWithin(group, id, dir);
+    if (ids)
+      void run(`move:${id}`, { path: "/order", body: { libraryId: group.libraryId, ids } }, id);
+  };
+  const anyLocked =
+    Boolean(v.continueWatching) || groups.some((g) => g.entries.some((e) => e.locked));
   const card = (row: AutoRow, i: number, group?: LineupGroup) => {
     const also = group && firstIn.get(row.id) !== group.libraryId;
     const others = groups
@@ -677,6 +725,7 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
         key={`${group?.libraryId ?? "none"}:${row.id}`}
         row={row}
         index={i}
+        last={!group || i === group.entries.length - 1}
         group={group}
         others={others}
         compact={Boolean(also)}
@@ -696,15 +745,7 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
         onRemove={() =>
           void run(`remove:${row.id}`, { method: "DELETE", path: `/rows/${row.id}` }, row.id)
         }
-        onMove={(dir) => {
-          const ids = group && movedWithin(group, row.id, dir);
-          if (ids)
-            void run(
-              `move:${row.id}`,
-              { path: "/order", body: { libraryId: group.libraryId, ids } },
-              row.id,
-            );
-        }}
+        onMove={(dir) => group && move(group, row.id, dir)}
         onAsk={() =>
           cave.ask(
             `About my automated row “${row.name}” (row id ${row.id}, lineup for serviceId=${serviceId}): `,
@@ -792,27 +833,68 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
             Plex keeps each library's rows together, so rows move within their library.
           </p>
         )}
-        {groups.map((g) => (
-          <section
-            key={g.libraryId}
-            aria-labelledby={`ar-lib-${g.libraryId}`}
-            className="space-y-2"
-            data-testid="auto-rows-library"
+        {rows.length > 0 && anyLocked && (
+          <p className="text-[0.78rem] text-faint" data-testid="auto-rows-locked-note">
+            Rows with a lock are never changed. Move them to set where Ember's rows sit on Home.
+          </p>
+        )}
+        {rows.length > 0 && v.continueWatching && (
+          // Plex's fixed first row, across every library: shown so the lineup reads as Home does.
+          <div
+            role="group"
+            aria-label="Continue Watching, Plex's own row, never changed, always first on Home"
+            className="flex items-start gap-2 rounded-2xl border border-dashed border-line bg-panel/50 p-3"
+            data-testid="auto-rows-continue"
           >
-            <h3
-              id={`ar-lib-${g.libraryId}`}
-              className="flex items-baseline gap-2 text-[0.8rem] font-semibold tracking-wide text-muted uppercase"
+            <LockMark />
+            <div className="min-w-0 flex-1">
+              <p className="text-[0.92rem] font-semibold text-ink">Continue Watching</p>
+              <p className="text-[0.78rem] text-muted">
+                Plex's own row, never changed. Always first on Home, across every library.
+              </p>
+            </div>
+          </div>
+        )}
+        {groups.map((g) => {
+          const locks = g.entries.filter((e) => e.locked).length;
+          return (
+            <section
+              key={g.libraryId}
+              aria-labelledby={`ar-lib-${g.libraryId}`}
+              className="space-y-2"
+              data-testid="auto-rows-library"
             >
-              {g.name}
-              <span className="text-[0.72rem] font-normal text-faint normal-case tabular">
-                {g.rows.length} row{g.rows.length === 1 ? "" : "s"}
-              </span>
-            </h3>
-            <ol className="space-y-3" aria-label={`${g.name} rows, in order`}>
-              {g.rows.map((row, i) => card(row, i, g))}
-            </ol>
-          </section>
-        ))}
+              <h3
+                id={`ar-lib-${g.libraryId}`}
+                className="flex flex-wrap items-baseline gap-x-2 text-[0.8rem] font-semibold tracking-wide text-muted uppercase"
+              >
+                {g.name}
+                <span className="text-[0.72rem] font-normal text-faint normal-case tabular">
+                  {g.rows.length} row{g.rows.length === 1 ? "" : "s"}
+                  {locks > 0 && ` from Ember, ${locks} locked`}
+                </span>
+              </h3>
+              <ol className="space-y-3" aria-label={`${g.name} rows, in order`}>
+                {g.entries.map((e, i) =>
+                  e.row ? (
+                    card(e.row, i, g)
+                  ) : (
+                    <LockedCard
+                      key={`${g.libraryId}:${e.id}`}
+                      row={e.locked!}
+                      index={i}
+                      last={i === g.entries.length - 1}
+                      group={g}
+                      busy={Boolean(busy)}
+                      error={error?.row === e.id ? error.text : undefined}
+                      onMove={(dir) => move(g, e.id, dir)}
+                    />
+                  ),
+                )}
+              </ol>
+            </section>
+          );
+        })}
         {unplaced.length > 0 && (
           <section aria-labelledby="ar-lib-none" className="space-y-2">
             <h3
@@ -924,9 +1006,97 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
   );
 }
 
+/** The lock that marks a row Hearth never changes. */
+function LockMark() {
+  return (
+    <span
+      className="mt-0.5 grid h-6 w-5 shrink-0 place-items-center text-muted"
+      aria-hidden
+      data-testid="auto-rows-lock"
+    >
+      <Lock strokeWidth={1.5} className="h-4 w-4" />
+    </span>
+  );
+}
+
+const moveBtn =
+  "grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30";
+
+/**
+ * A locked row (12-31): one of Plex's own (Recently Added, Recently Released) or one of the
+ * owner's, on this library's Home. Nothing about it can be changed here, only its place: moving
+ * it sets where Ember's rows sit around it.
+ */
+function LockedCard({
+  row,
+  index,
+  last,
+  group,
+  busy,
+  error,
+  onMove,
+}: {
+  row: LockedRow;
+  index: number;
+  last: boolean;
+  group: LineupGroup;
+  busy: boolean;
+  error?: string;
+  onMove: (dir: -1 | 1) => void;
+}) {
+  const words = row.plex ? "Plex's own row, never changed" : "Your own row, never changed";
+  return (
+    <li
+      className="ar-row rounded-2xl border border-dashed border-line bg-panel/50 p-3"
+      data-testid="auto-rows-locked"
+      aria-label={`${row.title} in ${group.name}, ${words}`}
+    >
+      {/* Wraps on a narrow phone: the arrows drop under the name instead of squeezing it. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="w-5 text-right text-[0.78rem] text-faint tabular" aria-hidden>
+          {index + 1}
+        </span>
+        <LockMark />
+        <div className="min-w-0 flex-1 basis-28">
+          <h4 className="text-[0.92rem] font-semibold [overflow-wrap:anywhere] text-ink">
+            {row.title}
+          </h4>
+          <p className="text-[0.78rem] text-muted">{words}</p>
+        </div>
+        <span className="ml-auto flex gap-1">
+          <button
+            type="button"
+            className={moveBtn}
+            onClick={() => onMove(-1)}
+            disabled={busy || index === 0}
+            aria-label={`Move “${row.title}” up in ${group.name}`}
+          >
+            <ArrowUp strokeWidth={1.5} className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            className={moveBtn}
+            onClick={() => onMove(1)}
+            disabled={busy || last}
+            aria-label={`Move “${row.title}” down in ${group.name}`}
+          >
+            <ArrowDown strokeWidth={1.5} className="h-4 w-4" />
+          </button>
+        </span>
+      </div>
+      {error && (
+        <p role="alert" className="ar-shake mt-2 text-[0.8rem] text-bad">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
+
 function RowCard({
   row,
   index,
+  last,
   group,
   others,
   compact,
@@ -942,7 +1112,9 @@ function RowCard({
   onAsk,
 }: {
   row: AutoRow;
+  /** Its place in the library's list, locked rows counted. */
   index: number;
+  last: boolean;
   /** The library list this card is in (none: the row has no titles yet). */
   group?: LineupGroup;
   /** The other libraries this row is also in, by name. */
@@ -963,12 +1135,13 @@ function RowCard({
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(row.name);
   const [burst, setBurst] = useState(false);
+  // The words that change when the pin does arrive with the same swap as a new name.
+  const [pinSwap, setPinSwap] = useState(false);
   // In a library's list, that library's titles; how many fit is for the whole row.
   const titles = group
     ? (row.titles?.[group.libraryId] ?? [])
     : Object.values(row.titles ?? {}).flat();
   const count = others.length ? undefined : view.counts?.[row.id];
-  const last = !group || index === group.rows.length - 1;
   const where = group ? ` in ${group.name}` : "";
   const replacing = busy === `replace:${row.id}`;
   const refreshing = busy === `refresh:${row.id}`;
@@ -1000,7 +1173,7 @@ function RowCard({
           {index + 1}
         </span>
         <div className="min-w-0 flex-1">
-          {editing ? (
+          {editing && !row.pinned ? (
             <form
               className="flex flex-wrap items-center gap-2"
               onSubmit={(e) => {
@@ -1059,11 +1232,13 @@ function RowCard({
                   </>
                 )}
               </span>
-              <span>{scheduleWords(row)}</span>
+              <span className={cx(row.pinned && "text-gold", pinSwap && "ar-swap inline-block")}>
+                {scheduleWords(row)}
+              </span>
               {curated && <span className="text-gold">Ember's list</span>}
             </p>
           )}
-          {count !== undefined && count < 5 && (
+          {count !== undefined && count < 5 && !row.pinned && (
             <p className="mt-1 text-[0.76rem] text-gold">
               Few titles fit this row. Replace it, or ask Ember for a wider theme.
             </p>
@@ -1074,19 +1249,19 @@ function RowCard({
             type="button"
             aria-pressed={row.pinned}
             aria-label={
-              row.pinned ? `Unpin “${row.name}”` : `Pin “${row.name}” so its category stays`
+              row.pinned ? `Unpin “${row.name}”` : `Pin “${row.name}” so it never changes`
             }
-            title={
-              row.pinned
-                ? "Pinned: the category stays (titles still refresh)"
-                : "Pin: keep this category"
-            }
+            title={row.pinned ? "Pinned: never changes" : "Pin: this row never changes"}
             disabled={any}
+            data-testid="auto-rows-pin"
             onClick={() => {
               if (!row.pinned) {
                 setBurst(true);
                 setTimeout(() => setBurst(false), 500);
               }
+              setEditing(false);
+              setPinSwap(true);
+              setTimeout(() => setPinSwap(false), 400);
               onEdit({ pinned: !row.pinned });
             }}
             className={cx(
@@ -1129,7 +1304,7 @@ function RowCard({
         </ul>
       )}
 
-      {editing && (
+      {editing && !row.pinned && (
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           <label className="text-[0.76rem] text-muted">
             Category
@@ -1182,8 +1357,16 @@ function RowCard({
         </p>
       )}
 
+      {!compact && row.pinned && (
+        <p
+          className={cx("mt-3 text-[0.78rem] text-muted", pinSwap && "ar-swap")}
+          data-testid="auto-rows-pinned-note"
+        >
+          Unpin this row to replace it, refresh its titles or edit it.
+        </p>
+      )}
       <div className="mt-3 flex flex-wrap gap-1.5">
-        {!compact && (
+        {!compact && !row.pinned && (
           <>
             <Button
               onClick={onReplace}
@@ -1209,17 +1392,19 @@ function RowCard({
             <Button onClick={() => setEditing((e) => !e)} aria-expanded={editing} className="px-3">
               <Pencil strokeWidth={1.5} className="h-4 w-4" /> {editing ? "Done" : "Edit"}
             </Button>
-            <Button onClick={onAsk} className="px-3">
-              <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Ask Ember
-            </Button>
           </>
+        )}
+        {!compact && (
+          <Button onClick={onAsk} className="px-3">
+            <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Ask Ember
+          </Button>
         )}
         <span className="ml-auto flex gap-1">
           {group && (
             <>
               <button
                 type="button"
-                className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30"
+                className={moveBtn}
                 onClick={() => onMove(-1)}
                 disabled={any || index === 0}
                 aria-label={`Move “${row.name}” up${where}`}
@@ -1228,7 +1413,7 @@ function RowCard({
               </button>
               <button
                 type="button"
-                className="grid min-h-11 min-w-11 place-items-center rounded-lg text-faint hover:text-ink disabled:opacity-30"
+                className={moveBtn}
                 onClick={() => onMove(1)}
                 disabled={any || last}
                 aria-label={`Move “${row.name}” down${where}`}

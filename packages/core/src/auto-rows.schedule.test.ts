@@ -57,13 +57,17 @@ describe("the lineup's schedule", () => {
     expect(due(r, "category", new Date(t0 + DAY))).toBe(true);
   });
 
-  it("switches every row at once; a pinned row keeps its category", () => {
+  it("switches every row at once; a pinned row takes it too, and waits until it is unpinned", () => {
     const s = { rows: [row("a"), row("b", { pinned: true, categoryEvery: "never" })] };
     const next = withSchedule(s, { content: "weekly", category: "monthly" });
+    // 12-31: a pinned row never changes while pinned, whatever its schedules say. It follows the
+    // switches once unpinned, so a switch turned off is off for it too.
     expect(next.rows.map((r) => [r.contentEvery, r.categoryEvery])).toEqual([
       ["weekly", "monthly"],
-      ["weekly", "never"],
+      ["weekly", "monthly"],
     ]);
+    expect(due(next.rows[1]!, "category", new Date("2030-01-01T00:00:00Z"))).toBe(false);
+    expect(due(next.rows[1]!, "content", new Date("2030-01-01T00:00:00Z"))).toBe(false);
     expect(lineupSchedule(next)).toEqual({ content: "weekly", category: "monthly" });
     expect(lineupSchedule(withSchedule(next, { content: "never", category: "never" }))).toEqual({
       content: "never",

@@ -75,13 +75,92 @@ const toneClass = (tone: WorkspaceChoice["tone"], on: boolean, suggested: boolea
             : "border-gold/60 bg-gold/10 text-gold",
       );
 
+/**
+ * One tap for the whole list (owner 12-31: "I don't want to tap 42 different options, I want to
+ * scan, see it's good and say good"). Real buttons, the first choice leading; the label swaps to
+ * say what happened, and the words are announced.
+ */
+function BulkBar({
+  choices,
+  count,
+  whole,
+  onChoose,
+}: {
+  choices: { value: string; label: string; tone?: "good" | "warn" | "neutral" }[];
+  count: number;
+  whole: boolean;
+  onChoose: (value: string | null) => void;
+}) {
+  const [done, setDone] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const act = (value: string | null, said: string) => {
+    onChoose(value);
+    setDone(said);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setDone(null), 1800);
+  };
+  const scope = whole ? `all ${count}` : `these ${count}`;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {choices.map((c, n) => {
+        const said = `Marked ${scope} ${c.label}`;
+        const showing = done === said;
+        return (
+          <button
+            key={c.value}
+            type="button"
+            disabled={!count}
+            onClick={() => act(c.value, said)}
+            className={cx(
+              "relative min-h-10 overflow-hidden rounded-xl border px-4 text-[0.86rem] font-medium",
+              "transition-[transform,background-color,border-color] duration-150 ease-out active:scale-[0.97]",
+              "motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-40",
+              n === 0
+                ? c.tone === "warn"
+                  ? "border-warn/70 bg-warn/15 text-warn"
+                  : "border-ok/70 bg-ok/15 text-ok hover:bg-ok/25"
+                : "border-line-strong text-muted hover:text-ink",
+            )}
+          >
+            <span
+              key={showing ? "done" : "idle"}
+              className="inline-block animate-[bulkSwap_180ms_cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:animate-none"
+            >
+              {showing ? `${c.label}: all ${count} ✓` : `${c.label} ${scope}`}
+            </span>
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        disabled={!count}
+        onClick={() => act(null, "Cleared")}
+        className="min-h-10 px-2 text-[0.8rem] text-faint hover:text-gold disabled:opacity-40"
+      >
+        {done === "Cleared" ? "Cleared" : "Clear"}
+      </button>
+      <span className="sr-only" aria-live="polite">
+        {done ?? ""}
+      </span>
+    </div>
+  );
+}
+
 function Cell({ column, value }: { column: WorkspaceColumn; value: unknown }) {
   if (value === null || value === undefined || value === "")
     return <span className="text-faint">-</span>;
   if (column.kind === "bytes" && typeof value === "number")
     return <span className="tabular-nums">{bytes(value)}</span>;
   if (column.kind === "number" && typeof value === "number")
-    return <span className="tabular-nums">{value.toLocaleString()}</span>;
+    return (
+      <span className="tabular-nums">
+        {/* A year is a label, not a quantity: 1990, never "1,990" (owner 12-31, phone). */}
+        {/year/i.test(column.key) || /year/i.test(column.label)
+          ? String(value)
+          : value.toLocaleString()}
+      </span>
+    );
   if (column.kind === "badge")
     return (
       <span className="rounded-full border border-line-strong px-2 py-0.5 text-[0.72rem] text-muted">
@@ -708,28 +787,12 @@ export function WorkspacePanel({
         ))}
       </div>
       {choices.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.76rem] text-faint">
-          <span>{shown.length === total ? "All" : `${shown.length} shown`}:</span>
-          {choices.map((c) => (
-            <button
-              key={c.value}
-              type="button"
-              disabled={!shown.length}
-              onClick={() => choose(Object.fromEntries(shown.map((i) => [i.id, c.value])))}
-              className="min-h-8 hover:text-gold disabled:opacity-40"
-            >
-              {c.label} all
-            </button>
-          ))}
-          <button
-            type="button"
-            disabled={!shown.length}
-            onClick={() => choose(Object.fromEntries(shown.map((i) => [i.id, null])))}
-            className="min-h-8 hover:text-gold disabled:opacity-40"
-          >
-            Clear
-          </button>
-        </div>
+        <BulkBar
+          choices={choices}
+          count={shown.length}
+          whole={shown.length === total}
+          onChoose={(v) => choose(Object.fromEntries(shown.map((i) => [i.id, v])))}
+        />
       )}
     </div>
   );
@@ -932,6 +995,19 @@ export function WorkspacePanel({
                           setSort={setSort}
                           {...(plan && planned ? { plan } : {})}
                         />
+                        {choices.length > 0 && shown.length > 0 && (
+                          <div className="border-t border-line px-4 pt-3 pb-6">
+                            <p className="mb-2 text-[0.8rem] text-muted">Looked them over?</p>
+                            <BulkBar
+                              choices={choices}
+                              count={shown.length}
+                              whole={shown.length === total}
+                              onChoose={(v) =>
+                                choose(Object.fromEntries(shown.map((i) => [i.id, v])))
+                              }
+                            />
+                          </div>
+                        )}
                       </ListSheet>
                     )}
                   </>

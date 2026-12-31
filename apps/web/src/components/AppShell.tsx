@@ -48,10 +48,13 @@ function MobileTopBar() {
       data-phone-collapse=""
       data-testid="phone-header"
     >
-      <div className="flex h-16 items-center justify-between gap-2 px-4">
+      {/* A named container: on a narrow header (small phone, or the phone's large text setting)
+          the word "hearth" and then the Lair's word step aside, so nothing is cut off at the edge
+          (owner 12-31: "the lair button is cut off"). */}
+      <div className="@container/phonebar flex h-16 items-center justify-between gap-2 px-4">
         <Link to="/" className="flex shrink-0 items-center gap-2.5" aria-label="Hearth home">
           <BrandMark className="h-9 w-9" />
-          <span className="text-[1.3rem] font-semibold tracking-[-0.01em] text-ink lowercase">
+          <span className="hidden text-[1.3rem] font-semibold tracking-[-0.01em] text-ink lowercase @[25rem]/phonebar:inline">
             hearth
           </span>
         </Link>
@@ -78,7 +81,7 @@ function MobileTopBar() {
                     : "Busy"}
             </Link>
           )}
-          <PhoneLairButton />
+          <PhoneLairButton squeeze />
         </div>
       </div>
       <PhoneAppUpdate />
@@ -225,6 +228,13 @@ function MobileTabBar() {
               <li key={item.to}>
                 <NavLink
                   to={item.to}
+                  // Every tap closes the sheet. The sheet otherwise closed only when the address
+                  // changed, so tapping the page you were already on (it shows gold) did nothing
+                  // and the sheet stayed open (owner 12-31). On that page, back to its top.
+                  onClick={() => {
+                    dialogRef.current?.close();
+                    if (location.pathname === item.to && !location.search) window.scrollTo(0, 0);
+                  }}
                   className={({ isActive }) =>
                     cx(
                       "flex min-h-14 items-center gap-3 rounded-lg px-3 text-[0.92rem]",

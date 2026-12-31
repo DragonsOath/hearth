@@ -90,7 +90,12 @@ export function LairButton() {
  * The Lair on a phone (11-13, the owner: "keep the Lair, get rid of the War Room"): Ember and
  * your open panels as a ring you swipe round. The War Room is for a tablet or computer.
  */
-export function PhoneLairButton() {
+/**
+ * `squeeze`: inside the phone header, which is a named container. On a narrow header (a small
+ * phone, or large text in the phone's settings) the word steps aside and the castle stays, so
+ * the button is never cut off at the screen's edge (owner 12-31).
+ */
+export function PhoneLairButton({ squeeze = false }: { squeeze?: boolean } = {}) {
   const openLair = useOpenLair();
   const { pathname } = useLocation();
   const [params] = useSearchParams();
@@ -104,13 +109,14 @@ export function PhoneLairButton() {
       aria-label="Open the Lair"
       aria-current={inLair ? "page" : undefined}
       className={cx(
-        "flex h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[0.8rem] text-gold transition-colors",
+        "flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border text-[0.8rem] text-gold transition-colors",
+        squeeze ? "px-2.5 @[21rem]/phonebar:px-3" : "px-3",
         inLair ? "border-gold bg-gold/15" : "border-gold/40",
       )}
       data-testid="phone-lair-button"
     >
       <Castle strokeWidth={1.6} className="h-[18px] w-[18px]" aria-hidden />
-      Lair
+      <span className={squeeze ? "hidden @[21rem]/phonebar:inline" : undefined}>Lair</span>
     </button>
   );
 }

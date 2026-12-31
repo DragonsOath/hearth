@@ -264,6 +264,14 @@
   }
 }
 
+/* A button's label changing state (Fits all -> done): it rises into place. */
+@keyframes bulkSwap {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;

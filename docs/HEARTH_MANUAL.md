@@ -1815,10 +1815,26 @@ the request beside it without the chat covering the sheet.
   together on Home: a movie row can never sit between two TV rows. Move rows up and down
   within their library, remove them, **Add a row** from the ideas, and **Undo** any step. A row
   with both movies and shows is in each library's list, with its own place in each.
+- A lineup holds up to 24 rows. Near that, the count reads "21 of 24 rows", and at 24 **Add a
+  row** gives way to a line saying the lineup is full.
+- **Which libraries a row is in.** A row with movies is a row in every movie library you have
+  (Movies, but also Cartoons or Stand Up Specials), and the same for shows. When a new row lands
+  in more than one library, the lineup says which. **Take out of** (on the row's card in that
+  library) removes it from that one library and keeps it out; the row stays in the others.
+  **Leave this library out** (beside a library's name) takes every row idea out of that library
+  and keeps new ones out; the library then shows as left out, with **Put back**. Pinned rows and
+  rows Ember picked by hand are not changed by it. A new lineup starts with libraries named like
+  stand-up specials left out, because every special there carries the Comedy tag and would fill
+  the genre rows.
 - **Ask Ember** about any row, or tell Ember in the chat what you want ("more medieval
-  fantasy, no animation"). Ember edits the same lineup you see. For a theme the library's
-  genres can't find, Ember picks real titles of your library by hand; it can never add a title
-  you don't have.
+  fantasy, no animation", "add six rows", "that movie is no hidden gem, take it out"). Ember
+  edits the same lineup you see, straight away and with no approval card, from any conversation:
+  the draft changes nothing on Plex, and the lineup's sheet comes to the conversation you are in
+  and shows each change within a few seconds. For a theme the library's genres can't find, Ember
+  picks real titles of your library by hand; it can never add a title you don't have. Ember can
+  also take a title out of a row for good (the row's rules only know genre, year, rating, length
+  and what you watched, not how famous a film is) and the next title that fits takes its place.
+  Only what reaches Plex needs you: **Approve & enable** or **Apply changes**.
 
 **Approve & enable** makes one plan that lists every row it adds and each library's Home from top
 to bottom. Once you approve it, the rows go on Plex's Home in that order (after Plex's own rows
@@ -1847,6 +1863,33 @@ can't reach Plex, the rows stay as they were and Hearth tries again the next mor
 **Turning it off** stops refreshes at once. Keep the rows on Plex as they are, or take them off
 (a plan to approve; only the collections Hearth made for these rows are deleted, every title
 stays in the library).
+
+**For Ember: the draft's addresses.** All take `?serviceId=<the Plex's id>`; changes go through
+`hearth_api` with no plan, and a refusal says why in `message`. Ember's answers are the lineup
+in short (each row without its title ids, how many titles it has in each library, how many more
+rows fit, and a `note` saying what the change did); `full=1` gives every title id.
+
+| What | Request | Body |
+| --- | --- | --- |
+| Read the lineup | `GET /api/home-rows/auto` | |
+| The idea pool | `GET /api/home-rows/auto/ideas` | |
+| One row, every title by name | `GET /api/home-rows/auto/rows/<rowId>` | |
+| Add a row | `POST /api/home-rows/auto/rows` | `{"template": "<idea id>"}` or `{"name", "purpose", "kinds", "size", "source": {"curated": [title ids]}}`, optional `"at"` |
+| Change a row | `PUT /api/home-rows/auto/rows/<rowId>` | only what changes: `name`, `purpose`, `size` (5 to 40), `pinned`, `categoryEvery`, `contentEvery`, `kinds`, `source` |
+| Remove a row | `DELETE /api/home-rows/auto/rows/<rowId>` | |
+| A different idea | `POST /api/home-rows/auto/rows/<rowId>/replace` | |
+| Different titles | `POST /api/home-rows/auto/rows/<rowId>/refresh` | |
+| Titles by hand | `POST /api/home-rows/auto/rows/<rowId>/titles` | `{"remove": [ids]}` (out for good), `{"titles": [ids]}` (exactly these) or `{"add": [ids]}` (a hand-picked row) |
+| A row in or out of a library | `POST /api/home-rows/auto/rows/<rowId>/libraries` | `{"libraryId": "<number>", "on": false}` |
+| A library in or out of the lineup | `POST /api/home-rows/auto/libraries` | `{"libraryId": "<number>", "on": false}` |
+| Order within a library | `POST /api/home-rows/auto/order` | `{"libraryId": "<number>", "ids": [row ids]}` |
+| The whole lineup | `PUT /api/home-rows/auto/draft` | `{"rows": [...], "order": {...}}` |
+| A starting lineup | `POST /api/home-rows/auto/surprise` | optional `{"count": 7}` |
+| Undo, or back to what is live | `POST /api/home-rows/auto/undo`, `/discard` | |
+| Show the sheet here | `POST /api/home-rows/auto/show` | |
+
+Not for Ember directly, because they reach Plex or change what Hearth does on its own: `enable`,
+`disable`, `approve`, `refresh-now`, `pause`, `resume`, `schedule`, `rollback`.
 
 Good to know:
 

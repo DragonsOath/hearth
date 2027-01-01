@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  AUTO_ROW_LIMITS,
   AUTO_ROW_TEMPLATES,
+  briefLineup,
   checkAutoRow,
   checkScheme,
+  defaultSkipLibraries,
   eligible,
+  lineupFullSays,
+  rowProblem,
+  standUpLibrary,
+  templateById,
   fillTitles,
   inSeason,
   matchesFilter,
@@ -286,13 +293,279 @@ describe("Ember Automated Rows: checking what the editor and Ember send", () => 
     expect(() => checkAutoRow({ source: { template: "hidden-gems" } })).toThrow(/name/);
   });
 
-  it("a lineup has at most 12 rows and a real time zone", () => {
+  it("a lineup holds 24 rows (12-31: the owner wanted a 13th), and a real time zone", () => {
     const row = { name: "A", source: { template: "hidden-gems" } };
-    expect(() => checkScheme({ rows: Array(13).fill(row) })).toThrow(/at most 12/);
+    expect(AUTO_ROW_LIMITS.rows).toBe(24);
+    expect(checkScheme({ rows: Array(13).fill(row) }).rows).toHaveLength(13);
+    expect(checkScheme({ rows: Array(24).fill(row) }).rows).toHaveLength(24);
+    // Past the cap the reason has both numbers, never a bare "Error".
+    expect(() => checkScheme({ rows: Array(25).fill(row) })).toThrow(
+      "A lineup holds at most 24 rows, and this one has 25. Send 24 or fewer.",
+    );
+    expect(lineupFullSays(24)).toBe(
+      "The lineup is full: it has 24 rows and a lineup holds at most 24. Remove or replace a row first.",
+    );
     expect(checkScheme({ rows: [row], timezone: "America/Los_Angeles" }).timezone).toBe(
       "America/Los_Angeles",
     );
     expect(checkScheme({ rows: [row], timezone: "rm -rf /" }).timezone).toBe("UTC");
+  });
+});
+
+// 12-31: a refusal reached Ember as a bare "Error", and a wrong field was quietly set to its
+// default. What the owner or Ember sends is checked first, and the reason names the field.
+describe("a row that can't be used says why", () => {
+  it("names the wrong field and what it takes", () => {
+    expect(rowProblem({ template: "hidden-gems" })).toBeUndefined();
+    expect(rowProblem({ name: "Cozy", source: { curated: ["1", "2", "3", "4", "5"] } })).toBe(
+      undefined,
+    );
+    expect(rowProblem({ pinned: true })).toBeUndefined();
+    expect(rowProblem({ template: "hiden-gems" })).toMatch(
+      /no row idea called "hiden-gems".*GET \/api\/home-rows\/auto\/ideas/,
+    );
+    expect(rowProblem({ source: { template: "nope" } })).toMatch(/no row idea called "nope"/);
+    expect(rowProblem({ size: 500 })).toBe(
+      "size is how many titles the row shows: a whole number from 5 to 40.",
+    );
+    expect(rowProblem({ size: "lots" })).toMatch(/whole number from 5 to 40/);
+    expect(rowProblem({ categoryEvery: "hourly" })).toBe(
+      "categoryEvery is one of never, daily, weekly, biweekly, monthly.",
+    );
+    expect(rowProblem({ contentEvery: "yearly" })).toBe(
+      "contentEvery is one of never, daily, weekly, monthly.",
+    );
+    expect(rowProblem({ kinds: ["anime"] })).toMatch(/kinds is \["movie"\]/);
+    expect(rowProblem({ pinned: "yes" })).toBe("pinned is true or false.");
+    expect(rowProblem({ title: "Cozy" })).toMatch(/no field called "title"/);
+    expect(rowProblem({ name: "x".repeat(61) })).toMatch(
+      /at most 60 characters \(this one has 61\)/,
+    );
+    expect(rowProblem({ source: { curated: "1,2,3" } })).toMatch(/source is/);
+    expect(rowProblem("hidden-gems")).toMatch(/Send the row as an object/);
+  });
+});
+
+// 12-31: "Hidden Gems" was a row in Cartoons and Stand Up Specials too, and Cozy Winter Nights was
+// 20 stand-up specials. A row, or the lineup's row ideas, can stay out of a library; titles can be
+// vetoed; and the two ideas that were plainly wrong are tighter.
+describe("libraries left out, titles vetoed, and tighter ideas", () => {
+  const t = (id: number, over: Partial<AutoRowTitle>): AutoRowTitle => ({
+    id: String(id),
+    title: `T${id}`,
+    libraryId: "1",
+    kind: "movie",
+    genres: ["Comedy"],
+    rating: 7,
+    minutes: 100,
+    ...over,
+  });
+  const pool = [
+    ...Array.from({ length: 12 }, (_, i) => t(100 + i, {})),
+    ...Array.from({ length: 12 }, (_, i) => t(200 + i, { libraryId: "5", library: "Stand Up" })),
+  ];
+  const row: AutoRow = {
+    id: "ar-laugh1",
+    name: "Need a Good Laugh?",
+    purpose: "",
+    source: { template: "need-a-laugh" },
+    kinds: ["movie"],
+    size: 10,
+    pinned: false,
+    categoryEvery: "weekly",
+    contentEvery: "daily",
+  };
+  const scheme = (over: Partial<AutoScheme> = {}, r: Partial<AutoRow> = {}): AutoScheme => ({
+    rows: [{ ...row, ...r }],
+    categoryCooldownDays: 28,
+    titleCooldownDays: 30,
+    timezone: "UTC",
+    ...over,
+  });
+  const libs = (s: AutoScheme) => Object.keys(s.rows[0]!.titles ?? {}).sort();
+
+  it("a row is in every library of its kind until one is left out", () => {
+    const opts = { now: NOW, day: "d" };
+    expect(libs(fillTitles(scheme(), pool, opts))).toEqual(["1", "5"]);
+    // The row's own choice, and the lineup's for its row ideas.
+    expect(libs(fillTitles(scheme({}, { skipLibraries: ["5"] }), pool, opts))).toEqual(["1"]);
+    expect(libs(fillTitles(scheme({ skipLibraries: ["5"] }), pool, opts))).toEqual(["1"]);
+    expect(eligible({ ...row, skipLibraries: ["5"] }, pool, NOW)).toHaveLength(12);
+    expect(eligible(row, pool, NOW, ["5"])).toHaveLength(12);
+  });
+
+  it("the lineup's choice is for row ideas only: a hand-picked row goes where its titles are", () => {
+    const picked: AutoRow = {
+      ...row,
+      id: "ar-picked1",
+      source: { curated: ["200", "201", "202", "203", "204"] },
+    };
+    const out = fillTitles({ ...scheme({ skipLibraries: ["5"] }), rows: [picked] }, pool, {
+      now: NOW,
+      day: "d",
+    });
+    expect(out.rows[0]!.titles).toEqual({ "5": ["200", "201", "202", "203", "204"] });
+    // Its own choice still counts.
+    expect(eligible({ ...picked, skipLibraries: ["5"] }, pool, NOW)).toEqual([]);
+  });
+
+  it("Surprise me and Replace never offer an idea that only fits a library left out", () => {
+    const only5 = pool.filter((x) => x.libraryId === "5");
+    expect(surpriseScheme(only5, { now: NOW, seed: "s" }).rows.length).toBeGreaterThan(0);
+    const none = surpriseScheme(only5, { now: NOW, seed: "s", skipLibraries: ["5"] });
+    expect(none.rows).toEqual([]);
+    expect(none.skipLibraries).toEqual(["5"]);
+    expect(
+      replacementFor(scheme({ skipLibraries: ["5"] }), row.id, only5, { now: NOW, seed: "s" }),
+    ).toBeUndefined();
+    // A row taken out of a library stays out under its next category.
+    const next = replacementFor(scheme({}, { skipLibraries: ["5"] }), row.id, pool, {
+      now: NOW,
+      seed: "s",
+    });
+    expect(next?.skipLibraries).toEqual(["5"]);
+  });
+
+  it("a vetoed title never shows in that row again", () => {
+    const vetoed = { ...row, never: ["100", "101"] };
+    expect(eligible(vetoed, pool, NOW).some((x) => x.id === "100" || x.id === "101")).toBe(false);
+    const out = fillTitles(scheme({}, { never: ["100", "101"], size: 40 }), pool, {
+      now: NOW,
+      day: "d",
+    });
+    expect(out.rows[0]!.titles!["1"]).toHaveLength(10);
+    expect(out.rows[0]!.titles!["1"]).not.toContain("100");
+    // The check keeps both lists, as ids only.
+    const kept = checkAutoRow({
+      name: "A",
+      source: { template: "hidden-gems" },
+      skipLibraries: ["5", "5", "x"],
+      never: ["100", "abc", "100"],
+    });
+    expect(kept.skipLibraries).toEqual(["5"]);
+    expect(kept.never).toEqual(["100"]);
+    expect(checkScheme({ rows: [], skipLibraries: ["5", "nope"] }).skipLibraries).toEqual(["5"]);
+    expect(checkScheme({ rows: [] }).skipLibraries).toBeUndefined();
+  });
+
+  it("knows a stand-up library by its name, and starts row ideas out of it", () => {
+    for (const name of ["Stand Up Specials", "Stand-Up", "Standup Comedy", "Comedy Specials"])
+      expect(standUpLibrary(name), name).toBe(true);
+    for (const name of ["Movies", "Comedy", "TV Shows", "Cartoons", "Upstanding Films"])
+      expect(standUpLibrary(name), name).toBe(false);
+    expect(
+      defaultSkipLibraries({
+        "1": { name: "Movies", kind: "movie" },
+        "9": { name: "Stand Up Specials", kind: "movie" },
+        "4": { name: "Cartoons", kind: "show" },
+      }),
+    ).toEqual(["9"]);
+  });
+
+  it("Need a Good Laugh? leaves out badly rated titles, but keeps ones with no rating", () => {
+    const f = templateById("need-a-laugh")!.filter;
+    expect(matchesFilter(t(1, { rating: 3.1, title: "Norm of the North" }), f, NOW)).toBe(false);
+    expect(matchesFilter(t(2, { rating: 7.4 }), f, NOW)).toBe(true);
+    const unrated = t(3, {});
+    delete unrated.rating;
+    expect(matchesFilter(unrated, f, NOW)).toBe(true);
+    expect(matchesFilter(t(4, { genres: ["Comedy", "Documentary"] }), f, NOW)).toBe(false);
+    expect(matchesFilter(t(5, { genres: ["Comedy", "Stand-Up"] }), f, NOW)).toBe(false);
+  });
+
+  it("Cozy Winter Nights is feature films: no hour-long stand-up specials, nothing tense", () => {
+    const f = templateById("cozy-winter")!.filter;
+    expect(matchesFilter(t(1, { minutes: 62, title: "A stand-up special" }), f, NOW)).toBe(false);
+    expect(matchesFilter(t(2, { minutes: 96, genres: ["Romance", "Comedy"] }), f, NOW)).toBe(true);
+    expect(matchesFilter(t(3, { genres: ["Comedy", "Crime"] }), f, NOW)).toBe(false);
+    expect(matchesFilter(t(4, { rating: 4.2 }), f, NOW)).toBe(false);
+  });
+});
+
+// 12-31: the whole lineup is far longer than an AI's tool answer holds, so Ember's answer to "add
+// a row" was cut off before the note. Her answers are the lineup in short.
+describe("the lineup in short, for Ember", () => {
+  it("keeps each row as she would send it back, with counts instead of title ids", () => {
+    const ids = (from: number) => Array.from({ length: 20 }, (_, i) => String(from + i));
+    const rows: AutoRow[] = Array.from({ length: 24 }, (_, i) => ({
+      id: `ar-row${String(i).padStart(2, "0")}`,
+      name: `Row ${i}`,
+      purpose: "A row.",
+      source: { template: "hidden-gems" },
+      kinds: ["movie", "show"],
+      size: 20,
+      pinned: i === 0,
+      categoryEvery: "weekly",
+      contentEvery: "daily",
+      titles: { "1": ids(1000 + i * 100), "2": ids(5000 + i * 100) },
+      categoryAt: "2026-12-30T00:00:00.000Z",
+      contentAt: "2026-12-30T00:00:00.000Z",
+      replaced: ["y2k"],
+      ...(i === 1 ? { skipLibraries: ["9"], never: ["1234"] } : {}),
+    }));
+    const draft: AutoScheme = {
+      rows,
+      categoryCooldownDays: 28,
+      titleCooldownDays: 30,
+      timezone: "UTC",
+      order: { "1": rows.map((r) => r.id), "2": rows.map((r) => r.id) },
+      skipLibraries: ["9"],
+    };
+    const view = {
+      serviceId: "plex",
+      state: "active" as const,
+      draft,
+      approved: draft,
+      changed: true,
+      counts: Object.fromEntries(rows.map((r) => [r.id, 300])),
+      libraries: {
+        "1": { name: "Movies", kind: "movie" as const },
+        "2": { name: "TV Shows", kind: "show" as const },
+      },
+      samples: Object.fromEntries(
+        rows.flatMap((r) =>
+          r.titles!["1"]!.map((id) => [id, { title: `Title ${id}`, thumb: `/library/${id}` }]),
+        ),
+      ),
+      note: "“Row 23” is a row in 2 libraries.",
+      added: { id: rows[23]!.id, name: "Row 23", libraries: [] },
+    };
+    const brief = briefLineup(view);
+    // The whole view would be cut off in a tool answer; the short one fits with room to spare.
+    expect(JSON.stringify(view).length).toBeGreaterThan(12_000);
+    expect(JSON.stringify(brief).length).toBeLessThan(9_000);
+    expect(brief).toMatchObject({
+      state: "active",
+      changesNotLive: true,
+      note: "“Row 23” is a row in 2 libraries.",
+      added: { name: "Row 23" },
+      most: 24,
+      room: 0,
+      skipLibraries: ["9"],
+    });
+    expect(brief.rows).toHaveLength(24);
+    expect(brief.rows[1]).toEqual({
+      id: "ar-row01",
+      name: "Row 1",
+      purpose: "A row.",
+      source: { template: "hidden-gems" },
+      kinds: ["movie", "show"],
+      size: 20,
+      pinned: false,
+      categoryEvery: "weekly",
+      contentEvery: "daily",
+      skipLibraries: ["9"],
+      never: ["1234"],
+      libraries: { "Movies (1)": 20, "TV Shows (2)": 20 },
+      fits: 300,
+    });
+    // Sent back as a whole draft, the rows pass the check as they are.
+    expect(checkScheme({ rows: brief.rows, order: brief.order }).rows).toHaveLength(24);
+    expect(briefLineup({ serviceId: "plex", state: "off" })).toMatchObject({
+      state: "off",
+      rows: [],
+      room: 24,
+    });
   });
 });
 

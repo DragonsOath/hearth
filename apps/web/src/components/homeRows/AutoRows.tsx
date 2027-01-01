@@ -16,8 +16,10 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  X,
 } from "lucide-react";
 import {
+  AUTO_ROW_LIMITS,
   CATEGORY_EVERY,
   CATEGORY_EVERY_VALUES,
   CONTENT_EVERY,
@@ -163,11 +165,18 @@ export function movedWithin(group: LineupGroup, rowId: string, dir: -1 | 1): str
 const HOUSE_RULES =
   'A pinned row ("pinned": true) never changes: don\'t replace it, refresh its titles, rename it, edit its rules or leave it out of a draft. Only unpin a row (pinned: false) when I ask for that row by name. To keep a category but still get fresh titles, set categoryEvery to "never" instead of pinning. The lineup you read also has "home": each library\'s locked rows (Plex\'s own, like Recently Added and Recently Released, and my own rows): never change, hide or remove them. You may only move them within their library, by naming their ids together with the row ids in the order call. Continue Watching is always first on Home and can\'t move.';
 
+/**
+ * Where rows land and how a row is curated (12-31): a row spilled into every library of its kind
+ * without a word, and the rules picked titles that did not belong.
+ */
+const LIBRARY_RULES =
+  "A row with movies is a row in every movie library I have (the same for shows): tell me which libraries each new row landed in (the answer's note says), and take it out of one with POST /api/home-rows/auto/rows/<rowId>/libraries when it does not belong there. When a row has a title that does not fit, take it out with POST /api/home-rows/auto/rows/<rowId>/titles (remove), or hand-pick the row (titles); GET /api/home-rows/auto/rows/<rowId> lists a row's titles by name.";
+
 /** The prompt that starts (or resumes) the setup conversation with Ember. */
 const setupPrompt = (name: string, fresh: boolean) =>
   fresh
-    ? `I turned on Ember Automated Rows for ${name}. Help me set up a home screen that stays fresh without adding a single movie: keep my essential rows, and rotate discovery rows around them. Read my lineup draft (GET /api/home-rows/auto?serviceId=...) and the idea pool (GET /api/home-rows/auto/ideas), ask me only what really helps, then edit the draft (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit routes). For a theme the library's genres can't find, pick real titles from GET /api/home-rows/catalog as a curated row. Plex keeps each library's rows together, so order rows within each library (POST /api/home-rows/auto/order with libraryId), never movies and shows mixed. ${HOUSE_RULES} Don't approve anything; I approve in the lineup.`
-    : `Let's change my Ember Automated Rows lineup for ${name}. Read the current draft (GET /api/home-rows/auto?serviceId=...) and help me adjust it; edit the draft directly, and I'll approve the changes in the lineup. ${HOUSE_RULES}`;
+    ? `I turned on Ember Automated Rows for ${name}. Help me set up a home screen that stays fresh without adding a single movie: keep my essential rows, and rotate discovery rows around them. Read my lineup draft (GET /api/home-rows/auto?serviceId=...) and the idea pool (GET /api/home-rows/auto/ideas), ask me only what really helps, then edit the draft (PUT /api/home-rows/auto/draft, or a row's replace, refresh and edit routes). For a theme the library's genres can't find, pick real titles from GET /api/home-rows/catalog as a curated row. Plex keeps each library's rows together, so order rows within each library (POST /api/home-rows/auto/order with libraryId), never movies and shows mixed. ${LIBRARY_RULES} ${HOUSE_RULES} Don't approve anything; I approve in the lineup.`
+    : `Let's change my Ember Automated Rows lineup for ${name}. Read the current draft (GET /api/home-rows/auto?serviceId=...) and help me adjust it; edit the draft directly, and I'll approve the changes in the lineup. ${LIBRARY_RULES} ${HOUSE_RULES}`;
 
 /* ---------------------------------------------------------------------- */
 /* The card in Home rows                                                   */
@@ -655,13 +664,18 @@ function HistoryList({ serviceId, onPlan }: { serviceId: string; onPlan: (id: st
  * work"), so the board has no scroll area of its own and only the Approve bar stays pinned.
  */
 export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: boolean }) {
-  const view = useAutoRows(serviceId);
+  // Live: Ember edits this draft from any conversation, and the sheet shows it within seconds.
+  const view = useAutoRows(serviceId, true);
   const act = useAutoAction(serviceId);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<{ row?: string; text: string }>();
   const [jobId, setJobId] = useState<string>();
   const [summary, setSummary] = useState<string[]>();
   const [adding, setAdding] = useState(false);
+  // The libraries a row just added landed in (12-31): easy to miss when it is more than one.
+  const [landed, setLanded] = useState<NonNullable<AutoRowsView["added"]>>();
+  // What taking a library out (or putting it back) did, in Hearth's own words.
+  const [said, setSaid] = useState<string>();
   const cave = useCave();
   const v = view.data;
   // The conversation the setup happens in: remembered, so the sheet reopens beside it.
@@ -678,6 +692,8 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
   const run = async (key: string, req: Parameters<typeof act.mutateAsync>[0], row?: string) => {
     setBusy(key);
     setError(undefined);
+    setLanded(undefined);
+    setSaid(undefined);
     try {
       return await act.mutateAsync(req);
     } catch (e) {
@@ -703,7 +719,17 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
       </p>
     );
   const rows = v.draft?.rows ?? [];
+  const most = AUTO_ROW_LIMITS.rows;
+  // The libraries the lineup's row ideas stay out of, by name.
+  const leftOut = (v.draft?.skipLibraries ?? []).map((id) => ({
+    id,
+    name: libraryWord(v.libraries, id),
+  }));
   const { groups, unplaced } = lineupGroups(v);
+  const library = (key: string, path: string, libraryId: string, on: boolean, row?: string) =>
+    void run(key, { path, body: { libraryId, on } }, row).then((out) =>
+      setSaid((out as AutoRowsView | undefined)?.note),
+    );
   // Where each row first shows: its full card. In a second library it is a short card there.
   const firstIn = new Map<string, string>();
   for (const g of groups)
@@ -745,6 +771,10 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
         onRemove={() =>
           void run(`remove:${row.id}`, { method: "DELETE", path: `/rows/${row.id}` }, row.id)
         }
+        onLeave={() =>
+          group &&
+          library(`leave:${row.id}`, `/rows/${row.id}/libraries`, group.libraryId, false, row.id)
+        }
         onMove={(dir) => group && move(group, row.id, dir)}
         onAsk={() =>
           cave.ask(
@@ -768,8 +798,10 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
             <>
               <span className="ar-pop text-ink tabular" key={rows.length}>
                 {rows.length}
-              </span>{" "}
-              row{rows.length === 1 ? "" : "s"}
+              </span>
+              {/* Near the most a lineup holds, the count says so. */}
+              {rows.length >= most - 4 && <span data-testid="auto-rows-cap"> of {most}</span>} row
+              {rows.length === 1 ? "" : "s"}
               {v.changed
                 ? v.approved
                   ? " · changes not live yet"
@@ -864,16 +896,33 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
               className="space-y-2"
               data-testid="auto-rows-library"
             >
-              <h3
-                id={`ar-lib-${g.libraryId}`}
-                className="flex flex-wrap items-baseline gap-x-2 text-[0.8rem] font-semibold tracking-wide text-muted uppercase"
-              >
-                {g.name}
-                <span className="text-[0.72rem] font-normal text-faint normal-case tabular">
-                  {g.rows.length} row{g.rows.length === 1 ? "" : "s"}
-                  {locks > 0 && ` from Ember, ${locks} locked`}
-                </span>
-              </h3>
+              <div className="flex flex-wrap items-center gap-x-3">
+                <h3
+                  id={`ar-lib-${g.libraryId}`}
+                  className="flex flex-wrap items-baseline gap-x-2 text-[0.8rem] font-semibold tracking-wide text-muted uppercase"
+                >
+                  {g.name}
+                  <span className="text-[0.72rem] font-normal text-faint normal-case tabular">
+                    {g.rows.length} row{g.rows.length === 1 ? "" : "s"}
+                    {locks > 0 && ` from Ember, ${locks} locked`}
+                  </span>
+                </h3>
+                {groups.length > 1 && (
+                  // A whole library out of the row ideas (12-31: rows spilled into Stand Up Specials).
+                  <button
+                    type="button"
+                    className="ar-link ml-auto min-h-11 px-1 text-[0.78rem] text-faint hover:text-ink disabled:opacity-40"
+                    disabled={Boolean(busy)}
+                    aria-label={`Leave this library out: ${g.name}`}
+                    data-testid="auto-rows-leave-library"
+                    onClick={() =>
+                      library(`leave-library:${g.libraryId}`, "/libraries", g.libraryId, false)
+                    }
+                  >
+                    Leave this library out
+                  </button>
+                )}
+              </div>
               <ol className="space-y-3" aria-label={`${g.name} rows, in order`}>
                 {g.entries.map((e, i) =>
                   e.row ? (
@@ -909,14 +958,68 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
           </section>
         )}
 
-        {rows.length > 0 && rows.length < 12 && (
+        {leftOut.length > 0 && (
+          <ul
+            className="space-y-1"
+            aria-label="Libraries left out"
+            data-testid="auto-rows-left-out"
+          >
+            {leftOut.map((l) => (
+              <li
+                key={l.id}
+                className="flex flex-wrap items-center gap-x-3 rounded-xl border border-dashed border-line px-3 text-[0.8rem] text-muted"
+              >
+                <span className="min-w-0 flex-1 basis-40 py-2">
+                  {l.name} is left out: row ideas never go there.
+                </span>
+                <button
+                  type="button"
+                  className="ar-link min-h-11 px-1 text-[0.8rem] text-gold disabled:opacity-40"
+                  disabled={Boolean(busy)}
+                  aria-label={`Put back ${l.name}`}
+                  data-testid="auto-rows-put-back"
+                  onClick={() => library(`put-back:${l.id}`, "/libraries", l.id, true)}
+                >
+                  Put back
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {landed && landed.libraries.length > 1 && (
+          <p
+            role="status"
+            className="ar-swap rounded-xl border border-gold/30 px-3 py-2 text-[0.8rem] text-muted"
+            data-testid="auto-rows-landed"
+          >
+            “{landed.name}” is a row in {wordsList(landed.libraries.map((l) => l.name))}. To keep it
+            to some of them, use Take out on its card in the others.
+          </p>
+        )}
+        {said && (
+          <p
+            role="status"
+            className="ar-swap rounded-xl border border-gold/30 px-3 py-2 text-[0.8rem] text-muted"
+            data-testid="auto-rows-said"
+          >
+            {said}
+          </p>
+        )}
+        {rows.length >= most && (
+          <p className="text-[0.8rem] text-muted" data-testid="auto-rows-full">
+            The lineup is full at {most} rows. Remove a row to add another.
+          </p>
+        )}
+        {rows.length > 0 && rows.length < most && (
           <div>
             {adding ? (
               <IdeaPicker
                 serviceId={serviceId}
                 onPick={(idea) => {
                   setAdding(false);
-                  void run("add", { path: "/rows", body: { row: { template: idea.id } } });
+                  void run("add", { path: "/rows", body: { row: { template: idea.id } } }).then(
+                    (out) => setLanded((out as AutoRowsView | undefined)?.added),
+                  );
                 }}
                 onClose={() => setAdding(false)}
               />
@@ -1005,6 +1108,10 @@ export function AutoRowsBoard({ serviceId, flow }: { serviceId: string; flow?: b
     </div>
   );
 }
+
+/** "Movies", "Movies and TV Shows", "Movies, Cartoons and TV Shows". */
+const wordsList = (names: string[]) =>
+  names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
 
 /** The lock that marks a row Hearth never changes. */
 function LockMark() {
@@ -1108,6 +1215,7 @@ function RowCard({
   onRefresh,
   onEdit,
   onRemove,
+  onLeave,
   onMove,
   onAsk,
 }: {
@@ -1129,6 +1237,8 @@ function RowCard({
   onRefresh: () => void;
   onEdit: (patch: Partial<AutoRow>) => void;
   onRemove: () => void;
+  /** Takes this row out of this card's library only; its other libraries keep it. */
+  onLeave: () => void;
   onMove: (dir: -1 | 1) => void;
   onAsk: () => void;
 }) {
@@ -1397,6 +1507,18 @@ function RowCard({
         {!compact && (
           <Button onClick={onAsk} className="px-3">
             <MessageCircle strokeWidth={1.5} className="h-4 w-4" /> Ask Ember
+          </Button>
+        )}
+        {group && others.length > 0 && !row.pinned && (
+          // In more than one library (12-31): this copy can go, the others stay.
+          <Button
+            onClick={onLeave}
+            disabled={any}
+            className="px-3"
+            aria-label={`Take out of ${group.name}: “${row.name}”`}
+            data-testid="auto-rows-leave"
+          >
+            <X strokeWidth={1.5} className="h-4 w-4" /> Take out of {group.name}
           </Button>
         )}
         <span className="ml-auto flex gap-1">

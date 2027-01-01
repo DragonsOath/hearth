@@ -22,6 +22,52 @@ const show = (v: unknown) => {
 
 const READ_FROM: Record<string, string> = { "/api/settings": "/api/workspace" };
 
+/**
+ * The automated rows actions that stay a plan (12-31: every one showed "(could not be read
+ * first)", because these addresses only take POST). Each is said in plain words, with the
+ * lineup's real state read first from GET /api/home-rows/auto.
+ */
+const LINEUP_ACTIONS: Record<
+  string,
+  { label: string; after: (body: Record<string, unknown>) => string }
+> = {
+  enable: {
+    label: "Turn on automated rows",
+    after: () => "on, as a draft to set up (nothing on Plex changes yet)",
+  },
+  approve: {
+    label: "Get the automated rows lineup ready for your approval",
+    after: () =>
+      "a second plan appears that lists every row; approving that one puts the lineup on Plex",
+  },
+  "refresh-now": {
+    label: "Refresh the automated rows now",
+    after: () => "fresh titles on Plex now, in every row that is not pinned",
+  },
+  pause: {
+    label: "Pause the automated rows",
+    after: () => "paused: the rows stay on Plex as they are, and nothing refreshes until Resume",
+  },
+  disable: {
+    label: "Turn off automated rows",
+    after: (b) =>
+      b.remove === true
+        ? "off, and a second plan appears to take Hearth's rows off Plex"
+        : "off: refreshes stop, and the rows stay on Plex as they are",
+  },
+  rollback: {
+    label: "Put back an earlier automated rows lineup",
+    after: () => "a second plan appears that puts that earlier lineup back on Plex",
+  },
+};
+const LINEUP_STATE: Record<string, string> = {
+  off: "off",
+  setup: "being set up, not on Plex yet",
+  active: "on and refreshing",
+  paused: "paused",
+  error: "stopped by a problem",
+};
+
 export class HearthSelf {
   private call?: HearthCall;
   private methods?: (path: string) => string[];
@@ -91,8 +137,48 @@ export class HearthSelf {
         return { ...base, policy: "refuse", policyReason: "params.body is not valid JSON." };
       }
     }
-    // What it says now, so the owner approves the exact before and after.
-    const now = await this.read(r.path);
+    // An automated rows action: the lineup's state now and what the action does, in plain words.
+    const lineup = /^\/api\/home-rows\/auto\/([a-z-]+)$/.exec(r.path.split("?")[0]!);
+    const action = lineup ? LINEUP_ACTIONS[lineup[1]!] : undefined;
+    if (action) {
+      const serviceId = String(
+        new URLSearchParams(r.path.split("?")[1] ?? "").get("serviceId") ?? fields?.serviceId ?? "",
+      );
+      const view = serviceId
+        ? await this.read(`/api/home-rows/auto?serviceId=${encodeURIComponent(serviceId)}`)
+        : undefined;
+      const v =
+        view && view.status < 400 && view.body && typeof view.body === "object"
+          ? (view.body as { state?: string; rows?: unknown[] })
+          : undefined;
+      // Ember's read of the lineup is the short one (core briefLineup): its rows at the top.
+      const rows = v?.rows?.length;
+      return {
+        ...base,
+        label: r.why.trim() ? label : action.label,
+        policy: "approve-first",
+        policyReason: "Ember changes Hearth itself only with your approval.",
+        params: { ...(step.params ?? {}) },
+        change: {
+          summary: action.label,
+          settings: [
+            {
+              name: "Automated rows",
+              before: v?.state
+                ? `${LINEUP_STATE[v.state] ?? v.state}${rows ? `, ${rows} row${rows === 1 ? "" : "s"} in the lineup` : ""}`
+                : "(could not be read first)",
+              after: action.after(fields ?? {}),
+            },
+          ],
+        },
+      };
+    }
+    // What it says now, so the owner approves the exact before and after. An address that only
+    // takes changes (no GET) has nothing to read: what is sent is new, not a setting with a
+    // before, so it is not shown as a failed read (12-31).
+    const readAt = READ_FROM[r.path.split("?")[0]!] ?? r.path;
+    const readable = this.methods ? this.methods(readAt).includes("GET") : true;
+    const now = readable ? await this.read(r.path) : undefined;
     const current =
       now &&
       now.status < 400 &&
@@ -137,7 +223,7 @@ export class HearthSelf {
     const settings: SettingChange[] = fields
       ? Object.entries(fields).map(([name, after]) => ({
           name,
-          before: current ? show(current[name]) : "(could not be read first)",
+          before: current ? show(current[name]) : readable ? "(could not be read first)" : "",
           after: show(after),
         }))
       : [{ name: "request", before: "", after: `${r.method} ${r.path}` }];
@@ -161,10 +247,16 @@ export class HearthSelf {
       ...(r.body ? { body: r.body } : {}),
     }).catch((e: unknown) => ({ status: 500, body: e instanceof Error ? e.message : String(e) }));
     if (res.status >= 400) {
+      // The plain reason (message), not the error's class name: a refusal used to read as a bare
+      // "Error" (12-31).
+      const said = res.body && typeof res.body === "object" ? res.body : undefined;
+      const message = (said as { message?: unknown } | undefined)?.message;
       const why =
-        res.body && typeof res.body === "object" && "error" in res.body
-          ? String((res.body as { error: unknown }).error)
-          : show(res.body);
+        typeof message === "string" && message.trim()
+          ? message
+          : said && "error" in said
+            ? String((said as { error: unknown }).error)
+            : show(res.body);
       return { ok: false, result: `Hearth refused the change (${res.status}): ${why}` };
     }
     // Read the same place back and say what it shows now.

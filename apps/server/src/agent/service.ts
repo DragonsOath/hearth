@@ -568,6 +568,8 @@ export class Agents {
           method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
           path: string;
           body?: string;
+          /** The conversation Ember is working in, so a sheet she edits can show beside it. */
+          conversationId?: string;
         }) => Promise<{ status: number; ok: boolean; body: unknown }>;
         /** Custom panels (Ember Panel Builder): draft, check and read a basic panel's spec. */
         panels?: import("../panels/service").CustomPanels;

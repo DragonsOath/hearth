@@ -282,8 +282,10 @@ describe("your lists: playlists, collections and the TBR", () => {
     expect((await lists()).some((l) => l.name === "Road trip")).toBe(false);
   });
 
-  it("refuses a change when the list changed after it was planned", async () => {
-    const { o } = ops();
+  it("two books added to one list in one plan both land (12-31)", async () => {
+    // Both steps are planned before either runs, so each holds the list as it was. The second
+    // used to fail with "the list changed": the change was the first step's own.
+    const { o, names } = ops();
     const a = await o.plan(
       service,
       { op: "list-add", list: "collection:col-tbr", itemId: "li-hobbit" },
@@ -295,11 +297,70 @@ describe("your lists: playlists, collections and the TBR", () => {
       base,
     );
     expect(await o.run(step(a.params), service)).toMatchObject({ ok: true });
-    expect(await o.run(step(b.params), service)).toEqual({
+    expect(await o.run(step(b.params), service)).toMatchObject({ ok: true });
+    expect(await names("TBR")).toEqual(["Dune", "The Hobbit", "Project Hail Mary"]);
+  });
+
+  it("an add, a move and a removal planned together build on each other", async () => {
+    const { o, names } = ops();
+    const first = await o.plan(
+      service,
+      { op: "list-add", list: "collection:col-tbr", itemId: "li-hobbit" },
+      base,
+    );
+    expect(await o.run(step(first.params), service)).toMatchObject({ ok: true });
+    // One plan, three steps, all planned on Dune, The Hobbit.
+    const planned = [];
+    const steps: Record<string, string>[] = [
+      { op: "list-add", list: "collection:col-tbr", itemId: "li-hail" },
+      { op: "list-order", list: "collection:col-tbr", itemId: "li-hobbit", direction: "up" },
+      { op: "list-remove", list: "collection:col-tbr", itemId: "li-dune" },
+    ];
+    for (const p of steps) planned.push(await o.plan(service, p, base));
+    expect(await o.run(step(planned[0]!.params), service)).toMatchObject({ ok: true });
+    // The move acts on the list as it is now: the book the first step added stays in it.
+    expect(await o.run(step(planned[1]!.params), service)).toMatchObject({ ok: true });
+    expect(await names("TBR")).toEqual(["The Hobbit", "Dune", "Project Hail Mary"]);
+    expect(await o.run(step(planned[2]!.params), service)).toMatchObject({ ok: true });
+    expect(await names("TBR")).toEqual(["The Hobbit", "Project Hail Mary"]);
+  });
+
+  it("refuses a step when the book it touches changed after it was planned", async () => {
+    const { o, names } = ops();
+    const add = await o.plan(
+      service,
+      { op: "list-add", list: "collection:col-tbr", itemId: "li-hobbit" },
+      base,
+    );
+    const again = await o.plan(
+      service,
+      { op: "list-add", list: "collection:col-tbr", itemId: "li-hobbit" },
+      base,
+    );
+    const out = await o.plan(
+      service,
+      { op: "list-remove", list: "collection:col-tbr", itemId: "li-dune" },
+      base,
+    );
+    const outAgain = await o.plan(
+      service,
+      { op: "list-remove", list: "collection:col-tbr", itemId: "li-dune" },
+      base,
+    );
+    expect(await o.run(step(add.params), service)).toMatchObject({ ok: true });
+    // The same book a second time: it is already there, so nothing is done.
+    expect(await o.run(step(again.params), service)).toEqual({
       ok: false,
-      result:
-        "The list changed in Audiobookshelf since this was planned. Nothing changed; plan it again.",
+      stale: true,
+      result: "That book is already in the list. Nothing changed.",
     });
+    expect(await o.run(step(out.params), service)).toMatchObject({ ok: true });
+    expect(await o.run(step(outAgain.params), service)).toEqual({
+      ok: false,
+      stale: true,
+      result: "That book is no longer in the list. Nothing changed; plan it again.",
+    });
+    expect(await names("TBR")).toEqual(["The Hobbit"]);
     await expect(
       o.plan(service, { op: "list-add", list: "nope", itemId: "li-hail" }, base),
     ).rejects.toThrow(/Say which list/);

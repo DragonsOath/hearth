@@ -40,7 +40,13 @@ import {
 import { sameSecret } from "./auth/crypto";
 import { homedir, hostname, tmpdir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { EMBER_HEADER, EMBER_SECRET, closestRoutes, methodsAt } from "./agent/hearth-api";
+import {
+  EMBER_CONVERSATION_HEADER,
+  EMBER_HEADER,
+  EMBER_SECRET,
+  closestRoutes,
+  methodsAt,
+} from "./agent/hearth-api";
 import { HearthSelf } from "./agent/hearth-self";
 import { MemoryOperations } from "./monitor/memory-ops";
 import { realMemorySources } from "./monitor/memory";
@@ -133,6 +139,8 @@ import {
   jellyfinLike,
   CATEGORY_EVERY_VALUES,
   CONTENT_EVERY_VALUES,
+  briefLineup,
+  type AutoRowsView,
   type CategoryEvery,
   type ContentEvery,
 } from "@dragon-control/core";
@@ -4453,7 +4461,8 @@ export async function buildApp({
   // Ember Automated Rows (owner spec 12-28, apps/auto-rows.ts): an opt-in lineup of rotating
   // discovery rows. Editing the draft changes nothing on Plex; Approve proposes the plan the
   // owner approves, and only that puts it on Plex. Ember edits drafts like the owner (it is the
-  // owner's own content); resuming automatic changes is the owner's alone.
+  // owner's own content, agent/hearth-api.ts LINEUP_DRAFT); resuming automatic changes is the
+  // owner's alone.
   const autoRows = new AutoRows(handle, {
     pool: (id, fresh) => homeRows.pool(id, fresh),
     publish: (id, want, drop, layout) => homeRows.publishManaged(id, want, drop, layout),
@@ -4467,6 +4476,7 @@ export async function buildApp({
           .get()
       )?.name ?? "Plex",
     sheet: (id, name) => workspaces.createAutoRows(id, name),
+    beside: (id, conversationId, open) => workspaces.beside(id, conversationId, open),
     sheetExists: async (id) =>
       Boolean(
         await handle.db
@@ -4505,9 +4515,58 @@ export async function buildApp({
   const autoSignedIn = (request: { session?: unknown }) => {
     if (!request.session) throw new ForbiddenAuthError("Sign in to do this.");
   };
+  // The conversation Ember is working in, from her own in-process request only.
+  const emberConversation = (request: {
+    session?: unknown;
+    headers: Record<string, unknown>;
+  }): string | undefined => {
+    if ((request.session as { id?: string } | undefined)?.id !== "ember") return undefined;
+    const c = String(request.headers[EMBER_CONVERSATION_HEADER] ?? "");
+    return /^[A-Za-z0-9_-]{1,80}$/.test(c) ? c : undefined;
+  };
+  /**
+   * The lineup as Ember gets it: in short (core briefLineup), unless she asks for full=1. The
+   * whole view is far longer than a tool answer holds, so her answer to "add a row" was cut off
+   * before the note that says which libraries it landed in (12-31). The owner's own screens
+   * always get the whole view.
+   */
+  const forEmber = <T>(request: { session?: unknown; query: unknown }, out: T) => {
+    if ((request.session as { id?: string } | undefined)?.id !== "ember") return out;
+    if ((request.query as Record<string, unknown>)?.full === "1") return out;
+    const v = out as unknown as AutoRowsView | { view: AutoRowsView };
+    if (v && typeof v === "object" && "view" in v && v.view)
+      return { ...v, view: briefLineup(v.view) };
+    return v && typeof v === "object" && "state" in v ? briefLineup(v) : out;
+  };
+  /**
+   * One edit of the lineup's draft. When Ember made it from a conversation, the lineup's Forge
+   * sheet follows to that conversation (12-31), so the owner sees the change where they asked
+   * for it. Following never fails the edit.
+   */
+  const draftEdit = async <T>(
+    request: { session?: unknown; headers: Record<string, unknown>; query: unknown; body: unknown },
+    fn: (serviceId: string) => Promise<T>,
+  ) => {
+    autoSignedIn(request);
+    const id = sid(request);
+    const out = await plainly(() => fn(id));
+    const c = emberConversation(request);
+    if (c) await autoRows.show(id, c, false).catch(() => undefined);
+    return forEmber(request, out);
+  };
+  const libraryChange = (body: unknown) => {
+    const b = autoBody(body);
+    const lib = String(b.libraryId ?? "");
+    if (!/^[0-9]{1,10}$/.test(lib))
+      throw new InvalidRequestError(
+        "libraryId is the Plex library's number (the lineup's libraries lists them).",
+      );
+    if (typeof b.on !== "boolean") throw new InvalidRequestError("on is true (in) or false (out).");
+    return { lib, on: b.on };
+  };
   app.get("/api/home-rows/auto", async (request) => {
     autoSignedIn(request);
-    return plainly(() => autoRows.view(sid(request)));
+    return forEmber(request, await plainly(() => autoRows.view(sid(request))));
   });
   app.get("/api/home-rows/auto/ideas", async (request) => {
     autoSignedIn(request);
@@ -4529,49 +4588,79 @@ export async function buildApp({
     return { ok: true };
   });
   app.post("/api/home-rows/auto/surprise", async (request) => {
-    autoSignedIn(request);
     const n = Number(autoBody(request.body).count);
-    return plainly(() =>
-      autoRows.surprise(sid(request), Number.isFinite(n) && n > 0 ? n : undefined),
+    return draftEdit(request, (id) =>
+      autoRows.surprise(id, Number.isFinite(n) && n > 0 ? n : undefined),
     );
   });
-  app.put("/api/home-rows/auto/draft", async (request) => {
-    autoSignedIn(request);
-    return plainly(() =>
-      autoRows.setDraft(sid(request), autoBody(request.body).draft ?? request.body),
-    );
-  });
+  app.put("/api/home-rows/auto/draft", async (request) =>
+    draftEdit(request, (id) => autoRows.setDraft(id, autoBody(request.body).draft ?? request.body)),
+  );
   app.post("/api/home-rows/auto/rows", async (request) => {
     autoSignedIn(request);
     const b = autoBody(request.body);
-    return plainly(() =>
-      autoRows.addRow(sid(request), b.row ?? b, typeof b.at === "number" ? b.at : undefined),
+    if (b.at !== undefined && !(typeof b.at === "number" && Number.isInteger(b.at) && b.at >= 0))
+      throw new InvalidRequestError("at is the new row's place in the list: 0 is first.");
+    // The row itself, or {row, at}; serviceId may ride along in the body.
+    const { serviceId: _service, at: _at, ...row } = b;
+    return draftEdit(request, (id) =>
+      autoRows.addRow(id, b.row ?? row, typeof b.at === "number" ? b.at : undefined),
     );
+  });
+  // One row with every title it shows, by name: what Ember reads to curate it.
+  app.get<{ Params: { rowId: string } }>("/api/home-rows/auto/rows/:rowId", async (request) => {
+    autoSignedIn(request);
+    return plainly(() => autoRows.rowDetail(sid(request), rowParam(request)));
   });
   app.put<{ Params: { rowId: string } }>("/api/home-rows/auto/rows/:rowId", async (request) => {
-    autoSignedIn(request);
-    return plainly(() =>
-      autoRows.editRow(sid(request), rowParam(request), autoBody(request.body).row ?? request.body),
+    const { serviceId: _service, ...patch } = autoBody(request.body);
+    return draftEdit(request, (id) =>
+      autoRows.editRow(id, rowParam(request), autoBody(request.body).row ?? patch),
     );
   });
-  app.delete<{ Params: { rowId: string } }>("/api/home-rows/auto/rows/:rowId", async (request) => {
-    autoSignedIn(request);
-    return plainly(() => autoRows.removeRow(sid(request), rowParam(request)));
-  });
+  app.delete<{ Params: { rowId: string } }>("/api/home-rows/auto/rows/:rowId", async (request) =>
+    draftEdit(request, (id) => autoRows.removeRow(id, rowParam(request))),
+  );
   app.post<{ Params: { rowId: string } }>(
     "/api/home-rows/auto/rows/:rowId/replace",
-    async (request) => {
-      autoSignedIn(request);
-      return plainly(() => autoRows.replace(sid(request), rowParam(request)));
-    },
+    async (request) => draftEdit(request, (id) => autoRows.replace(id, rowParam(request))),
   );
   app.post<{ Params: { rowId: string } }>(
     "/api/home-rows/auto/rows/:rowId/refresh",
+    async (request) => draftEdit(request, (id) => autoRows.refresh(id, rowParam(request))),
+  );
+  // A row's titles by hand (12-31): veto some, hand-pick the whole row, or add to a hand-picked one.
+  app.post<{ Params: { rowId: string } }>(
+    "/api/home-rows/auto/rows/:rowId/titles",
     async (request) => {
       autoSignedIn(request);
-      return plainly(() => autoRows.refresh(sid(request), rowParam(request)));
+      const b = autoBody(request.body);
+      const list = (k: "titles" | "add" | "remove") => {
+        if (b[k] === undefined) return undefined;
+        if (!Array.isArray(b[k]) || b[k].length > 200)
+          throw new InvalidRequestError(`${k} is a list of title ids (at most 200).`);
+        return b[k].map(String);
+      };
+      const change = { titles: list("titles"), add: list("add"), remove: list("remove") };
+      return draftEdit(request, (id) => autoRows.setTitles(id, rowParam(request), change));
     },
   );
+  // One row in or out of one library (12-31): a row with movies and shows is in every library of
+  // that kind, and this takes one copy away without touching the others.
+  app.post<{ Params: { rowId: string } }>(
+    "/api/home-rows/auto/rows/:rowId/libraries",
+    async (request) => {
+      autoSignedIn(request);
+      const { lib, on } = libraryChange(request.body);
+      return draftEdit(request, (id) => autoRows.rowLibrary(id, rowParam(request), lib, on));
+    },
+  );
+  // A whole library in or out of the lineup's row ideas.
+  app.post("/api/home-rows/auto/libraries", async (request) => {
+    autoSignedIn(request);
+    const { lib, on } = libraryChange(request.body);
+    return draftEdit(request, (id) => autoRows.lineupLibrary(id, lib, on));
+  });
   app.post("/api/home-rows/auto/order", async (request) => {
     autoSignedIn(request);
     const b = autoBody(request.body);
@@ -4581,15 +4670,25 @@ export async function buildApp({
     const lib = b.libraryId === undefined ? undefined : String(b.libraryId);
     if (lib !== undefined && !/^\d+$/.test(lib))
       throw new InvalidRequestError("libraryId is the Plex library's number.");
-    return plainly(() => autoRows.reorder(sid(request), ids.map(String), lib));
+    return draftEdit(request, (id) => autoRows.reorder(id, ids.map(String), lib));
   });
-  app.post("/api/home-rows/auto/undo", async (request) => {
+  app.post("/api/home-rows/auto/undo", async (request) =>
+    draftEdit(request, (id) => autoRows.undo(id)),
+  );
+  app.post("/api/home-rows/auto/discard", async (request) =>
+    draftEdit(request, (id) => autoRows.discard(id)),
+  );
+  // The lineup's Forge sheet beside a conversation (12-31): the one Ember is working in, or the
+  // one named. It only moves the sheet; it never turns the feature on.
+  app.post("/api/home-rows/auto/show", async (request) => {
     autoSignedIn(request);
-    return plainly(() => autoRows.undo(sid(request)));
-  });
-  app.post("/api/home-rows/auto/discard", async (request) => {
-    autoSignedIn(request);
-    return plainly(() => autoRows.discard(sid(request)));
+    const c = emberConversation(request) ?? String(autoBody(request.body).conversationId ?? "");
+    if (c && !/^[A-Za-z0-9_-]{1,80}$/.test(c))
+      throw new InvalidRequestError("conversationId is a conversation's id.");
+    return forEmber(
+      request,
+      await plainly(() => autoRows.show(sid(request), c || undefined, true)),
+    );
   });
   app.post("/api/home-rows/auto/approve", async (request) => {
     autoSignedIn(request);
@@ -4712,6 +4811,7 @@ export async function buildApp({
         url: req.path,
         headers: {
           [EMBER_HEADER]: EMBER_SECRET,
+          ...(req.conversationId ? { [EMBER_CONVERSATION_HEADER]: req.conversationId } : {}),
           ...(req.body !== undefined ? { "content-type": "application/json" } : {}),
         },
         ...(req.body !== undefined ? { payload: req.body } : {}),

@@ -882,6 +882,68 @@ export function scriptedProvider(
             durationMs: Date.now() - started,
           };
         }
+        // Automated rows from any conversation (e2e, 12-31): "add 3 rows to my automated rows
+        // lineup", through the same tools the real Ember uses. It finds the lineup's sheet (it
+        // is listed from every conversation), reads the idea pool, adds the rows straight to the
+        // draft (no plan), and tries the one thing that stays the owner's, to say what it said.
+        const addRows = /add (\d+) rows? to my automated rows lineup/i.exec(now);
+        if (addRows) {
+          const parsed = <T>(t: string): T | undefined => {
+            try {
+              return JSON.parse(t) as T;
+            } catch {
+              return undefined;
+            }
+          };
+          const sheets = parsed<{ automatedRowsLineup?: { serviceId: string } }[]>(
+            await tool("workspace_read"),
+          );
+          const serviceId = sheets?.find((x) => x.automatedRowsLineup)?.automatedRowsLineup
+            ?.serviceId;
+          if (!serviceId)
+            return {
+              text: "I can't find an automated rows lineup to add to. (test agent)",
+              durationMs: Date.now() - started,
+            };
+          const q = `serviceId=${encodeURIComponent(serviceId)}`;
+          const api = async (method: string, path: string, body?: unknown) =>
+            parsed<{ status: number; ok: boolean; answer: unknown }>(
+              await tool("hearth_api", {
+                method,
+                path,
+                ...(body ? { body: JSON.stringify(body) } : {}),
+              }),
+            );
+          const ideas =
+            ((await api("GET", `/api/home-rows/auto/ideas?${q}`))?.answer as
+              { id: string; inUse: boolean; tooSmall: boolean; inSeason: boolean }[] | undefined) ??
+            [];
+          const picks = ideas
+            .filter((i) => !i.inUse && !i.tooSmall && i.inSeason)
+            .slice(0, Number(addRows[1]));
+          const added: string[] = [];
+          let refusal = "";
+          for (const idea of picks) {
+            const out = await api("POST", `/api/home-rows/auto/rows?${q}`, { template: idea.id });
+            const answer = out?.answer as
+              | { added?: { name: string; libraries: { name: string }[] }; message?: string }
+              | undefined;
+            if (out?.ok && answer?.added)
+              added.push(
+                `${answer.added.name} (${answer.added.libraries.map((l) => l.name).join(", ")})`,
+              );
+            else refusal = `${out?.status ?? "no answer"}: ${answer?.message ?? ""}`;
+          }
+          const publish = await api("POST", `/api/home-rows/auto/approve?${q}`);
+          return {
+            text: `${
+              added.length
+                ? `I added ${added.length} row${added.length === 1 ? "" : "s"} to the draft: ${added.join("; ")}.`
+                : "I added nothing."
+            }${refusal ? ` One was refused (${refusal}).` : ""} Nothing on Plex changed. Putting it on Plex is yours (I asked and got ${publish?.status ?? "no answer"}): press Apply changes in the lineup. (test agent)`,
+            durationMs: Date.now() - started,
+          };
+        }
         // Approvals where you are (e2e, 11-22): a plan proposed in the chat, card and all.
         // Stopping and starting a container always wait for the owner's approval, whatever the
         // settings, and it ends running as before.

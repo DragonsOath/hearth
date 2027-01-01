@@ -9,8 +9,10 @@ import { randomBytes } from "node:crypto";
  * - Reads: anything, except sign-in, the vault, credentials, access keys, Premium codes, grants and
  *   licence keys, and the AI tool endpoint.
  * - Changes: only the owner's own Hearth content (projects and their tasks, to-dos, release
- *   watches, the Lair's panels and layouts, workspaces, findings, memory). Settings, security,
- *   services, notifications, devices, updates and approving plans are not changed this way.
+ *   watches, the Lair's panels and layouts, workspaces, findings, memory), and the draft of the
+ *   automated rows lineup (LINEUP_DRAFT below: a draft is Hearth's own record and reaches no
+ *   app). Settings, security, services, notifications, devices, updates and approving plans are
+ *   not changed this way.
  * - Ember's session never counts as "it's you just now", so anything that needs the owner to
  *   confirm it is them is refused too.
  *
@@ -85,6 +87,57 @@ const CHANGES = [
 ];
 
 export type HearthMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/**
+ * Set beside EMBER_HEADER on Ember's own requests: the conversation she is working in, so a sheet
+ * she edits can show beside it (the automated rows lineup, app.ts). Read only on a request that
+ * carried EMBER_SECRET, so nothing outside the process can set it.
+ */
+export const EMBER_CONVERSATION_HEADER = "x-hearth-ember-conversation";
+
+/** A lineup row's id as Hearth makes them (core newRowId). */
+const ROW = "ar-[a-z0-9]{4,20}";
+
+/**
+ * The draft of the Ember Automated Rows lineup (12-31, the owner: "add 6 rows to my lineup" took
+ * a plan per edit, and the only real gate is the change on Plex). Ember edits the draft directly,
+ * like the owner's other content: each of these only rewrites the draft Hearth keeps (and its
+ * undo list, or which conversation the lineup's sheet shows beside). None of them sends anything
+ * to Plex: they read the library to pick titles, nothing more (apps/auto-rows.ts edit()).
+ *
+ * An exact list of method and address, on this Hearth only, so a new lineup route is out of
+ * Ember's direct reach until it is added here on purpose. Not here, on purpose, because each
+ * changes what is on Plex, what Hearth does on its own, or whether the feature is on:
+ * enable, disable, approve (the plan that publishes), refresh-now, pause, resume, schedule,
+ * rollback, conversation. Those stay a plan the owner approves, or the owner's own button.
+ * A plan made from an earlier draft is refused when it runs (the draft's version no longer
+ * matches), so an edit here never changes what an approval already shown puts on Plex.
+ */
+const LINEUP_DRAFT: { method: HearthMethod; path: RegExp }[] = [
+  // The whole draft, checked like any edit.
+  { method: "PUT", path: /^\/api\/home-rows\/auto\/draft$/ },
+  // Add a row; change one (name, size, pin, schedules, source); remove one.
+  { method: "POST", path: /^\/api\/home-rows\/auto\/rows$/ },
+  { method: "PUT", path: new RegExp(`^/api/home-rows/auto/rows/${ROW}$`) },
+  { method: "DELETE", path: new RegExp(`^/api/home-rows/auto/rows/${ROW}$`) },
+  // A different idea, different titles, hand-picked or vetoed titles, in or out of a library.
+  {
+    method: "POST",
+    path: new RegExp(`^/api/home-rows/auto/rows/${ROW}/(replace|refresh|titles|libraries)$`),
+  },
+  // Order within a library, a starting lineup, a library in or out, undo, back to what is live,
+  // and showing the lineup's sheet beside the conversation.
+  {
+    method: "POST",
+    path: /^\/api\/home-rows\/auto\/(order|surprise|libraries|undo|discard|show)$/,
+  },
+];
+
+/** Whether this is one of the lineup draft's edits (the exact method and address). */
+export const isLineupDraftEdit = (method: string, url: string) => {
+  const path = url.split("?")[0]!;
+  return LINEUP_DRAFT.some((d) => d.method === method && d.path.test(path));
+};
 
 /**
  * The address a request reaches: one sent through another PC's link (/api/on/<pc>/vault/...) is
@@ -190,6 +243,9 @@ export function emberRefusal(method: string, url: string, exists = true): string
   if (SECURITY.test(path) || SECURITY.test(reached(path)))
     return "Security settings are the owner's to change, in Settings, Security. Ember can explain them and recommend a change, never make one.";
   if (CHANGES.some((r) => r.test(reached(path)))) return undefined;
+  if (isLineupDraftEdit(method, path)) return undefined;
+  if (/^\/api\/home-rows\/auto(\/|$)/.test(reached(path)))
+    return 'Not changed directly: this puts the automated rows on Plex, or turns them on, off or on a schedule, so the owner approves it. You edit the draft directly (hearth_help "automated rows" lists the addresses); when it is ready, tell the owner to press Approve & enable or Apply changes in the lineup. Anything else here goes through propose_job: one hearth-api-call step (serviceId "hearth", params method, path, body, why).';
   return 'Not changed directly: this part of Hearth changes only through a plan the owner approves. Propose it with propose_job: one hearth-api-call step (serviceId "hearth", params method, path, body, why).';
 }
 

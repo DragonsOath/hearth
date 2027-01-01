@@ -1171,7 +1171,9 @@ export class HomeRows {
               name: "Collection",
               before: existing ? `Hearth's collection of ${existing.members?.length ?? 0}` : "none",
               after: existing
-                ? `the same collection, now exactly ${titles === 1 ? "this title" : `these ${titles}`}`
+                ? params?.addTitle
+                  ? "the same collection, with this title added at the end (titles other steps of this plan add stay)"
+                  : `the same collection, now exactly ${titles === 1 ? "this title" : `these ${titles}`}`
                 : `a new collection of exactly ${titles === 1 ? "this title" : `these ${titles} titles`}`,
             }
           : {
@@ -1426,13 +1428,15 @@ export class HomeRows {
     const p = step.params ?? {};
     const op = String(p.op);
     let row: HomeRow | undefined;
+    let why = "That Home Rows row is gone.";
     try {
       row = await this.rowOf(p, service.id);
-    } catch {
+    } catch (e) {
       row = undefined;
+      // A plain reason (the title is in the row already), not a missing row.
+      if (e instanceof Error && e.constructor === Error) why = e.message;
     }
-    if (!row)
-      return { ok: false, stale: true, result: "That Home Rows row is gone. Nothing was changed." };
+    if (!row) return { ok: false, stale: true, result: `${why} Nothing was changed.` };
     const outcome = await this.use(
       service,
       `${op} in Plex`,
@@ -1533,7 +1537,15 @@ export class HomeRows {
       created: !key,
       at: new Date().toISOString(),
     };
-    const picks = p.titles ? (JSON.parse(String(p.titles)) as string[]) : undefined;
+    // A title added by hand (addTitle) goes on top of the row as it is now, not as it was when
+    // the plan was made. Two such steps in one plan each carried the whole list from before
+    // either ran, so the second took the first one's title off Plex again (12-31). The row is
+    // read again when the step runs (rowOf), so it holds every title an earlier step added.
+    const picks = p.titles
+      ? p.addTitle && row.id && row.rules.titles
+        ? row.rules.titles
+        : (JSON.parse(String(p.titles)) as string[])
+      : undefined;
     const machine = await this.machine(base, token);
     const uri = picks
       ? `server://${machine}/com.plexapp.plugins.library/library/metadata/${picks.join(",")}`

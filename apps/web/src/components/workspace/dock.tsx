@@ -42,6 +42,13 @@ export function useAutoOpenWorkspaces(
   // the panel you opened stays in front (on a phone, the only one showing). A sheet Ember makes
   // after that comes to the front, as it always has.
   const read = useRef(new Set<string>());
+  // Each sheet's state as last read: one that was minimized and now reads open was brought back
+  // by Ember (the automated rows lineup, shown beside this conversation, 12-31), so it opens
+  // again although it was opened once before.
+  const states = useRef(new Map<string, string>());
+  // The sheets each conversation listed last time: one that joins a conversation later (the
+  // lineup's sheet follows the conversation Ember edits it from) opens there like a new one.
+  const listed = useRef(new Map<string, Set<string>>());
   const phone = usePhone();
   useEffect(() => {
     if (groups.isLoading || !list.data) return;
@@ -50,7 +57,16 @@ export function useAutoOpenWorkspaces(
     read.current.add(seenKey);
     const showing = new Set(openKeys.split(","));
     for (const id of grouped.split(",")) if (id) showing.add(`workspace:${id}`);
+    const before = listed.current.get(seenKey);
+    for (const w of list.data ?? []) {
+      if (states.current.get(w.id) === "minimized" && w.state === "open")
+        OPENED.current.delete(w.id);
+      if (before && !before.has(w.id)) OPENED.current.delete(w.id);
+      states.current.set(w.id, w.state);
+    }
+    listed.current.set(seenKey, new Set((list.data ?? []).map((w) => w.id)));
     // Already on screen counts as opened: minimizing it later must not bring it straight back.
+    // After the loop above, so a sheet you brought back yourself (it is on screen) stays opened.
     for (const k of showing) if (k.startsWith("workspace:")) OPENED.current.add(k.slice(10));
     const want = (list.data ?? [])
       .filter((w) => w.state === "open" && !showing.has(`workspace:${w.id}`))

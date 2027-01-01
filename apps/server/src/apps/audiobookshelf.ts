@@ -874,7 +874,13 @@ function planList(
     after.splice(to, 0, itemId);
     return step(
       `Move ${b} ${dir === "top" ? "to the top of" : dir === "bottom" ? "to the end of" : dir} ${listName(l)}`,
-      { list: `${l.kind}:${l.id}`, itemId, before: ids.join(","), order: after.join(",") },
+      {
+        list: `${l.kind}:${l.id}`,
+        itemId,
+        before: ids.join(","),
+        order: after.join(","),
+        direction: dir,
+      },
       [{ name: l.name, before: titles(ids, l), after: titles(after, l) }],
     );
   }
@@ -968,7 +974,25 @@ async function removeFrom(
       );
 }
 
-/** Makes one list change, after checking the list is still as planned, then reads it back. */
+/** Where a book lands when it moves up, down, to the top or to the bottom of a list of `n`. */
+const movedTo = (at: number, n: number, dir: string) =>
+  dir === "up"
+    ? at - 1
+    : dir === "down"
+      ? at + 1
+      : dir === "top"
+        ? 0
+        : dir === "bottom"
+          ? n - 1
+          : -1;
+
+/**
+ * Makes one list change, then reads it back. What a step checks first is only what it touches
+ * (12-31): the book it adds is not in the list yet, the book it removes or moves still is. It used
+ * to need the whole list exactly as planned, so the second "add a book" step of one plan failed
+ * with "the list changed": the change was the first step's own. Each step acts on the list as it
+ * is now, so steps of one plan build on each other and never undo one another.
+ */
 async function runList(
   fetchImpl: Fetch,
   base: string,
@@ -997,13 +1021,13 @@ async function runList(
   const now = await readList(fetchImpl, base, key, ref);
   if (!now)
     return { ok: false, result: "That list no longer exists in Audiobookshelf. Nothing changed." };
-  if (p.before !== undefined && now.join(",") !== String(p.before))
-    return {
-      ok: false,
-      result:
-        "The list changed in Audiobookshelf since this was planned. Nothing changed; plan it again.",
-    };
   if (op === "list-add") {
+    if (now.includes(itemId))
+      return {
+        ok: false,
+        stale: true,
+        result: "That book is already in the list. Nothing changed.",
+      };
     const r = await addTo(fetchImpl, base, key, ref, itemId);
     if (!r.ok) return { ok: false, result: `Audiobookshelf did not add it (${r.status}).` };
     const back = await readList(fetchImpl, base, key, ref);
@@ -1014,6 +1038,12 @@ async function runList(
           result: "Audiobookshelf answered, but the book did not read back in the list.",
         };
   }
+  if (!now.includes(itemId))
+    return {
+      ok: false,
+      stale: true,
+      result: "That book is no longer in the list. Nothing changed; plan it again.",
+    };
   if (op === "list-remove") {
     const r = await removeFrom(fetchImpl, base, key, ref, itemId);
     if (!r.ok) return { ok: false, result: `Audiobookshelf did not take it out (${r.status}).` };
@@ -1032,9 +1062,34 @@ async function runList(
           };
   }
   if (op === "list-order") {
-    const order = String(p.order ?? "")
-      .split(",")
-      .filter(Boolean);
+    // The move, made on the list as it is now (a plan made before 12-31 has no direction: it
+    // carries the whole order, and is only right for the list exactly as it was planned).
+    let order: string[];
+    if (p.direction !== undefined) {
+      const at = now.indexOf(itemId);
+      const to = movedTo(at, now.length, String(p.direction));
+      if (to < 0 || to >= now.length)
+        return {
+          ok: false,
+          stale: true,
+          result: "That book can't move that way in the list as it is now. Nothing changed.",
+        };
+      if (to === at) return { ok: true, result: "The book is already there. Nothing to move." };
+      order = [...now];
+      order.splice(at, 1);
+      order.splice(to, 0, itemId);
+    } else {
+      if (p.before !== undefined && now.join(",") !== String(p.before))
+        return {
+          ok: false,
+          stale: true,
+          result:
+            "The list changed in Audiobookshelf since this was planned. Nothing changed; plan it again.",
+        };
+      order = String(p.order ?? "")
+        .split(",")
+        .filter(Boolean);
+    }
     const r =
       ref.kind === "playlist"
         ? await call(
@@ -1071,11 +1126,11 @@ async function runList(
   const tNow = await readList(fetchImpl, base, key, to);
   if (!tNow)
     return { ok: false, result: "The list to move it to no longer exists. Nothing changed." };
-  if (p.toBefore !== undefined && tNow.join(",") !== String(p.toBefore))
+  if (tNow.includes(itemId))
     return {
       ok: false,
-      result:
-        "The list to move it to changed since this was planned. Nothing changed; plan it again.",
+      stale: true,
+      result: "That book is already in the list to move it to. Nothing changed; plan it again.",
     };
   const added = await addTo(fetchImpl, base, key, to, itemId);
   if (!added.ok)

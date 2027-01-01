@@ -11,14 +11,19 @@ import { api } from "./api";
 const q = (serviceId: string) => `serviceId=${encodeURIComponent(serviceId)}`;
 export const autoKey = (serviceId: string) => ["auto-rows", serviceId] as const;
 
-export function useAutoRows(serviceId: string | undefined) {
+/**
+ * `live`: the lineup editor is open (the Forge sheet). Ember may edit the draft from any
+ * conversation, also one that is live on Plex and unchanged, so the sheet asks every few seconds
+ * whatever its state (12-31); the card in Home rows only does while a draft is being worked on.
+ */
+export function useAutoRows(serviceId: string | undefined, live = false) {
   return useQuery({
     queryKey: autoKey(serviceId ?? ""),
     queryFn: () => api<AutoRowsView>("GET", `/api/home-rows/auto?${q(serviceId!)}`),
     enabled: Boolean(serviceId),
     // Ember edits the draft from the conversation: the sheet follows within a few seconds.
     refetchInterval: (s) =>
-      s.state.data?.state === "setup" || s.state.data?.changed ? 4000 : 60_000,
+      live || s.state.data?.state === "setup" || s.state.data?.changed ? 4000 : 60_000,
   });
 }
 

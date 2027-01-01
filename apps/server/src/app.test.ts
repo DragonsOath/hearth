@@ -8553,6 +8553,110 @@ describe("sign-in, sessions, and the vault", () => {
     expect(planRefusal("PATCH", "/api/settings", '{"liveRepairs":true}')).toBeTruthy();
   });
 
+  it("Ember edits the automated rows draft directly, and never what reaches Plex (12-31)", async () => {
+    const { app, agents, audit } = await makeApp({ scenario: "calm" });
+    const row = "ar-abc123";
+    const lineup = app.apiRoutes
+      .map((r) => r.split(" ") as [string, string])
+      .filter(([m, url]) => url.startsWith("/api/home-rows/auto") && !/^(GET|HEAD)$/.test(m))
+      .map(([m, url]) => `${m} ${url}`)
+      .sort();
+    const direct = lineup.filter((r) => {
+      const [m, url] = r.split(" ") as [string, string];
+      return !emberRefusal(m, url.replace(":rowId", row));
+    });
+    // The exact list: the draft's own edits. A new lineup route is out of Ember's direct reach
+    // until it is added to LINEUP_DRAFT (agent/hearth-api.ts) and here, on purpose.
+    expect(direct).toEqual(
+      [
+        "DELETE /api/home-rows/auto/rows/:rowId",
+        "POST /api/home-rows/auto/discard",
+        "POST /api/home-rows/auto/libraries",
+        "POST /api/home-rows/auto/order",
+        "POST /api/home-rows/auto/rows",
+        "POST /api/home-rows/auto/rows/:rowId/libraries",
+        "POST /api/home-rows/auto/rows/:rowId/refresh",
+        "POST /api/home-rows/auto/rows/:rowId/replace",
+        "POST /api/home-rows/auto/rows/:rowId/titles",
+        "POST /api/home-rows/auto/show",
+        "POST /api/home-rows/auto/surprise",
+        "POST /api/home-rows/auto/undo",
+        "PUT /api/home-rows/auto/draft",
+        "PUT /api/home-rows/auto/rows/:rowId",
+      ].sort(),
+    );
+    // What puts the lineup on Plex, takes it off, or turns the feature on, off or on a schedule
+    // stays out of Ember's direct reach: every one of them is refused.
+    const refused = lineup.filter((r) => !direct.includes(r));
+    expect(refused).toEqual(
+      [
+        "POST /api/home-rows/auto/approve",
+        "POST /api/home-rows/auto/conversation",
+        "POST /api/home-rows/auto/disable",
+        "POST /api/home-rows/auto/enable",
+        "POST /api/home-rows/auto/pause",
+        "POST /api/home-rows/auto/refresh-now",
+        "POST /api/home-rows/auto/resume",
+        "POST /api/home-rows/auto/rollback",
+        "POST /api/home-rows/auto/schedule",
+      ].sort(),
+    );
+    // Only the exact method and address: nothing near them, on another PC, or with a made-up row.
+    for (const [m, url] of [
+      ["POST", "/api/home-rows/auto/rows/ar-abc123/approve"],
+      ["POST", "/api/home-rows/auto/rows/../enable"],
+      ["PUT", "/api/home-rows/auto/rows/not-a-row"],
+      ["DELETE", "/api/home-rows/auto/rows"],
+      ["POST", "/api/home-rows/auto/draft"],
+      ["PATCH", "/api/home-rows/auto/draft"],
+      ["POST", "/api/home-rows/auto/surprise/"],
+      ["POST", "/api/home-rows/auto/%73how"],
+      ["POST", "/api/on/pc1/home-rows/auto/rows"],
+      ["POST", "/api/home-rows"],
+      ["PUT", "/api/home-rows/c5f1c3dd-8f59-4faa-8706-462a8b45742c"],
+      ["POST", "/api/home-rows/layouts"],
+    ] as const)
+      expect(emberRefusal(m, url), `${m} ${url}`).toBeTypeOf("string");
+    expect(emberRefusal("POST", "/api/home-rows/auto/approve")).toMatch(
+      /so the owner approves it\. You edit the draft directly/,
+    );
+
+    // Through Hearth's own door, as Ember: a draft edit gets past the gate (and is refused here
+    // only because this Hearth has no lineup), the rest never reach their route.
+    const ember = agents.cave!.hearthApi!;
+    const edit = await ember({
+      method: "POST",
+      path: "/api/home-rows/auto/rows?serviceId=plex-1",
+      body: JSON.stringify({ template: "hidden-gems" }),
+    });
+    expect(edit.status).toBe(400);
+    expect(edit.body).toMatchObject({
+      message: "Automated rows are off for this server. Turn them on in Home rows first.",
+    });
+    for (const path of [
+      "enable",
+      "approve",
+      "disable",
+      "refresh-now",
+      "pause",
+      "resume",
+      "schedule",
+      "rollback",
+    ]) {
+      const res = await ember({
+        method: "POST",
+        path: `/api/home-rows/auto/${path}?serviceId=plex-1`,
+        body: "{}",
+      });
+      expect(res.status, path).toBe(403);
+      expect(JSON.stringify(res.body), path).toContain("Not changed directly");
+    }
+    // Each of Ember's changes is on the record as Ember's, refused or not.
+    const log = (await audit()).filter((a) => a.target.startsWith("/api/home-rows/auto"));
+    expect(log.every((a) => a.actor === "agent")).toBe(true);
+    expect(log.map((a) => a.action)).toContain("Ember used Hearth: POST /api/home-rows/auto/rows");
+  });
+
   it("security checklist (F4): a device asking for heavy work over and over is told to wait", async () => {
     let now = 0;
     const { call } = await makeApp({
@@ -10360,6 +10464,182 @@ describe("the AI operator", () => {
       const r = (await call("POST", "/api/jobs", plan(path, body, "POST"))).json<Job>();
       expect(r.status, path).toBe("refused");
     }
+  });
+
+  it("hearth-api-call: a plan says what it found first, and a refusal gives its reason, never a bare Error (12-31)", async () => {
+    const { call, jobs } = await makeApp({ scenario: "calm" });
+    const plan = (path: string, body: unknown, why = "") => ({
+      title: "Change the lineup",
+      reason: "The owner asked",
+      steps: [
+        {
+          kind: "hearth-api-call",
+          serviceId: "hearth",
+          params: { method: "POST", path, body: JSON.stringify(body), ...(why ? { why } : {}) },
+        },
+      ],
+    });
+    // An automated rows action that stays a plan: the lineup's real state, then what it does.
+    const pause = (
+      await call("POST", "/api/jobs", plan("/api/home-rows/auto/pause?serviceId=plex-1", {}))
+    ).json<Job>();
+    expect(pause.status, JSON.stringify(pause.steps)).toBe("awaiting-approval");
+    expect(pause.steps[0]).toMatchObject({ label: "Pause the automated rows" });
+    expect(pause.steps[0]!.change!.settings).toEqual([
+      {
+        name: "Automated rows",
+        before: "off",
+        after: "paused: the rows stay on Plex as they are, and nothing refreshes until Resume",
+      },
+    ]);
+    const off = (
+      await call(
+        "POST",
+        "/api/jobs",
+        plan("/api/home-rows/auto/disable", { serviceId: "plex-1", remove: true }, "Turn it off"),
+      )
+    ).json<Job>();
+    expect(off.steps[0]).toMatchObject({ label: "Change Hearth: Turn it off" });
+    expect(off.steps[0]!.change!.settings[0]!.after).toBe(
+      "off, and a second plan appears to take Hearth's rows off Plex",
+    );
+    // An address that only takes changes has nothing to read first: no "(could not be read
+    // first)" on every field.
+    const add = (
+      await call(
+        "POST",
+        "/api/jobs",
+        plan("/api/home-rows/auto/rows?serviceId=plex-1", { template: "hidden-gems" }),
+      )
+    ).json<Job>();
+    expect(add.steps[0]!.change!.settings).toEqual([
+      { name: "template", before: "", after: "hidden-gems" },
+    ]);
+    expect(JSON.stringify([pause, off, add])).not.toContain("could not be read first");
+    // A setting is still read first: its real value now is the before.
+    const named = (
+      await call("POST", "/api/jobs", {
+        title: "Rename the AI",
+        reason: "The owner asked",
+        steps: [
+          {
+            kind: "hearth-api-call",
+            serviceId: "hearth",
+            params: {
+              method: "PATCH",
+              path: "/api/settings",
+              body: '{"instanceName":"Lakehouse"}',
+            },
+          },
+        ],
+      })
+    ).json<Job>();
+    expect(named.steps[0]!.change!.settings[0]).toMatchObject({
+      name: "instanceName",
+      after: "Lakehouse",
+    });
+    expect(named.steps[0]!.change!.settings[0]!.before).not.toBe("");
+    expect(named.steps[0]!.change!.settings[0]!.before).not.toBe("(could not be read first)");
+    // Approved and refused by Hearth: the step says why in Hearth's own words.
+    const approved = await call("POST", `/api/jobs/${add.id}/decision`, {
+      decision: "approve",
+      fingerprint: add.approval!.fingerprint,
+    });
+    expect(approved.statusCode, approved.body).toBe(200);
+    await jobs.idle();
+    const done = (await call("GET", `/api/jobs/${add.id}`)).json<Job>();
+    expect(done.steps[0]!.result).toBe(
+      "Hearth refused the change (400): Automated rows are off for this server. Turn them on in Home rows first.",
+    );
+  });
+
+  it("the automated rows lineup's sheet is found from any conversation; every other workspace stays with its own (12-31)", async () => {
+    const app = await connected();
+    const { Workspaces } = await import("./workspaces/service");
+    const ws = new Workspaces(app.handle);
+    // The lineup's sheet, as Hearth makes it, and another conversation's own workspace.
+    const sheet = await ws.createAutoRows("plex-1", "Living Room Plex");
+    let opened = "";
+    agentScript = async ({ call }) => {
+      opened = await call("workspace_create", {
+        title: "Duplicate Media Review",
+        columns: [{ key: "title", label: "Title" }],
+        items: [{ id: "/m/A/a1.mkv", values: { title: "A 1080p" } }],
+      });
+      return "In the panel.";
+    };
+    const first = (
+      await app.call("POST", "/api/agent/conversations", { text: "Find my duplicates" })
+    ).json<{ conversationId: string }>();
+    const otherId = /id ([0-9a-f-]{36})/.exec(opened)![1]!;
+
+    // A brand-new conversation: the lineup is listed and read; the other workspace is not.
+    const out: Record<string, string> = {};
+    agentScript = async ({ call }) => {
+      out.list = await call("workspace_read");
+      out.lineup = await call("workspace_read", { id: sheet.id });
+      out.other = await call("workspace_read", { id: otherId });
+      out.update = await call("workspace_update", { id: sheet.id, title: "Mine now" });
+      out.otherUpdate = await call("workspace_update", { id: otherId, title: "Mine now" });
+      out.show = await call("hearth_api", {
+        method: "POST",
+        path: "/api/home-rows/auto/show?serviceId=plex-1",
+      });
+      return "Done.";
+    };
+    const second = (
+      await app.call("POST", "/api/agent/conversations", { text: "Add rows to my lineup" })
+    ).json<{ conversationId: string }>();
+    expect(second.conversationId).not.toBe(first.conversationId);
+    const list = JSON.parse(out.list!) as { id: string; title: string }[];
+    expect(list).toMatchObject([
+      {
+        id: sheet.id,
+        title: "Automated rows: Living Room Plex",
+        automatedRowsLineup: {
+          serviceId: "plex-1",
+          read: "hearth_api GET /api/home-rows/auto?serviceId=plex-1",
+        },
+      },
+    ]);
+    expect(out.lineup).toContain('"automatedRowsLineup"');
+    expect(out.lineup).toContain("Edit the draft directly with hearth_api (no plan)");
+    expect(out.other).toBe("That workspace belongs to another conversation.");
+    expect(out.otherUpdate).toBe("That workspace belongs to another conversation.");
+    // Its content is the draft: the answer says where to change it.
+    expect(out.update).toMatch(/change it with \/api\/home-rows\/auto/);
+    // Showing it never turns the feature on.
+    expect(out.show).toContain("Automated rows are off for this server");
+    expect((await ws.get(sheet.id)).conversationId).toBeUndefined();
+
+    // Only the lineup's sheet moves beside a conversation; a minimized one comes back only
+    // when it is asked for, and a conversation that is gone changes nothing.
+    await ws.beside(sheet.id, second.conversationId);
+    expect((await ws.get(sheet.id)).conversationId).toBe(second.conversationId);
+    expect(
+      (
+        await app.call(
+          "GET",
+          `/api/workspaces?conversationId=${encodeURIComponent(second.conversationId)}`,
+        )
+      )
+        .json<WorkspaceSummary[]>()
+        .map((w) => w.id),
+    ).toEqual([sheet.id]);
+    await ws.setState(sheet.id, "minimized");
+    await ws.beside(sheet.id, first.conversationId);
+    expect(await ws.get(sheet.id)).toMatchObject({
+      conversationId: first.conversationId,
+      state: "minimized",
+    });
+    await ws.beside(sheet.id, first.conversationId, true);
+    expect((await ws.get(sheet.id)).state).toBe("open");
+    await ws.beside(sheet.id, "no-such-conversation", true);
+    expect((await ws.get(sheet.id)).conversationId).toBe(first.conversationId);
+    await expect(ws.beside(otherId, second.conversationId)).rejects.toThrow(
+      "Only the automated rows lineup moves between conversations.",
+    );
+    expect((await ws.get(otherId)).conversationId).toBe(first.conversationId);
   });
 
   it("app_api: any app's own API; changes are plans, or done directly under Full access", async () => {

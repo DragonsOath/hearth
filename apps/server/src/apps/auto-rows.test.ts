@@ -60,6 +60,8 @@ async function setup(opts: { failPublish?: boolean } = {}) {
   // Each library's rows on Home, as Plex lists them (none unless a test sets some).
   let home: Record<string, { id: string; title: string }[]> | undefined = {};
   const proposed: { title: string; params: Record<string, string> }[] = [];
+  // Where the lineup's Forge sheet was put: beside which conversation, and whether opened.
+  const moved: { id: string; conversationId: string; open: boolean }[] = [];
   let sheets = 0;
   let pool = library();
   let failPublish = opts.failPublish ?? false;
@@ -88,6 +90,9 @@ async function setup(opts: { failPublish?: boolean } = {}) {
     name: async () => "Living Room Plex",
     sheet: async () => ({ id: `sheet-${++sheets}` }),
     sheetExists: async () => true,
+    beside: async (id, conversationId, open) => {
+      moved.push({ id, conversationId, open });
+    },
     propose: async (title, _s, params) => {
       proposed.push({ title, params });
       return `job-${proposed.length}`;
@@ -100,6 +105,7 @@ async function setup(opts: { failPublish?: boolean } = {}) {
     auto,
     published,
     proposed,
+    moved,
     setPool: (p: AutoRowTitle[]) => (pool = p),
     setHome: (h: typeof home) => (home = h),
     setFail: (v: boolean) => (failPublish = v),
@@ -1203,5 +1209,331 @@ describe("Ember Automated Rows: Plex's own rows are locked rows in the lineup (1
     });
     const v = await s.auto.view("plex");
     expect(v.home!["1"]!.map((x) => x.id)).toEqual([ADDED, RELEASED, OWN]);
+  });
+});
+
+// 12-31, from Ember's own account of "add 6 rows to my lineup": a 13th row was refused with a bare
+// "Error", rows spilled into Cartoons and Stand Up Specials without a word, and a row's titles
+// could not be curated. All of it is the draft: nothing here reaches Plex.
+describe("Ember Automated Rows: the draft, edited directly (12-31)", () => {
+  /** Movies (1), TV Shows (2) and a stand-up library (9), each with Plex's name. */
+  const named = (): AutoRowTitle[] => [
+    ...library().map((x) => ({ ...x, library: x.libraryId === "1" ? "Movies" : "TV Shows" })),
+    ...Array.from({ length: 40 }, (_, i) => ({
+      id: String(9000 + i),
+      title: `Special ${i}`,
+      libraryId: "9",
+      library: "Stand Up Specials",
+      kind: "movie" as const,
+      year: 2010 + (i % 10),
+      genres: ["Comedy"],
+      rating: 7,
+      minutes: 60,
+      watched: false,
+    })),
+  ];
+  const on = async () => {
+    const s = await setup();
+    s.setPool(named());
+    await s.auto.enable("plex");
+    return s;
+  };
+  const rowOf = (v: { draft?: { rows: { id: string; name: string }[] } }, name: string) =>
+    v.draft!.rows.find((r) => r.name === name)!;
+
+  it("a 13th row is accepted, 24 is the most, and the refusal says so in plain words", async () => {
+    const s = await on();
+    const ideas = (await s.auto.ideas("plex")).filter((i) => !i.tooSmall).map((i) => i.id);
+    expect(ideas.length).toBeGreaterThanOrEqual(24);
+    let v = await s.auto.view("plex");
+    for (const id of ideas.slice(0, 13)) v = await s.auto.addRow("plex", { template: id });
+    expect(v.draft!.rows).toHaveLength(13);
+    expect(v.note).not.toMatch(/room for/);
+    for (const id of ideas.slice(13, 24)) v = await s.auto.addRow("plex", { template: id });
+    expect(v.draft!.rows).toHaveLength(24);
+    expect(v.note).toMatch(/The lineup is now full \(24 rows\)\./);
+    await expect(s.auto.addRow("plex", { template: "hidden-gems" })).rejects.toThrow(
+      "The lineup is full: it has 24 rows and a lineup holds at most 24. Remove or replace a row first.",
+    );
+    // Near the cap the answer says how much room is left.
+    v = await s.auto.removeRow("plex", v.draft!.rows[0]!.id);
+    await s.auto.removeRow("plex", v.draft!.rows[0]!.id);
+    v = await s.auto.addRow("plex", { template: "hidden-gems" });
+    expect(v.note).toMatch(/room for 1 more row \(at most 24\)/);
+    expect(s.published).toHaveLength(0);
+  });
+
+  it("every refusal gives its reason: an unknown idea, a wrong field, a row that is gone", async () => {
+    const s = await on();
+    await expect(s.auto.addRow("plex", { template: "hiden-gems" })).rejects.toThrow(
+      /There is no row idea called "hiden-gems"\. GET \/api\/home-rows\/auto\/ideas lists every idea/,
+    );
+    await expect(s.auto.addRow("plex", { template: "hidden-gems", size: 400 })).rejects.toThrow(
+      /size is how many titles the row shows: a whole number from 5 to 40/,
+    );
+    await expect(s.auto.addRow("plex", { name: "Mine" })).rejects.toThrow(
+      /Say where "Mine" gets its titles/,
+    );
+    await expect(s.auto.addRow("plex", "hidden-gems")).rejects.toThrow(/Send the row as an object/);
+    const v = await s.auto.addRow("plex", { template: "hidden-gems" });
+    const id = v.draft!.rows[0]!.id;
+    await expect(s.auto.editRow("plex", id, { categoryEvery: "hourly" })).rejects.toThrow(
+      "categoryEvery is one of never, daily, weekly, biweekly, monthly.",
+    );
+    await expect(s.auto.editRow("plex", id, { titel: "x" })).rejects.toThrow(
+      /A row has no field called "titel"/,
+    );
+    await expect(s.auto.editRow("plex", "ar-gone1", { name: "x" })).rejects.toThrow(
+      /not in the lineup any more/,
+    );
+    await expect(s.auto.removeRow("plex", "ar-gone1")).rejects.toThrow(
+      /not in the lineup any more/,
+    );
+    // Off: the reason is that, not a missing row.
+    const off = await setup();
+    await expect(off.auto.addRow("plex", { template: "hidden-gems" })).rejects.toThrow(
+      /Automated rows are off for this server/,
+    );
+  });
+
+  it("adding a row says which libraries it landed in, and a new lineup starts out of stand-up", async () => {
+    const s = await on();
+    const v = await s.auto.addRow("plex", { template: "need-a-laugh" });
+    // The stand-up library is left out from the start, and the lineup says so.
+    expect(v.draft!.skipLibraries).toEqual(["9"]);
+    expect(v.added).toMatchObject({
+      name: "Need a Good Laugh?",
+      libraries: [
+        { id: "1", name: "Movies" },
+        { id: "2", name: "TV Shows" },
+      ],
+    });
+    expect(v.note).toMatch(
+      /“Need a Good Laugh\?” is a row in 2 libraries: Movies \(library 1\) and TV Shows \(library 2\)\. To take it out of one: POST \/api\/home-rows\/auto\/rows\/ar-[a-z0-9]+\/libraries/,
+    );
+    // The idea pool counts the same way.
+    const idea = (await s.auto.ideas("plex")).find((i) => i.id === "need-a-laugh")!;
+    expect(idea.count).toBe(v.counts![v.added!.id]);
+    // A row in one library says just that.
+    const one = await s.auto.addRow("plex", { template: "crowd-pleasers" });
+    expect(one.note).toBe("“Crowd Pleasers” is in Movies (library 1).");
+  });
+
+  it("a library is put back and left out again for the whole lineup, and it is a change to approve", async () => {
+    const s = await on();
+    let v = await s.auto.addRow("plex", { template: "need-a-laugh" });
+    const id = v.added!.id;
+    const before = structuredClone(rowOf(v, "Need a Good Laugh?")) as { titles?: unknown };
+    v = await s.auto.lineupLibrary("plex", "9", true);
+    expect(v.draft!.skipLibraries).toEqual([]);
+    expect(v.note).toBe("Stand Up Specials is back in the lineup: 1 row has titles there again.");
+    const back = v.draft!.rows.find((r) => r.id === id)!;
+    expect(Object.keys(back.titles!).sort()).toEqual(["1", "2", "9"]);
+    // Its titles in the other libraries did not change.
+    expect({ "1": back.titles!["1"], "2": back.titles!["2"] }).toEqual(before.titles);
+    await expect(s.auto.lineupLibrary("plex", "9", true)).rejects.toThrow(
+      "The lineup does not leave Stand Up Specials out.",
+    );
+
+    // Live with the stand-up rows, then left out: a change the owner approves, and the morning
+    // refresh never puts a row idea back there.
+    await s.auto.approve("plex");
+    expect((await s.auto.runApproved("plex", s.proposed.at(-1)!.params.version!)).ok).toBe(true);
+    expect(
+      s.published
+        .at(-1)!
+        .want.map((w) => w.libraryId)
+        .sort(),
+    ).toEqual(["1", "2", "9"]);
+    v = await s.auto.lineupLibrary("plex", "9", false);
+    expect(v.note).toMatch(/The lineup leaves Stand Up Specials out: 1 row left it/);
+    expect(v.changed).toBe(true);
+    expect(Object.keys(v.draft!.rows[0]!.titles!).sort()).toEqual(["1", "2"]);
+    expect(await s.auto.leftOutLine("plex", v.draft!)).toBe(
+      "Stand Up Specials: rows from the idea pool stay out",
+    );
+    const n = s.published.length;
+    await s.auto.approve("plex");
+    expect(s.published).toHaveLength(n);
+    expect((await s.auto.runApproved("plex", s.proposed.at(-1)!.params.version!)).ok).toBe(true);
+    expect(
+      s.published
+        .at(-1)!
+        .want.map((w) => w.libraryId)
+        .sort(),
+    ).toEqual(["1", "2"]);
+    expect(s.published.at(-1)!.drop).toHaveLength(1);
+    s.advance(DAY);
+    await s.auto.tick();
+    expect(
+      s.published
+        .at(-1)!
+        .want.map((w) => w.libraryId)
+        .sort(),
+    ).toEqual(["1", "2"]);
+    await expect(s.auto.lineupLibrary("plex", "77", false)).rejects.toThrow(
+      /Plex has no library number 77 with movies or shows\. Its libraries: Movies \(1\), TV Shows \(2\) and Stand Up Specials \(9\)\./,
+    );
+  });
+
+  it("one row leaves one library and the others keep theirs; a hand-picked row is never moved out by the lineup", async () => {
+    const s = await on();
+    await s.auto.lineupLibrary("plex", "9", true);
+    let v = await s.auto.addRow("plex", { template: "need-a-laugh" });
+    const id = v.added!.id;
+    expect(v.added!.libraries.map((l) => l.id)).toEqual(["1", "2", "9"]);
+    const was = structuredClone(v.draft!.rows[0]!.titles!);
+    v = await s.auto.rowLibrary("plex", id, "9", false);
+    expect(v.note).toBe(
+      "“Need a Good Laugh?” is out of Stand Up Specials and stays out. It is still in Movies and TV Shows.",
+    );
+    expect(v.draft!.rows[0]!.skipLibraries).toEqual(["9"]);
+    expect(v.draft!.rows[0]!.titles).toEqual({ "1": was["1"], "2": was["2"] });
+    // Refresh titles and a new category keep it out.
+    v = await s.auto.refresh("plex", id);
+    expect(Object.keys(v.draft!.rows[0]!.titles!).sort()).toEqual(["1", "2"]);
+    await expect(s.auto.rowLibrary("plex", id, "9", false)).rejects.toThrow(
+      "“Need a Good Laugh?” is already out of Stand Up Specials.",
+    );
+    // Back in: only that library gets titles.
+    const kept = structuredClone(v.draft!.rows[0]!.titles!);
+    v = await s.auto.rowLibrary("plex", id, "9", true);
+    expect(v.note).toMatch(/is back in Stand Up Specials with \d+ titles\./);
+    expect(v.draft!.rows[0]!.skipLibraries).toBeUndefined();
+    expect({ "1": v.draft!.rows[0]!.titles!["1"], "2": v.draft!.rows[0]!.titles!["2"] }).toEqual(
+      kept,
+    );
+    // Its last library: the reason says to remove the row instead.
+    v = await s.auto.addRow("plex", { template: "crowd-pleasers" });
+    await expect(s.auto.rowLibrary("plex", v.added!.id, "1", false)).rejects.toThrow(
+      /is only in Movies, so taking it out would leave it nowhere\. Remove the row instead/,
+    );
+    // A pinned row never changes, not even which libraries it is in.
+    await s.auto.editRow("plex", id, { pinned: true });
+    await expect(s.auto.rowLibrary("plex", id, "9", false)).rejects.toThrow(/is pinned/);
+    // The lineup leaving a library out takes its row ideas, never a pinned or hand-picked row.
+    v = await s.auto.addRow("plex", {
+      name: "Best Specials",
+      kinds: ["movie"],
+      source: { curated: ["9000", "9001", "9002", "9003", "9004", "9005"] },
+    });
+    expect(v.note).toBe("“Best Specials” is in Stand Up Specials (library 9).");
+    v = await s.auto.lineupLibrary("plex", "9", false);
+    expect(v.note).toMatch(
+      /“Need a Good Laugh\?” and “Best Specials” stay there \(pinned or hand-picked rows are not changed\)/,
+    );
+    expect(rowOf(v, "Best Specials")).toMatchObject({ titles: { "9": expect.any(Array) } });
+    expect(s.published).toHaveLength(0);
+  });
+
+  it("a title is vetoed for good, its place filled, and the veto survives a refresh and a whole-draft edit", async () => {
+    const s = await on();
+    let v = await s.auto.addRow("plex", { template: "need-a-laugh", kinds: ["movie"] });
+    const id = v.added!.id;
+    const shown = v.draft!.rows[0]!.titles!["1"]!;
+    const veto = [shown[0]!, shown[3]!];
+    v = await s.auto.setTitles("plex", id, { remove: veto });
+    const now = v.draft!.rows[0]!;
+    expect(v.note).toMatch(
+      /2 titles will never show in “Need a Good Laugh\?” again \(2 were showing, replaced by the next that fit\)/,
+    );
+    expect(now.never).toEqual(veto);
+    expect(now.titles!["1"]).toHaveLength(shown.length);
+    for (const x of veto) expect(now.titles!["1"]).not.toContain(x);
+    // Every title that was not vetoed keeps its place.
+    expect(now.titles!["1"]!.slice(0, shown.length - 2)).toEqual(
+      shown.filter((x) => !veto.includes(x)),
+    );
+    for (let i = 0; i < 5; i++) {
+      v = await s.auto.refresh("plex", id);
+      for (const x of veto) expect(v.draft!.rows[0]!.titles!["1"]).not.toContain(x);
+    }
+    // Ember sending the rows back without the veto does not undo it.
+    const sent = v.draft!.rows.map(({ never: _never, titles: _titles, ...r }) => r);
+    v = await s.auto.setDraft("plex", { rows: sent });
+    expect(v.draft!.rows[0]!.never).toEqual(veto);
+    // The row with its titles by name, for curating.
+    const detail = await s.auto.rowDetail("plex", id);
+    expect(detail.libraries).toHaveLength(1);
+    expect(detail.libraries[0]).toMatchObject({ id: "1", name: "Movies" });
+    expect(detail.libraries[0]!.titles[0]).toMatchObject({
+      id: expect.stringMatching(/^\d+$/),
+      title: expect.stringMatching(/^Title \d+$/),
+      genres: expect.arrayContaining(["Comedy"]),
+    });
+    expect(detail.never?.map((x) => x.id)).toEqual(veto);
+    expect(detail.fits).toBe(v.counts![id]);
+    expect(detail.how).toMatch(/POST \/api\/home-rows\/auto\/rows\/ar-[a-z0-9]+\/titles/);
+    // Ids that are not in the library are said, never guessed at.
+    await expect(s.auto.setTitles("plex", id, { remove: ["424242"] })).rejects.toThrow(
+      /None of those ids is a title in this library\. 1 id is not in this library and was left out: 424242\./,
+    );
+    await expect(s.auto.setTitles("plex", id, {})).rejects.toThrow(/Send one of: "titles"/);
+    await expect(s.auto.setTitles("plex", id, { add: [shown[1]!] })).rejects.toThrow(
+      /follows a row idea, so its rules pick its titles/,
+    );
+    expect(s.published).toHaveLength(0);
+  });
+
+  it("a row's titles are replaced by a hand-picked list, which Ember can add to and take from", async () => {
+    const s = await on();
+    let v = await s.auto.addRow("plex", { template: "hidden-gems" });
+    const id = v.added!.id;
+    const movies = named()
+      .filter((x) => x.libraryId === "1")
+      .slice(0, 8)
+      .map((x) => x.id);
+    v = await s.auto.setTitles("plex", id, { titles: [...movies, "424242"] });
+    let row = v.draft!.rows.find((r) => r.id === id)!;
+    expect(row.source).toEqual({ curated: movies });
+    expect(row.name).toBe("Hidden Gems");
+    expect(row.kinds).toEqual(["movie"]);
+    expect(row.titles).toEqual({ "1": movies });
+    expect(v.note).toMatch(
+      /“Hidden Gems” is now a hand-picked row of 8 titles \(it no longer follows its row idea, so its category does not rotate\)\. 1 id is not in this library and was left out: 424242\./,
+    );
+    const more = named()
+      .filter((x) => x.libraryId === "1")
+      .slice(8, 10)
+      .map((x) => x.id);
+    v = await s.auto.setTitles("plex", id, { add: more });
+    row = v.draft!.rows.find((r) => r.id === id)!;
+    expect(row.titles).toEqual({ "1": [...movies, ...more] });
+    v = await s.auto.setTitles("plex", id, { remove: [movies[0]!] });
+    row = v.draft!.rows.find((r) => r.id === id)!;
+    expect(row.source).toEqual({ curated: [...movies.slice(1), ...more] });
+    expect(row.titles).toEqual({ "1": [...movies.slice(1), ...more] });
+    // Too few left: the reason has the numbers.
+    await expect(
+      s.auto.setTitles("plex", id, { remove: [...movies.slice(1), more[0]!].slice(0, 6) }),
+    ).rejects.toThrow(/would be left with 3 titles, and a row needs at least 5/);
+    await expect(s.auto.setTitles("plex", id, { titles: movies.slice(0, 3) })).rejects.toThrow(
+      /A row needs at least 5 titles from the library, and this list has 3\./,
+    );
+    // Pinned: nothing about its titles changes.
+    await s.auto.editRow("plex", id, { pinned: true });
+    await expect(s.auto.setTitles("plex", id, { remove: [movies[2]!] })).rejects.toThrow(
+      /is pinned, so it never changes/,
+    );
+    expect(s.published).toHaveLength(0);
+  });
+
+  it("the lineup's sheet follows the conversation it is worked on in, and never turns the feature on", async () => {
+    const off = await setup();
+    await expect(off.auto.show("plex", "conv-2", true)).rejects.toThrow(
+      /Automated rows are off for this server/,
+    );
+    expect(off.moved).toEqual([]);
+    const s = await on();
+    const a = await s.auto.show("plex", "conv-2", true);
+    expect(a.workspaceId).toBe("sheet-1");
+    expect(a.view.conversationId).toBe("conv-2");
+    expect(s.moved).toEqual([{ id: "sheet-1", conversationId: "conv-2", open: true }]);
+    // The owner's screen linking another conversation moves it too, without reopening it.
+    await s.auto.linkConversation("plex", "conv-3");
+    expect(s.moved.at(-1)).toEqual({ id: "sheet-1", conversationId: "conv-3", open: false });
+    expect((await s.auto.view("plex")).state).toBe("setup");
+    expect(s.published).toHaveLength(0);
+    expect(s.proposed).toHaveLength(0);
   });
 });

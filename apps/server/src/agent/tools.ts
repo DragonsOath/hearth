@@ -40,7 +40,12 @@ import { recordAudit } from "../store/audit";
 import { approvalExpiry } from "../actions/approval";
 import type { Activity, Turn } from "./activity";
 import { searchUnreviewed, termsOf } from "../cave/unreviewed";
-import { effective, workspacePatch, workspaceSpec } from "../workspaces/service";
+import {
+  effective,
+  summarize as summarizeWorkspace,
+  workspacePatch,
+  workspaceSpec,
+} from "../workspaces/service";
 import { describeCapture, toAttachment } from "../cave/attachments";
 import {
   adminRightsQuestion,
@@ -2383,6 +2388,8 @@ export function registerTools(
         method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
         path: string;
         body?: string;
+        /** The conversation Ember is working in, so a sheet she edits can show beside it. */
+        conversationId?: string;
       }) => Promise<{ status: number; ok: boolean; body: unknown }>;
       /** Custom panels (Ember Panel Builder): draft, check and read a basic panel's spec. */
       panels?: import("../panels/service").CustomPanels;
@@ -4055,6 +4062,17 @@ export function registerTools(
     text(
       "Workspaces open beside a conversation; there is none here. Answer in the message instead.",
     );
+  /** How the automated rows lineup's sheet is read, changed and shown, from any conversation. */
+  const lineupHelp = (serviceId: string) => {
+    const q = `serviceId=${encodeURIComponent(serviceId)}`;
+    return {
+      serviceId,
+      read: `hearth_api GET /api/home-rows/auto?${q}`,
+      change:
+        'Edit the draft directly with hearth_api (no plan): hearth_help "automated rows" lists every address. The sheet shows each change within a few seconds, and follows to the conversation you edit from.',
+      show: `hearth_api POST /api/home-rows/auto/show?${q} opens the sheet beside this conversation.`,
+    };
+  };
 
   server.registerTool(
     "workspace_create",
@@ -4094,7 +4112,9 @@ export function registerTools(
       if (!ws || !ctx.conversationId) return noWorkspaces();
       try {
         const cur = await ws.get(id);
-        if (cur.conversationId !== ctx.conversationId)
+        // The automated rows lineup is the same from every conversation, and it is not changed
+        // here: its content is the draft (ws.update says how).
+        if (cur.conversationId !== ctx.conversationId && cur.spec.layout?.kind !== "auto-rows")
           return text("That workspace belongs to another conversation.");
         const v = await ws.update(id, patch);
         return text(
@@ -4110,7 +4130,7 @@ export function registerTools(
     "workspace_read",
     {
       description:
-        "The workspaces beside this conversation (no id), the owner's saved working files (saved: true), or one in full (id): its items, what the owner chose for each (exact item ids), and what they submitted. Read it before acting on a submission; the decisions are the owner's own and exact. A saved working file from another conversation can be read but not changed here.",
+        "The workspaces beside this conversation (no id), the owner's saved working files (saved: true), or one in full (id): its items, what the owner chose for each (exact item ids), and what they submitted. Read it before acting on a submission; the decisions are the owner's own and exact. A saved working file from another conversation can be read but not changed here. An automated rows lineup (automatedRowsLineup in the list) belongs to its Plex server, not to a conversation: it is listed and read from every conversation, and its answer says how to read, change and show it.",
       inputSchema: {
         id: z.string().optional(),
         saved: z.boolean().optional().describe("List the owner's saved working files."),
@@ -4137,9 +4157,45 @@ export function registerTools(
         }
         if (!id) {
           const list = await ws.list({ conversationId: ctx.conversationId });
-          return text(list.length ? list : "No workspaces beside this conversation.");
+          // Lineup sheets are found from any conversation (12-31: Ember could not see the
+          // lineup from a new conversation, so "add rows" only worked where it was set up).
+          const lineups = await ws.lineups();
+          const lineupOf = new Map(
+            lineups.map((l) => [
+              l.id,
+              l.spec.layout?.kind === "auto-rows" ? l.spec.layout.serviceId : "",
+            ]),
+          );
+          const all = [
+            ...list,
+            ...lineups.filter((l) => !list.some((w) => w.id === l.id)).map(summarizeWorkspace),
+          ].map((w) =>
+            lineupOf.has(w.id) ? { ...w, automatedRowsLineup: lineupHelp(lineupOf.get(w.id)!) } : w,
+          );
+          return text(all.length ? all : "No workspaces beside this conversation.");
         }
         const v = await ws.get(id);
+        if (v.spec.layout?.kind === "auto-rows") {
+          const serviceId = v.spec.layout.serviceId;
+          consulted({
+            label: `Workspace: ${v.spec.title}`,
+            ref: `workspace:${v.id}`,
+            kind: "record",
+          });
+          const read = await deps.cave?.hearthApi?.({
+            method: "GET",
+            path: `/api/home-rows/auto?serviceId=${encodeURIComponent(serviceId)}`,
+          });
+          // The lineup in short (what Hearth gives Ember): its rows, libraries and locked rows.
+          const lineup =
+            read?.ok && read.body && typeof read.body === "object" ? read.body : undefined;
+          return text({
+            title: v.spec.title,
+            state: v.state,
+            automatedRowsLineup: lineupHelp(serviceId),
+            ...(lineup ? { lineup } : {}),
+          });
+        }
         if (v.conversationId !== ctx.conversationId && v.kind !== "saved")
           return text("That workspace belongs to another conversation.");
         const chosen = effective(v.spec, v.selections);
@@ -4362,7 +4418,7 @@ export function registerTools(
     "hearth_api",
     {
       description:
-        "Use Hearth itself, the way the owner does on the screen, through Hearth's own API (in this process, as Ember). Reads: anything (GET), for example /api/projects, /api/projects/<id>, /api/todos, /api/watches, /api/services, /api/memory/projects, /api/desk. Changes (POST, PATCH, PUT, DELETE) only to the owner's own Hearth content: projects (POST /api/projects {name, summary?, phase?}; PATCH /api/projects/<id> to rename, change the summary or phase, or mark it done; tasks with POST /api/projects/<id>/tasks {title} and PATCH /api/projects/<id>/tasks/<taskId> {status}), to-dos, release watches, the Lair's panels and layouts (/api/desk), workspaces, findings and memory. Do them when the owner asks (\"make a project for the NAS move\"), then say what you did; remove something only when the owner asked for that item to go. Anything else in Hearth (settings such as the AI's name or theme, services, notifications, panels' settings) changes only through a plan the owner approves: propose_job with one hearth-api-call step (serviceId \"hearth\", params method, path, body as JSON text, why); the owner sees each field's before and after. For example: stop watching a system POST /api/services/<id>/remove (its history stays), bring it back POST /api/services/<id>/restore, add one POST /api/services. When the owner asks for such a change, propose the plan straight away: its Approve button is the confirmation, so never ask in chat whether to propose it. The Request line (family texting requests) is set up from GET /api/request-line (what is ready and missing, who can ask, its settings; never the texts) and request-line plan steps, not hearth-api-call; answering a text request and connecting its phone are the owner's alone (give them the phone steps that read returns). Never available, even as a plan: sign-in, the vault, credentials, access keys, your own permissions (agents, Full access, autonomy, automatic repairs, host administration), approving plans, Hearth updates, pairing PCs or devices, backups. Read the item first (GET) when changing one. A 400 answer says which field is wrong: fix it and try again.",
+        "Use Hearth itself, the way the owner does on the screen, through Hearth's own API (in this process, as Ember). Reads: anything (GET), for example /api/projects, /api/projects/<id>, /api/todos, /api/watches, /api/services, /api/memory/projects, /api/desk. Changes (POST, PATCH, PUT, DELETE) only to the owner's own Hearth content: projects (POST /api/projects {name, summary?, phase?}; PATCH /api/projects/<id> to rename, change the summary or phase, or mark it done; tasks with POST /api/projects/<id>/tasks {title} and PATCH /api/projects/<id>/tasks/<taskId> {status}), to-dos, release watches, the Lair's panels and layouts (/api/desk), workspaces, findings and memory, and the draft of the automated rows lineup (/api/home-rows/auto): add, change, remove, replace, reorder, pin, curate and refresh its rows, or leave a library out, directly and with no plan, because the draft changes nothing on Plex (hearth_help with \"automated rows\" lists each address and its body; putting the lineup on Plex, turning it on or off, pausing it and its schedule stay with the owner: they press Approve & enable or Apply changes in the lineup). Do them when the owner asks (\"make a project for the NAS move\"), then say what you did; remove something only when the owner asked for that item to go. Anything else in Hearth (settings such as the AI's name or theme, services, notifications, panels' settings) changes only through a plan the owner approves: propose_job with one hearth-api-call step (serviceId \"hearth\", params method, path, body as JSON text, why); the owner sees each field's before and after. For example: stop watching a system POST /api/services/<id>/remove (its history stays), bring it back POST /api/services/<id>/restore, add one POST /api/services. When the owner asks for such a change, propose the plan straight away: its Approve button is the confirmation, so never ask in chat whether to propose it. The Request line (family texting requests) is set up from GET /api/request-line (what is ready and missing, who can ask, its settings; never the texts) and request-line plan steps, not hearth-api-call; answering a text request and connecting its phone are the owner's alone (give them the phone steps that read returns). Never available, even as a plan: sign-in, the vault, credentials, access keys, your own permissions (agents, Full access, autonomy, automatic repairs, host administration), approving plans, Hearth updates, pairing PCs or devices, backups. Read the item first (GET) when changing one. A 400 answer says which field is wrong: fix it and try again.",
       inputSchema: {
         method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
         path: z
@@ -4389,7 +4445,12 @@ export function registerTools(
           return text("The body is not valid JSON.");
         }
       }
-      const res = await call({ method, path, body }).catch((e: unknown) => ({
+      const res = await call({
+        method,
+        path,
+        body,
+        ...(ctx.conversationId ? { conversationId: ctx.conversationId } : {}),
+      }).catch((e: unknown) => ({
         status: 500,
         ok: false,
         body: e instanceof Error ? e.message : String(e),

@@ -336,3 +336,213 @@ test("a pinned row never changes, and Plex's own rows are locked rows the lineup
     await page.request.post("/api/test/fake-apps", { data: { reset: true } });
   }
 });
+
+// 12-31, from Ember's own account of "add 6 rows to my Automated Rows lineup": every edit of the
+// draft took a plan, the lineup's sheet could not be found from another conversation, a 13th row
+// was refused with a bare "Error", and rows landed in more libraries than anyone said.
+test("Ember adds rows from another conversation with no plan, and the lineup says where rows land and how many it holds", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  await page.request.post("/api/test/fake-apps", { data: { plexBig: true } });
+  const id = await addPlex(page, `Plex: direct ${testInfo.project.name}`);
+  const q = `serviceId=${encodeURIComponent(id)}`;
+  // The test AI answers (connected for this test, put back as it was after).
+  const ws = (await (await page.request.get("/api/workspace")).json()) as {
+    operator: { agentId?: string | null };
+  };
+  const wasConnected = Boolean(ws.operator.agentId);
+  await page.request.post("/api/agent/providers/claude-code/connect", { data: {} });
+  type Row = { id: string; name: string; titles?: Record<string, string[]> };
+  type View = {
+    state: string;
+    changed?: boolean;
+    conversationId?: string;
+    draft?: { rows: Row[]; skipLibraries?: string[] };
+    approved?: { rows: Row[] };
+    libraries?: Record<string, { name: string }>;
+    note?: string;
+    added?: { id: string; name: string; libraries: { id: string; name: string }[] };
+  };
+  const view = async () =>
+    (await (await page.request.get(`/api/home-rows/auto?${q}`)).json()) as View;
+  const onPlex = async () =>
+    Object.values(
+      (
+        (await (await page.request.get(`/api/home-rows/options?${q}`)).json()) as {
+          collections: Record<string, { title: string }[]>;
+        }
+      ).collections,
+    )
+      .flat()
+      .map((c) => c.title);
+  const plans = async () =>
+    (
+      (await (await page.request.get("/api/jobs")).json()) as { title: string; status: string }[]
+    ).filter((j) => j.title.includes(`Plex: direct ${testInfo.project.name}`));
+  // Ember's own edits since `from`, as the audit log has them.
+  const emberEdits = async (from: string) =>
+    (
+      (await (await page.request.get("/api/audit?limit=100")).json()) as {
+        at: string;
+        actor: string;
+        action: string;
+        detail?: { status?: number };
+      }[]
+    ).filter(
+      (a) =>
+        a.at >= from &&
+        a.actor === "agent" &&
+        a.action === "Ember used Hearth: POST /api/home-rows/auto/rows" &&
+        a.detail?.status === 200,
+    ).length;
+  let conversation: string | undefined;
+  try {
+    // A lineup of seven rows, approved and live on Plex.
+    await page.addInitScript(() => localStorage.setItem("dc-ember-mark-seen", "1"));
+    await page.goto(`/?panels=${encodeURIComponent(`tool:home-rows@${id}~auto`)}`);
+    const card = page.getByTestId("auto-rows-card").first();
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await card.getByTestId("auto-rows-build").click();
+    const board = page.getByTestId("auto-rows-board").first();
+    await expect(board).toBeVisible({ timeout: 30_000 });
+    await board.getByTestId("auto-rows-surprise").first().click();
+    const rows = board.getByTestId("auto-rows-row");
+    await expect(rows).toHaveCount(7, { timeout: 20_000 });
+    await board.getByTestId("auto-rows-approve").click();
+    await board.getByRole("button", { name: /Approve and run/ }).click({ timeout: 20_000 });
+    await expect.poll(async () => (await view()).state, { timeout: 30_000 }).toBe("active");
+    const live = (await view()).approved!.rows.map((r) => r.name);
+    // The setup conversation (Build with Ember asked in the background) is linked by now.
+    await expect.poll(async () => (await view()).conversationId, { timeout: 60_000 }).toBeTruthy();
+    const setUpIn = (await view()).conversationId;
+    const plansBefore = (await plans()).length;
+    const from = new Date().toISOString();
+
+    // Asked in a brand-new conversation, while the lineup is open on screen: Ember finds the
+    // lineup, adds three rows straight to the draft, and says where each landed.
+    const asked = await page.request.post("/api/agent/conversations", {
+      data: { text: "Add 3 rows to my automated rows lineup" },
+    });
+    expect(asked.ok(), await asked.text()).toBe(true);
+    const said = (await asked.json()) as { conversationId: string; reply?: string };
+    conversation = said.conversationId;
+    expect(conversation).not.toBe(setUpIn);
+    expect(said.reply).toContain("I added 3 rows to the draft");
+    expect(said.reply).toMatch(/\((Movies|TV Shows)(, (Movies|TV Shows))?\)/);
+    // Putting it on Plex stayed the owner's: Ember asked and was refused.
+    expect(said.reply).toContain("I asked and got 403");
+
+    // The sheet shows them without a reload, as changes that are not live.
+    await expect(rows).toHaveCount(10, { timeout: 30_000 });
+    await expect(board).toContainText("changes not live yet");
+    const now = await view();
+    expect(now.draft!.rows).toHaveLength(10);
+    expect(now.approved!.rows).toHaveLength(7);
+    expect(now.changed).toBe(true);
+    // No plan was made for it, each edit is on the record as Ember's, and Plex has only the
+    // seven rows that were approved.
+    expect((await plans()).length).toBe(plansBefore);
+    expect(await emberEdits(from)).toBe(3);
+    const added = now.draft!.rows.map((r) => r.name).filter((n) => !live.includes(n));
+    expect(added).toHaveLength(3);
+    expect((await onPlex()).filter((n) => added.includes(n))).toEqual([]);
+    // The lineup's sheet is beside the conversation the owner asked in.
+    expect(now.conversationId).toBe(conversation);
+    const beside = (await (
+      await page.request.get(`/api/workspaces?conversationId=${encodeURIComponent(conversation)}`)
+    ).json()) as { title: string }[];
+    expect(beside.map((w) => w.title)).toContain(
+      `Automated rows: Plex: direct ${testInfo.project.name}`,
+    );
+
+    // Which libraries a row is in: a row with movies and shows is in both, and it can leave one.
+    const both = now.draft!.rows.find((r) => Object.keys(r.titles ?? {}).length > 1)!;
+    expect(both, "a row in two libraries").toBeTruthy();
+    const second = board.getByTestId("auto-rows-row-also").filter({
+      has: page.getByRole("heading", { level: 4, name: both.name, exact: true }),
+    });
+    await expect(second).toHaveCount(1);
+    const leave = second.getByTestId("auto-rows-leave");
+    await expect(leave).toHaveAccessibleName(/^Take out of (Movies|TV Shows): “.+”$/);
+    await leave.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: `test-results/screens/${testInfo.project.name}/auto-rows-libraries.png`,
+    });
+    await leave.click();
+    await expect(second).toHaveCount(0);
+    await expect(board.getByTestId("auto-rows-said")).toContainText(
+      "and stays out. It is still in",
+    );
+    expect(
+      Object.keys((await view()).draft!.rows.find((r) => r.id === both.id)!.titles ?? {}),
+    ).toHaveLength(1);
+
+    // A whole library out of the row ideas, and back.
+    const libs = board.getByTestId("auto-rows-library");
+    await expect(libs).toHaveCount(2);
+    const tv = libs.filter({ has: page.getByRole("heading", { level: 3, name: /TV Shows/ }) });
+    await tv.getByTestId("auto-rows-leave-library").click();
+    await expect(libs).toHaveCount(1);
+    const out = board.getByTestId("auto-rows-left-out");
+    await expect(out).toContainText("TV Shows is left out: row ideas never go there.");
+    expect((await view()).draft!.skipLibraries).toHaveLength(1);
+    await out.getByTestId("auto-rows-put-back").click();
+    await expect(libs).toHaveCount(2);
+    await expect(out).toHaveCount(0);
+    await expect(board.getByTestId("auto-rows-said")).toContainText(
+      "TV Shows is back in the lineup",
+    );
+
+    // A 13th row and more: the lineup holds 24, says so near the cap, and the refusal past it
+    // is a plain reason.
+    const have = (await view()).draft!.rows.length;
+    for (let i = have; i < 24; i++) {
+      const r = await page.request.post(`/api/home-rows/auto/rows?${q}`, {
+        data: { template: "crowd-pleasers", name: `More to watch ${i + 1}` },
+      });
+      expect(r.ok(), await r.text()).toBe(true);
+    }
+    await expect(rows).toHaveCount(24, { timeout: 30_000 });
+    await expect(board.getByTestId("auto-rows-cap")).toHaveText("of 24");
+    await expect(board.getByTestId("auto-rows-full")).toContainText(
+      "The lineup is full at 24 rows. Remove a row to add another.",
+    );
+    await expect(board.getByTestId("auto-rows-add")).toHaveCount(0);
+    const full = await page.request.post(`/api/home-rows/auto/rows?${q}`, {
+      data: { template: "hidden-gems" },
+    });
+    expect(full.status()).toBe(400);
+    expect(((await full.json()) as { message: string }).message).toBe(
+      "The lineup is full: it has 24 rows and a lineup holds at most 24. Remove or replace a row first.",
+    );
+    const bad = await page.request.post(`/api/home-rows/auto/rows?${q}`, {
+      data: { template: "hiden-gems" },
+    });
+    expect(((await bad.json()) as { message: string }).message).toContain(
+      'There is no row idea called "hiden-gems".',
+    );
+
+    // Nothing sideways on a phone, and the new controls read well.
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
+      ),
+    ).toBe(true);
+    const axe = await new AxeBuilder({ page })
+      .include('[data-testid="auto-rows-board"]')
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    expect(axe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+    // Still only the approved seven on Plex.
+    expect((await onPlex()).filter((n) => /^More to watch/.test(n) || added.includes(n))).toEqual(
+      [],
+    );
+  } finally {
+    await page.request.post(`/api/home-rows/auto/disable?${q}`, { data: { remove: false } });
+    await page.request.post("/api/test/fake-apps", { data: { reset: true } });
+    if (conversation)
+      await page.request.delete(`/api/agent/conversations/${encodeURIComponent(conversation)}`);
+    if (!wasConnected) await page.request.post("/api/agent/disconnect", { data: {} });
+  }
+});

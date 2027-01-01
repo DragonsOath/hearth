@@ -573,6 +573,7 @@ export class PlexOperations {
       );
       const lines = auto.summarize(before, draft);
       const home = await auto.homeLines(service.id, draft);
+      const leftOut = await auto.leftOutLine(service.id, draft);
       return {
         ...base,
         label:
@@ -593,6 +594,7 @@ export class PlexOperations {
             ...lines.map((l) => ({ name: "Row", before: "", after: l })),
             // Each library's Home, top to bottom, with the rows Hearth never changes (12-31).
             ...home.map((l) => ({ name: "Order on Home", before: "", after: l })),
+            ...(leftOut ? [{ name: "Libraries left out", before: "", after: leftOut }] : []),
             {
               name: "Afterwards",
               before: "",

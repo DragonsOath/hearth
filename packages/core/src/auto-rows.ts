@@ -50,6 +50,11 @@ export interface AutoRowFilter {
   yearFrom?: number;
   yearTo?: number;
   minRating?: number;
+  /**
+   * Leaves out titles rated below this. Unlike minRating, a title with no rating stays: a library
+   * without ratings still fills the row.
+   */
+  notBelowRating?: number;
   maxMinutes?: number;
   minMinutes?: number;
   /** true: only unwatched; false: only watched. */
@@ -131,6 +136,17 @@ export interface AutoRow {
   contentEvery: ContentEvery;
   /** The titles chosen now, by library (set by Hearth, shown in the preview). */
   titles?: Record<string, string[]>;
+  /**
+   * Libraries this row stays out of, by Plex's library number (12-31). A row with movies and shows
+   * is one row in every library of that kind; taking it out of one leaves the others as they are.
+   */
+  skipLibraries?: string[];
+  /**
+   * Titles this row never shows (by id): the owner's or Ember's veto of a title the row's rules
+   * found but that does not belong ("Independence Day is no hidden gem"). Kept when its titles
+   * refresh; a new category starts without them.
+   */
+  never?: string[];
   /** Ideas this row already showed and the owner replaced, this session: not offered again. */
   replaced?: string[];
   /** When its category last changed, and its titles (ISO; set by Hearth). */
@@ -159,9 +175,32 @@ export interface AutoScheme {
    * Plex's place for it, above the lineup's rows.
    */
   order?: Record<string, string[]>;
+  /**
+   * Libraries the row ideas stay out of, by Plex's library number (12-31): a stand-up specials
+   * library is a poor place for "Hidden Gems". Only rows from the idea pool follow it; a row of
+   * hand-picked titles goes wherever its titles are. Undefined: never decided, so a lineup with no
+   * rows yet starts with the libraries defaultSkipLibraries names.
+   */
+  skipLibraries?: string[];
 }
 
-export const AUTO_ROW_LIMITS = { rows: 12, size: 40, minSize: 5, name: 60, curated: 100 } as const;
+/**
+ * `rows`: 24 since 12-31 (it was 12; the owner wanted a 13th). Each row is one collection per
+ * library it is in, and Plex's Home stays usable well past that, so the cap only stops a runaway
+ * list.
+ */
+export const AUTO_ROW_LIMITS = {
+  rows: 24,
+  size: 40,
+  minSize: 5,
+  name: 60,
+  curated: 100,
+  never: 200,
+} as const;
+
+/** Said whenever a lineup is full, with the number, so nobody has to guess the cap. */
+export const lineupFullSays = (have: number) =>
+  `The lineup is full: it has ${have} rows and a lineup holds at most ${AUTO_ROW_LIMITS.rows}. Remove or replace a row first.`;
 export const AUTO_ROW_DEFAULTS = {
   size: 20,
   categoryCooldownDays: 28,
@@ -170,6 +209,7 @@ export const AUTO_ROW_DEFAULTS = {
 
 /** Genre spellings libraries use for one idea, lower-cased. */
 const GENRE_ALIASES: Record<string, string[]> = {
+  "stand-up": ["stand-up", "stand up", "standup", "stand-up comedy", "stand up comedy"],
   "sci-fi": ["sci-fi", "science fiction", "sci-fi & fantasy", "science-fiction", "scifi"],
   fantasy: ["fantasy", "sci-fi & fantasy"],
   action: ["action", "action & adventure"],
@@ -210,6 +250,8 @@ export function matchesFilter(t: AutoRowTitle, f: AutoRowFilter, now: Date): boo
   if (f.yearFrom !== undefined && !(t.year !== undefined && t.year >= f.yearFrom)) return false;
   if (f.yearTo !== undefined && !(t.year !== undefined && t.year <= f.yearTo)) return false;
   if (f.minRating !== undefined && !(t.rating !== undefined && t.rating >= f.minRating))
+    return false;
+  if (f.notBelowRating !== undefined && t.rating !== undefined && t.rating < f.notBelowRating)
     return false;
   if (f.maxMinutes !== undefined && !(t.minutes !== undefined && t.minutes <= f.maxMinutes))
     return false;
@@ -278,9 +320,12 @@ export const AUTO_ROW_TEMPLATES: readonly AutoRowTemplate[] = [
     minRating: 7.5,
   }),
   // Moods.
+  // Not a comedy tag alone (12-31: it picked a badly rated cartoon and stand-up specials): no
+  // documentaries or stand-up, and nothing the audience rated poorly.
   T("need-a-laugh", "Need a Good Laugh?", "Comedies to lift the mood.", B, {
     anyGenre: ["Comedy"],
-    noGenre: ["Horror"],
+    noGenre: ["Horror", "Documentary", "Stand-Up"],
+    notBelowRating: 6,
   }),
   T("feel-good", "Feel-Good Favorites", "Warm, light and well-liked.", M, {
     anyGenre: ["Comedy", "Family", "Romance"],
@@ -440,7 +485,14 @@ export const AUTO_ROW_TEMPLATES: readonly AutoRowTemplate[] = [
     "Cozy Winter Nights",
     "Warm picks for cold nights.",
     M,
-    { anyGenre: ["Family", "Romance", "Comedy"], noGenre: ["Horror"] },
+    // Feature films only (12-31: it filled with hour-long stand-up specials, which carry the
+    // Comedy tag): at least 75 minutes, nothing tense, nothing the audience rated poorly.
+    {
+      anyGenre: ["Family", "Romance", "Comedy"],
+      noGenre: ["Horror", "Thriller", "War", "Crime", "Documentary", "Stand-Up"],
+      minMinutes: 75,
+      notBelowRating: 6,
+    },
     { from: "12-01", to: "02-28" },
   ),
 ] as const;
@@ -459,16 +511,48 @@ export function inSeason(t: Pick<AutoRowTemplate, "season">, now: Date): boolean
 export const rowFilter = (row: AutoRow): AutoRowFilter | undefined =>
   "template" in row.source ? templateById(row.source.template)?.filter : row.source.filter;
 
-/** Titles a row may show, from the whole library (curated rows: only their own list). */
-export function eligible(row: AutoRow, pool: AutoRowTitle[], now: Date): AutoRowTitle[] {
+/**
+ * Titles a row may show, from the whole library (curated rows: only their own list). Never a
+ * title the row vetoed (`never`), never one in a library the row stays out of, and for a row from
+ * the idea pool never one in a library the lineup leaves out (`skip`, the lineup's skipLibraries).
+ */
+export function eligible(
+  row: AutoRow,
+  pool: AutoRowTitle[],
+  now: Date,
+  skip?: readonly string[],
+): AutoRowTitle[] {
   const kinds = new Set(row.kinds);
+  const out = new Set(row.skipLibraries ?? []);
+  const never = new Set(row.never ?? []);
+  const may = (t: AutoRowTitle) => kinds.has(t.kind) && !out.has(t.libraryId) && !never.has(t.id);
   if ("curated" in row.source) {
     const want = new Set(row.source.curated);
-    return pool.filter((t) => want.has(t.id) && kinds.has(t.kind));
+    return pool.filter((t) => want.has(t.id) && may(t));
   }
   const f = rowFilter(row);
   if (!f) return [];
-  return pool.filter((t) => kinds.has(t.kind) && matchesFilter(t, f, now));
+  for (const lib of skip ?? []) out.add(lib);
+  return pool.filter((t) => may(t) && matchesFilter(t, f, now));
+}
+
+/** A library whose name says it holds stand-up specials ("Stand Up Specials", "Standup"). */
+export const standUpLibrary = (name: string) =>
+  /\bstand[\s-]?up\b/i.test(name) || /\bcomedy specials?\b/i.test(name);
+
+/**
+ * The libraries a new lineup's row ideas start out of: stand-up specials, by the library's own
+ * name. Every special there carries the Comedy tag and little else, so genre ideas fill with them
+ * (12-31: Cozy Winter Nights was 20 stand-up specials). Shown in the lineup, and put back with one
+ * press; a row of hand-picked titles is never affected.
+ */
+export function defaultSkipLibraries(
+  libraries: Record<string, { name: string; kind: AutoRowKind }>,
+): string[] {
+  return Object.entries(libraries)
+    .filter(([, l]) => standUpLibrary(l.name))
+    .map(([id]) => id)
+    .sort((a, b) => Number(a) - Number(b));
 }
 
 /** A small, stable hash: the same seed gives the same order, so a refresh is reproducible. */
@@ -528,7 +612,7 @@ export function fillTitles(
   const rows = scheme.rows.map((row) => {
     if (opts.only && row.id !== opts.only) return row;
     const byLib = new Map<string, AutoRowTitle[]>();
-    for (const t of eligible(row, pool, opts.now))
+    for (const t of eligible(row, pool, opts.now, scheme.skipLibraries))
       byLib.set(t.libraryId, [...(byLib.get(t.libraryId) ?? []), t]);
     const titles: Record<string, string[]> = {};
     for (const [lib, list] of byLib) {
@@ -567,9 +651,13 @@ export function fillTitles(
   return { ...scheme, rows };
 }
 
-/** How many titles a row could show (all libraries). */
-export const eligibleCount = (row: AutoRow, pool: AutoRowTitle[], now: Date) =>
-  eligible(row, pool, now).length;
+/** How many titles a row could show (all libraries it may be in). */
+export const eligibleCount = (
+  row: AutoRow,
+  pool: AutoRowTitle[],
+  now: Date,
+  skip?: readonly string[],
+) => eligible(row, pool, now, skip).length;
 
 /** Too few titles to make a row worth showing. */
 export const tooSmall = (count: number) => count < AUTO_ROW_LIMITS.minSize;
@@ -589,6 +677,10 @@ const rowFromTemplate = (t: AutoRowTemplate, kinds?: AutoRowKind[]): AutoRow => 
   categoryEvery: "weekly",
   contentEvery: "daily",
 });
+
+/** The pool without the libraries row ideas stay out of. */
+const withoutLibraries = (pool: AutoRowTitle[], skip?: readonly string[]) =>
+  skip?.length ? pool.filter((t) => !skip.includes(t.libraryId)) : pool;
 
 /** The library kinds present. */
 const kindsIn = (pool: AutoRowTitle[]) => new Set(pool.map((t) => t.kind));
@@ -614,10 +706,17 @@ function viable(pool: AutoRowTitle[], now: Date, exclude: Set<string>) {
  */
 export function surpriseScheme(
   pool: AutoRowTitle[],
-  opts: { now: Date; seed: string; count?: number; timezone?: string },
+  opts: {
+    now: Date;
+    seed: string;
+    count?: number;
+    timezone?: string;
+    /** Libraries the row ideas stay out of (the lineup's skipLibraries). */
+    skipLibraries?: readonly string[];
+  },
 ): AutoScheme {
   const count = Math.min(AUTO_ROW_LIMITS.rows, Math.max(1, opts.count ?? 7));
-  const options = viable(pool, opts.now, new Set());
+  const options = viable(withoutLibraries(pool, opts.skipLibraries), opts.now, new Set());
   const order = (ids: string[]) =>
     options
       .filter((o) => ids.includes(o.t.id))
@@ -653,6 +752,7 @@ export function surpriseScheme(
     categoryCooldownDays: AUTO_ROW_DEFAULTS.categoryCooldownDays,
     titleCooldownDays: AUTO_ROW_DEFAULTS.titleCooldownDays,
     timezone: opts.timezone ?? "UTC",
+    ...(opts.skipLibraries ? { skipLibraries: [...opts.skipLibraries] } : {}),
   };
 }
 
@@ -673,7 +773,12 @@ export function replacementFor(
     scheme.rows.flatMap((r) => ("template" in r.source ? [r.source.template] : [])),
   );
   const exclude = new Set([...inUse, ...(row.replaced ?? []), ...(opts.cooling ?? [])]);
-  const options = viable(pool, opts.now, exclude);
+  // Only what the row could really show: not the libraries the lineup or the row leaves out.
+  const options = viable(
+    withoutLibraries(pool, [...(scheme.skipLibraries ?? []), ...(row.skipLibraries ?? [])]),
+    opts.now,
+    exclude,
+  );
   if (!options.length) return undefined;
   // Exactly the same kinds first (12-30): rows are listed per library now, so a movies-and-TV
   // row replaced by a movies-only one would jump to another library's list.
@@ -692,6 +797,8 @@ export function replacementFor(
     categoryEvery: row.categoryEvery,
     contentEvery: row.contentEvery,
     replaced: [...(row.replaced ?? []), ...(was ? [was] : [])].slice(-40),
+    // A row taken out of a library stays out of it under its next category too.
+    ...(row.skipLibraries?.length ? { skipLibraries: row.skipLibraries } : {}),
   };
 }
 
@@ -733,6 +840,107 @@ function cleanOrder(v: unknown): Record<string, string[]> {
   return out;
 }
 
+/** Library numbers as Plex gives them, once each. */
+const cleanLibraries = (v: unknown): string[] =>
+  Array.isArray(v)
+    ? [...new Set(v.map(String).filter((x) => /^\d{1,10}$/.test(x)))].slice(0, 60)
+    : [];
+/** Title ids, once each. */
+const cleanIds = (v: unknown, max: number): string[] =>
+  Array.isArray(v)
+    ? [...new Set(v.map((x) => clean(String(x), 20)).filter((x) => /^\d+$/.test(x)))].slice(0, max)
+    : [];
+
+const ROW_FIELDS = [
+  "id",
+  "name",
+  "purpose",
+  "source",
+  "template",
+  "kinds",
+  "size",
+  "pinned",
+  "categoryEvery",
+  "contentEvery",
+  "titles",
+  "skipLibraries",
+  "never",
+  "replaced",
+  "categoryAt",
+  "contentAt",
+  // What Hearth adds to a row in the short lineup (briefLineup): sent back, they are ignored.
+  "libraries",
+  "fits",
+] as const;
+
+/**
+ * Why a row sent to the lineup (a new row, or changes to one) can't be used, in plain words, or
+ * undefined when it can. checkAutoRow cleans quietly (a saved lineup must always load); this is
+ * for what the owner or Ember sends, so a wrong field is named instead of silently set to its
+ * default (12-31: a refusal came back as a bare "Error").
+ */
+export function rowProblem(input: unknown): string | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    return 'Send the row as an object, for example {"template": "hidden-gems"} or {"name": "...", "source": {"curated": [title ids]}}.';
+  const o = input as Record<string, unknown>;
+  const unknown = Object.keys(o).filter((k) => !(ROW_FIELDS as readonly string[]).includes(k));
+  if (unknown.length)
+    return `A row has no field called ${unknown.map((k) => `"${k}"`).join(", ")}. Its fields: name, purpose, source, kinds, size, pinned, categoryEvery, contentEvery.`;
+  if (o.name !== undefined && (typeof o.name !== "string" || !o.name.trim()))
+    return "name is the row's name, in words.";
+  if (typeof o.name === "string" && o.name.trim().length > AUTO_ROW_LIMITS.name)
+    return `name is at most ${AUTO_ROW_LIMITS.name} characters (this one has ${o.name.trim().length}).`;
+  if (o.purpose !== undefined && typeof o.purpose !== "string")
+    return "purpose is a short sentence, in words.";
+  if (o.template !== undefined && (typeof o.template !== "string" || !templateById(o.template)))
+    return `There is no row idea called "${String(o.template)}". GET /api/home-rows/auto/ideas lists every idea with its id.`;
+  if (o.source !== undefined) {
+    const src = o.source as Record<string, unknown> | null;
+    if (!src || typeof src !== "object" || Array.isArray(src))
+      return 'source is {"template": an idea\'s id} or {"curated": [title ids]}.';
+    if (src.template !== undefined) {
+      if (typeof src.template !== "string" || !templateById(src.template))
+        return `There is no row idea called "${String(src.template)}". GET /api/home-rows/auto/ideas lists every idea with its id.`;
+    } else if (!Array.isArray(src.curated))
+      return 'source is {"template": an idea\'s id} or {"curated": [title ids]}.';
+    else if (src.curated.length > AUTO_ROW_LIMITS.curated)
+      return `A hand-picked row holds at most ${AUTO_ROW_LIMITS.curated} titles (this list has ${src.curated.length}).`;
+  }
+  if (o.kinds !== undefined) {
+    if (
+      !Array.isArray(o.kinds) ||
+      !o.kinds.length ||
+      o.kinds.some((k) => k !== "movie" && k !== "show")
+    )
+      return 'kinds is ["movie"], ["show"] or ["movie", "show"].';
+  }
+  if (o.size !== undefined) {
+    const n = num(o.size);
+    if (
+      n === undefined ||
+      !Number.isInteger(n) ||
+      n < AUTO_ROW_LIMITS.minSize ||
+      n > AUTO_ROW_LIMITS.size
+    )
+      return `size is how many titles the row shows: a whole number from ${AUTO_ROW_LIMITS.minSize} to ${AUTO_ROW_LIMITS.size}.`;
+  }
+  if (o.pinned !== undefined && typeof o.pinned !== "boolean") return "pinned is true or false.";
+  if (
+    o.categoryEvery !== undefined &&
+    !CATEGORY_EVERY_VALUES.includes(o.categoryEvery as CategoryEvery)
+  )
+    return `categoryEvery is one of ${CATEGORY_EVERY_VALUES.join(", ")}.`;
+  if (
+    o.contentEvery !== undefined &&
+    !CONTENT_EVERY_VALUES.includes(o.contentEvery as ContentEvery)
+  )
+    return `contentEvery is one of ${CONTENT_EVERY_VALUES.join(", ")}.`;
+  for (const k of ["skipLibraries", "never"] as const)
+    if (o[k] !== undefined && !Array.isArray(o[k]))
+      return `${k} is a list of ${k === "never" ? "title ids" : "Plex library numbers"}.`;
+  return undefined;
+}
+
 /** Checks and cleans a filter: only known keys, sane numbers, genre names as words. */
 export function checkFilter(input: unknown): AutoRowFilter {
   const o = (input ?? {}) as Record<string, unknown>;
@@ -760,6 +968,8 @@ export function checkFilter(input: unknown): AutoRowFilter {
   if (yt !== undefined) f.yearTo = yt;
   const rating = num(o.minRating);
   if (rating !== undefined && rating >= 0 && rating <= 10) f.minRating = rating;
+  const floor = num(o.notBelowRating);
+  if (floor !== undefined && floor >= 0 && floor <= 10) f.notBelowRating = floor;
   const mins = (v: unknown) => {
     const n = num(v);
     return n !== undefined && n > 0 && n <= 1000 ? Math.round(n) : undefined;
@@ -828,6 +1038,12 @@ export function checkAutoRow(input: unknown, known?: Set<string>): AutoRow {
       ? { contentAt: o.contentAt }
       : {}),
     ...(o.titles && typeof o.titles === "object" ? { titles: cleanTitles(o.titles) } : {}),
+    ...(cleanLibraries(o.skipLibraries).length
+      ? { skipLibraries: cleanLibraries(o.skipLibraries) }
+      : {}),
+    ...(cleanIds(o.never, AUTO_ROW_LIMITS.never).length
+      ? { never: cleanIds(o.never, AUTO_ROW_LIMITS.never) }
+      : {}),
     ...(Array.isArray(o.replaced)
       ? {
           replaced: o.replaced
@@ -844,7 +1060,9 @@ export function checkScheme(input: unknown, known?: Set<string>): AutoScheme {
   const o = (input ?? {}) as Record<string, unknown>;
   const rows = Array.isArray(o.rows) ? o.rows : [];
   if (rows.length > AUTO_ROW_LIMITS.rows)
-    throw new Error(`A lineup has at most ${AUTO_ROW_LIMITS.rows} rows.`);
+    throw new Error(
+      `A lineup holds at most ${AUTO_ROW_LIMITS.rows} rows, and this one has ${rows.length}. Send ${AUTO_ROW_LIMITS.rows} or fewer.`,
+    );
   const checked = rows.map((r) => checkAutoRow(r, known));
   const ids = new Set<string>();
   for (const r of checked) {
@@ -862,6 +1080,8 @@ export function checkScheme(input: unknown, known?: Set<string>): AutoScheme {
     titleCooldownDays: days(o.titleCooldownDays, AUTO_ROW_DEFAULTS.titleCooldownDays),
     timezone: /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/.test(tz) ? tz : "UTC",
     ...(o.order && typeof o.order === "object" ? { order: cleanOrder(o.order) } : {}),
+    // Kept even when empty: it records that the libraries were decided (see defaultSkipLibraries).
+    ...(Array.isArray(o.skipLibraries) ? { skipLibraries: cleanLibraries(o.skipLibraries) } : {}),
   };
 }
 
@@ -906,10 +1126,110 @@ export interface AutoRowsView {
   /** Continue Watching is on Home: Plex's fixed first row, across every library. */
   continueWatching?: boolean;
   /**
-   * On an edit's answer only: what Hearth did instead of what was asked, in plain words (for
-   * example a mixed order of movie and TV rows, ordered within each library instead).
+   * On an edit's answer only: what Hearth did instead of what was asked, or what the change did
+   * that is easy to miss, in plain words (a mixed order of movie and TV rows ordered within each
+   * library instead; the libraries a new row landed in).
    */
   note?: string;
+  /** On the answer to adding a row only: the new row and the libraries it landed in. */
+  added?: { id: string; name: string; libraries: { id: string; name: string; titles: number }[] };
+}
+
+/**
+ * The lineup in short, for Ember (12-31). The whole view carries every title id and poster of
+ * every row, twice once a lineup is live, which is far more than an AI's tool answer holds: the
+ * answer to "add a row" was cut off before its note. This keeps what Ember works from: each row
+ * as she would send it back (no title ids), how many titles it has in each library, the libraries,
+ * the locked rows, and what the last change did.
+ */
+export interface AutoRowsBrief {
+  serviceId: string;
+  state: AutoRowsState;
+  reason?: string;
+  /** The draft differs from what is live on Plex. */
+  changesNotLive: boolean;
+  /** What the change just made did that is easy to miss, in plain words. */
+  note?: string;
+  added?: AutoRowsView["added"];
+  rows: (Omit<AutoRow, "titles" | "replaced" | "categoryAt" | "contentAt"> & {
+    /** How many titles it shows in each library it is in, by the library's name and number. */
+    libraries: Record<string, number>;
+    /** How many of the library's titles fit it. */
+    fits?: number;
+  })[];
+  /** Each library's rows in order (the lineup's row ids and Plex's ids for locked rows). */
+  order?: Record<string, string[]>;
+  /** Every library, by number. */
+  libraries?: Record<string, { name: string; kind: AutoRowKind }>;
+  /** Libraries the row ideas stay out of, by number. */
+  skipLibraries?: string[];
+  home?: Record<string, LockedRow[]>;
+  continueWatching?: boolean;
+  schedule?: LineupSchedule;
+  lastRunResult?: string;
+  /** The most rows a lineup holds, and how many more fit. */
+  most: number;
+  room: number;
+  more: string;
+}
+
+export function briefLineup(v: AutoRowsView): AutoRowsBrief {
+  const scheme = v.draft ?? v.approved;
+  const rows = (scheme?.rows ?? []).map((row) => {
+    const { titles, replaced: _replaced, categoryAt: _c, contentAt: _t, ...r } = row;
+    return {
+      ...r,
+      libraries: Object.fromEntries(
+        Object.entries(titles ?? {})
+          .filter(([, ids]) => ids.length)
+          .map(([lib, ids]) => [`${libraryWord(v.libraries, lib)} (${lib})`, ids.length]),
+      ),
+      ...(v.counts?.[row.id] !== undefined ? { fits: v.counts[row.id]! } : {}),
+    };
+  });
+  return {
+    serviceId: v.serviceId,
+    state: v.state,
+    ...(v.reason ? { reason: v.reason } : {}),
+    changesNotLive: Boolean(v.changed),
+    ...(v.note ? { note: v.note } : {}),
+    ...(v.added ? { added: v.added } : {}),
+    rows,
+    ...(scheme?.order ? { order: scheme.order } : {}),
+    ...(v.libraries ? { libraries: v.libraries } : {}),
+    ...(scheme?.skipLibraries?.length ? { skipLibraries: scheme.skipLibraries } : {}),
+    ...(v.home ? { home: v.home } : {}),
+    ...(v.continueWatching ? { continueWatching: true } : {}),
+    ...(v.schedule ? { schedule: v.schedule } : {}),
+    ...(v.lastRunResult ? { lastRunResult: v.lastRunResult } : {}),
+    most: AUTO_ROW_LIMITS.rows,
+    room: Math.max(0, AUTO_ROW_LIMITS.rows - rows.length),
+    more: "One row's titles by name: GET /api/home-rows/auto/rows/<rowId>. The whole lineup with every title id: add full=1 to this address.",
+  };
+}
+
+/** One title of a row, by name (GET /api/home-rows/auto/rows/<rowId>). */
+export interface AutoRowDetailTitle {
+  id: string;
+  title: string;
+  year?: number;
+  rating?: number;
+  genres?: string[];
+  minutes?: number;
+}
+
+/** One row with every title it shows, library by library: what Ember reads to curate it. */
+export interface AutoRowDetail {
+  row: AutoRow;
+  libraries: { id: string; name: string; titles: AutoRowDetailTitle[] }[];
+  /** How many of the library's titles fit the row's rules (or are on its hand-picked list). */
+  fits: number;
+  /** Titles this row never shows (its vetoes). */
+  never?: AutoRowDetailTitle[];
+  /** Libraries this row was taken out of. */
+  leftOut?: { id: string; name: string }[];
+  /** How to change its titles, in one sentence. */
+  how: string;
 }
 
 /**

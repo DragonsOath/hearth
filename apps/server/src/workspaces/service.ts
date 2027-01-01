@@ -269,6 +269,37 @@ export class Workspaces {
     return toView(row);
   }
 
+  /**
+   * Puts the automated rows lineup's sheet beside a conversation (12-31). The lineup belongs to a
+   * Plex server, not to the conversation it was first set up in, so its sheet follows the
+   * conversation it is being worked on in. Only that sheet moves: every other workspace stays
+   * with the conversation it was made in. `open` also brings it back when it was minimized.
+   */
+  async beside(id: string, conversationId: string, open = false): Promise<void> {
+    const r = await this.db.select().from(t.workspaces).where(eq(t.workspaces.id, id)).get();
+    if (!r) return;
+    if ((r.spec as WorkspaceSpec).layout?.kind !== "auto-rows")
+      throw new InvalidRequestError("Only the automated rows lineup moves between conversations.");
+    const c = await this.db
+      .select({ id: t.conversations.id })
+      .from(t.conversations)
+      .where(eq(t.conversations.id, conversationId))
+      .get();
+    if (!c) return;
+    const state = open && r.state !== "open" ? "open" : r.state;
+    if (r.conversationId === conversationId && state === r.state) return;
+    await this.db
+      .update(t.workspaces)
+      .set({ conversationId, state, updatedAt: new Date().toISOString() })
+      .where(eq(t.workspaces.id, id));
+  }
+
+  /** Every automated rows lineup sheet: they are found from any conversation (12-31). */
+  async lineups(): Promise<WorkspaceView[]> {
+    const rows = await this.db.select().from(t.workspaces).orderBy(desc(t.workspaces.updatedAt));
+    return rows.map(toView).filter((v) => v.spec.layout?.kind === "auto-rows");
+  }
+
   async get(id: string): Promise<WorkspaceView> {
     const r = await this.db.select().from(t.workspaces).where(eq(t.workspaces.id, id)).get();
     if (!r) throw new NotFoundError("That workspace is gone (it was closed or never existed).");

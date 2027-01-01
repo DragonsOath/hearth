@@ -237,6 +237,53 @@ describe("Home Rows on Plex", () => {
     expect(await ops.run(step(plan.params), service)).toMatchObject({ ok: false, stale: true });
   });
 
+  it("two titles added to one row in one plan both stay on Plex (12-31)", async () => {
+    // Both steps are planned before either runs, so each carried the row's whole list as it was.
+    // The second then set the collection to that list plus its own title, taking the first
+    // step's title off Plex again.
+    const { ops, rows } = await setup();
+    const row = JSON.stringify({
+      name: "Thanksgiving",
+      libraryId: "1",
+      rules: { titles: ["101"] },
+      placement: { home: true },
+    });
+    const made = await ops.plan(service, { op: "home-row-apply", row }, base);
+    expect(await ops.run(step(made.params), service)).toMatchObject({ ok: true });
+    const saved = (await rows.list("plex"))[0]!;
+    const one = await ops.plan(
+      service,
+      { op: "home-row-apply", rowId: saved.id, addTitle: "102" },
+      base,
+    );
+    const two = await ops.plan(
+      service,
+      { op: "home-row-apply", rowId: saved.id, addTitle: "103" },
+      base,
+    );
+    expect(
+      Object.fromEntries(two.change!.settings.map((x) => [x.name, x.after])).Collection,
+    ).toMatch(/with this title added at the end/);
+    expect(await ops.run(step(one.params), service)).toMatchObject({ ok: true, verified: true });
+    const second = await ops.run(step(two.params), service);
+    expect(second).toMatchObject({ ok: true, verified: true });
+    expect(second.result).toMatch(/3 titles/);
+    // Hearth's row and Plex's collection agree: all three titles.
+    const now = (await rows.get(saved.id))!;
+    expect(now.rules.titles).toEqual(["101", "102", "103"]);
+    expect((await rows.preview(now)).titles.map((x) => x.title)).toHaveLength(3);
+    const onPlex = await (
+      rows as unknown as {
+        collection(b: string, t: string, k: string): Promise<{ members?: string[] } | undefined>;
+      }
+    ).collection(BASE, "e2e-plex-token", now.published!.collectionKey);
+    expect([...(onPlex?.members ?? [])].sort()).toEqual(["101", "102", "103"]);
+    // The same title a second time says why, and changes nothing.
+    const dup = await ops.run(step(two.params), service);
+    expect(dup).toMatchObject({ ok: false, stale: true });
+    expect(dup.result).toMatch(/in the row already/);
+  });
+
   it("makes a row of hand-picked titles from one step (Ember's way), on Home, and undoes it", async () => {
     const { ops, rows, hubs } = await setup();
     const before = (await hubs()).map((h) => h.id);

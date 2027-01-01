@@ -6,7 +6,9 @@ import {
   AUTO_ROW_DEFAULTS,
   checkAutoRow,
   checkScheme,
+  defaultSkipLibraries,
   due,
+  eligible,
   eligibleCount,
   fillTitles,
   inSeason,
@@ -28,11 +30,16 @@ import {
   plexRowKey,
   poolLibraries,
   libraryWord,
+  lineupFullSays,
+  pickTitles,
   replacementFor,
+  rowLibraries,
+  rowProblem,
   surpriseScheme,
   templateById,
   tooSmall,
   type AutoRow,
+  type AutoRowDetail,
   type AutoRowTitle,
   type AutoRowsView,
   type AutoScheme,
@@ -100,6 +107,11 @@ export interface AutoRowsDeps {
   sheet: (serviceId: string, name: string) => Promise<{ id: string }>;
   /** Whether a Forge sheet still exists. */
   sheetExists: (id: string) => Promise<boolean>;
+  /**
+   * Puts the lineup's Forge sheet beside a conversation (12-31), so it shows where the owner is
+   * talking about it. `open`: also bring it back if it was minimized.
+   */
+  beside?: (workspaceId: string, conversationId: string, open: boolean) => Promise<void>;
   /** Proposes the plan the owner approves; returns its id. */
   propose: (title: string, serviceId: string, params: Record<string, string>) => Promise<string>;
   now?: () => Date;
@@ -116,12 +128,40 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
 /** What identifies a lineup's content: a plan stays valid only for the draft it was made from. */
 export const schemeVersion = (s: AutoScheme) => {
   const rows = s.rows.map((r) => ({ ...r, titles: r.titles ?? {} }));
-  // Each library's order counts too (12-29); a lineup saved before it hashes as it always did.
+  // Each library's order counts too (12-29), and the libraries left out (12-31, they decide what
+  // a refresh may pick); a lineup saved before either hashes as it always did.
+  const skip = s.skipLibraries?.length ? { skipLibraries: s.skipLibraries } : undefined;
   return createHash("sha256")
-    .update(JSON.stringify(s.order ? { rows, order: s.order } : rows))
+    .update(
+      JSON.stringify(
+        s.order || skip ? { rows, ...(s.order ? { order: s.order } : {}), ...skip } : rows,
+      ),
+    )
     .digest("hex")
     .slice(0, 16);
 };
+
+const OFF_SAYS = "Automated rows are off for this server. Turn them on in Home rows first.";
+const GONE_SAYS = "That row is not in the lineup any more. Read the lineup again for its rows.";
+
+/** "Movies", "Movies and TV Shows", "Movies, Cartoons and TV Shows". */
+const listWords = (names: string[]) =>
+  names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
+
+/** A row without the titles it may no longer show: its vetoed ones, and libraries left out. */
+function tidyRow(row: AutoRow, skip: readonly string[]): AutoRow {
+  if (row.pinned || !row.titles) return row;
+  const out = new Set([...(row.skipLibraries ?? []), ...("template" in row.source ? skip : [])]);
+  const never = new Set(row.never ?? []);
+  if (!out.size && !never.size) return row;
+  const titles = Object.fromEntries(
+    Object.entries(row.titles)
+      .filter(([lib]) => !out.has(lib))
+      .map(([lib, ids]) => [lib, ids.filter((id) => !never.has(id))] as const)
+      .filter(([, ids]) => ids.length),
+  );
+  return { ...row, titles };
+}
 
 /** Said whenever a pinned row is asked to change (12-31): the pin is the owner's "never". */
 const pinnedSays = (name: string) =>
@@ -132,7 +172,9 @@ const sameRow = (a: AutoRow, b: AutoRow) =>
   a.purpose === b.purpose &&
   a.size === b.size &&
   JSON.stringify(a.source) === JSON.stringify(b.source) &&
-  JSON.stringify(a.kinds) === JSON.stringify(b.kinds);
+  JSON.stringify(a.kinds) === JSON.stringify(b.kinds) &&
+  JSON.stringify(a.skipLibraries ?? []) === JSON.stringify(b.skipLibraries ?? []) &&
+  JSON.stringify(a.never ?? []) === JSON.stringify(b.never ?? []);
 
 /** Said whenever an order is kept within each library instead of as asked (12-29). */
 const PLEX_KEEPS_LIBRARIES =
@@ -197,7 +239,9 @@ export class AutoRows {
       const pool = await this.deps.pool(serviceId).catch(() => undefined);
       if (pool) {
         const now = this.now();
-        counts = Object.fromEntries(scheme.rows.map((x) => [x.id, eligibleCount(x, pool, now)]));
+        counts = Object.fromEntries(
+          scheme.rows.map((x) => [x.id, eligibleCount(x, pool, now, scheme.skipLibraries)]),
+        );
         libraries = poolLibraries(pool);
         const byId = new Map(pool.map((x) => [x.id, x]));
         samples = {};
@@ -344,7 +388,12 @@ export class AutoRows {
 
   /** Remembers the conversation the setup happens in (so the Forge reopens beside it). */
   async linkConversation(serviceId: string, conversationId: string) {
-    if (await this.row(serviceId)) await this.write(serviceId, { conversationId });
+    const r = await this.row(serviceId);
+    if (!r) return;
+    await this.write(serviceId, { conversationId });
+    // The sheet follows (12-31), so Ember finds it beside whichever conversation this is.
+    if (r.workspaceId && r.state !== "off")
+      await this.deps.beside?.(r.workspaceId, conversationId, false)?.catch(() => undefined);
   }
 
   /**
@@ -353,10 +402,18 @@ export class AutoRows {
    */
   private async edit(serviceId: string, fn: (s: AutoScheme, pool: AutoRowTitle[]) => AutoScheme) {
     const r = await this.row(serviceId);
-    if (!r || r.state === "off") throw new Error("Turn on automated rows first.");
+    if (!r || r.state === "off") throw new Error(OFF_SAYS);
     const before = r.draft ?? r.approved ?? this.empty();
     const pool = await this.deps.pool(serviceId);
-    const after = normalizeOrder(fn(structuredClone(before), pool));
+    const start = structuredClone(before);
+    // A lineup with no rows yet starts with its row ideas out of stand-up libraries (12-31).
+    if (start.skipLibraries === undefined && !start.rows.length)
+      start.skipLibraries = defaultSkipLibraries(poolLibraries(pool));
+    const made = fn(start, pool);
+    const after = normalizeOrder({
+      ...made,
+      rows: made.rows.map((x) => tidyRow(x, made.skipLibraries ?? [])),
+    });
     await this.write(serviceId, {
       draft: after,
       undo: [...(r.undo ?? []), before].slice(-UNDO_DEPTH),
@@ -378,7 +435,12 @@ export class AutoRows {
   /** "Surprise me": a starting lineup; pinned rows stay exactly as they are, titles too. */
   async surprise(serviceId: string, count?: number) {
     const pool = await this.deps.pool(serviceId);
-    const sample = surpriseScheme(pool, { now: this.now(), seed: "check" });
+    const cur = await this.row(serviceId);
+    const draft = cur?.draft ?? cur?.approved ?? undefined;
+    const skip =
+      draft?.skipLibraries ??
+      (draft?.rows.length ? undefined : defaultSkipLibraries(poolLibraries(pool)));
+    const sample = surpriseScheme(pool, { now: this.now(), seed: "check", skipLibraries: skip });
     if (!sample.rows.length)
       throw new Error(
         pool.length
@@ -391,6 +453,7 @@ export class AutoRows {
         seed: `${day(this.now())}|${s.rows.map((r) => r.id).join(",")}|${Date.now()}`,
         count: count ?? 7,
         timezone: s.timezone,
+        skipLibraries: s.skipLibraries,
       });
       const pinned = s.rows.filter((r) => r.pinned);
       const used = new Set(
@@ -410,7 +473,7 @@ export class AutoRows {
     const cooling = await this.retiredIds(serviceId);
     const view = await this.edit(serviceId, (s, pool) => {
       const cur = s.rows.find((r) => r.id === rowId);
-      if (!cur) throw new Error("That row is not in the lineup any more.");
+      if (!cur) throw new Error(GONE_SAYS);
       if (cur.pinned) throw new Error(pinnedSays(cur.name));
       const next = replacementFor(s, rowId, pool, {
         now: this.now(),
@@ -435,7 +498,7 @@ export class AutoRows {
   async refresh(serviceId: string, rowId: string) {
     return this.edit(serviceId, (s, pool) => {
       const cur = s.rows.find((r) => r.id === rowId);
-      if (!cur) throw new Error("That row is not in the lineup any more.");
+      if (!cur) throw new Error(GONE_SAYS);
       if (cur.pinned) throw new Error(pinnedSays(cur.name));
       return this.fill(s, pool, rowId, `${day(this.now())}|${Date.now()}`);
     });
@@ -446,15 +509,29 @@ export class AutoRows {
    * rules changed. A row that is pinned and stays pinned keeps its name, rules and titles.
    */
   async editRow(serviceId: string, rowId: string, patch: unknown) {
+    const why = rowProblem(patch);
+    if (why) throw new Error(why);
     return this.edit(serviceId, (s, pool) => {
       const cur = s.rows.find((r) => r.id === rowId);
-      if (!cur) throw new Error("That row is not in the lineup any more.");
+      if (!cur) throw new Error(GONE_SAYS);
       const known = new Set(pool.map((x) => x.id));
-      const next = checkAutoRow({ ...cur, ...(patch as object), id: rowId }, known);
+      const o = patch as Record<string, unknown>;
+      // An idea by id alone ({template}) is its source, as when adding a row.
+      const next = checkAutoRow(
+        {
+          ...cur,
+          ...o,
+          ...(typeof o.template === "string" ? { source: { template: o.template } } : {}),
+          id: rowId,
+        },
+        known,
+      );
       if (cur.pinned && next.pinned && !sameRow(cur, next)) throw new Error(pinnedSays(cur.name));
       const rulesChanged =
         JSON.stringify(next.source) !== JSON.stringify(cur.source) ||
         JSON.stringify(next.kinds) !== JSON.stringify(cur.kinds) ||
+        JSON.stringify(next.skipLibraries ?? []) !== JSON.stringify(cur.skipLibraries ?? []) ||
+        JSON.stringify(next.never ?? []) !== JSON.stringify(cur.never ?? []) ||
         next.size !== cur.size;
       const rows = s.rows.map((r) =>
         r.id === rowId ? { ...next, ...(rulesChanged ? {} : { titles: cur.titles }) } : r,
@@ -463,37 +540,423 @@ export class AutoRows {
     });
   }
 
+  /**
+   * Where a row landed (12-31): the libraries it has titles in, by name, and how to take it out of
+   * one. A row with movies and shows is a row in every library of that kind, which is easy to
+   * miss: the owner's "Hidden Gems" was in Cartoons and Stand Up Specials too.
+   */
+  private landed(v: AutoRowsView, rowId: string) {
+    const row = v.draft?.rows.find((r) => r.id === rowId);
+    if (!row) return undefined;
+    const libraries = rowLibraries(row).map((id) => ({
+      id,
+      name: libraryWord(v.libraries, id),
+      titles: row.titles?.[id]?.length ?? 0,
+    }));
+    return { id: row.id, name: row.name, libraries };
+  }
+
+  private landedWords(at: NonNullable<ReturnType<AutoRows["landed"]>>) {
+    if (!at.libraries.length)
+      return `“${at.name}” has no titles yet: nothing in the library fits it. Replace it, or give it titles by hand.`;
+    const where = listWords(at.libraries.map((l) => `${l.name} (library ${l.id})`));
+    return at.libraries.length > 1
+      ? `“${at.name}” is a row in ${at.libraries.length} libraries: ${where}. To take it out of one: POST /api/home-rows/auto/rows/${at.id}/libraries {"libraryId": "<its number>", "on": false}.`
+      : `“${at.name}” is in ${where}.`;
+  }
+
   /** Adds a row (an idea from the pool, or Ember's own list), at the end or at `at`. */
   async addRow(serviceId: string, input: unknown, at?: number) {
-    return this.edit(serviceId, (s, pool) => {
-      if (s.rows.length >= AUTO_ROW_LIMITS.rows)
-        throw new Error(`A lineup has at most ${AUTO_ROW_LIMITS.rows} rows.`);
+    const why = rowProblem(input);
+    if (why) throw new Error(why);
+    let id = "";
+    const v = await this.edit(serviceId, (s, pool) => {
+      if (s.rows.length >= AUTO_ROW_LIMITS.rows) throw new Error(lineupFullSays(s.rows.length));
       const known = new Set(pool.map((x) => x.id));
-      const o = (input ?? {}) as Record<string, unknown>;
+      const o = input as Record<string, unknown>;
       // An idea by id alone is enough: its name, purpose and kinds come from the pool.
-      const tpl = typeof o.template === "string" ? templateById(o.template) : undefined;
+      const given =
+        typeof o.template === "string"
+          ? o.template
+          : typeof (o.source as { template?: unknown } | undefined)?.template === "string"
+            ? String((o.source as { template: string }).template)
+            : undefined;
+      const tpl = given ? templateById(given) : undefined;
       const have = new Set(pool.map((x) => x.kind));
+      const { template: _idea, ...rest } = o;
       const row = checkAutoRow(
         tpl
           ? {
               name: tpl.name,
               purpose: tpl.purpose,
               kinds: tpl.kinds.filter((k) => have.has(k)),
-              ...o,
+              ...rest,
               source: { template: tpl.id },
             }
-          : o,
+          : rest,
         known,
       );
       row.id = newRowId();
+      id = row.id;
       const rows = [...s.rows];
       rows.splice(at === undefined ? rows.length : Math.max(0, Math.min(rows.length, at)), 0, row);
       return this.fill({ ...s, rows }, pool, row.id);
     });
+    const added = this.landed(v, id);
+    if (added) {
+      v.added = added;
+      const left = AUTO_ROW_LIMITS.rows - (v.draft?.rows.length ?? 0);
+      v.note = [
+        this.landedWords(added),
+        left <= 4
+          ? left > 0
+            ? `The lineup has room for ${left} more row${left === 1 ? "" : "s"} (at most ${AUTO_ROW_LIMITS.rows}).`
+            : `The lineup is now full (${AUTO_ROW_LIMITS.rows} rows).`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
+    return v;
   }
 
   async removeRow(serviceId: string, rowId: string) {
-    return this.edit(serviceId, (s) => ({ ...s, rows: s.rows.filter((r) => r.id !== rowId) }));
+    return this.edit(serviceId, (s) => {
+      if (!s.rows.some((r) => r.id === rowId)) throw new Error(GONE_SAYS);
+      return { ...s, rows: s.rows.filter((r) => r.id !== rowId) };
+    });
+  }
+
+  /**
+   * One row with every title it shows, by library and by name (12-31): what Ember reads to curate
+   * a row, since the lineup itself carries only ids and a few posters.
+   */
+  async rowDetail(serviceId: string, rowId: string): Promise<AutoRowDetail> {
+    const r = await this.row(serviceId);
+    const scheme = r?.draft ?? r?.approved ?? undefined;
+    const row = scheme?.rows.find((x) => x.id === rowId);
+    if (!r || r.state === "off" || !scheme) throw new Error(OFF_SAYS);
+    if (!row) throw new Error(GONE_SAYS);
+    const pool = await this.deps.pool(serviceId);
+    const byId = new Map(pool.map((x) => [x.id, x]));
+    const libs = poolLibraries(pool);
+    const say = (id: string) => {
+      const x = byId.get(id);
+      return {
+        id,
+        title: x?.title ?? "(no longer in the library)",
+        ...(x?.year ? { year: x.year } : {}),
+        ...(x?.rating !== undefined ? { rating: x.rating } : {}),
+        ...(x?.genres.length ? { genres: x.genres } : {}),
+        ...(x?.minutes ? { minutes: x.minutes } : {}),
+      };
+    };
+    return {
+      row,
+      libraries: rowLibraries(row).map((id) => ({
+        id,
+        name: libraryWord(libs, id),
+        titles: (row.titles?.[id] ?? []).map(say),
+      })),
+      fits: eligibleCount(row, pool, this.now(), scheme.skipLibraries),
+      ...(row.never?.length ? { never: row.never.map(say) } : {}),
+      ...(row.skipLibraries?.length
+        ? { leftOut: row.skipLibraries.map((id) => ({ id, name: libraryWord(libs, id) })) }
+        : {}),
+      how: row.pinned
+        ? "This row is pinned, so it never changes. Unpin it first (PUT the row with pinned: false) only when the owner asks."
+        : `Change its titles with POST /api/home-rows/auto/rows/${row.id}/titles: {"remove": [ids]} takes titles out for good and fills the gaps, {"titles": [ids]} makes it a row of exactly those titles${"curated" in row.source ? ', {"add": [ids]} adds to the list' : ""}. Title ids come from GET /api/home-rows/catalog.`,
+    };
+  }
+
+  /**
+   * A row's titles, by hand (12-31): the rules find anything with the right tag, so the owner or
+   * Ember can veto a title (`remove`: gone from this row for good, its place filled by the next
+   * title that fits), hand-pick the whole row (`titles`: exactly these, which makes it Ember's
+   * own list), or add to a hand-picked row (`add`). Only the library's own titles count, and a
+   * pinned row never changes.
+   */
+  async setTitles(
+    serviceId: string,
+    rowId: string,
+    change: { titles?: string[]; add?: string[]; remove?: string[] },
+  ) {
+    const given = (["titles", "add", "remove"] as const).filter((k) => change[k] !== undefined);
+    if (given.length !== 1)
+      throw new Error(
+        'Send one of: "titles" (the row shows exactly these ids), "add" (more ids for a hand-picked row) or "remove" (ids this row never shows again).',
+      );
+    const what = given[0]!;
+    const ids = [...new Set((change[what] ?? []).map(String))];
+    if (!ids.length || ids.some((id) => !/^\d{1,20}$/.test(id)))
+      throw new Error(
+        `${what} is a list of title ids (numbers, from GET /api/home-rows/catalog or the row itself).`,
+      );
+    let said = "";
+    const v = await this.edit(serviceId, (s, pool) => {
+      const cur = s.rows.find((r) => r.id === rowId);
+      if (!cur) throw new Error(GONE_SAYS);
+      if (cur.pinned) throw new Error(pinnedSays(cur.name));
+      const byId = new Map(pool.map((x) => [x.id, x]));
+      const real = ids.filter((id) => byId.has(id));
+      const unknown = ids.filter((id) => !byId.has(id));
+      const lost = unknown.length
+        ? ` ${unknown.length} id${unknown.length === 1 ? " is" : "s are"} not in this library and ${unknown.length === 1 ? "was" : "were"} left out: ${unknown.slice(0, 10).join(", ")}.`
+        : "";
+      const put = (row: AutoRow) => s.rows.map((r) => (r.id === rowId ? row : r));
+      if (what === "remove") {
+        if (!real.length)
+          throw new Error(`None of those ids is a title in this library.${lost}`.trim());
+        const gone = new Set(real);
+        const showing = Object.values(cur.titles ?? {})
+          .flat()
+          .filter((id) => gone.has(id)).length;
+        let next: AutoRow;
+        if ("curated" in cur.source) {
+          const curated = cur.source.curated.filter((id) => !gone.has(id));
+          if (curated.length < AUTO_ROW_LIMITS.minSize)
+            throw new Error(
+              `“${cur.name}” would be left with ${curated.length} title${curated.length === 1 ? "" : "s"}, and a row needs at least ${AUTO_ROW_LIMITS.minSize}. Add titles first, or remove the row.`,
+            );
+          next = { ...cur, source: { ...cur.source, curated } };
+        } else
+          next = {
+            ...cur,
+            never: [...new Set([...(cur.never ?? []), ...real])].slice(-AUTO_ROW_LIMITS.never),
+          };
+        said = `${real.length} title${real.length === 1 ? "" : "s"} will never show in “${cur.name}” again${showing ? ` (${showing} ${showing === 1 ? "was" : "were"} showing, replaced by the next that fit)` : " (none was showing now)"}.${lost}`;
+        return this.topUp({ ...s, rows: put(next) }, pool, rowId, gone);
+      }
+      if (what === "add" && !("curated" in cur.source))
+        throw new Error(
+          `“${cur.name}” follows a row idea, so its rules pick its titles. Send "titles" with the whole list to make it a hand-picked row, or "remove" to take a title out.`,
+        );
+      const list =
+        what === "add" && "curated" in cur.source
+          ? [...new Set([...cur.source.curated, ...real])]
+          : real;
+      if (list.length < AUTO_ROW_LIMITS.minSize)
+        throw new Error(
+          `A row needs at least ${AUTO_ROW_LIMITS.minSize} titles from the library, and this list has ${list.length}.${lost}`,
+        );
+      if (list.length > AUTO_ROW_LIMITS.curated)
+        throw new Error(
+          `A hand-picked row holds at most ${AUTO_ROW_LIMITS.curated} titles, and this list has ${list.length}.`,
+        );
+      const perLibrary = new Map<string, number>();
+      for (const id of list) {
+        const lib = byId.get(id)!.libraryId;
+        perLibrary.set(lib, (perLibrary.get(lib) ?? 0) + 1);
+      }
+      const most = Math.max(...perLibrary.values());
+      // Exactly these titles, wherever they are: the list decides the kinds and the libraries.
+      const { skipLibraries: _skip, never: _never, ...base } = cur;
+      const next: AutoRow = {
+        ...base,
+        source: {
+          curated: list,
+          ...("curated" in cur.source && cur.source.filter ? { filter: cur.source.filter } : {}),
+        },
+        kinds: [...new Set(list.map((id) => byId.get(id)!.kind))],
+        size: Math.min(
+          AUTO_ROW_LIMITS.size,
+          Math.max(AUTO_ROW_LIMITS.minSize, what === "add" ? Math.max(cur.size, most) : most),
+        ),
+      };
+      said = `“${cur.name}” is ${what === "add" ? "still" : "now"} a hand-picked row of ${list.length} titles${"template" in cur.source ? " (it no longer follows its row idea, so its category does not rotate)" : ""}.${most > AUTO_ROW_LIMITS.size ? ` A row shows at most ${AUTO_ROW_LIMITS.size} per library.` : ""}${lost}`;
+      return this.fill({ ...s, rows: put(next) }, pool, rowId);
+    });
+    const at = this.landed(v, rowId);
+    v.note = [said, at && at.libraries.length > 1 ? this.landedWords(at) : ""]
+      .filter(Boolean)
+      .join(" ");
+    return v;
+  }
+
+  /**
+   * After a veto: the row keeps its other titles in their places, and each library's gap is
+   * filled by the next titles that fit (never one another row is showing, when the pool allows).
+   */
+  private topUp(s: AutoScheme, pool: AutoRowTitle[], rowId: string, gone: Set<string>): AutoScheme {
+    const row = s.rows.find((r) => r.id === rowId)!;
+    const now = this.now();
+    const taken = new Set<string>();
+    for (const r of s.rows)
+      if (r.id !== rowId)
+        for (const list of Object.values(r.titles ?? {})) for (const id of list) taken.add(id);
+    const fits = eligible(row, pool, now, s.skipLibraries);
+    const curated = "curated" in row.source ? row.source.curated : undefined;
+    const titles: Record<string, string[]> = {};
+    for (const [lib, ids] of Object.entries(row.titles ?? {})) {
+      const kept = ids.filter((id) => !gone.has(id));
+      const free = fits.filter((x) => x.libraryId === lib && !kept.includes(x.id));
+      const want = Math.min(row.size, ids.length) - kept.length;
+      const more = curated
+        ? free
+            .sort((a, b) => curated.indexOf(a.id) - curated.indexOf(b.id))
+            .slice(0, Math.max(0, want))
+            .map((x) => x.id)
+        : pickTitles(free, Math.max(0, want), {
+            seed: `${day(now)}|${row.id}|${lib}|veto`,
+            now,
+            taken,
+          });
+      if (kept.length + more.length) titles[lib] = [...kept, ...more];
+    }
+    return { ...s, rows: s.rows.map((r) => (r.id === rowId ? { ...row, titles } : r)) };
+  }
+
+  /** A library the pool knows, or a plain reason naming the ones it does. */
+  private knownLibrary(pool: AutoRowTitle[], libraryId: string) {
+    const libs = poolLibraries(pool);
+    if (!libs[libraryId])
+      throw new Error(
+        `Plex has no library number ${libraryId} with movies or shows. Its libraries: ${listWords(
+          Object.entries(libs).map(([id, l]) => `${l.name} (${id})`),
+        )}.`,
+      );
+    return libs;
+  }
+
+  /**
+   * One row in or out of one library (12-31). Out: that library's copy goes and the row stays
+   * out of it through every refresh; its other libraries are not touched. In: it gets titles
+   * there again. A pinned row never changes.
+   */
+  async rowLibrary(serviceId: string, rowId: string, libraryId: string, on: boolean) {
+    let said = "";
+    const v = await this.edit(serviceId, (s, pool) => {
+      const cur = s.rows.find((r) => r.id === rowId);
+      if (!cur) throw new Error(GONE_SAYS);
+      const libs = this.knownLibrary(pool, libraryId);
+      const name = libraryWord(libs, libraryId);
+      if (cur.pinned) throw new Error(pinnedSays(cur.name));
+      const skip = new Set(cur.skipLibraries ?? []);
+      const put = (row: AutoRow) => s.rows.map((r) => (r.id === rowId ? row : r));
+      if (!on) {
+        const others = rowLibraries(cur).filter((l) => l !== libraryId);
+        if (!rowLibraries(cur).includes(libraryId) && skip.has(libraryId))
+          throw new Error(`“${cur.name}” is already out of ${name}.`);
+        if (!others.length)
+          throw new Error(
+            `“${cur.name}” is only in ${name}, so taking it out would leave it nowhere. Remove the row instead (DELETE /api/home-rows/auto/rows/${cur.id}).`,
+          );
+        skip.add(libraryId);
+        const titles = { ...(cur.titles ?? {}) };
+        delete titles[libraryId];
+        said = `“${cur.name}” is out of ${name} and stays out. It is still in ${listWords(others.map((l) => libraryWord(libs, l)))}.`;
+        return { ...s, rows: put({ ...cur, titles, skipLibraries: [...skip].sort() }) };
+      }
+      if (!skip.has(libraryId) && !(s.skipLibraries ?? []).includes(libraryId))
+        throw new Error(`“${cur.name}” was not taken out of ${name}.`);
+      skip.delete(libraryId);
+      const { skipLibraries: _was, ...base } = cur;
+      const back: AutoRow = { ...base, ...(skip.size ? { skipLibraries: [...skip].sort() } : {}) };
+      // Only that library gets titles: the row's titles everywhere else stay as they are.
+      const lineupOut =
+        "template" in cur.source && (s.skipLibraries ?? []).includes(libraryId)
+          ? ` The lineup leaves ${name} out for row ideas, so it gets no titles there until that library is put back (POST /api/home-rows/auto/libraries {"libraryId": "${libraryId}", "on": true}).`
+          : "";
+      const filled = this.fill({ ...s, rows: put(back) }, pool, rowId);
+      const fresh = filled.rows.find((r) => r.id === rowId)!;
+      const titles = { ...(cur.titles ?? {}) };
+      if (fresh.titles?.[libraryId]?.length) titles[libraryId] = fresh.titles[libraryId];
+      said = titles[libraryId]
+        ? `“${cur.name}” is back in ${name} with ${titles[libraryId].length} titles.`
+        : `“${cur.name}” may be in ${name} again, but nothing there fits it now.${lineupOut}`;
+      return { ...filled, rows: put({ ...back, titles }) };
+    });
+    v.note = said;
+    return v;
+  }
+
+  /**
+   * A whole library in or out of the lineup's row ideas (12-31). Out: every row from the idea
+   * pool leaves that library and stays out through every refresh; rows of hand-picked titles and
+   * pinned rows are not changed. In: those rows get titles there again.
+   */
+  async lineupLibrary(serviceId: string, libraryId: string, on: boolean) {
+    let said = "";
+    const v = await this.edit(serviceId, (s, pool) => {
+      const libs = this.knownLibrary(pool, libraryId);
+      const name = libraryWord(libs, libraryId);
+      const skip = new Set(s.skipLibraries ?? []);
+      const ideas = s.rows.filter((r) => "template" in r.source);
+      if (!on) {
+        if (skip.has(libraryId)) throw new Error(`The lineup already leaves ${name} out.`);
+        skip.add(libraryId);
+        const stays = s.rows.filter(
+          (r) => (r.pinned || !("template" in r.source)) && rowLibraries(r).includes(libraryId),
+        );
+        const empty = ideas.filter(
+          (r) => !r.pinned && rowLibraries(r).length === 1 && rowLibraries(r)[0] === libraryId,
+        );
+        const left = ideas.filter((r) => !r.pinned && rowLibraries(r).includes(libraryId)).length;
+        said = [
+          `The lineup leaves ${name} out: ${left} row${left === 1 ? "" : "s"} left it, and row ideas stay out of it from now on.`,
+          stays.length
+            ? `${listWords(stays.map((r) => `“${r.name}”`))} ${stays.length === 1 ? "stays" : "stay"} there (pinned or hand-picked rows are not changed).`
+            : "",
+          empty.length
+            ? `${listWords(empty.map((r) => `“${r.name}”`))} ${empty.length === 1 ? "was" : "were"} only in ${name} and ${empty.length === 1 ? "has" : "have"} no titles now: replace or remove ${empty.length === 1 ? "it" : "them"}.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        // tidyRow (in edit) takes the rows' titles in that library away.
+        return { ...s, skipLibraries: [...skip].sort((a, b) => Number(a) - Number(b)) };
+      }
+      if (!skip.has(libraryId)) throw new Error(`The lineup does not leave ${name} out.`);
+      skip.delete(libraryId);
+      let out: AutoScheme = {
+        ...s,
+        skipLibraries: [...skip].sort((a, b) => Number(a) - Number(b)),
+      };
+      let back = 0;
+      // Each row gets titles in that library only: its titles everywhere else stay as they are.
+      for (const r of ideas) {
+        if (r.pinned || (r.skipLibraries ?? []).includes(libraryId)) continue;
+        const fresh = this.fill(out, pool, r.id).rows.find((x) => x.id === r.id)!;
+        const got = fresh.titles?.[libraryId];
+        if (!got?.length) continue;
+        back++;
+        out = {
+          ...out,
+          rows: out.rows.map((x) =>
+            x.id === r.id ? { ...x, titles: { ...(x.titles ?? {}), [libraryId]: got } } : x,
+          ),
+        };
+      }
+      said = `${name} is back in the lineup: ${back} row${back === 1 ? "" : "s"} ${back === 1 ? "has" : "have"} titles there again.`;
+      return out;
+    });
+    v.note = said;
+    return v;
+  }
+
+  /**
+   * The lineup's Forge sheet beside a conversation (12-31). The lineup belongs to the server, not
+   * to the conversation it was set up in, so it follows the conversation it is being talked about
+   * in: Ember's edits from any conversation show there, live. `open` brings a minimized sheet
+   * back (Ember was asked to show it). Never turns the feature on.
+   */
+  async show(
+    serviceId: string,
+    conversationId: string | undefined,
+    open: boolean,
+  ): Promise<{ workspaceId: string; view: AutoRowsView }> {
+    const r = await this.row(serviceId);
+    if (!r || r.state === "off") throw new Error(OFF_SAYS);
+    let workspaceId = r.workspaceId ?? undefined;
+    if (!workspaceId || !(await this.deps.sheetExists(workspaceId))) {
+      workspaceId = (await this.deps.sheet(serviceId, await this.deps.name(serviceId))).id;
+      await this.write(serviceId, { workspaceId });
+    }
+    if (conversationId) {
+      if (r.conversationId !== conversationId) await this.write(serviceId, { conversationId });
+      await this.deps.beside?.(workspaceId, conversationId, open);
+    }
+    return { workspaceId, view: await this.view(serviceId, false) };
   }
 
   /**
@@ -566,11 +1029,27 @@ export class AutoRows {
         Boolean(x) && x!.pinned !== false && pinned.some((p) => p.id === x!.id);
       const left = pinned.filter((p) => !asked.some((x) => x?.id === p.id));
       for (const p of left) kept.add(p.name);
+      // What a draft does not mention stays (12-31): the libraries left out, and each row's own
+      // (with the titles it never shows), so sending rows back never quietly undoes a veto.
+      const carried = (x: Record<string, unknown> | null) => {
+        const old = x ? s.rows.find((r) => r.id === x.id) : undefined;
+        return {
+          ...(old?.skipLibraries && x?.skipLibraries === undefined
+            ? { skipLibraries: old.skipLibraries }
+            : {}),
+          ...(old?.never && x?.never === undefined ? { never: old.never } : {}),
+          ...x,
+        };
+      };
       const next = checkScheme(
         {
           timezone: s.timezone,
+          ...(s.skipLibraries ? { skipLibraries: s.skipLibraries } : {}),
           ...(input as object),
-          rows: [...asked.map((x) => (stays(x) ? { ...x, pinned: true } : x)), ...left],
+          rows: [
+            ...asked.map((x) => (stays(x) ? { ...carried(x), pinned: true } : carried(x))),
+            ...left,
+          ],
         },
         new Set(pool.map((x) => x.id)),
       );
@@ -579,17 +1058,23 @@ export class AutoRows {
         const old = s.rows.find((x) => x.id === r.id);
         if (old?.pinned && r.pinned) {
           if (!sameRow(old, r)) kept.add(old.name);
+          const { skipLibraries: _libs, never: _never, ...rest } = r;
           return {
-            ...r,
+            ...rest,
             name: old.name,
             purpose: old.purpose,
             source: old.source,
             kinds: old.kinds,
             size: old.size,
             titles: old.titles,
+            ...(old.skipLibraries ? { skipLibraries: old.skipLibraries } : {}),
+            ...(old.never ? { never: old.never } : {}),
           };
         }
-        return old && JSON.stringify(old.source) === JSON.stringify(r.source) && !r.titles
+        return old &&
+          JSON.stringify(old.source) === JSON.stringify(r.source) &&
+          JSON.stringify(old.never ?? []) === JSON.stringify(r.never ?? []) &&
+          !r.titles
           ? { ...r, titles: old.titles }
           : r;
       });
@@ -668,6 +1153,10 @@ export class AutoRows {
     const inUse = new Set(
       (r?.draft?.rows ?? []).flatMap((x) => ("template" in x.source ? [x.source.template] : [])),
     );
+    // Counted as the lineup would fill them: not the libraries it leaves out.
+    const skip =
+      r?.draft?.skipLibraries ??
+      (r?.draft?.rows.length ? undefined : defaultSkipLibraries(poolLibraries(pool)));
     return AUTO_ROW_TEMPLATES.filter((tpl) => tpl.kinds.some((k) => have.has(k))).map((tpl) => {
       const kinds = tpl.kinds.filter((k) => have.has(k));
       const count = eligibleCount(
@@ -684,6 +1173,7 @@ export class AutoRows {
         },
         pool,
         now,
+        skip,
       );
       return {
         id: tpl.id,
@@ -814,6 +1304,14 @@ export class AutoRows {
         });
         return `${libraryWord(libraries, lib)}: ${names.join(", ")}`;
       });
+  }
+
+  /** The libraries the lineup's row ideas stay out of, in words, for the approval (12-31). */
+  async leftOutLine(serviceId: string, scheme: AutoScheme): Promise<string | undefined> {
+    if (!scheme.skipLibraries?.length) return undefined;
+    const pool = await this.deps.pool(serviceId).catch(() => undefined);
+    const libraries = pool ? poolLibraries(pool) : undefined;
+    return `${listWords(scheme.skipLibraries.map((id) => libraryWord(libraries, id)))}: rows from the idea pool stay out`;
   }
 
   /** The plan step's check: the draft it was made from is still the draft. */

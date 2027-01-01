@@ -1002,8 +1002,11 @@ export function CaveChat({
         <div
           className={cx(
             "@container flex items-end gap-2 border border-line-strong bg-bg/80 p-1.5 focus-within:border-gold/60",
+            // A phone (12-31, owner: "nowhere to type, the send arrow is hidden by the text
+            // field"): the box never gets squeezed to a sliver. On a narrow chat (large text, a
+            // wide theme font) the words get their own full line above the buttons.
             phone
-              ? "flex-nowrap rounded-2xl"
+              ? "flex-wrap justify-end rounded-2xl @[19rem]:flex-nowrap @[19rem]:justify-start"
               : "flex-wrap justify-end rounded-xl @[20rem]:flex-nowrap @[20rem]:justify-start",
           )}
         >
@@ -1016,7 +1019,7 @@ export function CaveChat({
               aria-label="Attach, the Forge and voice"
               title="Attach, the Forge and voice"
               className={cx(
-                "flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors duration-200",
+                "mr-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors duration-200 @[19rem]:mr-0",
                 plus ? "border-gold bg-gold/15 text-gold" : "border-line-strong text-muted",
               )}
               data-testid="chat-plus"
@@ -1061,7 +1064,9 @@ export function CaveChat({
             placeholder={placeholder ?? `Ask ${aiName}…`}
             className={cx(
               "min-h-11 flex-1 resize-none overflow-y-auto bg-transparent px-3 py-2.5 text-[0.95rem] leading-snug text-ink placeholder:text-faint focus:outline-none",
-              phone ? "min-w-0 basis-auto" : "max-h-40 basis-full @[20rem]:basis-auto",
+              phone
+                ? "order-first max-h-40 min-w-0 basis-full @[19rem]:order-none @[19rem]:basis-auto"
+                : "max-h-40 basis-full @[20rem]:basis-auto",
             )}
           />
           {!phone && (
@@ -1178,29 +1183,35 @@ export function CaveChat({
               {!talk.on && <MicButton mic={mic} onStart={startMic} label={`Speak to ${aiName}`} />}
             </>
           )}
-          <button
-            type="submit"
-            aria-label="Send"
-            disabled={!draft.trim() && mic.state !== "listening"}
-            title={working ? "Stop what I'm doing and send this instead" : undefined}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-gold text-bg transition-colors duration-200 hover:bg-gold-bright disabled:opacity-40"
-          >
-            <ArrowUp strokeWidth={1.75} className="h-5 w-5" />
-          </button>
-          {working && conversationId && (
+          {!(phone && working && conversationId && !draft.trim() && mic.state !== "listening") && (
             <button
-              type="button"
-              onClick={() => void stopNow()}
-              disabled={stopping}
-              aria-label={`Stop ${aiName}`}
-              title={`Stop what ${aiName} is doing`}
-              className="flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-bad/60 px-3 text-[0.82rem] font-semibold text-bad transition-colors hover:bg-bad/15 disabled:opacity-50"
-              data-testid="cave-stop"
+              type="submit"
+              aria-label="Send"
+              disabled={!draft.trim() && mic.state !== "listening"}
+              title={working ? "Stop what I'm doing and send this instead" : undefined}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-gold text-bg transition-colors duration-200 hover:bg-gold-bright disabled:opacity-40"
             >
-              <Square strokeWidth={2} className="h-3.5 w-3.5 fill-current" />
-              {stopping ? "Stopping" : "Stop"}
+              <ArrowUp strokeWidth={1.75} className="h-5 w-5" />
             </button>
           )}
+          {/* On a phone Stop takes Send's place while the box is empty (one button, not two),
+              so the words keep their room; typing brings Send back, which stops and sends. */}
+          {working &&
+            conversationId &&
+            (!phone || (!draft.trim() && mic.state !== "listening")) && (
+              <button
+                type="button"
+                onClick={() => void stopNow()}
+                disabled={stopping}
+                aria-label={`Stop ${aiName}`}
+                title={`Stop what ${aiName} is doing`}
+                className="flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-bad/60 px-3 text-[0.82rem] font-semibold text-bad transition-colors hover:bg-bad/15 disabled:opacity-50"
+                data-testid="cave-stop"
+              >
+                <Square strokeWidth={2} className="h-3.5 w-3.5 fill-current" />
+                {stopping ? "Stopping" : "Stop"}
+              </button>
+            )}
         </div>
         {/* A phone: in the chat menu, so the conversation keeps the room (11-18). */}
         {connected && !modelInMenu && <ModelSwitch />}

@@ -48,3 +48,24 @@ test("on a phone, Ember's conversation gets most of the screen", async ({ page }
   await expect(page.getByTestId("phone-header")).toBeVisible();
   await expect(page.getByTestId("carousel-ember")).toBeVisible();
 });
+
+test("a narrow phone chat with large text: the words keep a full line and Send stays in view", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "mobile", "A phone's layout.");
+  // The owner's phone (12-31): large text and a wide theme font squeezed the box to a sliver.
+  await page.setViewportSize({ width: 340, height: 760 });
+  await page.request.post("/api/agent/providers/claude-code/connect", { data: {} });
+  await page.goto(`/?panels=${encodeURIComponent("tool:crucible")}&view=chat`);
+  await expect(page.getByTestId("cave-thread").first()).toBeVisible({ timeout: 20_000 });
+  await page.addStyleTag({ content: "html { font-size: 21px !important; }" });
+  const box = page.getByRole("textbox").last();
+  await box.fill("Fix my Radarr please");
+  const b = (await box.boundingBox())!;
+  expect(b.width).toBeGreaterThan(200);
+  const send = (await page.getByRole("button", { name: "Send" }).last().boundingBox())!;
+  expect(send.x + send.width).toBeLessThanOrEqual(340);
+  // Send sits below the words, never on top of them.
+  expect(send.y).toBeGreaterThanOrEqual(b.y + b.height - 2);
+  await page.screenshot({ path: "test-results/screens/phone-chat-narrow.png" });
+});

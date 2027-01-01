@@ -98,9 +98,9 @@ function MobileTopBar() {
   );
 }
 
-/** One tab of the phone's bar: six fit a small phone (360 wide) with their words on one line. */
+/** One tab of the phone's bar: six fit a small phone (360 wide) with their words on one line, even with the phone's large text setting (the words stop growing at 11px, 12-31). */
 const TAB =
-  "relative flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-0.5 text-[0.66rem] leading-none tracking-wide whitespace-nowrap";
+  "relative flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 px-0.5 text-[clamp(9px,0.66rem,11px)] leading-none tracking-wide whitespace-nowrap";
 
 function MobileTabBar() {
   const overall = useOverall();
